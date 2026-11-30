@@ -7368,7 +7368,31 @@ export function createAppHandler({ root }: { root: string }) {
             const images = [...projectImages, ...scan('generated', /\.(png|jpe?g|webp)$/i, 120)]
               .sort((a, b) => b.mtime - a.mtime)
               .slice(0, 120)
-            const videos = scan('videos', /\.(mp4|mov|webm)$/i, 60)
+            let projectVideos: ReturnType<typeof scan> = []
+            if (name) {
+              try {
+                const pAssetsDir = path.join(resolveRoot(root), name, 'assets')
+                if (fs.existsSync(pAssetsDir)) {
+                  projectVideos = fs
+                    .readdirSync(pAssetsDir)
+                    .filter((f) => /\.(mp4|mov|webm)$/i.test(f))
+                    .map((f) => {
+                      const st = fs.statSync(path.join(pAssetsDir, f))
+                      return {
+                        name: f,
+                        url: `/project-assets/${encodeURIComponent(name)}/${encodeURIComponent(f)}`,
+                        size: st.size,
+                        mtime: st.mtimeMs,
+                      }
+                    })
+                }
+              } catch {
+                projectVideos = []
+              }
+            }
+            const videos = [...projectVideos, ...scan('videos', /\.(mp4|mov|webm)$/i, 60)]
+              .sort((a, b) => b.mtime - a.mtime)
+              .slice(0, 60)
             let assets: unknown[] = []
             if (name) {
               try {
