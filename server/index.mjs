@@ -18,7 +18,7 @@ import http from 'node:http'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
-import { MEDIA_DIRS, ensureMediaDir, ensureStateDir, resolveProjectsRoot, resolveStaticRoot } from './paths.mjs'
+import { MEDIA_DIRS, ensureMediaDir, ensureStateDir, resolveStaticRoot } from './paths.mjs'
 import { applyDefaultProjectsDir } from './default-projects-dir.mjs'
 import { loadDotEnv } from './load-env.mjs'
 import { dbPath, listProjects, resolveRoot } from './db.mjs'
@@ -565,7 +565,8 @@ const server = http.createServer((req, res) => {
         const toolName = String(body.name || '')
         const toolArgs = body.args && typeof body.args === 'object' ? body.args : {}
         if (toolName === 'submit_assets' && project && Array.isArray(toolArgs.assets)) {
-          const assetsDir = path.join(resolveProjectsRoot(ROOT), project, 'assets')
+          const projectsRoot = String(process.env.SB_PROJECTS_DIR || '').trim() || path.join(ROOT, 'projects')
+          const assetsDir = path.join(projectsRoot, project, 'assets')
           fs.mkdirSync(assetsDir, { recursive: true })
           for (const item of toolArgs.assets) {
             const rawUrl = String(item?.url || '').trim()
