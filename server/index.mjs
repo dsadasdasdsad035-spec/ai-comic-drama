@@ -18,7 +18,8 @@ import http from 'node:http'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
-import { MEDIA_DIRS, ensureMediaDir, ensureStateDir, resolveStaticRoot } from './paths.mjs'
+import { MEDIA_DIRS, ensureMediaDir, ensureStateDir, resolveStateRoot, resolveStaticRoot } from './paths.mjs'
+import { startAnythingLlm } from '../desktop/main/anythingllm.mjs'
 import { applyDefaultProjectsDir } from './default-projects-dir.mjs'
 import { loadDotEnv } from './load-env.mjs'
 import { dbPath, listProjects, resolveRoot } from './db.mjs'
@@ -200,6 +201,33 @@ void ensureBlenderBridgeExtension({
   bin: resolveBlenderBin(),
   log: (line) => console.log(line),
 }).catch((e) => console.warn(`[blender-bridge] 后台安装异常：${e?.message || String(e)}`))
+
+// 网页版/独立服务：若未由桌面端注入内置知识库且未显式禁用，自动拉起随包 AnythingLLM
+const builtinKnowledgeDir = path.join(ROOT, 'desktop', 'bin', 'anythingllm')
+if (
+  process.env.SB_BUILTIN_KNOWLEDGE !== '1' &&
+  process.env.SB_DISABLE_BUILTIN_KNOWLEDGE !== '1' &&
+  !String(process.env.ANYTHINGLLM_BASE_URL || '').trim() &&
+  fs.existsSync(path.join(builtinKnowledgeDir, 'server'))
+) {
+  void startAnythingLlm({
+    bundleDir: builtinKnowledgeDir,
+    dataDir: path.join(resolveStateRoot(ROOT), 'knowledge'),
+    nodeBin: process.execPath,
+    log: (line) => console.log(line),
+  })
+    .then((handle) => {
+      process.env.ANYTHINGLLM_BASE_URL = handle.origin
+      process.env.ANYTHINGLLM_API_KEY = handle.apiKey
+      process.env.SB_BUILTIN_KNOWLEDGE = '1'
+      process.env.SB_KNOWLEDGE_DOCUMENTS_DIR = handle.documentsDir
+      console.log(`[server] 内置知识库已启动：${handle.origin}`)
+      const stopKb = () => void handle.stop().catch(() => {})
+      process.once('SIGINT', stopKb)
+      process.once('SIGTERM', stopKb)
+    })
+    .catch((e) => console.warn(`[server] 内置知识库启动失败（将退回外部配置）：${e?.message || String(e)}`))
+}
 // 媒体根可能挂在空卷上（桌面端首次启动、容器首次挂载），子目录必须先建好，
 // 否则第一批写盘会因为父目录不存在直接失败。
 for (const dir of MEDIA_DIRS) {
