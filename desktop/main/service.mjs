@@ -192,6 +192,9 @@ export function bundledRuntimeEnv(root) {
   const blender = blenderCandidates.map(pick).find(Boolean) || ''
   if (ffmpeg) env.FFMPEG_PATH = ffmpeg
   if (ffprobe) env.FFPROBE_PATH = ffprobe
-  if (blender) env.BLENDER_BIN = blender
+  if (blender) {
+    env.BLENDER_BIN = blender
+    env.DSH_BLENDER_EXE = blender
+  }
   return env
 }

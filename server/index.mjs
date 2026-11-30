@@ -33,7 +33,7 @@ import {
   writeStudioProfile,
 } from './studio-profile.mjs'
 import { installCreativeToolsBundle } from './dsh-bundle.mjs'
-import { ensureBlenderBridgeExtension } from './blender-bridge.mjs'
+import { blenderProcessEnv, ensureBlenderBridgeExtension } from './blender-bridge.mjs'
 import { resolveBlenderBin } from './blender.mjs'
 import { expertsPatchPath, readCompiledExperts, writeExpertsPatch } from './dsh-experts.mjs'
 import { isStudioEnabled, setStudioEnabled, studioFlagPayload } from './studio-flag.mjs'
@@ -373,6 +373,7 @@ function setupStudio(actualPort) {
     }
   }
 
+  const dshBlenderBin = String(process.env.DSH_BLENDER_EXE || resolveBlenderBin() || '').trim()
   creativeHost = createCreativeHost({
     root: ROOT,
     dshHome,
@@ -395,6 +396,8 @@ function setupStudio(actualPort) {
       // 工具桥：宿主插件需要回调地址与内部令牌；令牌同样只走环境变量
       [STUDIO_INTERNAL_ENV]: STUDIO_INTERNAL_TOKEN,
       SB_STUDIO_BASE_URL: `http://127.0.0.1:${actualPort}`,
+      ...(dshBlenderBin ? { DSH_BLENDER_EXE: dshBlenderBin, BLENDER_BIN: dshBlenderBin } : {}),
+      ...blenderProcessEnv(ROOT),
     },
   })
   toolBridge = new StudioToolBridge({
