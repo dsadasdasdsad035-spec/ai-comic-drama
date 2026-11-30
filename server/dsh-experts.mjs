@@ -158,12 +158,16 @@ export function syncExpertSkillRoot({ dshHome, expert, root, log = () => {}, ava
   // 每次重新扫技能根等于把「读全部 SKILL.md + 附件」重复几十遍。
   const available = new Set(availableIds || listSkillFiles(root).skills.map((s) => s.id))
   // 插件技能（如 blender-modeling）的 SKILL.md 可能超过 listSkillFiles 的字节上限，但仍须能挂载
-  for (const raw of Array.isArray(expert.skillIds) ? expert.skillIds : []) {
+  const rawSkillIds = Array.isArray(expert.skillIds) ? [...expert.skillIds] : []
+  if (expertId === 'expert-blender' && !rawSkillIds.includes('blender-modeling') && !rawSkillIds.includes('*')) {
+    rawSkillIds.push('blender-modeling')
+  }
+  for (const raw of rawSkillIds) {
     const id = String(raw).trim()
     if (!id || id === '*') continue
     if (resolveSkillDir(root, id)) available.add(id)
   }
-  const whitelist = resolveSkillWhitelist(expert.skillIds, [...available])
+  const whitelist = resolveSkillWhitelist(rawSkillIds, [...available])
 
   /** 白名单内、且磁盘上真的存在的技能 → 真实目录 */
   const desired = new Map()
@@ -259,10 +263,16 @@ export function compileExpertPreset({ expert, registeredNames, skillRoot, skillI
   const expertId = String(expert.id || '')
   if (!expertId) throw new Error('专家缺少 id')
   const tools = resolveToolSubset(expert.toolIds, registeredNames)
+  if (expertId === 'expert-blender' && registeredNames.includes('read_asset_detail') && !tools.includes('read_asset_detail')) {
+    tools.push('read_asset_detail')
+  }
+  const mp4Guide = expertId === 'expert-blender'
+    ? `\n\n## Blender 4.5.9 视频（MP4）渲染规范\n- 内置 Blender 4.5.9 LTS 已完整支持 FFmpeg，无需先输出 PNG 序列再转码。\n- 需要输出 MP4 视频时，在 \`blender_run\`（\`kind: "headless"\`）的 Python 脚本中直接使用：\n\`\`\`python\ns = bpy.context.scene\ns.render.engine = 'BLENDER_EEVEE_NEXT'\ns.render.image_settings.file_format = 'FFMPEG'\ns.render.ffmpeg.format = 'MPEG4'\ns.render.ffmpeg.codec = 'H264'\ns.render.filepath = '/tmp/output.mp4'\nbpy.ops.render.render(animation=True)\n\`\`\`\n- 渲染完成后，直接调用 \`submit_assets\` 提交该本地文件路径（如 \`/tmp/output.mp4\`），工具桥会自动将其导入当前项目媒体库。`
+    : ''
   const plugins = [
     {
       name: '@deepseek-ai/dsh-persona',
-      config: { prefix: materializeExpertSoul(expert), complete: true },
+      config: { prefix: `${materializeExpertSoul(expert)}${mp4Guide}`, complete: true },
     },
     // 时间与压缩是会话能长期用下去的前提：不挂这两行，长对话不会自动压缩，
     // 模型也不知道「今天」是哪天。技能读工具由工具桥提供，因此不挂 dsh-tool-skill。

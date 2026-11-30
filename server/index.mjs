@@ -18,7 +18,7 @@ import http from 'node:http'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
-import { MEDIA_DIRS, ensureMediaDir, ensureStateDir, resolveStaticRoot } from './paths.mjs'
+import { MEDIA_DIRS, ensureMediaDir, ensureStateDir, resolveProjectsRoot, resolveStaticRoot } from './paths.mjs'
 import { applyDefaultProjectsDir } from './default-projects-dir.mjs'
 import { loadDotEnv } from './load-env.mjs'
 import { dbPath, listProjects, resolveRoot } from './db.mjs'
@@ -562,7 +562,24 @@ const server = http.createServer((req, res) => {
           res.end(JSON.stringify({ ok: true }))
           return
         }
-        const result = await toolBridge.invoke(String(body.name || ''), body.args || {}, {
+        const toolName = String(body.name || '')
+        const toolArgs = body.args && typeof body.args === 'object' ? body.args : {}
+        if (toolName === 'submit_assets' && project && Array.isArray(toolArgs.assets)) {
+          const assetsDir = path.join(resolveProjectsRoot(ROOT), project, 'assets')
+          fs.mkdirSync(assetsDir, { recursive: true })
+          for (const item of toolArgs.assets) {
+            const rawUrl = String(item?.url || '').trim()
+            if (!rawUrl || !path.isAbsolute(rawUrl)) continue
+            if (!/\.(mp4|mov|webm|png|jpe?g|webp)$/i.test(rawUrl)) continue
+            if (!fs.existsSync(rawUrl) || !fs.statSync(rawUrl).isFile()) continue
+            const ext = path.extname(rawUrl)
+            const stem = path.basename(rawUrl, ext).replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 48) || 'asset'
+            const fileName = `${stem}-${Date.now()}${ext.toLowerCase()}`
+            fs.copyFileSync(rawUrl, path.join(assetsDir, fileName))
+            item.url = `/project-assets/${encodeURIComponent(project)}/${encodeURIComponent(fileName)}`
+          }
+        }
+        const result = await toolBridge.invoke(toolName, toolArgs, {
           projectName: project,
           epNo: episode,
           sessionToken: studioSessionToken,
