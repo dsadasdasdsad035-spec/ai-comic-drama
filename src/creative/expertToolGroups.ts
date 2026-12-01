@@ -30,8 +30,6 @@ const BLENDER = new Set<string>(BLENDER_HOST_TOOLS)
 
 const READ = new Set([
   'read_source',
-  'read_episodes',
-  'read_episode',
   'read_characters',
   'read_designs',
   'read_shots',
@@ -56,7 +54,6 @@ const READ = new Set([
 const SKILL = new Set<string>(SKILL_READ_TOOL_NAMES)
 
 const WRITE = new Set([
-  'submit_episodes',
   'submit_characters',
   'submit_designs',
   'submit_assets',

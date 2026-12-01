@@ -25,7 +25,6 @@ export type ViewId =
   | 'overview'
   | 'creative'
   | 'assets'
-  | 'script'
   | 'board'
   | 'settings'
 
@@ -52,7 +51,6 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'overview', label: '概览', group: 'main', icon: LayoutDashboard, crumb: '概览' },
   { id: 'creative', label: '创意', group: 'create', icon: Sparkles, crumb: '创意' },
   { id: 'assets', label: '素材', group: 'create', icon: Images, crumb: '素材', countKey: 'assets' },
-  { id: 'script', label: '剧本', group: 'create', icon: FileText, crumb: '剧本' },
   { id: 'board', label: '画布', group: 'create', icon: Clapperboard, crumb: '画布' },
   { id: 'settings', label: '设置', group: 'system', icon: SettingsIcon, crumb: '设置' },
 ]

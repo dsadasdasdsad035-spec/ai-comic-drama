@@ -957,11 +957,6 @@ function Shell() {
     if (route.kind === 'project') writeLastView(route.project, route.view)
   }, [route])
 
-  useEffect(() => {
-    if (view !== 'script' || scriptPhase !== 'detail') return
-    setScriptDetailEpNo(epNo)
-  }, [view, scriptPhase, epNo])
-
   /** 切项目：剧本有未保存分集时先确认；切换期间禁止写回旧数据 */
   const changeProject = useCallback(
     (next: string) => {
@@ -1042,10 +1037,6 @@ function Shell() {
     ) => {
       if (next === view && !opts?.settingsSection && opts?.scriptEpNo == null && !opts?.scriptPhase && !opts?.boardPhase) {
         if (next === 'board') setBoardPhase('episodes')
-        if (next === 'script') {
-          setScriptPhase('list')
-          setScriptDetailEpNo(null)
-        }
         return
       }
       if (next === 'settings') {
@@ -1056,20 +1047,6 @@ function Shell() {
       if (next === 'board') {
         setBoardPhase(opts?.boardPhase ?? 'episodes')
       }
-      if (next === 'script') {
-        if (opts?.scriptEpNo != null) {
-          const no = Math.max(1, Math.floor(Number(opts.scriptEpNo) || 1))
-          setEpNo(no)
-          setScriptDetailEpNo(no)
-          setScriptPhase('detail')
-        } else if (opts?.scriptPhase) {
-          setScriptPhase(opts.scriptPhase)
-          if (opts.scriptPhase === 'list') setScriptDetailEpNo(null)
-        } else if (next !== view) {
-          setScriptPhase('list')
-          setScriptDetailEpNo(null)
-        }
-      }
       if (route.kind !== 'project') return
       navigate(projectHash(route.project, next))
     },
@@ -1077,26 +1054,16 @@ function Shell() {
   )
 
   const openScriptHub = useCallback(() => {
-    changeView('script', { scriptPhase: 'list' })
+    changeView('board', { boardPhase: 'episodes' })
   }, [changeView])
 
   /**
-   * 打开分集剧本。
-   *
-   * 用 View Transitions 做「抽出书翻开」的过渡：书页从右侧滑入。
-   * `startViewTransition` 不存在时（旧内核、或被系统禁用）直接切换，
-   * 不 polyfill——过渡是锦上添花，不能成为打开剧本的前置条件。
+   * 打开分集。
    */
   const openScriptEpisode = useCallback(
     (no: number) => {
-      const apply = () => changeView('script', { scriptEpNo: no, scriptPhase: 'detail' })
-      const start = (
-        document as Document & {
-          startViewTransition?: (cb: () => void) => { finished: Promise<void> }
-        }
-      ).startViewTransition
-      if (typeof start === 'function') start.call(document, apply)
-      else apply()
+      setEpNo(Math.max(1, Math.floor(Number(no) || 1)))
+      changeView('board', { boardPhase: 'canvas' })
     },
     [changeView],
   )
@@ -4604,9 +4571,7 @@ function Shell() {
           />
         }
         episodeSlot={
-          view === 'script' && scriptPhase === 'detail' ? (
-            <EpPicker projectName={projectName} epNo={epNo} setEpNo={setEpNo} version={epVersion} />
-          ) : EPISODE_VIEWS.includes(view) && view !== 'board' ? (
+          EPISODE_VIEWS.includes(view) && view !== 'board' ? (
             <EpPicker projectName={projectName} epNo={epNo} setEpNo={setEpNo} version={epVersion} />
           ) : null
         }
@@ -4660,43 +4625,6 @@ function Shell() {
               window.setTimeout(() => setToast(''), 2800)
             }}
           />
-        ) : view === 'script' ? (
-          scriptPhase === 'detail' && scriptDetailEpNo != null ? (
-            <ScriptEpisodeDetail
-              epNo={scriptDetailEpNo}              episodes={episodes}
-              shots={projectShots}
-              projectName={currentSummary.title || projectName}
-              projectStyle={projectStyle}
-              projectAspect={projectAspect}
-              refIndex={buildShotRefIndex(characters, nodes)}
-              onBack={() => {
-                setScriptPhase('list')
-                setScriptDetailEpNo(null)
-              }}
-              onEnterBoard={() => {
-                const n = scriptDetailEpNo
-                if (n == null) return
-                enterBoardEpisode(n)
-                changeView('board', { boardPhase: 'canvas' })
-              }}
-              onImportScript={() => {
-                setScriptHintEpNo(scriptDetailEpNo)
-                setScriptImportOpen(true)
-              }}
-              onDeleteEpisodeScript={() => requestDeleteEpisodeScript(scriptDetailEpNo)}
-            />
-          ) : (
-            <ScriptEpisodeHub
-              projectReady={readyProject === projectName && Boolean(projectName)}
-              episodes={episodes}
-              shots={projectShots}
-              selectedEpNo={scriptDetailEpNo}
-              projectTitle={currentSummary.title || projectName}
-              onOpenEpisode={openScriptEpisode}
-              onImportScript={openScriptImport}
-              onGoCreative={() => changeView('creative')}
-            />
-          )
         ) : view === 'assets' ? (
           <AssetBoard
             projectName={projectName}
