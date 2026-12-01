@@ -7512,6 +7512,45 @@ export function createAppHandler({ root }: { root: string }) {
           }
           return
         }
+        if (url === '/api/voice-library/export' && req.method === 'GET') {
+          try {
+            const q = new URL(req.url || '', 'http://x').searchParams
+            const projectName = String(q.get('name') || '').trim()
+            const id = String(q.get('id') || '').trim()
+            const fmt = String(q.get('format') || 'mp3').trim().toLowerCase()
+            if (!['mp3', 'wav', 'm4a', 'ogg', 'flac'].includes(fmt)) {
+              res.statusCode = 400
+              res.end('不支持的导出格式')
+              return
+            }
+            const voicesFile = path.join(resolveRoot(root), projectName, 'voices.json')
+            const list = fs.existsSync(voicesFile) ? JSON.parse(fs.readFileSync(voicesFile, 'utf8')) : []
+            const found = (Array.isArray(list) ? list : []).find((v: any) => v?.id === id)
+            const sampleUrl = String(found?.sampleUrl || '')
+            const srcFile = sampleUrl
+              ? path.join(resolveRoot(root), projectName, 'assets', decodeURIComponent(path.basename(sampleUrl.split('?')[0])))
+              : ''
+            if (!srcFile || !fs.existsSync(srcFile)) {
+              res.statusCode = 404
+              res.end('音色音频文件不存在')
+              return
+            }
+            const safeName = String(found?.name || id).replace(/[^a-zA-Z0-9\u4e00-\u9fa5._-]+/g, '_')
+            const outFile = path.join(os.tmpdir(), `voice-export-${Date.now()}.${fmt}`)
+            const ffmpegBin = String(process.env.FFMPEG_PATH || path.join(path.dirname(process.execPath), 'ffmpeg'))
+            const { execFileSync } = await import('node:child_process')
+            execFileSync(ffmpegBin, ['-y', '-i', srcFile, outFile], { stdio: 'ignore', timeout: 30_000 })
+            const buf = fs.readFileSync(outFile)
+            try { fs.unlinkSync(outFile) } catch { /* ignore */ }
+            res.setHeader('Content-Type', 'application/octet-stream')
+            res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(`${safeName}.${fmt}`)}"`)
+            res.end(buf)
+          } catch (e: any) {
+            res.statusCode = 500
+            res.end(e?.message || String(e))
+          }
+          return
+        }
 
         // ---- 项目可用素材（给素材卡选地址用，免手填）----
         if (url === '/api/media') {

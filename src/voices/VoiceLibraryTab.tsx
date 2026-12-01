@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Mic, Plus, Trash2, Upload, Volume2 } from 'lucide-react'
+import { Download, Mic, Plus, Trash2, Upload, Volume2 } from 'lucide-react'
 
 export type ProjectVoice = {
   id: string
@@ -271,6 +271,37 @@ export default function VoiceLibraryTab({ projectName, toast }: Props) {
                 </div>
                 {v.prompt ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>{v.prompt}</div> : null}
                 {v.sampleUrl ? <audio src={v.sampleUrl} controls style={{ width: '100%', height: 32 }} /> : null}
+                {v.sampleUrl ? (
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 2 }}>
+                    <select
+                      defaultValue="mp3"
+                      id={`fmt-${v.id}`}
+                      style={{ fontSize: 12, padding: '2px 6px' }}
+                    >
+                      <option value="mp3">MP3</option>
+                      <option value="wav">WAV</option>
+                      <option value="m4a">M4A</option>
+                      <option value="ogg">OGG</option>
+                      <option value="flac">FLAC</option>
+                    </select>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => {
+                        const sel = document.getElementById(`fmt-${v.id}`) as HTMLSelectElement | null
+                        const fmt = sel?.value || 'mp3'
+                        window.open(
+                          `/api/voice-library/export?name=${encodeURIComponent(projectName)}&id=${encodeURIComponent(v.id)}&format=${encodeURIComponent(fmt)}`,
+                          '_blank',
+                        )
+                      }}
+                      style={{ fontSize: 12, padding: '2px 8px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                    >
+                      <Download size={12} />
+                      <span>导出下载</span>
+                    </button>
+                  </div>
+                ) : null}
               </div>
             ))}
           </div>
