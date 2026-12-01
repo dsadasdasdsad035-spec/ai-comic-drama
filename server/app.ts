@@ -25,6 +25,7 @@ import {
 import { toolThinkingMode } from '../src/agent/toolCapabilities'
 import { validateContract as validateSkillContract } from '../src/skills/contracts'
 import fs from 'node:fs'
+import { hotspotStatus, runHotspotSearch } from './hotspot.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
@@ -7335,6 +7336,20 @@ export function createAppHandler({ root }: { root: string }) {
             res.statusCode = 500
             res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
           }
+          return
+        }
+
+        // ---- 热点发现（MediaCrawler）----
+        if (url === '/api/hotspot/status' && req.method === 'GET') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          res.end(JSON.stringify(hotspotStatus(root)))
+          return
+        }
+        if (url === '/api/hotspot/search' && req.method === 'POST') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          const body = await readJson(req)
+          const result = await runHotspotSearch(root, body || {})
+          res.end(JSON.stringify(result))
           return
         }
 

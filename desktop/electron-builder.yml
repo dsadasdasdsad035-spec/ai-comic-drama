@@ -41,6 +41,8 @@ extraResources:
   # 只读资产：presets 由 server/index.mjs 的 STATIC_PUBLIC_DIRS 分发
   - from: public/presets
     to: app/public/presets
+  - from: vendor/MediaCrawler
+    to: app/vendor/MediaCrawler
   # 技能与 Blender 宿主脚本：server/skills.mjs 与 server/blender.mjs 按 appRoot 相对读取
   - from: skills
     to: app/skills
