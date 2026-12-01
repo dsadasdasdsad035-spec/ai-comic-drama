@@ -136,6 +136,16 @@ export default function CharacterCard({
     keywords: c.keywords.join('、'),
   })
   const [sampleText, setSampleText] = useState(c.voiceSample?.text || DEFAULT_VOICE_SAMPLE_TEXT)
+  const [libVoices, setLibVoices] = useState<Array<{ id: string; name: string; sampleUrl?: string; sampleText?: string }>>([])
+  useEffect(() => {
+    if (!projectName) return
+    fetch(`/api/voice-library?name=${encodeURIComponent(projectName)}`)
+      .then((r) => r.json())
+      .then((j) => {
+        if (j?.ok && Array.isArray(j.voices)) setLibVoices(j.voices)
+      })
+      .catch(() => {})
+  }, [projectName])
   const [sampleBusy, setSampleBusy] = useState(false)
   const [sampleError, setSampleError] = useState('')
   const [sheetBusy, setSheetBusy] = useState(false)
@@ -1092,6 +1102,39 @@ export default function CharacterCard({
         ) : (
           <p className="st-hint">当前引擎没有可用音色；请到设置页检查 Key 或更换引擎。</p>
         )}
+        <label className="char-voice" style={{ marginTop: 8 }}>
+          <span>项目音色库</span>
+          <select
+            value={c.voiceSample?.url || ''}
+            onChange={(e) => {
+              const url = e.target.value
+              if (!url) return
+              const chosen = libVoices.find((v) => v.sampleUrl === url)
+              if (!chosen) return
+              onPersist(
+                patch(c.id, {
+                  voiceSample: {
+                    url,
+                    text: chosen.sampleText || sampleText,
+                    seconds: 3,
+                    engine: 'voice-library',
+                    voiceId: chosen.id,
+                    fingerprint: chosen.id,
+                  },
+                }),
+              )
+            }}
+          >
+            <option value="">-- 从项目音色库选择 --</option>
+            {libVoices
+              .filter((v) => v.sampleUrl)
+              .map((v) => (
+                <option key={v.id} value={v.sampleUrl}>
+                  {v.name}
+                </option>
+              ))}
+          </select>
+        </label>
       </section>
 
       <section className="char-voice-block char-voice-sample gen-box voice-box" data-char-voice-block="sample">
