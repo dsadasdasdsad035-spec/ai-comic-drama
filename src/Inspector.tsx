@@ -370,18 +370,11 @@ function AssetPanel({
             onChange={(key) => onPick('audio', key)}
             filterEntry={(m) => !isMusicAudioModel(m)}
           />
-          <label className="field">
-            <span>参考音色（音色库 / 角色卡）</span>
-            <select
-              value={String((d as Record<string, unknown>).voiceRefKey || '')}
-              onChange={(e) => {
-                patch(node.id, { voiceRefKey: e.target.value } as Record<string, unknown>)
-              }}
-            >
-              <option value="">-- 默认音色（不指定参考） --</option>
-              <option value="lib:default">项目音色库（请在「素材 → 音色库」管理）</option>
-            </select>
-          </label>
+          <AudioVoiceRefSelect
+            projectName={projectName}
+            value={String((d as Record<string, unknown>).voiceRefKey || '')}
+            onChange={(val) => patch(node.id, { voiceRefKey: val } as Record<string, unknown>)}
+          />
         </>
       ) : null}
       {d.kind === 'image' && onGenerate ? (
@@ -969,6 +962,40 @@ function ShotLexiconRefBlock({
     </div>
   )
   */
+}
+
+function AudioVoiceRefSelect({
+  projectName,
+  value,
+  onChange,
+}: {
+  projectName: string
+  value: string
+  onChange: (val: string) => void
+}) {
+  const [voices, setVoices] = useState<Array<{ id: string; name: string; sampleUrl?: string }>>([])
+  useEffect(() => {
+    if (!projectName) return
+    fetch(`/api/voice-library?name=${encodeURIComponent(projectName)}`)
+      .then((r) => r.json())
+      .then((j) => {
+        if (j?.ok && Array.isArray(j.voices)) setVoices(j.voices)
+      })
+      .catch(() => {})
+  }, [projectName])
+  return (
+    <label className="field">
+      <span>参考音色（项目音色库）</span>
+      <select value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">-- 默认音色（不指定参考） --</option>
+        {voices.map((v) => (
+          <option key={v.id} value={v.sampleUrl || v.id}>
+            {v.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
 }
 
 export default function Inspector(props: Props) {

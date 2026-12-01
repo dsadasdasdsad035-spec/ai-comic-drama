@@ -7354,7 +7354,7 @@ export function createAppHandler({ root }: { root: string }) {
         }
 
         // ---- 项目级固定音色库 ----
-        if (url === '/api/voices' && req.method === 'GET') {
+        if (url === '/api/voice-library' && req.method === 'GET') {
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           const q = new URL(req.url || '', 'http://x').searchParams
           const name = String(q.get('name') || '').trim()
@@ -7371,7 +7371,66 @@ export function createAppHandler({ root }: { root: string }) {
           }
           return
         }
-        if (url === '/api/voices/save' && req.method === 'POST') {
+        if (url === '/api/voice-library/generate' && req.method === 'POST') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const body = (await readJson(req)) || {}
+            const projectName = String(body.projectName || '').trim()
+            const sampleText = String(body.sampleText || '你好，这是固定音色参考样本。').trim()
+            const model = String(body.model || 'speech-02-hd').trim()
+            const voiceId = String(body.voiceId || 'male-qn-qingse').trim()
+            if (!projectName) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: '缺少 projectName' }))
+              return
+            }
+            let apiKey = String(process.env.MINIMAX_API_KEY || '').trim()
+            if (!apiKey) {
+              const envFile = path.join(os.homedir(), '.canghe-skills', '.env')
+              if (fs.existsSync(envFile)) {
+                const m = fs.readFileSync(envFile, 'utf8').match(/^\s*MINIMAX_API_KEY\s*=\s*(.+)\s*$/m)
+                if (m) apiKey = m[1].replace(/^['"]|['"]$/g, '').trim()
+              }
+            }
+            if (!apiKey) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: '未配置 MINIMAX_API_KEY，无法调用在线 TTS 生成' }))
+              return
+            }
+            const ttsRes = await fetch('https://api.minimaxi.com/v1/t2a_v2', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${apiKey}`,
+              },
+              body: JSON.stringify({
+                model,
+                text: sampleText,
+                stream: false,
+                voice_setting: { voice_id: voiceId, speed: 1.0, vol: 1.0, pitch: 0 },
+                audio_setting: { sample_rate: 32000, bitrate: 128000, format: 'mp3' },
+              }),
+            })
+            const ttsJson: any = await ttsRes.json()
+            const hexAudio = ttsJson?.data?.audio
+            if (!ttsRes.ok || !hexAudio) {
+              res.statusCode = 502
+              res.end(JSON.stringify({ ok: false, message: ttsJson?.base_resp?.status_msg || 'MiniMax TTS 生成失败' }))
+              return
+            }
+            const assetsDir = path.join(resolveRoot(root), projectName, 'assets')
+            fs.mkdirSync(assetsDir, { recursive: true })
+            const fname = `voice-gen-${Date.now()}.mp3`
+            fs.writeFileSync(path.join(assetsDir, fname), Buffer.from(hexAudio, 'hex'))
+            const sampleUrl = `/project-assets/${encodeURIComponent(projectName)}/${encodeURIComponent(fname)}`
+            res.end(JSON.stringify({ ok: true, sampleUrl }))
+          } catch (e: any) {
+            res.statusCode = 500
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+        if (url === '/api/voice-library/save' && req.method === 'POST') {
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           try {
             const body = (await readJson(req)) || {}
@@ -7398,6 +7457,19 @@ export function createAppHandler({ root }: { root: string }) {
                 sampleUrl = `/project-assets/${encodeURIComponent(projectName)}/${encodeURIComponent(fname)}`
               }
             }
+            if (!sampleUrl) {
+              const ttsKey = String(process.env.APIMART_API_KEY || process.env.MINIMAX_API_KEY || '').trim()
+              if (!ttsKey) {
+                res.statusCode = 400
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    message: '未上传参考干声且未配置在线 TTS Key，请先上传干声或在设置页配置配音引擎 Key',
+                  }),
+                )
+                return
+              }
+            }
             const voicesFile = path.join(projDir, 'voices.json')
             const list = fs.existsSync(voicesFile) ? JSON.parse(fs.readFileSync(voicesFile, 'utf8')) : []
             const arr = Array.isArray(list) ? list : []
@@ -7412,6 +7484,28 @@ export function createAppHandler({ root }: { root: string }) {
             arr.unshift(entry)
             fs.writeFileSync(voicesFile, JSON.stringify(arr, null, 2), 'utf8')
             res.end(JSON.stringify({ ok: true, voice: entry, voices: arr }))
+          } catch (e: any) {
+            res.statusCode = 500
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+        if (url === '/api/voice-library/delete' && req.method === 'POST') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const body = (await readJson(req)) || {}
+            const projectName = String(body.projectName || '').trim()
+            const id = String(body.id || '').trim()
+            if (!projectName || !id) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: '缺少 projectName 或 id' }))
+              return
+            }
+            const voicesFile = path.join(resolveRoot(root), projectName, 'voices.json')
+            const list = fs.existsSync(voicesFile) ? JSON.parse(fs.readFileSync(voicesFile, 'utf8')) : []
+            const next = (Array.isArray(list) ? list : []).filter((v: any) => v?.id !== id)
+            fs.writeFileSync(voicesFile, JSON.stringify(next, null, 2), 'utf8')
+            res.end(JSON.stringify({ ok: true, voices: next }))
           } catch (e: any) {
             res.statusCode = 500
             res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
