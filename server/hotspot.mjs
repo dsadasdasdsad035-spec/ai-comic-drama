@@ -2,6 +2,7 @@
  * 热点发现宿主：托管内置 MediaCrawler（vendor/MediaCrawler）子进程与结果解析。
  */
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { resolveStateRoot } from './paths.mjs'
@@ -52,12 +53,43 @@ export function saveHotspotCookie(root, platform, cookie) {
   fs.writeFileSync(p, JSON.stringify(cur, null, 2), 'utf8')
 }
 
+function parseEnvCookie(filePath, keyName) {
+  try {
+    if (!fs.existsSync(filePath)) return ''
+    const lines = fs.readFileSync(filePath, 'utf8').split(/\r?\n/)
+    for (const line of lines) {
+      const m = line.match(/^\s*([A-Za-z0-9_]+)\s*=\s*(.*)\s*$/)
+      if (!m || m[1] !== keyName) continue
+      return m[2].replace(/^['"]|['"]$/g, '').trim()
+    }
+  } catch {
+    /* ignore */
+  }
+  return ''
+}
+
+export function resolveHotspotCookie(root, platform) {
+  const plat = String(platform || 'bili').trim()
+  const saved = String(readHotspotCookies(root)[plat] || '').trim()
+  if (saved) return saved
+  const envKey = `HOTSPOT_COOKIE_${plat.toUpperCase()}`
+  const envFiles = [
+    path.join(os.homedir(), '.canghe-skills', '.env'),
+    path.join(root, '.canghe-skills', '.env'),
+    path.join(root, '.env'),
+  ]
+  for (const f of envFiles) {
+    const v = parseEnvCookie(f, envKey)
+    if (v) return v
+  }
+  return String(process.env[envKey] || '').trim()
+}
+
 export function hotspotStatus(root) {
   const dir = mediaCrawlerDir(root)
   const entry = path.join(dir, 'main.py')
   const venvPy = path.join(dir, '.venv', 'bin', 'python')
-  const cookies = readHotspotCookies(root)
-  const savedPlatforms = Object.keys(cookies).filter((k) => Boolean(cookies[k]))
+  const savedPlatforms = HOTSPOT_PLATFORMS.map((p) => p.id).filter((id) => Boolean(resolveHotspotCookie(root, id)))
   return {
     ok: fs.existsSync(entry),
     crawlerDir: dir,
@@ -86,7 +118,7 @@ export function runHotspotSearch(root, { platform = 'bili', keyword = '', cookie
   const plat = String(platform || 'bili')
   const explicitCookie = String(cookie || '').trim()
   if (explicitCookie) saveHotspotCookie(root, plat, explicitCookie)
-  const effectiveCookie = explicitCookie || String(readHotspotCookies(root)[plat] || '').trim()
+  const effectiveCookie = explicitCookie || resolveHotspotCookie(root, plat)
   const py = resolveCrawlerPython(root)
   const outDir = path.join(resolveStateRoot(root), 'hotspot', `${plat}-${Date.now()}`)
   fs.mkdirSync(outDir, { recursive: true })

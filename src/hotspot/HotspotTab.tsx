@@ -19,6 +19,7 @@ type StatusInfo = {
   hasVenv: boolean
   python: string
   platforms: Platform[]
+  savedPlatforms?: string[]
 }
 
 type Props = {
@@ -104,11 +105,14 @@ export default function HotspotTab({ projectName, toast }: Props) {
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <select value={platform} onChange={(e) => setPlatform(e.target.value)}>
-            {platforms.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}
-              </option>
-            ))}
+            {platforms.map((p) => {
+              const hasCookie = status?.savedPlatforms?.includes(p.id)
+              return (
+                <option key={p.id} value={p.id}>
+                  {p.label}{hasCookie ? ' (已配 Cookie)' : ''}
+                </option>
+              )
+            })}
           </select>
           <input
             type="text"
