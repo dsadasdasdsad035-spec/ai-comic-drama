@@ -36,6 +36,7 @@ import { BOARD_LIST_PAGE_SIZE, designListMatch, useBoardListFilter } from './boa
 import CharacterBoard, { type CharacterBoardProps } from './CharacterBoard'
 import { MATERIAL_TAB_CHARACTER_KEY } from './shell/route'
 import PromptCaseTab from './promptCases/PromptCaseTab'
+import PromptLensTab from './promptLens/PromptLensTab'
 import WhiteboxTab from './whitebox/WhiteboxTab'
 
 const LazyMaterial3dStudio = lazy(() => import('./material3d/Material3dStudio'))
@@ -46,6 +47,7 @@ type MaterialTab =
   | 'character'
   | 'studio3d'
   | 'prompt-cases'
+  | 'prompt-lens'
   | 'whitebox'
 
 function readInitialMaterialTab(): MaterialTab {
@@ -509,7 +511,7 @@ export default function AssetBoard({
   const shown = useMemo(
     () =>
       tab === 'video' || tab === 'character' || tab === 'studio3d' ||
-      tab === 'prompt-cases' || tab === 'whitebox'
+      tab === 'prompt-cases' || tab === 'prompt-lens' || tab === 'whitebox'
         ? []
         : designs.filter((d) => d.kind === tab),
     [designs, tab],
@@ -519,7 +521,7 @@ export default function AssetBoard({
     designListMatch,
     BOARD_LIST_PAGE_SIZE,
     tab === 'character' || tab === 'video' || tab === 'studio3d' ||
-    tab === 'prompt-cases' || tab === 'whitebox' ? 'scene' : tab,
+    tab === 'prompt-cases' || tab === 'prompt-lens' || tab === 'whitebox' ? 'scene' : tab,
   )
   const sceneCount = designs.filter((d) => d.kind === 'scene').length
   const propCount = designs.filter((d) => d.kind === 'prop').length
@@ -563,7 +565,7 @@ export default function AssetBoard({
           </span>
         }
         settings={
-          lexiconOpen || tab === 'video' || tab === 'studio3d' || tab === 'prompt-cases' || tab === 'whitebox' ? null : tab === 'character' ? (
+          lexiconOpen || tab === 'video' || tab === 'studio3d' || tab === 'prompt-cases' || tab === 'prompt-lens' || tab === 'whitebox' ? null : tab === 'character' ? (
             <>
               <StageModelSelect
                 stage={'character' as Stage}
@@ -762,6 +764,18 @@ export default function AssetBoard({
         </button>
         <button
           type="button"
+          className={!lexiconOpen && tab === 'prompt-lens' ? 'on' : ''}
+          data-prompt-lens-tab
+          onClick={() => {
+            setLexiconOpen(false)
+            setTab('prompt-lens')
+          }}
+          title="Prompt Lens：参考视频拆解、视频剪辑、音频分析、样例画廊"
+        >
+          Prompt Lens
+        </button>
+        <button
+          type="button"
           className={!lexiconOpen && tab === 'whitebox' ? 'on' : ''}
           data-asset-whitebox-tab
           onClick={() => {
@@ -783,6 +797,8 @@ export default function AssetBoard({
                 ? '场景三维：立板/CC0 道具/Poly Haven · 成片仍在 Blender 专家'
               : tab === 'prompt-cases'
                 ? '全局案例库：外部导入与外片反推共用 · 可复制或应用到当前镜头'
+              : tab === 'prompt-lens'
+                ? 'Prompt Lens：参考视频拆解 · 视频剪辑 · 音频分析 · 样例画廊'
               : tab === 'whitebox'
                 ? '视频转白模：DA3 估深度与位姿 · 产物可进「场景三维」摆机位'
 
@@ -834,6 +850,8 @@ export default function AssetBoard({
           reverseOpen={reverseOpen}
           onReverseOpenChange={setReverseOpen}
         />
+      ) : tab === 'prompt-lens' ? (
+        <PromptLensTab projectName={projectName} toast={toast} />
       ) : tab === 'whitebox' ? (
         <WhiteboxTab
           projectName={projectName}
