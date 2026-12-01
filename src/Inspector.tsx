@@ -925,6 +925,8 @@ function ShotLexiconRefBlock({
     }
   }
 
+  return null
+  /* removed camera lexicon UI:
   return (
     <div className="field si-lexicon" data-shot-lexicon>
       <span>
@@ -966,6 +968,7 @@ function ShotLexiconRefBlock({
       )}
     </div>
   )
+  */
 }
 
 export default function Inspector(props: Props) {

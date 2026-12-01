@@ -752,12 +752,9 @@ export default function AssetBoard({
         >
           场景三维 <span>{studio3dCount}</span>
         </button>
-        <button className={lexiconOpen ? 'on' : ''} onClick={() => setLexiconOpen(true)}>
-          镜头语言
-        </button>
         <button
           type="button"
-          className={!lexiconOpen && tab === 'prompt-cases' ? 'on' : ''}
+          className={tab === 'prompt-cases' ? 'on' : ''}
           data-prompt-case-tab
           onClick={() => {
             setLexiconOpen(false)
