@@ -38,6 +38,7 @@ import { MATERIAL_TAB_CHARACTER_KEY } from './shell/route'
 import PromptCaseTab from './promptCases/PromptCaseTab'
 import PromptLensTab from './promptLens/PromptLensTab'
 import HotspotTab from './hotspot/HotspotTab'
+import VoiceLibraryTab from './voices/VoiceLibraryTab'
 import WhiteboxTab from './whitebox/WhiteboxTab'
 
 const LazyMaterial3dStudio = lazy(() => import('./material3d/Material3dStudio'))
@@ -50,6 +51,7 @@ type MaterialTab =
   | 'prompt-cases'
   | 'prompt-lens'
   | 'hotspot'
+  | 'voices'
   | 'whitebox'
 
 function readInitialMaterialTab(): MaterialTab {
@@ -513,7 +515,7 @@ export default function AssetBoard({
   const shown = useMemo(
     () =>
       tab === 'video' || tab === 'character' || tab === 'studio3d' ||
-      tab === 'prompt-cases' || tab === 'prompt-lens' || tab === 'hotspot' || tab === 'whitebox'
+      tab === 'prompt-cases' || tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'whitebox'
         ? []
         : designs.filter((d) => d.kind === tab),
     [designs, tab],
@@ -523,7 +525,7 @@ export default function AssetBoard({
     designListMatch,
     BOARD_LIST_PAGE_SIZE,
     tab === 'character' || tab === 'video' || tab === 'studio3d' ||
-    tab === 'prompt-cases' || tab === 'prompt-lens' || tab === 'hotspot' || tab === 'whitebox' ? 'scene' : tab,
+    tab === 'prompt-cases' || tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'whitebox' ? 'scene' : tab,
   )
   const sceneCount = designs.filter((d) => d.kind === 'scene').length
   const propCount = designs.filter((d) => d.kind === 'prop').length
@@ -567,7 +569,7 @@ export default function AssetBoard({
           </span>
         }
         settings={
-          lexiconOpen || tab === 'video' || tab === 'studio3d' || tab === 'prompt-cases' || tab === 'prompt-lens' || tab === 'hotspot' || tab === 'whitebox' ? null : tab === 'character' ? (
+          lexiconOpen || tab === 'video' || tab === 'studio3d' || tab === 'prompt-cases' || tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'whitebox' ? null : tab === 'character' ? (
             <>
               <StageModelSelect
                 stage={'character' as Stage}
@@ -790,6 +792,18 @@ export default function AssetBoard({
         </button>
         <button
           type="button"
+          className={!lexiconOpen && tab === 'voices' ? 'on' : ''}
+          data-voices-tab
+          onClick={() => {
+            setLexiconOpen(false)
+            setTab('voices')
+          }}
+          title="音色库：管理项目固定音色样本，供角色卡与音频生成参考"
+        >
+          音色库
+        </button>
+        <button
+          type="button"
           className={!lexiconOpen && tab === 'whitebox' ? 'on' : ''}
           data-asset-whitebox-tab
           onClick={() => {
@@ -815,6 +829,8 @@ export default function AssetBoard({
                 ? 'Prompt Lens：参考视频拆解 · 视频剪辑 · 音频分析 · 样例画廊'
               : tab === 'hotspot'
                 ? '热点发现：基于 MediaCrawler 抓取多平台热门视频与文案'
+              : tab === 'voices'
+                ? '音色库：项目固定音色样本，供角色卡与画布音频生成共用'
               : tab === 'whitebox'
                 ? '视频转白模：DA3 估深度与位姿 · 产物可进「场景三维」摆机位'
 
@@ -870,6 +886,8 @@ export default function AssetBoard({
         <PromptLensTab projectName={projectName} toast={toast} />
       ) : tab === 'hotspot' ? (
         <HotspotTab projectName={projectName} toast={toast} />
+      ) : tab === 'voices' ? (
+        <VoiceLibraryTab projectName={projectName} toast={toast} />
       ) : tab === 'whitebox' ? (
         <WhiteboxTab
           projectName={projectName}

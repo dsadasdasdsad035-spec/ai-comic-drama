@@ -361,14 +361,28 @@ function AssetPanel({
         />
       ) : null}
       {d.kind === 'audio' ? (
-        <CapModelSelect
-          cap="audio"
-          label="配音模型"
-          settings={settings}
-          value={pick.audio}
-          onChange={(key) => onPick('audio', key)}
-          filterEntry={(m) => !isMusicAudioModel(m)}
-        />
+        <>
+          <CapModelSelect
+            cap="audio"
+            label="配音模型"
+            settings={settings}
+            value={pick.audio}
+            onChange={(key) => onPick('audio', key)}
+            filterEntry={(m) => !isMusicAudioModel(m)}
+          />
+          <label className="field">
+            <span>参考音色（音色库 / 角色卡）</span>
+            <select
+              value={String((d as Record<string, unknown>).voiceRefKey || '')}
+              onChange={(e) => {
+                patch(node.id, { voiceRefKey: e.target.value } as Record<string, unknown>)
+              }}
+            >
+              <option value="">-- 默认音色（不指定参考） --</option>
+              <option value="lib:default">项目音色库（请在「素材 → 音色库」管理）</option>
+            </select>
+          </label>
+        </>
       ) : null}
       {d.kind === 'image' && onGenerate ? (
         <button

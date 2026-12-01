@@ -7353,6 +7353,72 @@ export function createAppHandler({ root }: { root: string }) {
           return
         }
 
+        // ---- 项目级固定音色库 ----
+        if (url === '/api/voices' && req.method === 'GET') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          const q = new URL(req.url || '', 'http://x').searchParams
+          const name = String(q.get('name') || '').trim()
+          if (!name) {
+            res.end(JSON.stringify({ ok: true, voices: [] }))
+            return
+          }
+          const voicesFile = path.join(resolveRoot(root), name, 'voices.json')
+          try {
+            const list = fs.existsSync(voicesFile) ? JSON.parse(fs.readFileSync(voicesFile, 'utf8')) : []
+            res.end(JSON.stringify({ ok: true, voices: Array.isArray(list) ? list : [] }))
+          } catch {
+            res.end(JSON.stringify({ ok: true, voices: [] }))
+          }
+          return
+        }
+        if (url === '/api/voices/save' && req.method === 'POST') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const body = (await readJson(req)) || {}
+            const projectName = String(body.projectName || '').trim()
+            const voiceName = String(body.name || '').trim()
+            const prompt = String(body.prompt || '').trim()
+            const sampleText = String(body.sampleText || '').trim()
+            const dataUrl = String(body.dataUrl || '').trim()
+            if (!projectName || !voiceName) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: '缺少 projectName 或音色名称' }))
+              return
+            }
+            const projDir = path.join(resolveRoot(root), projectName)
+            const assetsDir = path.join(projDir, 'assets')
+            fs.mkdirSync(assetsDir, { recursive: true })
+            let sampleUrl = String(body.sampleUrl || '').trim()
+            if (dataUrl.startsWith('data:')) {
+              const m = dataUrl.match(/^data:([^;]+);base64,(.+)$/)
+              if (m) {
+                const ext = m[1].includes('wav') ? '.wav' : m[1].includes('mp4') || m[1].includes('m4a') ? '.m4a' : '.mp3'
+                const fname = `voice-${Date.now()}${ext}`
+                fs.writeFileSync(path.join(assetsDir, fname), Buffer.from(m[2], 'base64'))
+                sampleUrl = `/project-assets/${encodeURIComponent(projectName)}/${encodeURIComponent(fname)}`
+              }
+            }
+            const voicesFile = path.join(projDir, 'voices.json')
+            const list = fs.existsSync(voicesFile) ? JSON.parse(fs.readFileSync(voicesFile, 'utf8')) : []
+            const arr = Array.isArray(list) ? list : []
+            const entry = {
+              id: `voice-${Date.now()}`,
+              name: voiceName,
+              prompt,
+              sampleText,
+              sampleUrl,
+              createdAt: new Date().toISOString(),
+            }
+            arr.unshift(entry)
+            fs.writeFileSync(voicesFile, JSON.stringify(arr, null, 2), 'utf8')
+            res.end(JSON.stringify({ ok: true, voice: entry, voices: arr }))
+          } catch (e: any) {
+            res.statusCode = 500
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+
         // ---- 项目可用素材（给素材卡选地址用，免手填）----
         if (url === '/api/media') {
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
