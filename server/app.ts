@@ -25,7 +25,7 @@ import {
 import { toolThinkingMode } from '../src/agent/toolCapabilities'
 import { validateContract as validateSkillContract } from '../src/skills/contracts'
 import fs from 'node:fs'
-import { hotspotStatus, runHotspotSearch } from './hotspot.mjs'
+import { hotspotStatus, runDtkHotspotSearch, runHotspotSearch } from './hotspot.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
@@ -7347,9 +7347,49 @@ export function createAppHandler({ root }: { root: string }) {
         }
         if (url === '/api/hotspot/search' && req.method === 'POST') {
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
-          const body = await readJson(req)
-          const result = await runHotspotSearch(root, body || {})
+          const body = (await readJson(req)) || {}
+          const result =
+            body.source === 'dtk'
+              ? await runDtkHotspotSearch(root, body)
+              : await runHotspotSearch(root, body)
           res.end(JSON.stringify(result))
+          return
+        }
+        if (url === '/api/hotspot/import' && req.method === 'POST') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const body = (await readJson(req)) || {}
+            const projectName = String(body.projectName || '').trim()
+            const targetUrl = String(body.url || '').trim()
+            const title = String(body.title || 'hotspot-video').trim()
+            if (!projectName || !targetUrl) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: '缺少 projectName 或 url' }))
+              return
+            }
+            const assetsDir = path.join(resolveRoot(root), projectName, 'assets')
+            fs.mkdirSync(assetsDir, { recursive: true })
+            const appCfg = getSetting('app') || {}
+            const dtkCfg = appCfg.ingest?.dtk || {}
+            const got = await ingestCreativeSource(
+              { url: targetUrl, name: title, adapter: 'dtk' },
+              { sessionId: 'hotspot', sourceId: `hotspot-${Date.now()}`, sourcesDir: assetsDir },
+              {
+                ...appCfg.ingest,
+                dtk: {
+                  enabled: true,
+                  baseUrl: String(dtkCfg.baseUrl || process.env.DTK_BASE_URL || 'http://127.0.0.1:8000'),
+                  apiKey: String(dtkCfg.apiKey || process.env.DTK_API_KEY || ''),
+                },
+              },
+            )
+            const fname = path.basename(got.file)
+            const assetUrl = `/project-assets/${encodeURIComponent(projectName)}/${encodeURIComponent(fname)}`
+            res.end(JSON.stringify({ ok: true, url: assetUrl, file: fname }))
+          } catch (e: any) {
+            res.statusCode = 500
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
           return
         }
 

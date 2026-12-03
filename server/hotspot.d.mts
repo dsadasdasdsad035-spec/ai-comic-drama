@@ -5,9 +5,21 @@ export function hotspotStatus(root: string): {
   hasVenv: boolean
   python: string
   platforms: { id: string; label: string }[]
+  savedPlatforms?: string[]
+  dtk?: {
+    configured: boolean
+    baseUrl: string
+    hasKey: boolean
+    platforms: { id: string; label: string }[]
+  }
 }
 
 export function runHotspotSearch(
   root: string,
   opts?: { platform?: string; keyword?: string; cookie?: string; timeoutMs?: number },
 ): Promise<{ ok: boolean; error?: string; items: unknown[]; count?: number }>
+
+export function runDtkHotspotSearch(
+  root: string,
+  opts?: { platform?: string; keyword?: string; mode?: 'search' | 'popular' | 'trending' },
+): Promise<{ ok: boolean; source?: string; error?: string; items: unknown[]; count?: number }>
