@@ -1,6 +1,7 @@
 import { memo } from 'react'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
 import { canvasDisplayImageUrl } from './canvasThumbUrl'
+import { parseSrtBlocks } from './subtitleCard'
 import type { AssetNodeType } from './data'
 
 const KIND_META: Record<string, { label: string; cls: string }> = {
@@ -33,7 +34,12 @@ function AssetNodeInner({ data, selected }: NodeProps<AssetNodeType>) {
         {data.kind === 'subtitle' ? (
           <div className="asset-subtitle">
             <span className="asset-subtitle-count">
-              {(data.cues?.length ?? 0) > 0 ? `${data.cues!.length} 条 cue` : '尚未编辑字幕'}
+              {(() => {
+                // SRT 正文是字幕卡的现行存储；遗留 cues 只在没有正文时兜底
+                const fromBody = parseSrtBlocks(String((data as { srtBody?: string }).srtBody ?? '')).length
+                const count = fromBody || (data.cues?.length ?? 0)
+                return count > 0 ? `${count} 条 cue` : '尚未编辑字幕'
+              })()}
             </span>
             {(data.sourceShotIds?.length ?? 0) > 0 ? (
               <span className="asset-subtitle-hint">已引 {data.sourceShotIds!.length} 镜</span>

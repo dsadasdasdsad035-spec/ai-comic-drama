@@ -16,6 +16,7 @@ import type { AssetKind, AssetNodeType, ShotNodeType } from './data'
 import SubtitleAssetPanel from './SubtitleAssetPanel'
 import { resolveShotsFromSourceIds, type ShotPromptField } from './assetShotPromptRef'
 import MusicAssetPanel from './MusicAssetPanel'
+import TimedVoicePanel from './TimedVoicePanel'
 import { isMusicAudioModel } from './assetCardGeneration'
 import type { CharacterSheet } from './characters'
 import { CapModelSelect, type StagePick } from './ModelSelect'
@@ -59,6 +60,7 @@ function AssetPanel({
   onPick,
   onGenerate,
   onGenerateAudio,
+  onGenerateTimedVoice,
   shotNodes = [],
 }: {
   node: AssetNodeType
@@ -70,6 +72,7 @@ function AssetPanel({
   onPick: (cap: Cap, key: string) => void
   onGenerate?: (id: string) => void
   onGenerateAudio?: (id: string) => void
+  onGenerateTimedVoice?: (id: string) => void
   shotNodes?: ShotNodeType[]
 }) {
   const d = node.data
@@ -369,6 +372,14 @@ function AssetPanel({
             value={pick.audio}
             onChange={(key) => onPick('audio', key)}
             filterEntry={(m) => !isMusicAudioModel(m)}
+          />
+          <TimedVoicePanel
+            node={node}
+            patch={patch}
+            settings={settings}
+            pick={pick}
+            onGenerateTimedVoice={onGenerateTimedVoice}
+            nodes={shotNodes}
           />
           <AudioVoiceRefSelect
             projectName={projectName}
@@ -830,6 +841,7 @@ type Props = {
   onGenerate: (id: string) => void
   onGenerateAssetAudio?: (id: string) => void
   onGenerateAssetMusic?: (id: string) => void
+  onGenerateTimedVoice?: (id: string) => void
   onCancelGenerate: (id: string) => void
   ratio: string
   setRatio: (v: string) => void
@@ -985,9 +997,9 @@ function AudioVoiceRefSelect({
   }, [projectName])
   return (
     <label className="field">
-      <span>参考音色（项目音色库）</span>
+      <span>音色参考样本（项目音色库）</span>
       <select value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="">-- 默认音色（不指定参考） --</option>
+        <option value="">-- 不指定参考样本 --</option>
         {voices.map((v) => (
           <option key={v.id} value={v.sampleUrl || v.id}>
             {v.name}
@@ -1041,6 +1053,7 @@ export default function Inspector(props: Props) {
         onPick={props.onPick}
         onGenerate={props.onGenerate}
         onGenerateAudio={props.onGenerateAssetAudio}
+        onGenerateTimedVoice={props.onGenerateTimedVoice}
         shotNodes={props.shotNodes}
       />
     )

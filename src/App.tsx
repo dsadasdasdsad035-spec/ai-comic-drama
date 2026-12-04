@@ -63,6 +63,7 @@ import {
   audioModelReady,
   imageModelReady,
   musicModelReady,
+  resolveAudioCardVoice,
   resolveMusicModelKey,
   resolveAudioModelKey,
   resolveImageModelKey,
@@ -120,6 +121,7 @@ import {
   checkHealth,
   generateImage,
   generateVoice,
+  generateTimedVoice,
   generateMusic,
   extractFrames,
   getSettings,
@@ -145,6 +147,7 @@ import {
   type VoiceOption,
 } from './api'
 import { dialogueToText, parseDialogue } from './prompts'
+import { parseSrtBlocks } from './subtitleCard'
 import { deliveryForSpeaker, voiceFingerprint } from './performance'
 import {
   buildNarrationPayload,
@@ -173,10 +176,13 @@ import { extractSingleClipFrame, type ClipFrameRole } from './clipBoundaryFrames
 import { buildClipFrameAssetFields, findClipFrameAssetNode } from './clipFrameAssets'
 import {
   assetAcceptsShotPromptRef,
+  assetAcceptsSrtTimedVoice,
   buildAssetAudioPrompt,
   parseShotPromptRefEdgeId,
+  parseSrtTimedVoiceEdgeId,
   resolveShotsFromSourceIds,
   shotPromptRefEdgeId,
+  srtTimedVoiceEdgeId,
 } from './assetShotPromptRef'
 import { refreshPromptRenderTemplateVersion } from './promptRender'
 import {
@@ -400,9 +406,9 @@ function loadProjectSaved(name: string, shots: ProjectShot[]): Saved | null {
   return null
 }
 
-/** 派生边（参考连线、转场参考、cast 虚线）不参与关系菜单 */
+/** 派生边（参考连线、转场参考、cast 虚线、字幕时间轴）不参与关系菜单 */
 const isDerivedEdgeId = (id: string) =>
-  id.startsWith('ref-') || id.startsWith('ref-tr|') || id.startsWith('cast-')
+  id.startsWith('ref-') || id.startsWith('srt-ref-') || id.startsWith('ref-tr|') || id.startsWith('cast-')
 
 /** 画布上已有素材卡的矩形：新增卡落位时用来避让 */
 const assetRectsOf = (list: ShotNodeType[]): PlacedRect[] =>
@@ -443,6 +449,7 @@ function assetsPayloadOf(nodes: ShotNodeType[]): ProjectAsset[] {
       prompt?: string
       refIds?: string[]
       sourceShotIds?: string[]
+      srtSourceIds?: string[]
       promptSource?: 'dialogue' | 'video_prompt'
       srtBody?: string
       musicLength?: number
@@ -463,10 +470,19 @@ function assetsPayloadOf(nodes: ShotNodeType[]): ProjectAsset[] {
       ...(d.prompt ? { prompt: d.prompt } : {}),
       ...(d.refIds?.length ? { refIds: [...d.refIds] } : {}),
       ...(d.sourceShotIds?.length ? { sourceShotIds: [...d.sourceShotIds] } : {}),
+      ...((d as { srtSourceIds?: string[] }).srtSourceIds?.length
+        ? { srtSourceIds: [...(d as { srtSourceIds: string[] }).srtSourceIds] }
+        : {}),
       ...(d.promptSource ? { promptSource: d.promptSource } : {}),
       ...(d.musicLength != null ? { musicLength: d.musicLength } : {}),
       ...(String(d.musicLyrics || '').trim() ? { musicLyrics: String(d.musicLyrics).trim() } : {}),
       ...(String(d.srtBody || '').trim() ? { srtBody: String(d.srtBody).trim() } : {}),
+      ...(String((d as { voiceId?: string }).voiceId || '').trim()
+        ? { voiceId: String((d as { voiceId: string }).voiceId).trim() }
+        : {}),
+      ...((d as { timedVoiceMeta?: ProjectAsset['timedVoiceMeta'] }).timedVoiceMeta
+        ? { timedVoiceMeta: (d as { timedVoiceMeta: ProjectAsset['timedVoiceMeta'] }).timedVoiceMeta }
+        : {}),
       ...(d.note ? { note: d.note } : {}),
       ...(d.designId ? { designId: d.designId } : {}),
       ...(d.characterName ? { characterName: d.characterName } : {}),
@@ -2161,6 +2177,17 @@ function Shell() {
         }
         if (tgtType === 'asset') {
           const kind = String((tgt.data as { kind?: string }).kind || '')
+          // 字幕卡 → 音频卡：写时间轴来源，与「分镜文案」引用分开存
+          if (assetAcceptsSrtTimedVoice(kind)) {
+            const subKind = String((srcNode?.data as { kind?: string } | undefined)?.kind || '')
+            if (subKind !== 'subtitle') return
+            const cur = (tgt.data as { srtSourceIds?: string[] }).srtSourceIds ?? []
+            if (cur.includes(c.source!)) return
+            patch(c.target, { srtSourceIds: [...cur, c.source!] } as never)
+            setToast(`已引用字幕时间轴（共 ${cur.length + 1} 张字幕卡）`)
+            window.setTimeout(() => setToast(''), 1800)
+            return
+          }
           if (kind !== 'image') return
           const cur = (tgt.data as unknown as { refIds?: string[] }).refIds ?? []
           if (!cur.includes(c.source!)) {
@@ -2199,6 +2226,16 @@ function Shell() {
         const cur = (tgt.data as { sourceShotIds?: string[] }).sourceShotIds ?? []
         if (cur.includes(shotRef.shotId)) {
           patch(shotRef.assetId, { sourceShotIds: cur.filter((x) => x !== shotRef.shotId) } as never)
+        }
+        return
+      }
+      const srtRef = parseSrtTimedVoiceEdgeId(e.id)
+      if (srtRef) {
+        const tgt = nodesRef.current.find((n) => n.id === srtRef.audioId)
+        if (!tgt) return
+        const cur = (tgt.data as { srtSourceIds?: string[] }).srtSourceIds ?? []
+        if (cur.includes(srtRef.subtitleId)) {
+          patch(srtRef.audioId, { srtSourceIds: cur.filter((x) => x !== srtRef.subtitleId) } as never)
         }
         return
       }
@@ -2636,6 +2673,31 @@ function Shell() {
       } as unknown as Edge)
     }
   }
+  // 字幕卡 → 音频卡：时间轴来源（SRT 时间码），与上面的「分镜文案」是两类输入
+  for (const n of assetCards) {
+    const kind = String((n.data as { kind?: string }).kind || '')
+    if (!assetAcceptsSrtTimedVoice(kind)) continue
+    for (const subId of (n.data as { srtSourceIds?: string[] }).srtSourceIds ?? []) {
+      if (!inCanvas.has(subId)) continue
+      const eid = srtTimedVoiceEdgeId(n.id, subId)
+      const on = selRef === eid
+      out.push({
+        id: eid,
+        source: subId,
+        target: n.id,
+        type: 'default',
+        style: {
+          stroke: 'var(--srt-ref-edge, #7cc9a8)',
+          strokeWidth: on ? 3 : 1.6,
+          strokeDasharray: '2 3',
+          filter: on ? 'drop-shadow(0 0 6px rgba(124,201,168,.55))' : undefined,
+        },
+        label: '字幕时间轴',
+        labelStyle: { fill: 'var(--srt-ref-edge, #7cc9a8)', fontSize: 10 },
+        labelBgStyle: { fill: 'var(--ref-label-bg)' },
+      } as unknown as Edge)
+    }
+  }
     return out
   }, [canvasNodes, shownNodes, selRef, edges])
 
@@ -2660,6 +2722,14 @@ function Shell() {
           if (`ref-${rid}-${n.id}` !== selRef) continue
           ev.preventDefault()
           patch(n.id, { refIds: cur.filter((x) => x !== rid) } as never)
+          setSelRef(null)
+          return
+        }
+        const srtIds = (n.data as unknown as { srtSourceIds?: string[] }).srtSourceIds ?? []
+        for (const sid of srtIds) {
+          if (srtTimedVoiceEdgeId(n.id, sid) !== selRef) continue
+          ev.preventDefault()
+          patch(n.id, { srtSourceIds: srtIds.filter((x) => x !== sid) } as never)
           setSelRef(null)
           return
         }
@@ -3643,19 +3713,28 @@ function Shell() {
       const tid = startTask('voice', `${d.title || '配音卡'} 生成`, {})
       try {
         const catalog = await listVoicesCached(ready.entry.key)
-        const voiceId = catalog.voices[0]?.id
-        if (!voiceId) {
-          patch(id, { genState: 'error', genError: catalog.error || '当前音频模型没有可用音色' } as never)
-          endTask(tid, catalog.error || '无可用音色')
+        const voicePick = resolveAudioCardVoice({
+          savedVoiceId: String((d as { voiceId?: string }).voiceId || ''),
+          voices: catalog.voices,
+        })
+        if (!voicePick.ok) {
+          patch(id, { genState: 'error', genError: catalog.error || voicePick.reason } as never)
+          endTask(tid, catalog.error || voicePick.reason)
           return
         }
         const voice = await generateVoice({
           text: merged,
-          voice: voiceId,
+          voice: voicePick.voiceId,
           modelKey: ready.entry.key,
           project: projectName,
         })
-        patch(id, { url: voice.url, genState: 'idle', genError: undefined } as never)
+        patch(id, {
+          url: voice.url,
+          genState: 'idle',
+          genError: undefined,
+          // 未选音色时把实际用上的那条记下来，下次生成不再依赖目录顺序
+          voiceId: voicePick.voiceId,
+        } as never)
         endTask(tid)
       } catch (e) {
         patch(id, { genState: 'error', genError: (e as Error).message } as never)
@@ -3663,6 +3742,129 @@ function Shell() {
       }
     },
     [patch, projectName, appSettings, modelPick, price],
+  )
+
+  /**
+   * 音频卡：按字幕时间码生成配音。
+   *
+   * 时间码是唯一的间隔来源——每句 adelay 到自己的 startMs，句间空白自然形成。
+   * cue 在前端解析（字幕卡已有 parseSrtBlocks），服务端只做「cue → 音频 → 混音」。
+   */
+  const generateAssetTimedVoice = useCallback(
+    async (id: string) => {
+      const node = nodesRef.current.find((n) => n.id === id)
+      if (!node || !isAssetCanvasNode(node)) return
+      const d = node.data as unknown as {
+        title?: string
+        kind?: string
+        srtSourceIds?: string[]
+        voiceId?: string
+      }
+      if (String(d.kind) !== 'audio') return
+      const subIds = d.srtSourceIds ?? []
+      if (!subIds.length) {
+        patch(id, {
+          genState: 'error',
+          genError: '请先把字幕卡连到本卡：字幕卡提供时间码，本卡负责配音',
+        } as never)
+        return
+      }
+      // 取第一张字幕卡的 SRT；多张时按连线顺序取首张，其余在提示里说明
+      const subNode = nodesRef.current.find((n) => n.id === subIds[0])
+      const srtBody = String((subNode?.data as { srtBody?: string } | undefined)?.srtBody ?? '')
+      if (!subNode) {
+        patch(id, { genState: 'error', genError: '时间轴来源的字幕卡已不在画布上，请重新连线' } as never)
+        return
+      }
+      const blocks = parseSrtBlocks(srtBody)
+      if (!blocks.length) {
+        patch(id, {
+          genState: 'error',
+          genError: '来源字幕卡还没有可用的 SRT：先在字幕卡生成或粘贴 SRT 正文',
+        } as never)
+        return
+      }
+      // cue 文本里的「角色：台词」拆出说话人，供分角色配音；没有前缀就整条一个音色
+      const cues: { startMs: number; endMs: number; text: string; speaker?: string }[] = []
+      for (let i = 0; i < blocks.length; i++) {
+        const one = parseDialogue(blocks[i].text)[0]
+        const text = String(one?.text || blocks[i].text || '').trim()
+        if (!text) {
+          patch(id, { genState: 'error', genError: `第 ${i + 1} 条字幕台词为空` } as never)
+          return
+        }
+        if (Array.from(text).length > 400) {
+          patch(id, {
+            genState: 'error',
+            genError: `第 ${i + 1} 条字幕超过 400 字，请先在字幕卡拆句`,
+          } as never)
+          return
+        }
+        cues.push({
+          startMs: blocks[i].startMs,
+          endMs: blocks[i].endMs,
+          text,
+          ...(one?.speaker ? { speaker: one.speaker } : {}),
+        })
+      }
+      if (!projectName) {
+        patch(id, { genState: 'error', genError: '先选择项目' } as never)
+        return
+      }
+      const models = appSettings?.models ?? []
+      const audKey = resolveAudioModelKey(modelPick.audio, appSettings)
+      const ready = audioModelReady(audKey, models)
+      if (!ready.ok) {
+        patch(id, { genState: 'error', genError: ready.reason } as never)
+        return
+      }
+      patch(id, { genState: 'running', genError: undefined } as never)
+      const tid = startTask('voice', `${d.title || '配音卡'} 按字幕生成（${cues.length} 句）`, {})
+      try {
+        const catalog = await listVoicesCached(ready.entry.key)
+        const voicePick = resolveAudioCardVoice({
+          savedVoiceId: String(d.voiceId || ''),
+          voices: catalog.voices,
+        })
+        if (!voicePick.ok) {
+          patch(id, { genState: 'error', genError: catalog.error || voicePick.reason } as never)
+          endTask(tid, catalog.error || voicePick.reason)
+          return
+        }
+        const r = await generateTimedVoice({
+          project: projectName,
+          cues,
+          modelKey: ready.entry.key,
+          voice: voicePick.voiceId,
+        })
+        patch(id, {
+          url: r.url,
+          genState: 'idle',
+          genError: undefined,
+          voiceId: voicePick.voiceId,
+          timedVoiceMeta: {
+            // 前端把「能看见的结论」存下来：多少句、多长、哪几句溢出
+            cueCount: r.cueCount,
+            seconds: r.seconds,
+            sourceSubtitleId: subIds[0],
+            subtitleTitle: String((subNode?.data as { title?: string })?.title || ''),
+            modelKey: ready.entry.key,
+            voice: voicePick.voiceId,
+            overflow: r.overflow,
+            createdAt: new Date().toISOString(),
+          },
+        } as never)
+        endTask(tid)
+        if (r.overflow.length) {
+          setToast(`${r.overflow.length} 句超出字幕窗口，已原速保留，详见卡片报告`)
+          window.setTimeout(() => setToast(''), 4200)
+        }
+      } catch (e) {
+        patch(id, { genState: 'error', genError: (e as Error).message } as never)
+        endTask(tid, (e as Error).message)
+      }
+    },
+    [patch, projectName, appSettings, modelPick],
   )
 
   const generateAssetMusic = useCallback(
@@ -5127,6 +5329,7 @@ function Shell() {
             onReset={resetAll}
             onGenerate={generateOne}
             onGenerateAssetAudio={generateAssetAudio}
+            onGenerateTimedVoice={generateAssetTimedVoice}
             onGenerateAssetMusic={generateAssetMusic}
             onCancelGenerate={cancelGenerate}
             ratio={ratio}

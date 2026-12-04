@@ -18,7 +18,7 @@ fs.writeFileSync(
     `export * from ${abs('src/shotReferences.ts')}`,
     `export * from ${abs('src/videoPrompt.ts')}`,
     `export { planAddShot } from ${abs('src/canvasShotOps.ts')}`,
-    `export { audioModelReady, resolveAudioModelKey } from ${abs('src/assetCardGeneration.ts')}`,
+    `export { audioModelReady, resolveAudioModelKey, resolveAudioCardVoice } from ${abs('src/assetCardGeneration.ts')}`,
   ].join('\n') + '\n',
 )
 const bundle = path.join(tmp, 'bundle.mjs')
@@ -114,6 +114,26 @@ const check = (n, c, e = '') => {
   const aud = lib.collectAudioReferences({ node: shotNode, nodes })
   check('音频卡进入音频参考', aud.refs.length === 1 && aud.refs[0].url === '/v.mp3', JSON.stringify(aud.refs))
   check('音频不进图片参考', !imgs.refs.some((r) => r.url === '/v.mp3'))
+}
+
+// 音频卡音色解析：命中 / 未选回填 / 不命中拦截
+{
+  const voices = [
+    { id: 'v-a', label: 'A' },
+    { id: 'v-b', label: 'B' },
+  ]
+  const hit = lib.resolveAudioCardVoice({ savedVoiceId: 'v-b', voices })
+  check('卡上音色命中目录时直接使用', hit.ok && hit.voiceId === 'v-b' && !hit.usedDefault, JSON.stringify(hit))
+  const blank = lib.resolveAudioCardVoice({ savedVoiceId: '', voices })
+  check(
+    '未选音色时取目录第一条并标记为默认',
+    blank.ok && blank.voiceId === 'v-a' && blank.usedDefault === true,
+    JSON.stringify(blank),
+  )
+  const miss = lib.resolveAudioCardVoice({ savedVoiceId: 'v-x', voices })
+  check('音色不在目录时拒绝并提示改选', miss.ok === false && /改选/.test(miss.reason), JSON.stringify(miss))
+  const empty = lib.resolveAudioCardVoice({ savedVoiceId: 'v-a', voices: [] })
+  check('目录为空时拒绝', empty.ok === false && /没有可用音色/.test(empty.reason), JSON.stringify(empty))
 }
 
 console.log(bad ? `\n❌ ${bad} 项失败` : '\n✅ 全部通过')

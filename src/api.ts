@@ -480,6 +480,65 @@ export type VoiceResult = {
 
 export type VoiceLine = { text: string; voice?: string; rate?: number; modelKey?: string } & DialogueDelivery
 
+// ---------- 按字幕时间码配音 ----------
+
+export type TimedVoiceCue = {
+  startMs: number
+  endMs: number
+  text: string
+  speaker?: string
+}
+
+export type TimedVoiceOverflow = {
+  index: number
+  text: string
+  speaker?: string
+  startMs: number
+  windowSec: number
+  audioSec: number
+  overSec: number
+}
+
+export type TimedVoiceResult = {
+  url: string
+  seconds: number
+  cueCount: number
+  overflow: TimedVoiceOverflow[]
+  elapsed: number
+}
+
+/**
+ * 按字幕时间码生成一条配音音轨。
+ * 间隔不是参数：每句摆在自己的 startMs 上，句间空白由时间码决定。
+ */
+export async function generateTimedVoice(o: {
+  project: string
+  cues: TimedVoiceCue[]
+  modelKey?: string
+  voice?: string
+  rate?: number
+}): Promise<TimedVoiceResult> {
+  let res: Response
+  try {
+    res = await apiFetch('/api/voice-timeline', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        project: o.project,
+        cues: o.cues,
+        ...(o.modelKey ? { modelKey: o.modelKey } : {}),
+        ...(o.voice ? { voice: o.voice } : {}),
+        ...(o.rate ? { rate: o.rate } : {}),
+      }),
+    })
+  } catch {
+    throw new Error('连不上本地代理，dev server 是否还在运行？')
+  }
+  const j = await readJsonRes(res)
+  if (!j.ok) throw new Error(proxyErrorMessage(j, '按字幕生成配音失败'))
+  return j as TimedVoiceResult
+}
+
 export async function generateVoice(o: {
   /** 单句模式：传 text；多说话人模式：传 lines（每行可各自指定音色） */
   text?: string
@@ -871,12 +930,35 @@ export type ProjectAsset = {
   refIds?: string[]
   /** 引用分镜（音频/音乐/字幕文案）；画布 shot 节点 id */
   sourceShotIds?: string[]
+  /** 音频卡的时间轴来源字幕卡（画布 asset 节点 id）；与 sourceShotIds 互相独立 */
+  srtSourceIds?: string[]
   /** 从分镜读取 dialogue 或 video_prompt */
   promptSource?: 'dialogue' | 'video_prompt'
   musicLength?: number
   musicLyrics?: string
   /** 字幕卡 SRT 正文 */
   srtBody?: string
+  /** 音频卡实际使用的音色 id（当前配音模型目录内的一条） */
+  voiceId?: string
+  /** 音频卡：按字幕时间码生成的结果元数据 */
+  timedVoiceMeta?: {
+    cueCount: number
+    seconds: number
+    sourceSubtitleId: string
+    subtitleTitle: string
+    modelKey: string
+    voice: string
+    overflow: {
+      index: number
+      text: string
+      speaker?: string
+      startMs: number
+      windowSec: number
+      audioSec: number
+      overSec: number
+    }[]
+    createdAt: string
+  }
   /** @deprecated 遗留 cue */
   cues?: { id: string; text: string; startMs: number; endMs: number; speaker?: string }[]
   note?: string

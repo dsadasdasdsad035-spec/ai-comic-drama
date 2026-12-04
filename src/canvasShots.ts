@@ -52,6 +52,7 @@ export function assetNodesFromAssets(assets: ProjectAsset[]): ShotNodeType[] {
         ...(a.prompt ? { prompt: a.prompt } : {}),
         ...(a.refIds?.length ? { refIds: [...a.refIds] } : {}),
         ...(a.sourceShotIds?.length ? { sourceShotIds: [...a.sourceShotIds] } : {}),
+        ...(a.srtSourceIds?.length ? { srtSourceIds: [...a.srtSourceIds] } : {}),
         ...(a.promptSource ? { promptSource: a.promptSource } : {}),
         ...(a.musicLength != null ? { musicLength: a.musicLength } : {}),
         ...(String(a.musicLyrics || '').trim() ? { musicLyrics: String(a.musicLyrics).trim() } : {}),
@@ -61,6 +62,8 @@ export function assetNodesFromAssets(assets: ProjectAsset[]): ShotNodeType[] {
             (a.kind === 'subtitle' && a.cues?.length ? migrateCuesToSrtBody(a.cues) : '')
           return srt ? { srtBody: srt } : {}
         })(),
+        ...(String(a.voiceId || '').trim() ? { voiceId: String(a.voiceId).trim() } : {}),
+        ...(a.timedVoiceMeta ? { timedVoiceMeta: a.timedVoiceMeta } : {}),
         ...(a.designId ? { designId: a.designId } : {}),
         ...(a.characterName ? { characterName: a.characterName } : {}),
         ...(a.sourceShotId ? { sourceShotId: a.sourceShotId } : {}),

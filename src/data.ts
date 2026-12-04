@@ -42,6 +42,8 @@ export type AssetNodeType = Node<
     refIds?: string[]
     /** 分镜 → 本卡（音频/音乐/字幕文案来源）；画布 shot 节点 id */
     sourceShotIds?: string[]
+    /** 音频卡的时间轴来源字幕卡（画布 asset 节点 id）；与 sourceShotIds 互相独立 */
+    srtSourceIds?: string[]
     /** 从分镜取的字段 */
     promptSource?: 'dialogue' | 'video_prompt'
     /** 字幕 SRT 正文（仅 subtitle） */
@@ -56,6 +58,27 @@ export type AssetNodeType = Node<
     }[]
     genState?: 'idle' | 'running' | 'error'
     genError?: string
+    /** 音频卡实际使用的音色 id（当前配音模型目录内的一条） */
+    voiceId?: string
+    /** 音频卡：按字幕时间码生成的结果元数据（重建报告用） */
+    timedVoiceMeta?: {
+      cueCount: number
+      seconds: number
+      sourceSubtitleId: string
+      subtitleTitle: string
+      modelKey: string
+      voice: string
+      overflow: {
+        index: number
+        text: string
+        speaker?: string
+        startMs: number
+        windowSec: number
+        audioSec: number
+        overSec: number
+      }[]
+      createdAt: string
+    }
     designId?: string
     /** expression-sheet 归属的角色名；普通素材/场景/道具为空 */
     characterName?: string

@@ -78,3 +78,28 @@ export function parseShotPromptRefEdgeId(edgeId: string): { shotId: string; asse
 export function assetAcceptsShotPromptRef(kind: string | undefined): boolean {
   return kind === 'audio' || kind === 'music' || kind === 'subtitle'
 }
+
+/**
+ * 音频卡的时间轴来源：字幕卡 → 音频卡。
+ *
+ * 与 `sourceShotIds`（分镜文案）刻意分开，因为两者是不同输入：一个是「念什么」，
+ * 一个是「什么时候念」。共用字段会让两类引用互相覆盖。
+ */
+export function srtTimedVoiceEdgeId(audioAssetNodeId: string, subtitleAssetNodeId: string): string {
+  return `srt-ref-${audioAssetNodeId}--${subtitleAssetNodeId}`
+}
+
+export function parseSrtTimedVoiceEdgeId(
+  edgeId: string,
+): { audioId: string; subtitleId: string } | null {
+  if (!edgeId.startsWith('srt-ref-')) return null
+  const rest = edgeId.slice('srt-ref-'.length)
+  const idx = rest.indexOf('--')
+  if (idx < 0) return null
+  return { audioId: rest.slice(0, idx), subtitleId: rest.slice(idx + 2) }
+}
+
+/** 只有音频卡接受字幕时间轴引用；字幕卡自身的 SRT 由文案引用生成 */
+export function assetAcceptsSrtTimedVoice(kind: string | undefined): boolean {
+  return kind === 'audio'
+}

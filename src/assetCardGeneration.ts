@@ -136,3 +136,32 @@ export function textModelReady(
   }
   return { ok: true, entry }
 }
+
+/**
+ * 音频卡的音色解析：卡上选择 → 当前模型音色目录校验 → 目录第一条兜底。
+ *
+ * 为什么单独抽出来：提示词生成与按字幕生成两条路径必须共用同一套规则，
+ * 否则修一处漏一处；此前实现固定取 `catalog.voices[0]`，用户的选择被忽略。
+ */
+export function resolveAudioCardVoice(input: {
+  /** 卡上保存的音色 id */
+  savedVoiceId?: string
+  /** 当前配音模型的音色目录 */
+  voices: { id: string; label?: string }[]
+}): { ok: true; voiceId: string; usedDefault: boolean } | { ok: false; reason: string } {
+  const voices = input.voices ?? []
+  if (voices.length === 0) {
+    return { ok: false, reason: '当前音频模型没有可用音色' }
+  }
+  const saved = String(input.savedVoiceId || '').trim()
+  if (!saved) {
+    const first = String(voices[0]?.id || '').trim()
+    if (!first) return { ok: false, reason: '当前音频模型没有可用音色' }
+    return { ok: true, voiceId: first, usedDefault: true }
+  }
+  if (voices.some((v) => v.id === saved)) return { ok: true, voiceId: saved, usedDefault: false }
+  return {
+    ok: false,
+    reason: `卡上保存的音色「${saved}」不在当前配音模型的音色目录里，请改选音色或更换配音模型`,
+  }
+}

@@ -132,6 +132,13 @@ import {
 } from './cc0-props.mjs'
 import { readMergedCc0PropsManifest } from './m3d-characters.mjs'
 import {
+  buildTimedMixFilter,
+  computeTimelineOverflow,
+  normalizeTimedCues,
+  synthesizeTimedCues,
+  timelineTotalSec,
+} from './voice-timeline.mjs'
+import {
   itchPropsVendorReady,
   importItchPropToProject,
   parseItchPropUrl,
@@ -7865,6 +7872,135 @@ export function createAppHandler({ root }: { root: string }) {
           } catch (e) {
             res.statusCode = 500
             res.end(JSON.stringify({ ok: false, message: (e as Error).message }))
+          }
+          return
+        }
+
+        // ---- 按字幕时间码生成配音音轨 ----
+        // 间隔不是参数：每句 adelay 到自己的 startMs，句间空白自然形成。
+        // cue 解析与滤镜拼装在 server/voice-timeline.mjs（纯函数，可无网断言）。
+        if (url === '/api/voice-timeline' && req.method === 'POST') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const body = await readJson(req)
+            const norm = normalizeTimedCues(body.cues)
+            if (!norm.ok) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: norm.error }))
+              return
+            }
+            const cues = norm.cues
+            const modelKey = String(body.modelKey || '').trim()
+            // 没带音色时不要塞一个具体名字：各渠道有自己的默认音色。
+            // 只有回落到 macOS say 时才需要一个名字（否则 say -v "" 直接失败）。
+            const provPick = pickModel('audio', modelKey)
+            const useSayFallback = !provPick.provider || !providerKey(provPick.provider)
+            const defaultVoice = useSayFallback ? 'Tingting' : ''
+            const rate = Math.min(260, Math.max(110, Number(body.rate) || 180))
+            const sampleProject = String(body.project || '').trim()
+            const stamp = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
+
+            await ensureFf()
+            const t0 = Date.now()
+            const outDir = mediaPath(root, 'voices')
+            fs.mkdirSync(outDir, { recursive: true })
+
+            // 逐句合成：任一句失败即抛出，此时还没有写任何输出文件
+            const { files, audioSecs } = await synthesizeTimedCues(cues, async (cue, i) => {
+              const voice = String(cue.voice || body.voice || '').trim() || defaultVoice
+              const one = await synthesize(
+                cue.text,
+                voice,
+                rate,
+                outDir,
+                `${stamp}-${i}`,
+                modelKey,
+                undefined,
+                Boolean(voice),
+              )
+              return { file: mediaPathFromUrl(root, one.url), seconds: one.seconds }
+            })
+
+            const { filterComplex, totalSec } = buildTimedMixFilter(cues, audioSecs)
+            const merged = path.join(outDir, `${stamp}-timeline.m4a`)
+            const args: string[] = ['-y']
+            for (const f of files) args.push('-i', f)
+            args.push(
+              '-filter_complex',
+              filterComplex,
+              '-map', '[aout]',
+              '-c:a', 'aac', '-b:a', '192k', '-ar', '48000',
+              merged,
+            )
+            await runFfmpeg(args)
+
+            const overflow = computeTimelineOverflow(cues, audioSecs)
+            const seconds = totalSec || (await probeDuration(merged))
+            let outUrl = ''
+            if (sampleProject) {
+              const saved = saveProjectMedia(root, sampleProject, fs.readFileSync(merged), {
+                ext: 'm4a',
+                prefix: 'voice-timeline',
+              })
+              outUrl = saved.url
+            } else {
+              outUrl = `/voices/${path.basename(merged)}`
+            }
+            res.end(
+              JSON.stringify({
+                ok: true,
+                url: outUrl,
+                seconds,
+                cueCount: cues.length,
+                overflow,
+                elapsed: Date.now() - t0,
+              }),
+            )
+          } catch (e) {
+            res.statusCode = 500
+            res.end(JSON.stringify({ ok: false, message: (e as Error).message }))
+          }
+          return
+        }
+
+        // ---- 时间码配音音轨导出（多格式转码）----
+        if (url === '/api/voice-timeline/export' && req.method === 'GET') {
+          try {
+            const q = new URL(req.url || '', 'http://x').searchParams
+            const ref = String(q.get('url') || '').trim()
+            const fmt = String(q.get('format') || 'mp3').trim().toLowerCase()
+            if (!['mp3', 'wav', 'm4a', 'ogg', 'flac'].includes(fmt)) {
+              res.statusCode = 400
+              res.end('不支持的导出格式')
+              return
+            }
+            const srcFile = localFileForRef(ref, root)
+            if (!srcFile) {
+              res.statusCode = 404
+              res.end('音轨文件不存在')
+              return
+            }
+            await ensureFf()
+            const outFile = path.join(os.tmpdir(), `voice-timeline-export-${Date.now()}.${fmt}`)
+            await runFfmpeg(['-y', '-i', srcFile, outFile])
+            const buf = fs.readFileSync(outFile)
+            try {
+              fs.unlinkSync(outFile)
+            } catch {
+              /* 临时文件清理失败不影响下载 */
+            }
+            const safeName = String(q.get('name') || 'voice-timeline')
+              .replace(/[^a-zA-Z0-9\u4e00-\u9fa5._-]+/g, '_')
+              .slice(0, 60)
+            res.setHeader('Content-Type', 'application/octet-stream')
+            res.setHeader(
+              'Content-Disposition',
+              `attachment; filename="${encodeURIComponent(`${safeName}.${fmt}`)}"`,
+            )
+            res.end(buf)
+          } catch (e) {
+            res.statusCode = 500
+            res.end((e as Error)?.message || String(e))
           }
           return
         }
