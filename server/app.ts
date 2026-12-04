@@ -7346,18 +7346,22 @@ export function createAppHandler({ root }: { root: string }) {
           return
         }
 
-        // ---- 热点发现（MediaCrawler）----
+        // ---- 热点发现（MediaCrawler / DTK）----
         if (url === '/api/hotspot/status' && req.method === 'GET') {
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
-          res.end(JSON.stringify(hotspotStatus(root)))
+          dbPath(resolveRoot(root))
+          const creative = applyCreativeEnvDefaults(normalizeCreativeSettings(getAppSettings().creative), process.env).settings
+          res.end(JSON.stringify(hotspotStatus(root, creative.ingest?.dtk || null)))
           return
         }
         if (url === '/api/hotspot/search' && req.method === 'POST') {
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          dbPath(resolveRoot(root))
           const body = (await readJson(req)) || {}
+          const creative = applyCreativeEnvDefaults(normalizeCreativeSettings(getAppSettings().creative), process.env).settings
           const result =
             body.source === 'dtk'
-              ? await runDtkHotspotSearch(root, body)
+              ? await runDtkHotspotSearch(root, { ...body, dtkConfig: creative.ingest?.dtk || null })
               : await runHotspotSearch(root, body)
           res.end(JSON.stringify(result))
           return
@@ -7365,6 +7369,7 @@ export function createAppHandler({ root }: { root: string }) {
         if (url === '/api/hotspot/import' && req.method === 'POST') {
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           try {
+            dbPath(resolveRoot(root))
             const body = (await readJson(req)) || {}
             const projectName = String(body.projectName || '').trim()
             const targetUrl = String(body.url || '').trim()
@@ -7376,17 +7381,20 @@ export function createAppHandler({ root }: { root: string }) {
             }
             const assetsDir = path.join(resolveRoot(root), projectName, 'assets')
             fs.mkdirSync(assetsDir, { recursive: true })
-            const appCfg = getSetting('app') || {}
-            const dtkCfg = appCfg.ingest?.dtk || {}
+            const creative = applyCreativeEnvDefaults(normalizeCreativeSettings(getAppSettings().creative), process.env).settings
+            const dtkCfg = creative.ingest?.dtk || {}
             const got = await ingestCreativeSource(
               { url: targetUrl, name: title, adapter: 'dtk' },
               { sessionId: 'hotspot', sourceId: `hotspot-${Date.now()}`, sourcesDir: assetsDir },
               {
-                ...appCfg.ingest,
-                dtk: {
-                  enabled: true,
-                  baseUrl: String(dtkCfg.baseUrl || process.env.DTK_BASE_URL || 'http://127.0.0.1:8000'),
-                  apiKey: String(dtkCfg.apiKey || process.env.DTK_API_KEY || ''),
+                ...creative,
+                ingest: {
+                  ...creative.ingest,
+                  dtk: {
+                    enabled: true,
+                    baseUrl: String(dtkCfg.baseUrl || process.env.DTK_BASE_URL || 'http://127.0.0.1:8000'),
+                    apiKey: String(dtkCfg.apiKey || process.env.DTK_API_KEY || ''),
+                  },
                 },
               },
             )

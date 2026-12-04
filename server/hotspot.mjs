@@ -10,9 +10,9 @@ import { dtkBaseCandidates } from './ingest.mjs'
 import { getSetting } from './db.mjs'
 
 export const DTK_PLATFORMS = [
-  { id: 'douyin', label: '抖音 (DTK)' },
-  { id: 'tiktok', label: 'TikTok (DTK)' },
-  { id: 'bilibili', label: 'B站 (DTK)' },
+  { id: 'bilibili', label: 'B站 (DTK · 搜索/热门/热榜)' },
+  { id: 'tiktok', label: 'TikTok (DTK · 搜索)' },
+  { id: 'douyin', label: '抖音 (DTK · 仅热搜榜)' },
 ]
 
 export const HOTSPOT_PLATFORMS = [
@@ -93,15 +93,21 @@ export function resolveHotspotCookie(root, platform) {
   return String(process.env[envKey] || '').trim()
 }
 
-export function resolveDtkConfig(root) {
-  let cfg = {}
-  try {
-    const app = getSetting('app') || {}
-    cfg = app.ingest?.dtk || {}
-  } catch {
-    /* ignore */
+export function resolveDtkConfig(root, overrideCfg = null) {
+  let cfg = overrideCfg && typeof overrideCfg === 'object' ? overrideCfg : null
+  if (!cfg) {
+    try {
+      const app = getSetting('app') || {}
+      cfg = app.creative?.ingest?.dtk || app.ingest?.dtk || {}
+    } catch {
+      cfg = {}
+    }
   }
-  const baseUrl = String(cfg.baseUrl || process.env.DTK_BASE_URL || 'http://127.0.0.1:8000').trim()
+  const baseUrl = String(
+    cfg.baseUrl || process.env.DTK_BASE_URL || process.env.SB_DTK_URL || 'http://127.0.0.1:8000',
+  )
+    .trim()
+    .replace(/\/+$/, '')
   let apiKey = String(cfg.apiKey || '').trim()
   if (!apiKey) {
     const envFiles = [
@@ -110,23 +116,23 @@ export function resolveDtkConfig(root) {
       path.join(root, '.env'),
     ]
     for (const f of envFiles) {
-      const v = parseEnvCookie(f, 'DTK_API_KEY')
+      const v = parseEnvCookie(f, 'DTK_API_KEY') || parseEnvCookie(f, 'SB_DTK_API_KEY')
       if (v) {
         apiKey = v
         break
       }
     }
   }
-  if (!apiKey) apiKey = String(process.env.DTK_API_KEY || '').trim()
+  if (!apiKey) apiKey = String(process.env.DTK_API_KEY || process.env.SB_DTK_API_KEY || '').trim()
   return { baseUrl, apiKey, configured: Boolean(baseUrl) }
 }
 
-export function hotspotStatus(root) {
+export function hotspotStatus(root, dtkOverride = null) {
   const dir = mediaCrawlerDir(root)
   const entry = path.join(dir, 'main.py')
   const venvPy = path.join(dir, '.venv', 'bin', 'python')
   const savedPlatforms = HOTSPOT_PLATFORMS.map((p) => p.id).filter((id) => Boolean(resolveHotspotCookie(root, id)))
-  const dtk = resolveDtkConfig(root)
+  const dtk = resolveDtkConfig(root, dtkOverride)
   return {
     ok: fs.existsSync(entry) || dtk.configured,
     crawlerDir: dir,
@@ -153,38 +159,73 @@ function mapDtkPlatform(platform) {
 }
 
 function normalizeDtkItems(raw, dtkPlatform) {
-  const list = Array.isArray(raw?.data?.items)
-    ? raw.data.items
-    : Array.isArray(raw?.data?.posts)
-      ? raw.data.posts
-      : Array.isArray(raw?.data?.list)
-        ? raw.data.list
-        : Array.isArray(raw?.data)
-          ? raw.data
+  const payload = raw?.data?.data || raw?.data
+  const list = Array.isArray(payload?.items)
+    ? payload.items
+    : Array.isArray(payload?.posts)
+      ? payload.posts
+      : Array.isArray(payload?.list)
+        ? payload.list
+        : Array.isArray(payload)
+          ? payload
           : []
   return list.slice(0, 30).map((it, idx) => {
-    const id = String(it.aweme_id || it.bvid || it.id || it.word || idx)
-    const title = String(it.desc || it.title || it.word || it.sentence || '未命名热点').slice(0, 120)
+    const id = String(it.content_id || it.aweme_id || it.bvid || it.id || it.word || idx)
+    const title = String(it.title || it.desc || it.description || it.word || it.sentence || '未命名热点').slice(0, 120)
     const author = String(it.author?.nickname || it.author?.name || it.nickname || it.owner?.name || '')
-    const likes = Number(it.statistics?.digg_count || it.stat?.like || it.hot_value || it.likes || 0)
-    const comments = Number(it.statistics?.comment_count || it.stat?.reply || it.comments || 0)
-    const shareUrl = String(
-      it.share_url ||
-        it.url ||
-        (dtkPlatform === 'douyin' && it.aweme_id ? `https://www.douyin.com/video/${it.aweme_id}` : '') ||
-        (dtkPlatform === 'bilibili' && it.bvid ? `https://www.bilibili.com/video/${it.bvid}` : ''),
+    const likes = Number(
+      it.stats?.digg_count ?? it.statistics?.digg_count ?? it.stat?.like ?? it.hot_value ?? it.likes ?? 0,
     )
-    const coverUrl = String(it.cover || it.pic || it.video?.cover?.url_list?.[0] || '')
+    const comments = Number(
+      it.stats?.comment_count ?? it.statistics?.comment_count ?? it.stat?.reply ?? it.comments ?? 0,
+    )
+    const shareUrl = String(
+      it.web_url ||
+        it.share_url ||
+        it.url ||
+        (dtkPlatform === 'douyin' && (it.content_id || it.aweme_id)
+          ? `https://www.douyin.com/video/${it.content_id || it.aweme_id}`
+          : '') ||
+        (dtkPlatform === 'bilibili' && (it.content_id || it.bvid)
+          ? `https://www.bilibili.com/video/${it.content_id || it.bvid}`
+          : ''),
+    )
+    const coverUrl = String(
+      it.media?.covers?.[0]?.url || it.cover || it.pic || it.video?.cover?.url_list?.[0] || '',
+    )
     return { id, title, author, likes, comments, url: shareUrl, coverUrl }
   })
 }
 
-export async function runDtkHotspotSearch(root, { platform = 'douyin', keyword = '', mode = 'search' }) {
+async function pollDtkTask(base, taskId, headers, deadlineMs) {
+  while (Date.now() < deadlineMs) {
+    await new Promise((r) => setTimeout(r, 800))
+    const r = await fetch(`${base}/api/v1/tasks/${encodeURIComponent(taskId)}`, {
+      headers,
+      signal: AbortSignal.timeout(15_000),
+    })
+    const j = await r.json().catch(() => null)
+    const state = j?.data?.state
+    if (state === 'completed' || state === 'succeeded') return { ok: true, json: j }
+    if (state === 'failed' || state === 'cancelled') {
+      return {
+        ok: false,
+        error: j?.data?.error?.message || j?.error?.message || `DTK 任务失败 (${state})`,
+      }
+    }
+  }
+  return { ok: false, error: '等待 DTK 任务超时' }
+}
+
+export async function runDtkHotspotSearch(
+  root,
+  { platform = 'bilibili', keyword = '', mode = 'search', dtkConfig = null },
+) {
   const dtkPlat = mapDtkPlatform(platform)
   if (!dtkPlat) {
-    return { ok: false, error: `DTK 仅支持抖音 / TikTok / B站（不支持 ${platform}）`, items: [] }
+    return { ok: false, error: `DTK 仅支持 B站 / TikTok / 抖音（不支持 ${platform}）`, items: [] }
   }
-  const { baseUrl, apiKey } = resolveDtkConfig(root)
+  const { baseUrl, apiKey } = resolveDtkConfig(root, dtkConfig)
   const candidates = dtkBaseCandidates(baseUrl)
   if (!candidates.length) {
     return { ok: false, error: '未配置 DTK 服务地址', items: [] }
@@ -192,11 +233,25 @@ export async function runDtkHotspotSearch(root, { platform = 'douyin', keyword =
   const kw = String(keyword || '').trim()
   let apiPath = ''
   if (mode === 'trending') {
-    apiPath = `/api/v1/${dtkPlat}/trending`
+    if (dtkPlat === 'tiktok') {
+      return { ok: false, error: 'DTK 暂不支持 TikTok 热搜榜，请改用关键词搜索', items: [] }
+    }
+    apiPath = `/api/v1/${dtkPlat}/trending?wait=30`
   } else if (mode === 'popular' || !kw) {
-    apiPath = `/api/v1/${dtkPlat}/popular`
+    if (dtkPlat !== 'bilibili') {
+      return { ok: false, error: `DTK 热门视频仅支持 B站（${dtkPlat} 请改用热搜榜或搜索）`, items: [] }
+    }
+    apiPath = `/api/v1/${dtkPlat}/popular?count=20&wait=30`
   } else {
-    apiPath = `/api/v1/${dtkPlat}/search/posts?keyword=${encodeURIComponent(kw)}&count=20`
+    if (dtkPlat === 'douyin') {
+      return {
+        ok: false,
+        error: 'DTK 服务端当前不支持抖音关键词搜索（仅支持 B站 / TikTok 搜索；抖音支持热搜榜，或切换到 MediaCrawler）',
+        items: [],
+      }
+    }
+    const maxCount = dtkPlat === 'bilibili' ? 20 : 20
+    apiPath = `/api/v1/${dtkPlat}/search/posts?keyword=${encodeURIComponent(kw)}&count=${maxCount}&wait=30`
   }
   const headers = { Accept: 'application/json' }
   if (apiKey) {
@@ -207,14 +262,22 @@ export async function runDtkHotspotSearch(root, { platform = 'douyin', keyword =
   let lastErr = ''
   for (const base of candidates) {
     try {
-      const r = await fetch(`${base}${apiPath}`, { headers, signal: AbortSignal.timeout(25_000) })
+      const r = await fetch(`${base}${apiPath}`, { headers, signal: AbortSignal.timeout(35_000) })
       const text = await r.text()
       let j = null
       try { j = JSON.parse(text) } catch { /* ignore */ }
-      if (!r.ok || j?.success === false) {
+      if (r.status === 202 && j?.data?.task_id) {
+        const polled = await pollDtkTask(base, j.data.task_id, headers, Date.now() + 30_000)
+        if (!polled.ok) {
+          lastErr = `DTK ${apiPath} 失败：${polled.error}`
+          continue
+        }
+        j = polled.json
+      } else if (!r.ok || j?.success === false) {
+        const code = j?.error?.code ? `[${j.error.code}] ` : ''
         const msg = j?.error?.message || j?.detail || `HTTP ${r.status}`
-        lastErr = `DTK ${apiPath} 失败：${msg}`
-        if (r.status === 401 || r.status === 403) break
+        lastErr = `DTK ${apiPath} 失败：${code}${msg}`
+        if (r.status === 400 || r.status === 401 || r.status === 403) break
         continue
       }
       const items = normalizeDtkItems(j, dtkPlat)

@@ -1,4 +1,7 @@
-export function hotspotStatus(root: string): {
+export function hotspotStatus(
+  root: string,
+  dtkOverride?: { baseUrl?: string; apiKey?: string; enabled?: boolean } | null,
+): {
   ok: boolean
   crawlerDir: string
   hasEntry: boolean
@@ -21,5 +24,10 @@ export function runHotspotSearch(
 
 export function runDtkHotspotSearch(
   root: string,
-  opts?: { platform?: string; keyword?: string; mode?: 'search' | 'popular' | 'trending' },
+  opts?: {
+    platform?: string
+    keyword?: string
+    mode?: 'search' | 'popular' | 'trending'
+    dtkConfig?: { baseUrl?: string; apiKey?: string; enabled?: boolean } | null
+  },
 ): Promise<{ ok: boolean; source?: string; error?: string; items: unknown[]; count?: number }>

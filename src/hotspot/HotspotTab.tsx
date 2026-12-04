@@ -44,15 +44,15 @@ const DEFAULT_PLATFORMS: Platform[] = [
 ]
 
 const DTK_DEFAULT_PLATFORMS: Platform[] = [
-  { id: 'douyin', label: '抖音 (DTK)' },
-  { id: 'tiktok', label: 'TikTok (DTK)' },
-  { id: 'bilibili', label: 'B站 (DTK)' },
+  { id: 'bilibili', label: 'B站 (DTK · 搜索/热门/热榜)' },
+  { id: 'tiktok', label: 'TikTok (DTK · 搜索)' },
+  { id: 'douyin', label: '抖音 (DTK · 仅热搜榜)' },
 ]
 
 export default function HotspotTab({ projectName, toast }: Props) {
   const [status, setStatus] = useState<StatusInfo | null>(null)
   const [source, setSource] = useState<'dtk' | 'mediacrawler'>('dtk')
-  const [platform, setPlatform] = useState('douyin')
+  const [platform, setPlatform] = useState('bilibili')
   const [keyword, setKeyword] = useState('')
   const [cookie, setCookie] = useState('')
   const [loading, setLoading] = useState(false)
@@ -86,7 +86,7 @@ export default function HotspotTab({ projectName, toast }: Props) {
 
   const handleSourceChange = (next: 'dtk' | 'mediacrawler') => {
     setSource(next)
-    setPlatform(next === 'dtk' ? 'douyin' : 'bili')
+    setPlatform(next === 'dtk' ? 'bilibili' : 'bili')
     setError('')
   }
 
