@@ -5,6 +5,8 @@ import {
   normalizeSrtFromLlm,
   subtitleCardHasExportableSrt,
   subtitleLlmSrtSystemPrompt,
+  subtitleLlmStandaloneSrtSystemPrompt,
+  subtitleLlmStandaloneUserPrompt,
   subtitleLlmUserPrompt,
 } from './subtitleCard'
 import { resolveTextModelKey, textModelReady } from './assetCardGeneration'
@@ -54,7 +56,11 @@ export default function SubtitleAssetPanel({
     (body: string) => {
       const srt = body.trim()
       if (!subtitleCardHasExportableSrt(srt)) {
-        setExportErr('没有可导出的 SRT：请先连线分镜并生成')
+        setExportErr(
+          srt
+            ? '当前正文缺少有效 SRT 时间轴（如 00:00:00,000 --> 00:00:02,000），请先点击「生成 SRT」自动生成'
+            : '没有可导出的 SRT：请先输入内容并点击「生成 SRT」，或粘贴标准 SRT 正文',
+        )
         return
       }
       setExportErr('')
@@ -73,11 +79,13 @@ export default function SubtitleAssetPanel({
   const exportSrt = () => downloadSrt(srtBody)
 
   const generateSrt = useCallback(async () => {
-    if (!linkedShots.length) {
+    const hasLinkedShots = linkedShots.length > 0
+    const hasStandaloneInput = Boolean(srtBody.trim() || promptNote.trim())
+    if (!hasLinkedShots && !hasStandaloneInput) {
       setExportErr(
         sourceShotIds.length
-          ? '已记录分镜引用，但画布上找不到对应分镜卡（可能已删或换了项目）；请重新从分镜拖到本卡，或在字幕卡上右键点选分镜'
-          : '请引用分镜文案：从分镜拖到本字幕卡，或右键字幕卡点选分镜（虚线「分镜文案」；实线「参考」不算）',
+          ? '已记录分镜引用，但画布上找不到对应分镜卡（可能已删或换了项目）；请先在 SRT 正文输入台词/草稿，或重新从分镜连线到本卡'
+          : '请先在 SRT 正文输入台词/草稿（或填写生成说明），或从分镜连线到本卡',
       )
       return
     }
@@ -91,9 +99,15 @@ export default function SubtitleAssetPanel({
     setExportErr('')
     setLlmBusy(true)
     try {
+      const system = hasLinkedShots
+        ? subtitleLlmSrtSystemPrompt()
+        : subtitleLlmStandaloneSrtSystemPrompt()
+      const prompt = hasLinkedShots
+        ? subtitleLlmUserPrompt(linkedShots, promptSource, promptNote)
+        : subtitleLlmStandaloneUserPrompt(srtBody, promptNote)
       const result = await callText({
-        system: subtitleLlmSrtSystemPrompt(),
-        prompt: subtitleLlmUserPrompt(linkedShots, promptSource, promptNote),
+        system,
+        prompt,
         modelKey: ready.entry.key,
         json: false,
       })
@@ -108,7 +122,7 @@ export default function SubtitleAssetPanel({
     } finally {
       setLlmBusy(false)
     }
-  }, [linkedShots, sourceShotIds.length, promptSource, promptNote, settings, textPickKey, set])
+  }, [linkedShots, sourceShotIds.length, promptSource, promptNote, srtBody, settings, textPickKey, set])
 
   return (
     <aside className="inspector" data-subtitle-asset-panel>
@@ -121,7 +135,7 @@ export default function SubtitleAssetPanel({
         <input value={d.title} onChange={(e) => set({ title: e.target.value })} />
       </label>
       <p className="st-hint">
-        连线分镜后，用文本模型<strong>直接生成 SRT</strong>并下载；不写回镜头台词，整集导出仍用各镜 dialogue。
+        可直接填入台词/草稿或连线分镜，用文本模型<strong>直接生成 SRT</strong>并下载；不写回镜头台词，整集导出仍用各镜 dialogue。
       </p>
       <div className="field">
         <span>引用字段</span>
@@ -138,7 +152,7 @@ export default function SubtitleAssetPanel({
         <span className="st-hint">
           {linkedShots.length
             ? linkedShots.map((s) => s.no || s.id).join('、')
-            : '尚无（从分镜连线到本卡）'}
+            : '无（可选：不连线则直接按下方正文/说明生成）'}
         </span>
       </div>
       <label className="field">
@@ -148,7 +162,7 @@ export default function SubtitleAssetPanel({
           rows={2}
           value={promptNote}
           onChange={(e) => setPromptNote(e.target.value)}
-          placeholder="写给文本模型的额外要求"
+          placeholder="写给文本模型的额外要求（如目标总时长、风格或断句要求）"
         />
       </label>
       <CapModelSelect
@@ -166,7 +180,7 @@ export default function SubtitleAssetPanel({
           rows={12}
           value={srtBody}
           onChange={(e) => set({ srtBody: e.target.value })}
-          placeholder="生成后在此预览，也可手改正文再保存项目"
+          placeholder="可直接粘贴台词草稿再点「生成 SRT」，也可直接手写/修改标准 SRT 正文"
           data-subtitle-srt-body
         />
       </label>

@@ -60,6 +60,15 @@ export type AssetNodeType = Node<
     genError?: string
     /** 音频卡实际使用的音色 id（当前配音模型目录内的一条） */
     voiceId?: string
+    /** 音频卡：逐句情绪导演参数（不写回字幕卡 SRT） */
+    cuePerformances?: {
+      emotion: 'neutral' | 'happy' | 'sad' | 'angry' | 'fearful' | 'disgusted' | 'surprised' | 'calm'
+      intensity?: number
+      pace: 'slow' | 'normal' | 'fast'
+      volume: 'whisper' | 'soft' | 'normal' | 'loud' | 'shout'
+    }[]
+    /** 音频卡：逐句情绪导演的可选说明 */
+    directorNote?: string
     /** 音频卡：按字幕时间码生成的结果元数据（重建报告用） */
     timedVoiceMeta?: {
       cueCount: number
@@ -68,6 +77,7 @@ export type AssetNodeType = Node<
       subtitleTitle: string
       modelKey: string
       voice: string
+      audioSecs?: number[]
       overflow: {
         index: number
         text: string

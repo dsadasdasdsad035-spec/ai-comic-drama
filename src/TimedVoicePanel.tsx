@@ -1,9 +1,24 @@
-import { useEffect, useMemo, useState } from 'react'
-import { listVoicesCached, type VoiceOption } from './api'
-import type { AssetNodeType, ShotNodeType } from './data'
-import { parseSrtBlocks } from './subtitleCard'
-import { resolveAudioModelKey } from './assetCardGeneration'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { callText, listVoicesCached, type VoiceOption } from './api'
+import type { AssetNodeType } from './data'
+import { parseSrtBlocks, syncSrtWithAudioSecs } from './subtitleCard'
+import { resolveAudioModelKey, resolveTextModelKey, textModelReady } from './assetCardGeneration'
 import type { AppSettings, Cap } from './api'
+import {
+  CUE_EMOTION_OPTIONS,
+  CUE_PACE_OPTIONS,
+  CUE_VOLUME_OPTIONS,
+  cueEmotionDirectorSystemPrompt,
+  cueEmotionDirectorUserPrompt,
+  defaultCuePerformance,
+  hasNonDefaultCuePerformance,
+  normalizeCueVoicePerformance,
+  parseCuePerformancesFromLlm,
+  type CueVoiceEmotion,
+  type CueVoicePace,
+  type CueVoicePerformance,
+  type CueVoiceVolume,
+} from './timedVoiceEmotion'
 
 type TimedVoiceMeta = {
   cueCount: number
@@ -12,6 +27,7 @@ type TimedVoiceMeta = {
   subtitleTitle: string
   modelKey: string
   voice: string
+  audioSecs?: number[]
   overflow: { index: number; text: string; speaker?: string; startMs: number; windowSec: number; audioSec: number; overSec: number }[]
   createdAt: string
 }
@@ -35,16 +51,21 @@ export default function TimedVoicePanel({
   settings: AppSettings | null
   pick: Partial<Record<Cap, string>>
   onGenerateTimedVoice?: (id: string) => void
-  nodes: ShotNodeType[]
+  nodes: { id: string; data: unknown }[]
 }) {
   const d = node.data as typeof node.data & {
     srtSourceIds?: string[]
     voiceId?: string
+    cuePerformances?: CueVoicePerformance[]
+    directorNote?: string
     timedVoiceMeta?: TimedVoiceMeta
   }
   const [voices, setVoices] = useState<VoiceOption[]>([])
   const [voiceErr, setVoiceErr] = useState('')
   const [exportFmt, setExportFmt] = useState('mp3')
+  const [dirBusy, setDirBusy] = useState(false)
+  const [dirErr, setDirErr] = useState('')
+  const [syncNotice, setSyncNotice] = useState('')
 
   const audioKey = resolveAudioModelKey(pick.audio, settings)
   useEffect(() => {
@@ -72,10 +93,67 @@ export default function TimedVoicePanel({
     return { node: hit, title: data.title || '未命名字幕卡', srtBody: String(data.srtBody ?? '') }
   }, [nodes, subIds])
 
-  const cueCount = useMemo(
-    () => (subtitle ? parseSrtBlocks(subtitle.srtBody).length : 0),
+  const cues = useMemo(
+    () => (subtitle ? parseSrtBlocks(subtitle.srtBody) : []),
     [subtitle],
   )
+  const cueCount = cues.length
+  const cuePerfs = d.cuePerformances ?? []
+  const directorNote = String(d.directorNote ?? '')
+  const hasAnyCustomPerf = useMemo(
+    () => cues.some((_, i) => hasNonDefaultCuePerformance(cuePerfs[i])),
+    [cues, cuePerfs],
+  )
+
+  const analyzeCueEmotions = useCallback(async () => {
+    if (!subtitle || !cues.length) {
+      setDirErr('请先从含有效 SRT 正文的字幕卡连线到本卡，再分析逐句情绪')
+      return
+    }
+    const textPickKey = pick.text || pick.textPro || ''
+    const key = resolveTextModelKey(textPickKey, settings)
+    const ready = textModelReady(key, settings?.models ?? [])
+    if (!ready.ok) {
+      setDirErr(ready.reason)
+      return
+    }
+    setDirErr('')
+    setDirBusy(true)
+    try {
+      const res = await callText({
+        system: cueEmotionDirectorSystemPrompt(),
+        prompt: cueEmotionDirectorUserPrompt(cues, directorNote),
+        modelKey: ready.entry.key,
+        json: true,
+      })
+      const parsed = parseCuePerformancesFromLlm(res.text || '', cues.length)
+      if (!parsed.ok) {
+        setDirErr(parsed.error)
+        return
+      }
+      patch(node.id, { cuePerformances: parsed.items })
+    } catch (e) {
+      setDirErr((e as Error).message || '逐句情绪分析失败')
+    } finally {
+      setDirBusy(false)
+    }
+  }, [subtitle, cues, pick.text, pick.textPro, settings, directorNote, patch, node.id])
+
+  const updateCuePerf = useCallback(
+    (idx: number, partial: Partial<CueVoicePerformance>) => {
+      const next: CueVoicePerformance[] = cues.map((_, i) =>
+        cuePerfs[i] ? normalizeCueVoicePerformance(cuePerfs[i]) : defaultCuePerformance(),
+      )
+      next[idx] = normalizeCueVoicePerformance({ ...next[idx], ...partial })
+      patch(node.id, { cuePerformances: next })
+    },
+    [cues, cuePerfs, patch, node.id],
+  )
+
+  const resetCuePerfs = useCallback(() => {
+    setDirErr('')
+    patch(node.id, { cuePerformances: [] })
+  }, [patch, node.id])
 
   const meta = d.timedVoiceMeta
   const running = d.genState === 'running'
@@ -133,6 +211,149 @@ export default function TimedVoicePanel({
         )}
       </div>
 
+      <div className="field" data-timed-voice-emotion-section>
+        <span>逐句情绪导演（可选）</span>
+        <input
+          value={directorNote}
+          onChange={(e) => patch(node.id, { directorNote: e.target.value })}
+          placeholder="导演说明：如「前两句压低声音，最后一句突然爆发」"
+          data-timed-voice-director-note
+        />
+        <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+          <button
+            type="button"
+            className="btn"
+            style={{ flex: 1 }}
+            disabled={dirBusy || running}
+            onClick={() => void analyzeCueEmotions()}
+            data-timed-voice-analyze-emotion
+          >
+            {dirBusy ? '分析中…' : 'AI 分析逐句情绪'}
+          </button>
+          {hasAnyCustomPerf ? (
+            <button
+              type="button"
+              className="btn-ghost"
+              disabled={dirBusy || running}
+              onClick={resetCuePerfs}
+              data-timed-voice-reset-emotion
+            >
+              重置
+            </button>
+          ) : null}
+        </div>
+        {dirErr ? <span className="st-hint error-text">{dirErr}</span> : null}
+        {cues.length > 0 ? (
+          <div
+            style={{
+              maxHeight: 220,
+              overflowY: 'auto',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+              marginTop: 6,
+              paddingRight: 2,
+            }}
+            data-timed-voice-cue-list
+          >
+            {cues.map((c, idx) => {
+              const p = cuePerfs[idx]
+                ? normalizeCueVoicePerformance(cuePerfs[idx])
+                : defaultCuePerformance()
+              return (
+                <div
+                  key={`${idx}-${c.startMs}`}
+                  style={{
+                    border: '1px solid var(--border, #2e323c)',
+                    borderRadius: 6,
+                    padding: '5px 6px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 4,
+                  }}
+                  data-timed-voice-cue-row={idx}
+                >
+                  <div
+                    className="st-hint"
+                    style={{
+                      margin: 0,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                    title={c.text}
+                  >
+                    #{idx + 1} {c.text}
+                  </div>
+                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                    <select
+                      aria-label={`第 ${idx + 1} 句情绪`}
+                      value={p.emotion}
+                      onChange={(e) =>
+                        updateCuePerf(idx, { emotion: e.target.value as CueVoiceEmotion })
+                      }
+                      style={{ flex: '1 1 70px', minWidth: 0 }}
+                      data-cue-emotion={idx}
+                    >
+                      {CUE_EMOTION_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                    {p.emotion !== 'neutral' ? (
+                      <select
+                        aria-label={`第 ${idx + 1} 句强度`}
+                        value={String(p.intensity ?? 3)}
+                        onChange={(e) => updateCuePerf(idx, { intensity: Number(e.target.value) })}
+                        style={{ width: 58 }}
+                        data-cue-intensity={idx}
+                      >
+                        {[1, 2, 3, 4, 5].map((n) => (
+                          <option key={n} value={n}>
+                            强{n}
+                          </option>
+                        ))}
+                      </select>
+                    ) : null}
+                    <select
+                      aria-label={`第 ${idx + 1} 句语速`}
+                      value={p.pace}
+                      onChange={(e) =>
+                        updateCuePerf(idx, { pace: e.target.value as CueVoicePace })
+                      }
+                      style={{ width: 62 }}
+                      data-cue-pace={idx}
+                    >
+                      {CUE_PACE_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label={`第 ${idx + 1} 句音量`}
+                      value={p.volume}
+                      onChange={(e) =>
+                        updateCuePerf(idx, { volume: e.target.value as CueVoiceVolume })
+                      }
+                      style={{ width: 66 }}
+                      data-cue-volume={idx}
+                    >
+                      {CUE_VOLUME_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        ) : null}
+      </div>
+
       {onGenerateTimedVoice ? (
         <button
           type="button"
@@ -165,12 +386,28 @@ export default function TimedVoicePanel({
           ) : (
             <span className="st-hint">全部句子都在字幕窗口内</span>
           )}
+          {subtitle && meta.audioSecs && meta.audioSecs.length === cues.length ? (
+            <button
+              type="button"
+              className="btn"
+              style={{ marginTop: 4 }}
+              onClick={() => {
+                const synced = syncSrtWithAudioSecs(subtitle.srtBody, meta.audioSecs!)
+                patch(subtitle.node.id, { srtBody: synced })
+                setSyncNotice('已按实际语音时长同步字幕卡时间轴，可重新点「按字幕生成配音」消除叠音')
+              }}
+              data-timed-voice-sync-srt
+            >
+              按实际语音同步字幕时间轴
+            </button>
+          ) : null}
+          {syncNotice ? <span className="st-hint">{syncNotice}</span> : null}
         </div>
       ) : null}
 
       {d.url ? (
         <div className="field">
-          <span>导出音频</span>
+          <span>导出音频 / 视频</span>
           <div className="asset-upload-row">
             <select value={exportFmt} onChange={(e) => setExportFmt(e.target.value)} data-timed-voice-format>
               <option value="mp3">mp3</option>
@@ -178,6 +415,7 @@ export default function TimedVoicePanel({
               <option value="m4a">m4a</option>
               <option value="ogg">ogg</option>
               <option value="flac">flac</option>
+              <option value="mp4">mp4（黑屏视频）</option>
             </select>
             <a className="btn-mini ghost" href={downloadUrl} download data-timed-voice-export>
               下载

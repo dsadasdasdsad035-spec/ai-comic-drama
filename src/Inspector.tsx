@@ -16,6 +16,7 @@ import type { AssetKind, AssetNodeType, ShotNodeType } from './data'
 import SubtitleAssetPanel from './SubtitleAssetPanel'
 import { resolveShotsFromSourceIds, type ShotPromptField } from './assetShotPromptRef'
 import MusicAssetPanel from './MusicAssetPanel'
+import AudioAssetPanel from './AudioAssetPanel'
 import TimedVoicePanel from './TimedVoicePanel'
 import { isMusicAudioModel } from './assetCardGeneration'
 import type { CharacterSheet } from './characters'
@@ -62,6 +63,7 @@ function AssetPanel({
   onGenerateAudio,
   onGenerateTimedVoice,
   shotNodes = [],
+  canvasNodes = [],
 }: {
   node: AssetNodeType
   patch: (id: string, p: Record<string, unknown>) => void
@@ -74,6 +76,7 @@ function AssetPanel({
   onGenerateAudio?: (id: string) => void
   onGenerateTimedVoice?: (id: string) => void
   shotNodes?: ShotNodeType[]
+  canvasNodes?: { id: string; data: unknown }[]
 }) {
   const d = node.data
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -379,7 +382,7 @@ function AssetPanel({
             settings={settings}
             pick={pick}
             onGenerateTimedVoice={onGenerateTimedVoice}
-            nodes={shotNodes}
+            nodes={canvasNodes}
           />
           <AudioVoiceRefSelect
             projectName={projectName}
@@ -885,6 +888,7 @@ type Props = {
   onLinkPrevShotTail?: () => Promise<{ title: string; notice?: string }>
   /** 当前集可见分镜节点（字幕/音频引用分镜文案） */
   shotNodes?: ShotNodeType[]
+  canvasNodes?: { id: string; data: unknown }[]
 }
 
 function ShotLexiconRefBlock({
@@ -1028,6 +1032,23 @@ export default function Inspector(props: Props) {
         />
       )
     }
+    if (asset.data.kind === 'audio') {
+      return (
+        <AudioAssetPanel
+          node={asset}
+          patch={props.patch as unknown as (id: string, p: Record<string, unknown>) => void}
+          onDelete={props.onDelete}
+          projectName={props.projectName}
+          settings={props.settings}
+          pick={props.pick}
+          onPick={props.onPick}
+          onGenerateAudio={props.onGenerateAssetAudio}
+          onGenerateTimedVoice={props.onGenerateTimedVoice}
+          shotNodes={props.shotNodes ?? []}
+          canvasNodes={props.canvasNodes ?? []}
+        />
+      )
+    }
     if (asset.data.kind === 'subtitle') {
       return (
         <SubtitleAssetPanel
@@ -1055,6 +1076,7 @@ export default function Inspector(props: Props) {
         onGenerateAudio={props.onGenerateAssetAudio}
         onGenerateTimedVoice={props.onGenerateTimedVoice}
         shotNodes={props.shotNodes}
+        canvasNodes={props.canvasNodes}
       />
     )
   }

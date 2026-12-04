@@ -7,6 +7,11 @@
  *   2. 滤镜里的 adelay 绝对时间与 apad 总长
  *   3. 溢出计算（0.5s 窗口装 1.1s 音频 → overSec≈0.6）
  */
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { execFileSync } from 'node:child_process'
 import {
   buildTimedMixFilter,
   computeTimelineOverflow,
@@ -142,6 +147,107 @@ const audioSecs = [1.9, 2.8, 1.1]
   ]
   const ok = await synthesizeTimedCues(three, async (cue, i) => ({ file: `/tmp/${i}.mp3`, seconds: 1 }))
   check('全部成功时返回与 cue 等长的产物', ok.files.length === 2 && ok.audioSecs.join(',') === '1,1')
+}
+
+// ---- 5. 逐句 performance 归一化与透传 ----
+{
+  const r = normalizeTimedCues([
+    {
+      startMs: 0,
+      endMs: 2000,
+      text: '冷静一点',
+      performance: { emotion: 'calm', intensity: 9, pace: 'slow', volume: 'soft' },
+    },
+    {
+      startMs: 2000,
+      endMs: 4000,
+      text: '别过来！',
+      performance: { emotion: 'angry', intensity: 4, pace: 'fast', volume: 'loud' },
+    },
+    {
+      startMs: 4000,
+      endMs: 6000,
+      text: '普通台词',
+      performance: { emotion: 'neutral', intensity: 3, pace: 'normal', volume: 'normal' },
+    },
+    {
+      startMs: 6000,
+      endMs: 8000,
+      text: '非法值回落',
+      performance: { emotion: 'bogus', pace: 'warp', volume: 'mute' },
+    },
+  ])
+  check(
+    '逐句 performance 保留合法字段并夹取强度到 1..5',
+    r.ok === true &&
+      r.cues[0].performance?.emotion === 'calm' &&
+      r.cues[0].performance?.intensity === 5 &&
+      r.cues[0].performance?.pace === 'slow' &&
+      r.cues[0].performance?.volume === 'soft',
+    r.ok ? JSON.stringify(r.cues[0].performance) : r.error,
+  )
+  check(
+    '第 2 句 angry/loud 独立保留',
+    r.ok === true &&
+      r.cues[1].performance?.emotion === 'angry' &&
+      r.cues[1].performance?.intensity === 4 &&
+      r.cues[1].performance?.volume === 'loud',
+    r.ok ? JSON.stringify(r.cues[1].performance) : r.error,
+  )
+  check(
+    '全中性/默认值与非法值剥离为 undefined',
+    r.ok === true && r.cues[2].performance === undefined && r.cues[3].performance === undefined,
+    r.ok ? JSON.stringify([r.cues[2].performance, r.cues[3].performance]) : r.error,
+  )
+  const seen = []
+  await synthesizeTimedCues(r.cues, async (cue, i) => {
+    seen.push(cue.performance?.emotion || 'none')
+    return { file: `/tmp/perf-${i}.mp3`, seconds: 1 }
+  })
+  check('synthesizeTimedCues 逐句透传 performance', seen.join(',') === 'calm,angry,none,none', seen.join(','))
+}
+
+// ---- 6. 前端逐句情绪导演纯函数 ----
+{
+  const root = path.dirname(fileURLToPath(import.meta.url))
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'verify-timed-voice-emotion-'))
+  const entry = path.join(tmp, 'entry.ts')
+  fs.writeFileSync(entry, `export * from ${JSON.stringify(path.join(root, 'src/timedVoiceEmotion.ts'))}\n`)
+  const bundle = path.join(tmp, 'bundle.mjs')
+  execFileSync(path.join(root, 'node_modules', '.bin', 'esbuild'), [
+    entry,
+    '--bundle',
+    '--platform=node',
+    '--format=esm',
+    '--log-level=error',
+    `--outfile=${bundle}`,
+  ])
+  const emo = await import(bundle)
+
+  const sys = emo.cueEmotionDirectorSystemPrompt()
+  check('导演系统提示含 JSON 与情绪枚举', sys.includes('JSON') && sys.includes('angry') && sys.includes('whisper'))
+
+  const usr = emo.cueEmotionDirectorUserPrompt([{ text: '轻点声' }, { text: '快跑！' }], '前抑后扬')
+  check('导演用户提示含导演说明与台词编号', usr.includes('导演说明：前抑后扬') && usr.includes('1. 轻点声') && usr.includes('2. 快跑！'))
+
+  const ok = emo.parseCuePerformancesFromLlm(
+    '```json\n{"items":[{"index":1,"emotion":"calm","intensity":9,"pace":"slow","volume":"whisper"},{"index":2,"emotion":"angry","intensity":0,"pace":"fast","volume":"shout"}]}\n```',
+    2,
+  )
+  check(
+    '解析 JSON 并夹取 intensity 到 1..5',
+    ok.ok === true &&
+      ok.items[0].emotion === 'calm' &&
+      ok.items[0].intensity === 5 &&
+      ok.items[0].volume === 'whisper' &&
+      ok.items[1].emotion === 'angry' &&
+      ok.items[1].intensity === 1 &&
+      ok.items[1].pace === 'fast',
+    JSON.stringify(ok),
+  )
+
+  const badJson = emo.parseCuePerformancesFromLlm('not json at all', 2)
+  check('非法 JSON 返回明确错误', badJson.ok === false && /有效 JSON/.test(badJson.error), badJson.ok ? '' : badJson.error)
 }
 
 console.log(bad ? `\n${bad} 项失败` : '\n全部通过')

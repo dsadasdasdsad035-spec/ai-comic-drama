@@ -1,9 +1,18 @@
+export type TimedCuePerformance = {
+  emotion?: string
+  intensity?: number
+  pace?: string
+  volume?: string
+  emphasis?: string
+}
+
 export type TimedCue = {
   startMs: number
   endMs: number
   text: string
   speaker?: string
   voice?: string
+  performance?: TimedCuePerformance
 }
 
 export type TimedOverflow = {

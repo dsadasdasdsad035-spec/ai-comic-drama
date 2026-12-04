@@ -121,6 +121,32 @@ export function isValidSubtitleSrt(raw: string): boolean {
   return parseSrtBlocks(raw).length > 0
 }
 
+/**
+ * 按每句实际合成语音时长重排 SRT 时间轴：
+ * 保留第 1 句起点与相邻句之间的原始停顿（gap >= 0），将每句时长设为实际语音秒数，
+ * 避免后续重混音时出现两句叠音。
+ */
+export function syncSrtWithAudioSecs(srtBody: string, audioSecs: number[]): string {
+  const blocks = parseSrtBlocks(srtBody)
+  if (!blocks.length) return srtBody
+  const synced: { startMs: number; endMs: number; text: string }[] = []
+  let prevEndMs = 0
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i]
+    const gapMs = i === 0 ? b.startMs : Math.max(0, b.startMs - blocks[i - 1].endMs)
+    const startMs = i === 0 ? Math.max(0, b.startMs) : prevEndMs + gapMs
+    const actualSec = Number(audioSecs[i])
+    const durMs =
+      Number.isFinite(actualSec) && actualSec > 0
+        ? Math.max(200, Math.round(actualSec * 1000))
+        : Math.max(200, b.endMs - b.startMs)
+    const endMs = startMs + durMs
+    synced.push({ startMs, endMs, text: b.text })
+    prevEndMs = endMs
+  }
+  return serializeSrt(synced)
+}
+
 /** 剥掉模型常回的 markdown 围栏 */
 export function normalizeSrtFromLlm(text: string): string {
   let s = String(text || '').trim()
@@ -129,13 +155,25 @@ export function normalizeSrtFromLlm(text: string): string {
   return s.replace(/^\uFEFF/, '').trim()
 }
 
-/** LLM 直接生成 SRT 的系统提示 */
+/** LLM 直接生成 SRT 的系统提示（连线分镜模式） */
 export function subtitleLlmSrtSystemPrompt(): string {
   return [
     '你是字幕编辑助手。根据用户提供的分镜文案生成**完整 SRT 文件正文**。',
     `每条字幕单行不超过 ${CAPTION_STYLE.maxCharsPerLine} 字、最多 ${CAPTION_STYLE.maxLines} 行（用 \\n 换行）。`,
     '输出格式必须符合 SubRip：每条含递增序号、一行 `HH:MM:SS,mmm --> HH:MM:SS,mmm`、一行或多行文本，块与块之间空一行。',
     '时间轴从 00:00:00,000 起，须落在用户给出的各镜时间窗内，不得超出总时长。',
+    '不要输出 JSON、不要 markdown 代码围栏、不要解释性前后缀，只输出 SRT 正文。',
+  ].join('\n')
+}
+
+/** LLM 无分镜独立生成/润色 SRT 的系统提示 */
+export function subtitleLlmStandaloneSrtSystemPrompt(): string {
+  return [
+    '你是字幕编辑助手。根据用户提供的台词草稿、现有 SRT 正文或生成说明，生成或润色**完整 SRT 文件正文**。',
+    `每条字幕单行不超过 ${CAPTION_STYLE.maxCharsPerLine} 字、最多 ${CAPTION_STYLE.maxLines} 行（用 \\n 换行）。`,
+    '输出格式必须符合 SubRip：每条含递增序号、一行 `HH:MM:SS,mmm --> HH:MM:SS,mmm`、一行或多行文本，块与块之间空一行。',
+    '时间轴从 00:00:00,000 起连续单调递增且不重叠；若用户未指定总时长，按自然口播语速（约每秒 4-5 个中文字）合理分配每条起止时间；若说明中给出了目标总时长或节奏要求，须严格按其排布。',
+    '若输入已是有效 SRT，按说明保留或优化断句、文案与时间轴。',
     '不要输出 JSON、不要 markdown 代码围栏、不要解释性前后缀，只输出 SRT 正文。',
   ].join('\n')
 }
@@ -167,6 +205,21 @@ export function subtitleLlmUserPrompt(
     const dur = Math.max(1000, Math.round((Number(s.seconds) || 5) * 1000))
     lines.push(`镜号 ${s.no || s.id}（约 ${dur}ms，从 ${t}ms 起）：\n${text}`)
     t += dur
+  }
+  return lines.join('\n\n')
+}
+
+/** 无分镜模式：由 SRT 正文框内容与生成说明拼装用户提示 */
+export function subtitleLlmStandaloneUserPrompt(srtBody: string, note?: string): string {
+  const lines: string[] = []
+  const trimmedNote = String(note || '').trim()
+  const trimmedBody = String(srtBody || '').trim()
+  if (trimmedNote) lines.push(`说明：${trimmedNote}`)
+  if (trimmedBody) {
+    const label = isValidSubtitleSrt(trimmedBody)
+      ? '现有 SRT 正文（请按说明润色、重断句或调整时间轴）：'
+      : '原始文案 / 台词草稿（请合理断句并分配时间轴）：'
+    lines.push(`${label}\n${trimmedBody}`)
   }
   return lines.join('\n\n')
 }

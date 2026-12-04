@@ -24212,3 +24212,273 @@ button.crumb:hover {
   color: var(--muted);
   font-size: var(--fs-2xs);
 }
+
+/* ---- 音频素材卡专属右侧面板 (AudioAssetPanel) ---- */
+.aud-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.aud-player-card {
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.aud-player {
+  width: 100%;
+  height: 36px;
+}
+
+.aud-empty-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+}
+
+.aud-quick-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.aud-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.aud-pill {
+  font-size: var(--fs-xs);
+  padding: 2px 7px;
+  border-radius: var(--r-full);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+}
+
+.aud-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--r-lg);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+}
+
+.aud-tab {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  padding: 6px 8px;
+  border-radius: var(--r-md);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
+}
+
+.aud-tab:hover {
+  color: var(--text);
+}
+
+.aud-tab.is-active {
+  background: var(--accent-dim);
+  border-color: var(--accent-line);
+  color: var(--text);
+}
+
+.aud-tab-badge {
+  font-size: var(--fs-2xs);
+  padding: 0 5px;
+  border-radius: var(--r-full);
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+.aud-card {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.aud-card-warn {
+  border-color: var(--warn);
+  background: var(--warn-dim);
+}
+
+.aud-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.aud-card-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.aud-status-dot {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.aud-status-dot::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.aud-status-dot.is-ok {
+  color: var(--ok);
+}
+
+.aud-status-dot.is-ok::before {
+  background: var(--ok);
+}
+
+.aud-status-dot.is-warn {
+  color: var(--warn);
+}
+
+.aud-status-dot.is-warn::before {
+  background: var(--warn);
+}
+
+.aud-source-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.aud-source-name {
+  font-size: var(--fs-sm);
+  color: var(--text);
+}
+
+.aud-link-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  padding: 0;
+}
+
+.aud-link-btn:hover {
+  color: var(--accent);
+}
+
+.aud-ai-btn {
+  width: 100%;
+}
+
+.aud-cue-list {
+  max-height: 240px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: 2px;
+}
+
+.aud-cue-row {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line-2);
+  border-radius: var(--r-md);
+  padding: 6px 8px;
+  background: var(--bg-2);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.aud-cue-text {
+  font-size: var(--fs-sm);
+  color: var(--text);
+  display: flex;
+  gap: 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aud-cue-idx {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.aud-cue-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(56px, 1fr));
+  gap: 4px;
+}
+
+.aud-cue-controls select {
+  font-size: var(--fs-xs);
+  padding: 3px 4px;
+  min-width: 0;
+}
+
+.aud-overflow-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+
+.aud-overflow-item {
+  line-height: 1.4;
+}
+
+.aud-details {
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: 8px 10px;
+  background: var(--bg-2);
+}
+
+.aud-details > summary {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.aud-details > summary:hover {
+  color: var(--text);
+}
+
+.aud-details-body {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

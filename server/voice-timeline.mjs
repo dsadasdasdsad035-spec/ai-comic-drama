@@ -13,6 +13,47 @@ export const CUE_MAX_CHARS = 400
 /** 溢出容忍：合成时长超出窗口超过这个秒数才报告 */
 export const OVERFLOW_TOLERANCE_SEC = 0.05
 
+const VALID_EMOTIONS = new Set([
+  'neutral',
+  'happy',
+  'sad',
+  'angry',
+  'fearful',
+  'disgusted',
+  'surprised',
+  'calm',
+])
+const VALID_PACES = new Set(['slow', 'normal', 'fast'])
+const VALID_VOLUMES = new Set(['whisper', 'soft', 'normal', 'loud', 'shout'])
+
+/**
+ * 归一化单条 cue 的表演参数，与 server/app.ts 的 synthesize() 保持同口径。
+ * 全为默认/无效值时返回 undefined，避免向下游传递空壳对象。
+ */
+export function normalizeCuePerformance(raw) {
+  if (!raw || typeof raw !== 'object') return undefined
+  const out = {}
+  const emotion = String(raw.emotion ?? '').trim().toLowerCase()
+  if (emotion && emotion !== 'neutral' && VALID_EMOTIONS.has(emotion)) {
+    out.emotion = emotion
+    const intensity = Number(raw.intensity)
+    if (Number.isFinite(intensity)) {
+      out.intensity = Math.max(1, Math.min(5, Math.round(intensity)))
+    }
+  }
+  const pace = String(raw.pace ?? '').trim().toLowerCase()
+  if (pace && pace !== 'normal' && VALID_PACES.has(pace)) {
+    out.pace = pace
+  }
+  const volume = String(raw.volume ?? '').trim().toLowerCase()
+  if (volume && volume !== 'normal' && VALID_VOLUMES.has(volume)) {
+    out.volume = volume
+  }
+  const emphasis = String(raw.emphasis ?? '').trim().slice(0, 60)
+  if (emphasis) out.emphasis = emphasis
+  return Object.keys(out).length ? out : undefined
+}
+
 function num(v) {
   const n = Number(v)
   return Number.isFinite(n) ? n : NaN
@@ -45,12 +86,14 @@ export function normalizeTimedCues(raw) {
     }
     const speaker = String(c.speaker ?? '').trim()
     const voice = String(c.voice ?? '').trim()
+    const performance = normalizeCuePerformance(c.performance)
     out.push({
       startMs,
       endMs,
       text,
       ...(speaker ? { speaker } : {}),
       ...(voice ? { voice } : {}),
+      ...(performance ? { performance } : {}),
     })
   }
   out.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs)

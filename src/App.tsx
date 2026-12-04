@@ -480,6 +480,12 @@ function assetsPayloadOf(nodes: ShotNodeType[]): ProjectAsset[] {
       ...(String((d as { voiceId?: string }).voiceId || '').trim()
         ? { voiceId: String((d as { voiceId: string }).voiceId).trim() }
         : {}),
+      ...((d as { cuePerformances?: ProjectAsset['cuePerformances'] }).cuePerformances?.length
+        ? { cuePerformances: (d as { cuePerformances: ProjectAsset['cuePerformances'] }).cuePerformances }
+        : {}),
+      ...(String((d as { directorNote?: string }).directorNote || '').trim()
+        ? { directorNote: String((d as { directorNote: string }).directorNote).trim() }
+        : {}),
       ...((d as { timedVoiceMeta?: ProjectAsset['timedVoiceMeta'] }).timedVoiceMeta
         ? { timedVoiceMeta: (d as { timedVoiceMeta: ProjectAsset['timedVoiceMeta'] }).timedVoiceMeta }
         : {}),
@@ -3785,10 +3791,21 @@ function Shell() {
         return
       }
       // cue 文本里的「角色：台词」拆出说话人，供分角色配音；没有前缀就整条一个音色
-      const cues: { startMs: number; endMs: number; text: string; speaker?: string }[] = []
+      const savedCuePerfs = (d as { cuePerformances?: ProjectAsset['cuePerformances'] }).cuePerformances ?? []
+      const cues: {
+        startMs: number
+        endMs: number
+        text: string
+        speaker?: string
+        performance?: NonNullable<ProjectAsset['cuePerformances']>[number]
+      }[] = []
       for (let i = 0; i < blocks.length; i++) {
-        const one = parseDialogue(blocks[i].text)[0]
-        const text = String(one?.text || blocks[i].text || '').trim()
+        const parsedLines = parseDialogue(blocks[i].text)
+        const speaker = parsedLines.find((l) => l.speaker)?.speaker || ''
+        const text = (
+          parsedLines.map((l) => l.text).filter(Boolean).join(' ') ||
+          String(blocks[i].text || '')
+        ).trim()
         if (!text) {
           patch(id, { genState: 'error', genError: `第 ${i + 1} 条字幕台词为空` } as never)
           return
@@ -3800,11 +3817,15 @@ function Shell() {
           } as never)
           return
         }
+        const perf = savedCuePerfs[i]
+        const hasPerf =
+          perf && (perf.emotion !== 'neutral' || perf.pace !== 'normal' || perf.volume !== 'normal')
         cues.push({
           startMs: blocks[i].startMs,
           endMs: blocks[i].endMs,
           text,
-          ...(one?.speaker ? { speaker: one.speaker } : {}),
+          ...(speaker ? { speaker } : {}),
+          ...(hasPerf ? { performance: perf } : {}),
         })
       }
       if (!projectName) {
@@ -3850,6 +3871,7 @@ function Shell() {
             subtitleTitle: String((subNode?.data as { title?: string })?.title || ''),
             modelKey: ready.entry.key,
             voice: voicePick.voiceId,
+            ...(Array.isArray(r.audioSecs) ? { audioSecs: r.audioSecs } : {}),
             overflow: r.overflow,
             createdAt: new Date().toISOString(),
           },
@@ -5362,6 +5384,7 @@ function Shell() {
             onPublishClipFrame={handlePublishClipFrame}
             onLinkPrevShotTail={handleLinkPrevShotTail}
             shotNodes={allShotNodes}
+            canvasNodes={nodes}
           />
           )}
         </main>

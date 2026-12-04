@@ -7923,7 +7923,7 @@ export function createAppHandler({ root }: { root: string }) {
                 outDir,
                 `${stamp}-${i}`,
                 modelKey,
-                undefined,
+                cue.performance || body.performance || undefined,
                 Boolean(voice),
               )
               return { file: mediaPathFromUrl(root, one.url), seconds: one.seconds }
@@ -7960,6 +7960,7 @@ export function createAppHandler({ root }: { root: string }) {
                 url: outUrl,
                 seconds,
                 cueCount: cues.length,
+                audioSecs: audioSecs.map((s) => Math.round((Number(s) || 0) * 1000) / 1000),
                 overflow,
                 elapsed: Date.now() - t0,
               }),
@@ -7977,7 +7978,7 @@ export function createAppHandler({ root }: { root: string }) {
             const q = new URL(req.url || '', 'http://x').searchParams
             const ref = String(q.get('url') || '').trim()
             const fmt = String(q.get('format') || 'mp3').trim().toLowerCase()
-            if (!['mp3', 'wav', 'm4a', 'ogg', 'flac'].includes(fmt)) {
+            if (!['mp3', 'wav', 'm4a', 'ogg', 'flac', 'mp4'].includes(fmt)) {
               res.statusCode = 400
               res.end('不支持的导出格式')
               return
@@ -7990,7 +7991,20 @@ export function createAppHandler({ root }: { root: string }) {
             }
             await ensureFf()
             const outFile = path.join(os.tmpdir(), `voice-timeline-export-${Date.now()}.${fmt}`)
-            await runFfmpeg(['-y', '-i', srcFile, outFile])
+            const ffArgs =
+              fmt === 'mp4'
+                ? [
+                    '-y',
+                    '-f', 'lavfi', '-i', 'color=c=black:s=1280x720:r=24',
+                    '-i', srcFile,
+                    '-c:v', 'libx264', '-tune', 'stillimage', '-pix_fmt', 'yuv420p',
+                    '-c:a', 'aac', '-b:a', '192k',
+                    '-shortest',
+                    '-movflags', '+faststart',
+                    outFile,
+                  ]
+                : ['-y', '-i', srcFile, outFile]
+            await runFfmpeg(ffArgs)
             const buf = fs.readFileSync(outFile)
             try {
               fs.unlinkSync(outFile)
@@ -8000,7 +8014,7 @@ export function createAppHandler({ root }: { root: string }) {
             const safeName = String(q.get('name') || 'voice-timeline')
               .replace(/[^a-zA-Z0-9\u4e00-\u9fa5._-]+/g, '_')
               .slice(0, 60)
-            res.setHeader('Content-Type', 'application/octet-stream')
+            res.setHeader('Content-Type', fmt === 'mp4' ? 'video/mp4' : 'application/octet-stream')
             res.setHeader(
               'Content-Disposition',
               `attachment; filename="${encodeURIComponent(`${safeName}.${fmt}`)}"`,

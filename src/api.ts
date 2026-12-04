@@ -482,11 +482,14 @@ export type VoiceLine = { text: string; voice?: string; rate?: number; modelKey?
 
 // ---------- 按字幕时间码配音 ----------
 
+import type { CueVoicePerformance } from './timedVoiceEmotion'
+
 export type TimedVoiceCue = {
   startMs: number
   endMs: number
   text: string
   speaker?: string
+  performance?: CueVoicePerformance
 }
 
 export type TimedVoiceOverflow = {
@@ -503,6 +506,7 @@ export type TimedVoiceResult = {
   url: string
   seconds: number
   cueCount: number
+  audioSecs?: number[]
   overflow: TimedVoiceOverflow[]
   elapsed: number
 }
@@ -940,6 +944,10 @@ export type ProjectAsset = {
   srtBody?: string
   /** 音频卡实际使用的音色 id（当前配音模型目录内的一条） */
   voiceId?: string
+  /** 音频卡：逐句情绪导演参数（与来源字幕卡的 SRT cue 序号对齐，不污染字幕卡正文） */
+  cuePerformances?: CueVoicePerformance[]
+  /** 音频卡：逐句情绪导演的可选说明 */
+  directorNote?: string
   /** 音频卡：按字幕时间码生成的结果元数据 */
   timedVoiceMeta?: {
     cueCount: number
@@ -948,6 +956,7 @@ export type ProjectAsset = {
     subtitleTitle: string
     modelKey: string
     voice: string
+    audioSecs?: number[]
     overflow: {
       index: number
       text: string

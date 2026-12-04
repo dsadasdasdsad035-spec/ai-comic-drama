@@ -2002,6 +2002,14 @@ function rowToAsset(a) {
   const sourceShotIds = Array.isArray(extra.sourceShotIds)
     ? extra.sourceShotIds.filter((x) => typeof x === 'string')
     : []
+  const srtSourceIds = Array.isArray(extra.srtSourceIds)
+    ? extra.srtSourceIds.filter((x) => typeof x === 'string')
+    : []
+  const voiceId = typeof extra.voiceId === 'string' ? extra.voiceId.trim() : ''
+  const cuePerformances = Array.isArray(extra.cuePerformances) ? extra.cuePerformances : []
+  const directorNote = typeof extra.directorNote === 'string' ? extra.directorNote : ''
+  const timedVoiceMeta =
+    extra.timedVoiceMeta && typeof extra.timedVoiceMeta === 'object' ? extra.timedVoiceMeta : undefined
   const promptSource =
     extra.promptSource === 'dialogue' || extra.promptSource === 'video_prompt'
       ? extra.promptSource
@@ -2018,6 +2026,11 @@ function rowToAsset(a) {
     ...(prompt ? { prompt } : {}),
     ...(refIds.length ? { refIds } : {}),
     ...(sourceShotIds.length ? { sourceShotIds } : {}),
+    ...(srtSourceIds.length ? { srtSourceIds } : {}),
+    ...(voiceId ? { voiceId } : {}),
+    ...(cuePerformances.length ? { cuePerformances } : {}),
+    ...(directorNote ? { directorNote } : {}),
+    ...(timedVoiceMeta ? { timedVoiceMeta } : {}),
     ...(promptSource ? { promptSource } : {}),
     ...(srtBody ? { srtBody } : {}),
   }
@@ -2033,6 +2046,20 @@ function packAssetExtra(a) {
     ? a.sourceShotIds.filter((x) => typeof x === 'string')
     : []
   if (sourceShotIds.length) extra.sourceShotIds = sourceShotIds
+  const srtSourceIds = Array.isArray(a?.srtSourceIds)
+    ? a.srtSourceIds.filter((x) => typeof x === 'string')
+    : []
+  if (srtSourceIds.length) extra.srtSourceIds = srtSourceIds
+  const voiceId = typeof a?.voiceId === 'string' ? a.voiceId.trim() : ''
+  if (voiceId) extra.voiceId = voiceId
+  if (Array.isArray(a?.cuePerformances) && a.cuePerformances.length) {
+    extra.cuePerformances = a.cuePerformances
+  }
+  const directorNote = typeof a?.directorNote === 'string' ? a.directorNote.trim() : ''
+  if (directorNote) extra.directorNote = directorNote
+  if (a?.timedVoiceMeta && typeof a.timedVoiceMeta === 'object') {
+    extra.timedVoiceMeta = a.timedVoiceMeta
+  }
   if (a?.promptSource === 'dialogue' || a?.promptSource === 'video_prompt') {
     extra.promptSource = a.promptSource
   }
@@ -2131,6 +2158,17 @@ export function writeProject(root, name, data = {}) {
         prompt: typeof a?.prompt === 'string' ? a.prompt : '',
         refIds: Array.isArray(a?.refIds) ? a.refIds : [],
         sourceShotIds: Array.isArray(a?.sourceShotIds) ? a.sourceShotIds : [],
+        srtSourceIds: Array.isArray(a?.srtSourceIds) ? a.srtSourceIds : [],
+        ...(typeof a?.voiceId === 'string' && a.voiceId.trim() ? { voiceId: a.voiceId.trim() } : {}),
+        ...(Array.isArray(a?.cuePerformances) && a.cuePerformances.length
+          ? { cuePerformances: a.cuePerformances }
+          : {}),
+        ...(typeof a?.directorNote === 'string' && a.directorNote.trim()
+          ? { directorNote: a.directorNote.trim() }
+          : {}),
+        ...(a?.timedVoiceMeta && typeof a.timedVoiceMeta === 'object'
+          ? { timedVoiceMeta: a.timedVoiceMeta }
+          : {}),
         ...(a?.promptSource === 'dialogue' || a?.promptSource === 'video_prompt'
           ? { promptSource: a.promptSource }
           : {}),

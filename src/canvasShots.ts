@@ -63,6 +63,8 @@ export function assetNodesFromAssets(assets: ProjectAsset[]): ShotNodeType[] {
           return srt ? { srtBody: srt } : {}
         })(),
         ...(String(a.voiceId || '').trim() ? { voiceId: String(a.voiceId).trim() } : {}),
+        ...(a.cuePerformances?.length ? { cuePerformances: a.cuePerformances } : {}),
+        ...(a.directorNote ? { directorNote: a.directorNote } : {}),
         ...(a.timedVoiceMeta ? { timedVoiceMeta: a.timedVoiceMeta } : {}),
         ...(a.designId ? { designId: a.designId } : {}),
         ...(a.characterName ? { characterName: a.characterName } : {}),
