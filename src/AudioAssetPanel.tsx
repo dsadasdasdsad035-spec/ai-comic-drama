@@ -110,6 +110,8 @@ export default function AudioAssetPanel({
   const [voices, setVoices] = useState<VoiceOption[]>([])
   const [voiceErr, setVoiceErr] = useState('')
   const [exportFmt, setExportFmt] = useState('mp3')
+  const [exportBusy, setExportBusy] = useState(false)
+  const [exportErr, setExportErr] = useState('')
   const [dirBusy, setDirBusy] = useState(false)
   const [dirErr, setDirErr] = useState('')
   const [syncNotice, setSyncNotice] = useState('')
@@ -165,15 +167,42 @@ export default function AudioAssetPanel({
   const running = d.genState === 'running'
   const set = useCallback((p: Record<string, unknown>) => patch(node.id, p), [patch, node.id])
 
-  const downloadUrl = useMemo(() => {
-    if (!d.url) return ''
-    const q = new URLSearchParams({
-      url: d.url,
-      format: exportFmt,
-      name: String(d.title || 'voice-timeline'),
-    })
-    return `/api/voice-timeline/export?${q.toString()}`
-  }, [d.url, exportFmt, d.title])
+  const handleExport = useCallback(async () => {
+    if (!d.url) return
+    setExportErr('')
+    setExportBusy(true)
+    try {
+      const name = String(d.title || 'voice-timeline')
+      const res = await fetch('/api/voice-timeline/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: d.url,
+          format: exportFmt,
+          name,
+          ...(exportFmt === 'mp4' && subtitle?.srtBody?.trim()
+            ? { srtBody: subtitle.srtBody.trim() }
+            : {}),
+        }),
+      })
+      if (!res.ok) {
+        const msg = (await res.text().catch(() => '')) || `导出失败 (${res.status})`
+        throw new Error(msg)
+      }
+      const blob = await res.blob()
+      const href = URL.createObjectURL(blob)
+      const safeName = name.replace(/[^a-zA-Z0-9\u4e00-\u9fa5._-]+/g, '_').slice(0, 60) || 'voice-timeline'
+      const a = document.createElement('a')
+      a.href = href
+      a.download = `${safeName}.${exportFmt}`
+      a.click()
+      window.setTimeout(() => URL.revokeObjectURL(href), 1500)
+    } catch (e) {
+      setExportErr((e as Error).message || '导出失败')
+    } finally {
+      setExportBusy(false)
+    }
+  }, [d.url, d.title, exportFmt, subtitle])
 
   const analyzeCueEmotions = useCallback(async () => {
     if (!subtitle || !cues.length) {
@@ -648,12 +677,19 @@ export default function AudioAssetPanel({
               <option value="m4a">m4a</option>
               <option value="ogg">ogg</option>
               <option value="flac">flac</option>
-              <option value="mp4">mp4（黑屏视频）</option>
+              <option value="mp4">mp4（9:16 字幕视频）</option>
             </select>
-            <a className="btn-mini ghost" href={downloadUrl} download data-timed-voice-export>
-              下载
-            </a>
+            <button
+              type="button"
+              className="btn-mini ghost"
+              disabled={exportBusy}
+              onClick={() => void handleExport()}
+              data-timed-voice-export
+            >
+              {exportBusy ? '导出中…' : '下载'}
+            </button>
           </div>
+          {exportErr ? <span className="st-hint error-text">{exportErr}</span> : null}
         </div>
       ) : null}
 

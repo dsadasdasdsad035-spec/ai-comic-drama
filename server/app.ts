@@ -7972,12 +7972,25 @@ export function createAppHandler({ root }: { root: string }) {
           return
         }
 
-        // ---- 时间码配音音轨导出（多格式转码）----
-        if (url === '/api/voice-timeline/export' && req.method === 'GET') {
+        // ---- 时间码配音音轨导出（多格式转码 + 9:16 字幕 MP4）----
+        if (url === '/api/voice-timeline/export' && (req.method === 'GET' || req.method === 'POST')) {
           try {
-            const q = new URL(req.url || '', 'http://x').searchParams
-            const ref = String(q.get('url') || '').trim()
-            const fmt = String(q.get('format') || 'mp3').trim().toLowerCase()
+            let ref = ''
+            let fmt = 'mp3'
+            let rawName = 'voice-timeline'
+            let srtBody = ''
+            if (req.method === 'POST') {
+              const body = await readJson(req)
+              ref = String(body.url || '').trim()
+              fmt = String(body.format || 'mp3').trim().toLowerCase()
+              rawName = String(body.name || 'voice-timeline')
+              srtBody = String(body.srtBody || '').trim()
+            } else {
+              const q = new URL(req.url || '', 'http://x').searchParams
+              ref = String(q.get('url') || '').trim()
+              fmt = String(q.get('format') || 'mp3').trim().toLowerCase()
+              rawName = String(q.get('name') || 'voice-timeline')
+            }
             if (!['mp3', 'wav', 'm4a', 'ogg', 'flac', 'mp4'].includes(fmt)) {
               res.statusCode = 400
               res.end('不支持的导出格式')
@@ -7990,28 +8003,76 @@ export function createAppHandler({ root }: { root: string }) {
               return
             }
             await ensureFf()
-            const outFile = path.join(os.tmpdir(), `voice-timeline-export-${Date.now()}.${fmt}`)
-            const ffArgs =
-              fmt === 'mp4'
-                ? [
-                    '-y',
-                    '-f', 'lavfi', '-i', 'color=c=black:s=1280x720:r=24',
-                    '-i', srcFile,
-                    '-c:v', 'libx264', '-tune', 'stillimage', '-pix_fmt', 'yuv420p',
-                    '-c:a', 'aac', '-b:a', '192k',
-                    '-shortest',
-                    '-movflags', '+faststart',
-                    outFile,
-                  ]
-                : ['-y', '-i', srcFile, outFile]
+            const stamp = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
+            const outFile = path.join(os.tmpdir(), `voice-timeline-export-${stamp}.${fmt}`)
+            let srtFile = ''
+            let ffArgs: string[]
+            if (fmt === 'mp4') {
+              const W = 1080
+              const H = 1920
+              if (srtBody) {
+                srtFile = path.join(os.tmpdir(), `voice-timeline-export-${stamp}.srt`)
+                fs.writeFileSync(srtFile, srtBody.replace(/^\uFEFF/, '') + '\n', 'utf8')
+              }
+              if (srtFile && FF?.ass) {
+                const fontSize = 6
+                const fontName = FF.font || 'PingFang SC'
+                const style =
+                  `FontName=${fontName},FontSize=${fontSize},` +
+                  `PrimaryColour=&H00FCF8F4,OutlineColour=&H80000000,BackColour=&H66000000,` +
+                  `BorderStyle=1,Outline=1,Shadow=0,Spacing=0,` +
+                  `Alignment=2,MarginV=10,MarginL=16,MarginR=16`
+                const vf =
+                  `subtitles=filename=${filtQuote(srtFile)}:` +
+                  `original_size=${W}x${H}:force_style=${filtQuote(style)}`
+                ffArgs = [
+                  '-y',
+                  '-f', 'lavfi', '-i', `color=c=black:s=${W}x${H}:r=24`,
+                  '-i', srcFile,
+                  '-vf', vf,
+                  '-c:v', 'libx264', '-tune', 'stillimage', '-pix_fmt', 'yuv420p',
+                  '-c:a', 'aac', '-b:a', '192k',
+                  '-shortest',
+                  '-movflags', '+faststart',
+                  outFile,
+                ]
+              } else if (srtFile) {
+                ffArgs = [
+                  '-y',
+                  '-f', 'lavfi', '-i', `color=c=black:s=${W}x${H}:r=24`,
+                  '-i', srcFile,
+                  '-i', srtFile,
+                  '-c:v', 'libx264', '-tune', 'stillimage', '-pix_fmt', 'yuv420p',
+                  '-c:a', 'aac', '-b:a', '192k',
+                  '-c:s', 'mov_text',
+                  '-shortest',
+                  '-movflags', '+faststart',
+                  outFile,
+                ]
+              } else {
+                ffArgs = [
+                  '-y',
+                  '-f', 'lavfi', '-i', `color=c=black:s=${W}x${H}:r=24`,
+                  '-i', srcFile,
+                  '-c:v', 'libx264', '-tune', 'stillimage', '-pix_fmt', 'yuv420p',
+                  '-c:a', 'aac', '-b:a', '192k',
+                  '-shortest',
+                  '-movflags', '+faststart',
+                  outFile,
+                ]
+              }
+            } else {
+              ffArgs = ['-y', '-i', srcFile, outFile]
+            }
             await runFfmpeg(ffArgs)
             const buf = fs.readFileSync(outFile)
             try {
               fs.unlinkSync(outFile)
+              if (srtFile) fs.unlinkSync(srtFile)
             } catch {
               /* 临时文件清理失败不影响下载 */
             }
-            const safeName = String(q.get('name') || 'voice-timeline')
+            const safeName = rawName
               .replace(/[^a-zA-Z0-9\u4e00-\u9fa5._-]+/g, '_')
               .slice(0, 60)
             res.setHeader('Content-Type', fmt === 'mp4' ? 'video/mp4' : 'application/octet-stream')
