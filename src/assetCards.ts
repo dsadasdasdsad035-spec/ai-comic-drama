@@ -25,10 +25,11 @@ export function isAssetKind(v: unknown): v is AssetKind {
  * 所以它只在没有更稳定标识时兜底。
  */
 export function assetCardKey(
-  a: Pick<ProjectAsset, 'kind' | 'title'> & { designId?: string; characterName?: string },
+  a: Pick<ProjectAsset, 'kind' | 'title'> & { designId?: string; designViewKey?: string; characterName?: string },
 ): string {
   const designId = String(a.designId ?? '').trim()
-  if (designId) return `design:${designId}`
+  const designViewKey = String(a.designViewKey ?? '').trim()
+  if (designId) return designViewKey ? `design:${designId}:${designViewKey}` : `design:${designId}`
   const characterName = String(a.characterName ?? '').trim()
   if (a.kind === 'expression-sheet' && characterName) return `sheet:${characterName}`
   return `title:${a.kind}:${String(a.title ?? '').trim()}`
@@ -67,6 +68,7 @@ export function mergeAssetCards(
       url,
       kind,
       ...(raw.designId ? { designId: String(raw.designId).trim() } : {}),
+      ...(raw.designViewKey ? { designViewKey: String(raw.designViewKey).trim() } : {}),
       ...(raw.characterName ? { characterName: String(raw.characterName).trim() } : {}),
       ...(String(raw.canvasId ?? '').trim() ? { canvasId: String(raw.canvasId).trim() } : { canvasId: undefined }),
     }

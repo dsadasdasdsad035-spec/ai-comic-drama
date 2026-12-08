@@ -66,6 +66,7 @@ export type AssetNodeType = Node<
       intensity?: number
       pace: 'slow' | 'normal' | 'fast'
       volume: 'whisper' | 'soft' | 'normal' | 'loud' | 'shout'
+      emphasis?: string
     }[]
     /** 音频卡：逐句情绪导演的可选说明 */
     directorNote?: string

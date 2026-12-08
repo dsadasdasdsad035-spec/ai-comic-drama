@@ -248,6 +248,36 @@ const audioSecs = [1.9, 2.8, 1.1]
 
   const badJson = emo.parseCuePerformancesFromLlm('not json at all', 2)
   check('非法 JSON 返回明确错误', badJson.ok === false && /有效 JSON/.test(badJson.error), badJson.ok ? '' : badJson.error)
+
+  const longEmp = '重'.repeat(80)
+  const withEmp = emo.parseCuePerformancesFromLlm(
+    JSON.stringify({
+      items: [
+        { index: 1, emotion: 'neutral', pace: 'normal', volume: 'normal', emphasis: '  低沉傲慢，“彪哥”二字重音上扬  ' },
+        { index: 2, emotion: 'angry', intensity: 4, pace: 'normal', volume: 'soft', emphasis: longEmp },
+      ],
+    }),
+    2,
+  )
+  check(
+    '解析逐句 emphasis 并截断至 60 字',
+    withEmp.ok === true &&
+      withEmp.items[0].emphasis === '低沉傲慢，“彪哥”二字重音上扬' &&
+      withEmp.items[1].emphasis?.length === 60,
+    JSON.stringify(withEmp),
+  )
+  check(
+    '仅含 emphasis 时 hasNonDefaultCuePerformance 返回 true',
+    withEmp.ok === true && emo.hasNonDefaultCuePerformance(withEmp.items[0]) === true,
+  )
+  const backendEmp = normalizeTimedCues([
+    { startMs: 0, endMs: 2000, text: '彪哥', performance: withEmp.ok ? withEmp.items[0] : undefined },
+  ])
+  check(
+    '后端 normalizeTimedCues 保留 emphasis 透传',
+    backendEmp.ok === true && backendEmp.cues[0].performance?.emphasis === '低沉傲慢，“彪哥”二字重音上扬',
+    backendEmp.ok ? JSON.stringify(backendEmp.cues[0].performance) : backendEmp.error,
+  )
 }
 
 console.log(bad ? `\n${bad} 项失败` : '\n全部通过')

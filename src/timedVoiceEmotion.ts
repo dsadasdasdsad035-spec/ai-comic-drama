@@ -22,6 +22,7 @@ export type CueVoicePerformance = {
   intensity?: number
   pace: CueVoicePace
   volume: CueVoiceVolume
+  emphasis?: string
 }
 
 export const CUE_EMOTION_OPTIONS: { value: CueVoiceEmotion; label: string }[] = [
@@ -75,23 +76,31 @@ export function normalizeCueVoicePerformance(raw: unknown): CueVoicePerformance 
     const n = Number(obj.intensity)
     out.intensity = Number.isFinite(n) ? Math.max(1, Math.min(5, Math.round(n))) : 3
   }
+  const emphasis = String(obj.emphasis ?? '').trim().slice(0, 60)
+  if (emphasis) out.emphasis = emphasis
   return out
 }
 
 export function hasNonDefaultCuePerformance(p: CueVoicePerformance | undefined): boolean {
   if (!p) return false
-  return p.emotion !== 'neutral' || p.pace !== 'normal' || p.volume !== 'normal'
+  return (
+    p.emotion !== 'neutral' ||
+    p.pace !== 'normal' ||
+    p.volume !== 'normal' ||
+    Boolean(String(p.emphasis ?? '').trim())
+  )
 }
 
 export function cueEmotionDirectorSystemPrompt(): string {
   return [
-    '你是配音导演助手。请通读用户提供的全部字幕台词，结合上下文情绪起伏和导演说明，为每一句分配最贴合表演的语音参数。',
-    '输出必须是严格 JSON 对象：{ "items": [ { "index": 1, "emotion": "...", "intensity": 3, "pace": "...", "volume": "..." } ] }。',
+    '你是配音导演助手。请通读用户提供的全部字幕台词，结合上下文情绪起伏和导演说明（可能包含逐句语气/重音脚本），为每一句分配最贴合表演的语音参数。',
+    '输出必须是严格 JSON 对象：{ "items": [ { "index": 1, "emotion": "...", "intensity": 3, "pace": "...", "volume": "...", "emphasis": "..." } ] }。',
     '允许值：',
     '- emotion: neutral | calm | happy | sad | angry | fearful | disgusted | surprised',
     '- intensity: 1 到 5 的整数（情绪强度；emotion 为 neutral 时可省略或填 1）',
     '- pace: slow | normal | fast',
     '- volume: whisper | soft | normal | loud | shout',
+    '- emphasis: 可选，不超过 60 字的细腻语气/重音说明（如「低沉傲慢，“彪哥”二字重音上扬」「压低嗓音厉声威慑」；若导演说明中有对应表演要求务必提炼保留）',
     'items 必须覆盖每一句（index 从 1 开始递增）；不要输出 JSON 以外的任何文字或 markdown 围栏。',
   ].join('\n')
 }

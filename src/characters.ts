@@ -264,16 +264,20 @@ export function isOrbitSheetUsable(
   return seen.size === ORBIT_ANGLES.length
 }
 
+/** 角色三视图内置的 7 种情绪表情 */
+export const TURNAROUND_EMOTIONS_CN = ['喜', '怒', '哀', '乐', '惊', '恐', '厌'] as const
+
 /**
  * 三视图提示词尾巴（character-design-sheet 的参考表规范）：
- * 除了「三个角度」，还必须锁定服装/道具/比例 —— 否则三视图彼此不一致，
- * 拿去做参考图反而把错误长相带进每一镜。
+ * 除了「三个角度」，还必须锁定服装/道具/比例，并在同一张设定页内包含 7 种情绪表情头像
+ * （喜/怒/哀/乐/惊/恐/厌），用于锁定多镜头下的身份与情绪一致性。
  */
 export const TURNAROUND_SUFFIX =
-  'character turnaround sheet, three views side by side: front view, side view, back view — ' +
-  'full body, standing straight, arms relaxed, plain neutral grey seamless studio background, ' +
-  'flat even lighting, no dramatic shadows, identical outfit, hairstyle, accessories and body ' +
-  'proportions in all views, consistent design across views, no text, no watermark'
+  'character turnaround sheet, three full-body views side by side (front view, side view, back view), ' +
+  'standing straight, arms relaxed, plus 7 head-and-shoulders facial expression portraits arranged neatly on the same sheet ' +
+  '(happy smiling, angry furious, sad sorrowful, joyful laughing, surprised shocked, fearful terrified, disgusted repulsed), ' +
+  'plain neutral grey seamless studio background, flat even lighting, no dramatic shadows, identical outfit, hairstyle, ' +
+  'accessories and body proportions in all views and expressions, consistent design across views, no text, no watermark'
 
 export const defaultCharacters: CharacterSheet[] = [
   {

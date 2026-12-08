@@ -106,6 +106,7 @@ CREATE TABLE IF NOT EXISTS designs (
   project_id INTEGER NOT NULL,
   design_id  TEXT NOT NULL,
   kind       TEXT NOT NULL,
+  subtype    TEXT DEFAULT '',
   name       TEXT NOT NULL,
   refs       TEXT DEFAULT '[]',
   summary_cn TEXT DEFAULT '',
@@ -114,6 +115,7 @@ CREATE TABLE IF NOT EXISTS designs (
   image      TEXT DEFAULT '',
   candidates TEXT DEFAULT '[]',
   active_idx INTEGER,
+  views      TEXT DEFAULT '{}',
   sort       INTEGER DEFAULT 0,
   UNIQUE(project_id, design_id)
 );
@@ -761,12 +763,13 @@ function importDesignsAssetsExtras(d, pid, data, now) {
   for (const [i, sheet] of (data.designs || []).entries()) {
     d.prepare(
       `INSERT INTO designs
-       (project_id,design_id,kind,name,refs,summary_cn,prompt_en,keywords,image,candidates,active_idx,sort)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+       (project_id,design_id,kind,subtype,name,refs,summary_cn,prompt_en,keywords,image,candidates,active_idx,views,sort)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).run(
       pid,
       String(sheet?.id || `design-migrate-${i}`),
       String(sheet?.kind || 'scene'),
+      String(sheet?.subtype || ''),
       String(sheet?.name || ''),
       JSON.stringify(sheet?.refs ?? []),
       String(sheet?.summaryCn || sheet?.summary_cn || ''),
@@ -775,6 +778,7 @@ function importDesignsAssetsExtras(d, pid, data, now) {
       String(sheet?.image || ''),
       JSON.stringify(sheet?.candidates ?? []),
       typeof sheet?.activeIdx === 'number' ? sheet.activeIdx : typeof sheet?.active_idx === 'number' ? sheet.active_idx : null,
+      JSON.stringify(sheet?.views && typeof sheet.views === 'object' ? sheet.views : {}),
       i,
     )
   }
@@ -1847,18 +1851,31 @@ function assemble(p) {
   const designs = db
     .prepare('SELECT * FROM designs WHERE project_id = ? ORDER BY sort, id')
     .all(pid)
-    .map((d) => ({
-      id: d.design_id,
-      kind: d.kind || 'scene',
-      name: d.name || '',
-      refs: JSON.parse(d.refs || '[]'),
-      summaryCn: d.summary_cn || '',
-      promptEn: d.prompt_en || '',
-      keywords: JSON.parse(d.keywords || '[]'),
-      ...(d.image ? { image: d.image } : {}),
-      ...(d.candidates && d.candidates !== '[]' ? { candidates: JSON.parse(d.candidates || '[]') } : {}),
-      ...(d.active_idx == null ? {} : { activeIdx: Number(d.active_idx) }),
-    }))
+    .map((d) => {
+      let views
+      if (d.views && d.views !== '{}') {
+        try {
+          const parsed = JSON.parse(d.views)
+          if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) views = parsed
+        } catch {
+          /* ignore */
+        }
+      }
+      return {
+        id: d.design_id,
+        kind: d.kind || 'scene',
+        ...(d.subtype ? { subtype: d.subtype } : {}),
+        name: d.name || '',
+        refs: JSON.parse(d.refs || '[]'),
+        summaryCn: d.summary_cn || '',
+        promptEn: d.prompt_en || '',
+        keywords: JSON.parse(d.keywords || '[]'),
+        ...(d.image ? { image: d.image } : {}),
+        ...(d.candidates && d.candidates !== '[]' ? { candidates: JSON.parse(d.candidates || '[]') } : {}),
+        ...(d.active_idx == null ? {} : { activeIdx: Number(d.active_idx) }),
+        ...(views ? { views } : {}),
+      }
+    })
   const episodes = db
     .prepare('SELECT * FROM episodes WHERE project_id = ? ORDER BY sort, no')
     .all(pid)
@@ -2214,12 +2231,13 @@ export function writeProject(root, name, data = {}) {
       for (const [i, d] of data.designs.entries()) {
         db.prepare(
           `INSERT INTO designs
-           (project_id,design_id,kind,name,refs,summary_cn,prompt_en,keywords,image,candidates,active_idx,sort)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+           (project_id,design_id,kind,subtype,name,refs,summary_cn,prompt_en,keywords,image,candidates,active_idx,views,sort)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         ).run(
           pid,
           String(d?.id || ''),
           String(d?.kind || 'scene'),
+          String(d?.subtype || ''),
           String(d?.name || ''),
           JSON.stringify(d?.refs ?? []),
           String(d?.summaryCn || ''),
@@ -2228,6 +2246,7 @@ export function writeProject(root, name, data = {}) {
           String(d?.image || ''),
           JSON.stringify(d?.candidates ?? []),
           typeof d?.activeIdx === 'number' ? d.activeIdx : null,
+          JSON.stringify(d?.views && typeof d.views === 'object' ? d.views : {}),
           i,
         )
       }

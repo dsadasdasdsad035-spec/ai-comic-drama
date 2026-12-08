@@ -262,34 +262,14 @@ export default function CharacterCard({
         ? '缺图'
         : !hasUsableImage
           ? '待三视图'
-          : sheetImageMissing
-            ? '表情总图缺失'
-            : sheetStale
-              ? '表情需重生成'
-              : sheetUsable
-                ? '就绪'
-                : '待表情总图'
+          : '就绪'
 
-  const primary = !hasUsableImage
-    ? {
-        label: c.image ? '重生成三视图' : '生成三视图',
-        cost: price ? imageCost(price, 2) : 0,
-        run: () => void generateTurnaround(),
-        disabled: c.state === 'running',
-      }
-    : !sheetUsable
-      ? {
-          label: sheet ? '重生成表情总图' : '生成表情总图',
-          cost: price ? imageCost(price, 1) : 0,
-          run: () => void generateSheet(),
-          disabled: sheetBusy || !canGenExpressionSheet,
-        }
-      : {
-          label: '发布表情总图到画布',
-          cost: 0,
-          run: onPublishSheet,
-          disabled: sheetImageMissing,
-        }
+  const primary = {
+    label: c.image ? '重生成三视图' : '生成三视图',
+    cost: price ? imageCost(price, 2) : 0,
+    run: () => void generateTurnaround(),
+    disabled: c.state === 'running',
+  }
 
   const openEdit = () => {
     setDraft({
@@ -808,7 +788,7 @@ export default function CharacterCard({
             {refs.length}/{REFERENCE_LIMIT}
           </span>
           <span className="char-refs-hint">
-            只用于生成三视图与表情总图，不进分镜参考；过竖/过宽图上传时会提示中心裁切（适配视频参考）
+            只用于生成三视图，不进分镜参考；过竖/过宽图上传时会提示中心裁切（适配视频参考）
           </span>
         </div>
         {refs.length > 0 ? (
@@ -884,7 +864,7 @@ export default function CharacterCard({
         ) : (
           <div className="char-empty">
             <span>还没有三视图</span>
-            <span className="char-empty-sub">先锁定外观，再生成一张 8 格表情总图</span>
+            <span className="char-empty-sub">生成正/侧/背全身三视图 + 喜怒哀乐惊恐厌 7 种情绪表情</span>
             <button className="char-empty-cta" onClick={() => void generateTurnaround()}>
               生成三视图{price ? ` · ¥${money(imageCost(price, 2))}` : ''}
             </button>
@@ -1344,14 +1324,6 @@ export default function CharacterCard({
         </button>
         <button
           role="tab"
-          aria-selected={tab === 'sheet'}
-          className={tab === 'sheet' ? 'on' : ''}
-          onClick={() => setTab('sheet')}
-        >
-          表情总图
-        </button>
-        <button
-          role="tab"
           aria-selected={tab === 'voice'}
           className={tab === 'voice' ? 'on' : ''}
           data-char-tab="voice"
@@ -1374,11 +1346,9 @@ export default function CharacterCard({
       <div className="char-main" role="tabpanel">
         {tab === 'turnaround'
           ? renderTurnaround()
-          : tab === 'sheet'
-            ? renderSheet()
-            : tab === 'voice'
-              ? renderVoice()
-              : renderPreview()}
+          : tab === 'voice'
+            ? renderVoice()
+            : renderPreview()}
       </div>
 
       <div className="char-summary">

@@ -6,11 +6,20 @@ import {
   type AppSettings,
   type DesignKind,
   type DesignSheet,
+  type DesignSubtype,
   type ProjectAsset,
   type ProjectData,
   type Stage,
 } from './api'
 import { buildDesignPrompt, designRatio } from './designExtract'
+import {
+  buildDesignViewPrompt,
+  DESIGN_SUBTYPE_SPECS,
+  designSubtypeSpec,
+  designViewRatio,
+  resolveDesignSubtype,
+  subtypesForKind,
+} from './designViews'
 import { CapModelSelect, StageModelSelect, type StagePick } from './ModelSelect'
 import { IMAGE_CAPS, isRunnableModel, modelHasCap } from './modelCaps'
 import { CharacterImageCropModal } from './CharacterImageCropModal'
@@ -76,6 +85,8 @@ type Props = {
   /** 已在当前项目画布上的设定 id */
   onCanvasDesignIds: Set<string>
   onPush: (designs: DesignSheet[]) => void
+  /** 将设定卡的某个补充视图发送到画布 */
+  onPushView?: (design: DesignSheet, viewKey: string, viewLabel: string, url: string) => void
   /** 在线素材导入后直接建一张画布素材卡 */
   onAddAssetCard?: (input: { title: string; kind: string; url: string }) => void
   toast: (m: string) => void
@@ -120,6 +131,7 @@ export default function AssetBoard({
   onPickImageModel,
   onCanvasDesignIds,
   onPush,
+  onPushView,
   onAddAssetCard,
   onApplyPromptCase,
   toast,
@@ -142,6 +154,7 @@ export default function AssetBoard({
   }, [tab])
   const [ready, setReady] = useState('')
   const [running, setRunning] = useState<Record<string, boolean>>({})
+  const [viewRunning, setViewRunning] = useState<Record<string, boolean>>({})
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [cropPending, setCropPending] = useState<{
     designId: string
@@ -289,7 +302,7 @@ export default function AssetBoard({
     try {
       const res = await generateImage({
         prompt: buildDesignPrompt(d, project?.style),
-        ratio: designRatio(d.kind),
+        ratio: designRatio(d),
         n: 2,
         cap: 'image',
         modelKey: imageModelKey,
@@ -322,6 +335,129 @@ export default function AssetBoard({
       setRunning((x) => {
         const next = { ...x }
         delete next[d.id]
+        return next
+      })
+    }
+  }
+
+  const generateView = async (d: DesignSheet, viewKey: string) => {
+    const spec = designSubtypeSpec(d)
+    const vdef = spec.views.find((v) => v.key === viewKey)
+    if (!vdef) return
+    if (!d.image || missing.has(d.image)) {
+      setErrors((x) => ({ ...x, [d.id]: '先生成或上传主视图，再以主视图为锚点生成补充视图' }))
+      return
+    }
+    if (!d.promptEn.trim()) {
+      setErrors((x) => ({ ...x, [d.id]: '先补英文锚点（promptEn）再生成补充视图' }))
+      return
+    }
+    const imageModels = (settings?.models ?? []).filter(
+      (m) => modelHasCap(m, 'image') && isRunnableModel(m),
+    )
+    if (imageModels.length === 0) {
+      setErrors((x) => ({ ...x, [d.id]: '设置页还没有可用的生图模型' }))
+      return
+    }
+    if (!projectName) {
+      setErrors((x) => ({ ...x, [d.id]: '先选择项目再生成补充视图' }))
+      return
+    }
+    const runKey = `${d.id}:${viewKey}`
+    setErrors((x) => {
+      const next = { ...x }
+      delete next[d.id]
+      return next
+    })
+    setViewRunning((x) => ({ ...x, [runKey]: true }))
+    const tid = startTask('image', `${d.name} · ${vdef.label}`, {
+      cost: price ? imageCost(price, 1) : undefined,
+    })
+    try {
+      const res = await generateImage({
+        prompt: buildDesignViewPrompt(d, viewKey, project?.style),
+        ratio: designViewRatio(d, viewKey),
+        n: 1,
+        cap: 'image',
+        modelKey: imageModelKey,
+        project: projectName,
+        refImage: d.image,
+      })
+      const urls = res.urls?.length ? res.urls : [res.url]
+      const next = designsRef.current.map((x) => {
+        if (x.id !== d.id) return x
+        return {
+          ...x,
+          views: {
+            ...(x.views ?? {}),
+            [viewKey]: { image: urls[0], candidates: urls, activeIdx: 0 },
+          },
+        }
+      })
+      designsRef.current = next
+      setDesigns(next)
+      const sig = JSON.stringify(next)
+      patchProject(projectName, { designs: next })
+        .then(() => {
+          savedSigRef.current = sig
+        })
+        .catch((e) => toast((e as Error).message || '保存补充视图失败'))
+      endTask(tid)
+    } catch (e) {
+      const msg = (e as Error).message || `生成${vdef.label}失败`
+      setErrors((x) => ({ ...x, [d.id]: msg }))
+      endTask(tid, msg)
+    } finally {
+      setViewRunning((x) => {
+        const next = { ...x }
+        delete next[runKey]
+        return next
+      })
+    }
+  }
+
+  const generateAllViews = async (d: DesignSheet) => {
+    const spec = designSubtypeSpec(d)
+    for (const v of spec.views) {
+      const latest = designsRef.current.find((x) => x.id === d.id) ?? d
+      await generateView(latest, v.key)
+    }
+  }
+
+  const uploadDesignViewImage = async (d: DesignSheet, viewKey: string, file: File) => {
+    if (!projectName) {
+      toast('先选择项目再上传补充视图')
+      return
+    }
+    const runKey = `${d.id}:${viewKey}`
+    setViewRunning((x) => ({ ...x, [runKey]: true }))
+    try {
+      const url = await uploadImageFile(file, { project: projectName, prefix: `design-${d.kind}-${viewKey}` })
+      const next = designsRef.current.map((x) => {
+        if (x.id !== d.id) return x
+        const prevSlot = x.views?.[viewKey]
+        const prevCands = prevSlot?.candidates ?? (prevSlot?.image ? [prevSlot.image] : [])
+        const cands = [url, ...prevCands.filter((u) => u !== url)]
+        return {
+          ...x,
+          views: {
+            ...(x.views ?? {}),
+            [viewKey]: { image: url, candidates: cands, activeIdx: 0 },
+          },
+        }
+      })
+      designsRef.current = next
+      setDesigns(next)
+      const sig = JSON.stringify(next)
+      await patchProject(projectName, { designs: next })
+      savedSigRef.current = sig
+      toast('已上传补充视图')
+    } catch (e) {
+      toast((e as Error).message || '上传补充视图失败')
+    } finally {
+      setViewRunning((x) => {
+        const next = { ...x }
+        delete next[runKey]
         return next
       })
     }
@@ -950,15 +1086,20 @@ export default function AssetBoard({
               d={d}
               projectStyle={project?.style}
               running={Boolean(running[d.id])}
+              viewRunning={viewRunning}
               error={errors[d.id]}
               onCanvas={onCanvasDesignIds.has(d.id)}
               price={price}
               onUpdate={updateDesign}
               onDelete={() => removeDesign(d)}
               onGenerate={() => void generate(d)}
+              onGenerateView={(viewKey) => void generateView(d, viewKey)}
+              onGenerateAllViews={() => void generateAllViews(d)}
               onUpload={(file) => void uploadDesignImage(d, file)}
+              onUploadView={(viewKey, file) => void uploadDesignViewImage(d, viewKey, file)}
               onChoose={(idx) => chooseCandidate(d, idx)}
               onPush={() => pushOne(d)}
+              onPushView={(viewKey, viewLabel, url) => onPushView?.(d, viewKey, viewLabel, url)}
               missing={missing}
               onImageMissing={onImageMissing}
             />
@@ -1015,36 +1156,53 @@ function DesignCard({
   d,
   projectStyle,
   running,
+  viewRunning,
   error,
   onCanvas,
   price,
   onUpdate,
   onDelete,
   onGenerate,
+  onGenerateView,
+  onGenerateAllViews,
   onUpload,
+  onUploadView,
   onChoose,
   onPush,
+  onPushView,
   missing,
   onImageMissing,
 }: {
   d: DesignSheet
   projectStyle?: string
   running: boolean
+  viewRunning: Record<string, boolean>
   error?: string
   onCanvas: boolean
   price?: Pricing
   onUpdate: (id: string, p: Partial<DesignSheet>) => void
   onDelete: () => void
   onGenerate: () => void
+  onGenerateView: (viewKey: string) => void
+  onGenerateAllViews: () => void
   onUpload: (file: File) => void
+  onUploadView: (viewKey: string, file: File) => void
   onChoose: (idx: number) => void
   onPush: () => void
+  onPushView: (viewKey: string, viewLabel: string, url: string) => void
   missing: Set<string>
   onImageMissing: (ref: string) => void
 }) {
   const [editing, setEditing] = useState(false)
   const [kw, setKw] = useState(d.keywords.join('、'))
   const uploadRef = useRef<HTMLInputElement | null>(null)
+  const [uploadViewKey, setUploadViewKey] = useState<string | null>(null)
+  const viewUploadRef = useRef<HTMLInputElement | null>(null)
+
+  const subtype = resolveDesignSubtype(d)
+  const spec = designSubtypeSpec(d)
+  const allowedSubtypes = subtypesForKind(d.kind)
+  const anyViewRunning = spec.views.some((v) => Boolean(viewRunning[`${d.id}:${v.key}`]))
 
   useEffect(() => {
     if (!editing) setKw(d.keywords.join('、'))
@@ -1062,8 +1220,21 @@ function DesignCard({
     <div className={`char-card design-card ${editing ? 'editing' : ''}`}>
       <div className="char-head">
         <span className="char-name">{d.name}</span>
+        <select
+          className="btn-mini"
+          aria-label="素材子类"
+          value={subtype}
+          onChange={(e) => onUpdate(d.id, { subtype: e.target.value as DesignSubtype })}
+          title={spec.purpose}
+        >
+          {allowedSubtypes.map((st) => (
+            <option key={st} value={st}>
+              {DESIGN_SUBTYPE_SPECS[st].label}
+            </option>
+          ))}
+        </select>
         <span className="char-role">
-          {KIND_LABEL[d.kind]}
+          {spec.mainView.label}
           {onCanvas ? ' · 已在画布' : ''}
         </span>
         <span className="char-head-acts">
@@ -1126,8 +1297,8 @@ function DesignCard({
           <img src={d.image} alt={d.name} onError={() => d.image && onImageMissing(d.image)} />
         ) : (
           <div className="char-empty">
-            <span>还没有设定图</span>
-            <span className="char-empty-sub">点下方「生成设定图」</span>
+            <span>还没有主视图（{spec.mainView.label}）</span>
+            <span className="char-empty-sub">{spec.mainView.hint}</span>
           </div>
         )}
         {running && (
@@ -1149,6 +1320,124 @@ function DesignCard({
           </div>
         )}
       </div>
+
+      {spec.views.length > 0 && (
+        <div className="design-views-section" style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--line, rgba(255,255,255,0.08))' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, gap: 8 }}>
+            <span className="char-label" style={{ margin: 0 }}>
+              补充视图（主图锚定 · {spec.purpose}）
+            </span>
+            <button
+              type="button"
+              className="btn-mini"
+              disabled={!d.image || imageMissing || running || anyViewRunning}
+              onClick={onGenerateAllViews}
+              title={!d.image ? '先生成主视图作为参考锚点' : '以主视图为参考图依次生成全部补充视图'}
+            >
+              {anyViewRunning ? '生成中…' : '一键生成全部'}
+            </button>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))', gap: 8 }}>
+            {spec.views.map((v) => {
+              const slot = d.views?.[v.key]
+              const vRunning = Boolean(viewRunning[`${d.id}:${v.key}`])
+              const vMissing = Boolean(slot?.image && missing.has(slot.image))
+              return (
+                <div
+                  key={v.key}
+                  style={{
+                    border: '1px solid var(--line, rgba(255,255,255,0.1))',
+                    borderRadius: 8,
+                    padding: 8,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                    background: 'var(--bg-elev, rgba(255,255,255,0.02))',
+                  }}
+                >
+                  <div style={{ fontSize: 12, fontWeight: 600 }}>{v.label}</div>
+                  <div
+                    style={{
+                      position: 'relative',
+                      aspectRatio: v.ratio === '1:1' ? '1 / 1' : '16 / 9',
+                      borderRadius: 6,
+                      overflow: 'hidden',
+                      background: 'rgba(0,0,0,0.2)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: 11,
+                      color: 'var(--muted, #888)',
+                      textAlign: 'center',
+                      padding: 4,
+                    }}
+                  >
+                    {vMissing ? (
+                      <span>文件缺失</span>
+                    ) : slot?.image ? (
+                      <img
+                        src={slot.image}
+                        alt={`${d.name} · ${v.label}`}
+                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                        onError={() => slot.image && onImageMissing(slot.image)}
+                      />
+                    ) : (
+                      <span>{!d.image ? '需先生成主视图' : v.hint}</span>
+                    )}
+                    {vRunning && (
+                      <div className="gen-overlay">
+                        <span className="spinner" />
+                        生成中
+                      </div>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn-mini"
+                      disabled={!d.image || imageMissing || vRunning || running}
+                      onClick={() => onGenerateView(v.key)}
+                    >
+                      {slot?.image ? '重出' : '生成'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-mini"
+                      disabled={vRunning || running}
+                      onClick={() => {
+                        setUploadViewKey(v.key)
+                        viewUploadRef.current?.click()
+                      }}
+                    >
+                      上传
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-mini"
+                      disabled={!slot?.image || vMissing}
+                      onClick={() => slot?.image && onPushView(v.key, v.label, slot.image)}
+                    >
+                      发画布
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+          <input
+            ref={viewUploadRef}
+            type="file"
+            accept={ACCEPT_ATTR}
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              if (file && uploadViewKey) onUploadView(uploadViewKey, file)
+              setUploadViewKey(null)
+              e.target.value = ''
+            }}
+          />
+        </div>
+      )}
 
       <div className="char-look">
         <span className="char-label">关联镜号</span>

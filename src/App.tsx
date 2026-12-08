@@ -3170,8 +3170,8 @@ function Shell() {
       const existing = new Set<string>()
       for (const n of nodesRef.current) {
         if ((n as unknown as AssetNodeType).type !== 'asset') continue
-        const d = n.data as unknown as { designId?: string }
-        if (d.designId) existing.add(d.designId)
+        const d = n.data as unknown as { designId?: string; designViewKey?: string }
+        if (d.designId && !d.designViewKey) existing.add(d.designId)
       }
       const fresh = withImage.filter((d) => !existing.has(d.id))
       const updated = withImage.length - fresh.length
@@ -3179,8 +3179,8 @@ function Shell() {
       setNodes((prev) => {
         const out = prev.map((n) => {
           if ((n as unknown as AssetNodeType).type !== 'asset') return n
-          const data = n.data as unknown as { designId?: string }
-          const design = data.designId ? byId.get(data.designId) : undefined
+          const data = n.data as unknown as { designId?: string; designViewKey?: string }
+          const design = data.designId && !data.designViewKey ? byId.get(data.designId) : undefined
           if (!design) return n
           return {
             ...n,
@@ -3214,6 +3214,55 @@ function Shell() {
       window.setTimeout(() => fitView({ padding: 0.2, minZoom: 0.5, duration: 400 }), 80)
     },
     [setNodes, fitView, missingMedia],
+  )
+
+  /**
+   * 设定卡补充视图 → 画布：按 (designId, designViewKey) 幂等 upsert，与主视图互不覆盖。
+   */
+  const pushDesignView = useCallback(
+    (design: DesignSheet, viewKey: string, viewLabel: string, url: string) => {
+      if (!url || missingMedia.has(url)) {
+        setToast('该补充视图无有效图片，请先生成或上传')
+        window.setTimeout(() => setToast(''), 2400)
+        return
+      }
+      const title = `${design.name} · ${viewLabel}`
+      let existed = false
+      setNodes((prev) => {
+        const out = prev.map((n) => {
+          if ((n as unknown as AssetNodeType).type !== 'asset') return n
+          const data = n.data as unknown as { designId?: string; designViewKey?: string }
+          if (data.designId !== design.id || data.designViewKey !== viewKey) return n
+          existed = true
+          return {
+            ...n,
+            data: {
+              ...n.data,
+              title,
+              kind: design.kind,
+              url,
+              designId: design.id,
+              designViewKey: viewKey,
+            },
+          }
+        })
+        if (!existed) {
+          out.push(
+            newAssetCard(out, {
+              title,
+              kind: design.kind,
+              url,
+              designId: design.id,
+              designViewKey: viewKey,
+            }),
+          )
+        }
+        return out
+      })
+      setToast(existed ? `已更新画布上的「${title}」` : `已发送「${title}」到画布`)
+      window.setTimeout(() => setToast(''), 2400)
+    },
+    [setNodes, missingMedia],
   )
 
   /**
@@ -3819,7 +3868,11 @@ function Shell() {
         }
         const perf = savedCuePerfs[i]
         const hasPerf =
-          perf && (perf.emotion !== 'neutral' || perf.pace !== 'normal' || perf.volume !== 'normal')
+          perf &&
+          (perf.emotion !== 'neutral' ||
+            perf.pace !== 'normal' ||
+            perf.volume !== 'normal' ||
+            Boolean(String(perf.emphasis ?? '').trim()))
         cues.push({
           startMs: blocks[i].startMs,
           endMs: blocks[i].endMs,
@@ -4860,6 +4913,7 @@ function Shell() {
             onPickImageModel={(key) => pickModelKey('image', key)}
             onCanvasDesignIds={onCanvasDesignIds}
             onPush={pushDesigns}
+            onPushView={pushDesignView}
             onAddAssetCard={addAssetCardFromStock}
             onApplyPromptCase={(caseId, slot) => void applyPromptCase(caseId, slot)}
             price={price}

@@ -451,10 +451,12 @@ export default function AudioAssetPanel({
                 <span className="st-hint" style={{ margin: 0 }}>可选</span>
               )}
             </div>
-            <input
+            <textarea
+              className="prompt-box"
+              rows={3}
               value={directorNote}
               onChange={(e) => set({ directorNote: e.target.value })}
-              placeholder="导演说明：如「前两句压低气声，最后一句爆发」"
+              placeholder="可直接粘贴多行 [台词与情绪指令]，或写导演说明（如：前两句压低气声，最后一句爆发）"
               data-timed-voice-director-note
             />
             <button
@@ -545,6 +547,14 @@ export default function AudioAssetPanel({
                           ))}
                         </select>
                       </div>
+                      <input
+                        aria-label={`第 ${idx + 1} 句语气/重音说明`}
+                        value={p.emphasis || ''}
+                        onChange={(e) => updateCuePerf(idx, { emphasis: e.target.value })}
+                        placeholder="语气/重音说明（可选，如：低沉傲慢，“彪哥”重音上扬）"
+                        style={{ fontSize: 11, padding: '3px 6px' }}
+                        data-cue-emphasis={idx}
+                      />
                     </div>
                   )
                 })}

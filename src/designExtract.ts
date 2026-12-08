@@ -1,5 +1,6 @@
 import type { DesignKind, DesignSheet, ProjectShot } from './api'
 import { digestEpisodes } from './charExtract'
+import { buildDesignViewPrompt, designViewRatio } from './designViews'
 import { uid } from './types'
 
 /** 场景/道具的固定生图约束：空镜和隔离参考表，避免参考图污染镜头 */
@@ -201,18 +202,20 @@ export function mergeDesigns(
   return { next, added, updated }
 }
 
-export function designRatio(kind: DesignKind): '16:9' | '1:1' {
-  return kind === 'scene' ? '16:9' : '1:1'
+export function designRatio(kindOrDesign: DesignKind | Pick<DesignSheet, 'kind' | 'subtype'>): '16:9' | '1:1' {
+  if (typeof kindOrDesign === 'string') {
+    return kindOrDesign === 'scene' ? '16:9' : '1:1'
+  }
+  return designViewRatio(kindOrDesign, 'main')
 }
 
-/** 把英文字段拼成一次生图请求：固定后缀 + 项目画风，都是可复用约束 */
+/** 把英文字段拼成一次生图请求：按子类主视图后缀 + 项目画风，都是可复用约束 */
 export function buildDesignPrompt(d: DesignSheet, style?: string): string {
   const base = String(d.promptEn || '').trim()
-  const suffix = d.kind === 'scene' ? SCENE_PLATE_SUFFIX : PROP_SHEET_SUFFIX
   const styleText = String(style || '').trim()
   const withStyle =
     styleText && !base.toLowerCase().includes(styleText.toLowerCase()) ? styleText : ''
-  return [base, suffix, withStyle].filter(Boolean).join(', ')
+  return buildDesignViewPrompt(d, 'main', withStyle)
 }
 
 /** 给拆解输入补场景摘要；场景和镜头都为空时返回空串，由调用方报错 */

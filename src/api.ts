@@ -974,6 +974,8 @@ export type ProjectAsset = {
   tags?: string[]
   /** 来自场景/道具设定卡的稳定标识；手工素材卡为空 */
   designId?: string
+  /** 来自场景/道具设定卡补充视图的槽位标识；主视图为空 */
+  designViewKey?: string
   /** expression-sheet 素材归属的角色名；普通素材为空 */
   characterName?: string
   /**
@@ -991,11 +993,22 @@ export type ProjectAsset = {
 }
 
 export type DesignKind = 'scene' | 'prop'
+export type SceneSubtype = 'general' | 'exterior' | 'interior'
+export type PropSubtype = 'core' | 'normal'
+export type DesignSubtype = SceneSubtype | PropSubtype
+
+export type DesignViewSlot = {
+  image?: string
+  candidates?: string[]
+  activeIdx?: number
+}
 
 /** 场景/道具设定卡：画布发布前的真相源，和 characters 同属项目级设定 */
 export type DesignSheet = {
   id: string
   kind: DesignKind
+  /** 场景/道具子类；旧数据缺省时 scene→general，prop→normal */
+  subtype?: DesignSubtype
   name: string
   /** 出现过的镜号，如 E01-S03；同一地点/道具取并集 */
   refs: string[]
@@ -1006,6 +1019,8 @@ export type DesignSheet = {
   image?: string
   candidates?: string[]
   activeIdx?: number
+  /** 补充/进阶视图槽位（key 为视图标识） */
+  views?: Record<string, DesignViewSlot>
 }
 
 /**
