@@ -13,6 +13,7 @@ import crypto from 'node:crypto'
 import { execFile, spawn } from 'node:child_process'
 import { parseProjectMediaUrl, resolveProjectMediaPath } from './media.mjs'
 import { mediaPath, mediaPathFromUrl, resolveMediaRoot, statePath } from './paths.mjs'
+import { cc0PropsCacheRoot } from './cc0-props.mjs'
 import { blenderProcessEnv } from './blender-bridge.mjs'
 
 const JOBS_DIR = '.blender-jobs'
@@ -176,6 +177,14 @@ export function resolveAssetFile(appRoot, url) {
   const raw = String(url || '').split('?')[0]
   if (!raw) throw new Error('素材地址为空')
   if (/^(https?:|data:|blob:)/i.test(raw)) throw new Error(`素材必须是项目内文件：${raw.slice(0, 80)}`)
+  if (raw.startsWith('/cc0-props/')) {
+    const cacheRoot = cc0PropsCacheRoot(appRoot)
+    const rel = raw.slice('/cc0-props/'.length)
+    const file = path.resolve(cacheRoot, rel)
+    if (!insideDir(cacheRoot, file)) throw new Error(`素材路径越界：${raw}`)
+    if (!fs.existsSync(file)) throw new Error(`素材文件不存在：${raw}`)
+    return file
+  }
   const pm = parseProjectMediaUrl(raw)
   const file = pm
     ? resolveProjectMediaPath(appRoot, pm.name, pm.file)
@@ -225,11 +234,12 @@ async function imageSize(file) {
   }
 }
 
-async function materializeAssets(appRoot, dir, assets) {
+export async function materializeAssets(appRoot, dir, assets) {
   const out = []
   const missing = []
   const list = Array.isArray(assets) ? assets : []
-  const images = list.filter((a) => a?.kind !== 'video-frame')
+  const is3dAsset = (a) => a?.kind === 'model' || a?.kind === 'character-rig'
+  const images = list.filter((a) => a?.kind !== 'video-frame' && !is3dAsset(a))
   const videoIds = new Set(list.filter((a) => a?.kind === 'video-frame').map((a) => a?.videoUrl || a?.url))
   if (images.length > MAX_IMAGES) throw new Error(`最多选择 ${MAX_IMAGES} 张图片`)
   if (videoIds.size > MAX_VIDEOS) throw new Error(`最多选择 ${MAX_VIDEOS} 个视频`)
@@ -238,20 +248,32 @@ async function materializeAssets(appRoot, dir, assets) {
   let totalBytes = 0
   for (const [i, asset] of list.entries()) {
     const key = String(asset?.key || `asset-${i}`)
+    if (asset?.kind === 'character-rig' && !String(asset?.url || '').trim()) {
+      out.push({
+        key,
+        label: String(asset?.label || key),
+        kind: 'character-rig',
+        path: null,
+        placeholder: true,
+        height: Number(asset?.height) > 0 ? Number(asset.height) : 1.7,
+      })
+      continue
+    }
     try {
       const src = resolveAssetFile(appRoot, asset?.url)
       totalBytes += fs.statSync(src).size
       if (totalBytes > MAX_TOTAL_ASSET_BYTES) {
         throw new Error(`素材总大小超过 ${Math.round(MAX_TOTAL_ASSET_BYTES / 1024 / 1024)}MB`)
       }
-      const ext = (path.extname(src).slice(1) || 'png').toLowerCase().replace(/[^a-z0-9]/g, '')
+      const fallbackExt = is3dAsset(asset) ? 'glb' : 'png'
+      const ext = (path.extname(src).slice(1) || fallbackExt).toLowerCase().replace(/[^a-z0-9]/g, '')
       const name = `${safeKey(key, i)}-${crypto.randomBytes(3).toString('hex')}.${ext}`
       const dst = path.join(dir, 'assets', name)
       fs.copyFileSync(src, dst)
 
       // 尺寸上限在落盘时执行：超过 2048px 的图片缩放到 2048 短边，避免 Blender 吃大图。
       let size = null
-      if (asset?.kind !== 'video-frame') {
+      if (asset?.kind !== 'video-frame' && !is3dAsset(asset)) {
         size = await imageSize(dst)
         if (size && Math.max(size.width, size.height) > MAX_ASSET_EDGE) {
           const tmp = `${dst}.scaled.${ext}`
@@ -271,19 +293,30 @@ async function materializeAssets(appRoot, dir, assets) {
       } catch {
         /* 权限失败不影响渲染 */
       }
+      const resolvedKind =
+        asset?.kind === 'video-frame'
+          ? 'video-frame'
+          : asset?.kind === 'model'
+            ? 'model'
+            : asset?.kind === 'character-rig'
+              ? 'character-rig'
+              : 'image'
       out.push({
         key,
         label: String(asset?.label || key),
-        kind: asset?.kind === 'video-frame' ? 'video-frame' : 'image',
+        kind: resolvedKind,
         path: dst,
         width: size?.width || Number(asset?.width) || 0,
-        height: size?.height || Number(asset?.height) || 0,
+        height: resolvedKind === 'character-rig'
+          ? (Number(asset?.height) > 0 ? Number(asset.height) : 1.7)
+          : (size?.height || Number(asset?.height) || 0),
+        ...(asset?.meta && typeof asset.meta === 'object' ? { meta: asset.meta } : {}),
         ...(asset?.videoDuration != null ? { videoDuration: Number(asset.videoDuration) } : {}),
         ...(asset?.frameTime != null ? { frameTime: Number(asset.frameTime) } : {}),
       })
     } catch (e) {
       if (/超过|最多选择/.test(String(e?.message || ''))) throw e
-      missing.push({ key, label: String(asset?.label || key), url: String(asset?.url || ''), reason: (e && e.message) || '读取失败' })
+      missing.push({ key, kind: String(asset?.kind || 'image'), label: String(asset?.label || key), url: String(asset?.url || ''), reason: (e && e.message) || '读取失败' })
     }
   }
   return { assets: out, missing }
@@ -588,6 +621,12 @@ export async function submitRenderJob(input, appRoot) {
     throw e
   }
   const { assets, missing } = materialized
+  const missingModels = missing.filter((m) => m.kind === 'model')
+  if (missingModels.length > 0) {
+    fs.rmSync(dir, { recursive: true, force: true })
+    const desc = missingModels.map((m) => `${m.label || m.key}（${m.reason}）`).join('；')
+    throw new Error(`静态 3D 模型素材缺失：${desc}`)
+  }
   const times = v.times && v.times.length ? v.times : Array.from({ length: Math.max(1, Math.round(v.duration * v.fps)) }, (_, i) => i / v.fps)
   const jobJson = path.join(dir, 'job.json')
   fs.writeFileSync(

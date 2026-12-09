@@ -260,6 +260,8 @@ import {
   submitRenderJob,
 } from './blender.mjs'
 // @ts-ignore 宿主导块 .mjs
+import { compileScultaModel, getScultaStatus } from './sculta.mjs'
+// @ts-ignore 宿主导块 .mjs
 import {
   cancelWhiteboxJob,
   cleanupStaleWhiteboxJobs,
@@ -6580,6 +6582,58 @@ export function createAppHandler({ root }: { root: string }) {
             }
             res.statusCode = 404
             res.end(JSON.stringify({ ok: false, message: '未知的 Blender 接口' }))
+          } catch (e: any) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+
+        // ---- Sculta 静态 3D 模型编译与状态 ----
+        if (url.startsWith('/api/sculta/')) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          const action = url.slice('/api/sculta/'.length)
+          try {
+            if (action === 'status') {
+              const cliPath = new URL(req.url || '', 'http://x').searchParams.get('cliPath') || ''
+              const status = await getScultaStatus({ cliPath })
+              res.end(JSON.stringify({ ok: true, ...status }))
+              return
+            }
+            if (action === 'compile') {
+              if (req.method !== 'POST') {
+                res.statusCode = 405
+                res.end(JSON.stringify({ ok: false, message: '只支持 POST' }))
+                return
+              }
+              const body = await readJson(req)
+              const code = String(body.code || '')
+              const engine = body.engine === 'cli' || body.engine === 'wasm' ? body.engine : 'auto'
+              const cliPath = String(body.cliPath || '')
+              const projectName = String(body.projectName || '').trim()
+              const rawId = String(body.assetId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '')
+              const assetId = rawId || `model-${Date.now().toString(36)}`
+              let outFile: string | undefined
+              let assetUrl: string | undefined
+              let fname: string | undefined
+              if (projectName) {
+                fname = `sculta-${assetId}.glb`
+                outFile = locateProjectMediaFile(root, projectName, fname)
+                assetUrl = `/project-assets/${encodeURIComponent(projectName)}/${encodeURIComponent(fname)}`
+              }
+              const compiled = await compileScultaModel(code, { engine, cliPath, outFile })
+              res.end(JSON.stringify({
+                ok: true,
+                assetId,
+                ...(assetUrl ? { url: assetUrl, file: fname } : {}),
+                engine: compiled.engine,
+                engineVersion: compiled.engineVersion,
+                meta: compiled.meta,
+              }))
+              return
+            }
+            res.statusCode = 404
+            res.end(JSON.stringify({ ok: false, message: '未知的 Sculta 接口' }))
           } catch (e: any) {
             res.statusCode = 400
             res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))

@@ -427,15 +427,16 @@ export function isRenderableSceneCode(code: SceneCode | undefined | null): boole
 }
 
 export type SceneCodeAssetRef = {
-  /** 稳定键，例如 character:chenmo / image:ab12cd34 */
+  /** 稳定键，例如 character:chenmo / image:ab12cd34 / model:room */
   key: string
   url: string
-  kind: 'image' | 'video-frame'
-  source: 'character' | 'design' | 'asset' | 'image' | 'video'
+  kind: 'image' | 'video-frame' | 'model' | 'character-rig'
+  source: 'character' | 'design' | 'asset' | 'image' | 'video' | 'model' | 'character-rig'
   label: string
   contentHash: string
   width?: number
   height?: number
+  meta?: Record<string, unknown>
   videoDuration?: number
   frameTime?: number
 }

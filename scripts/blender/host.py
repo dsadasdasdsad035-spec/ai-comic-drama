@@ -92,11 +92,108 @@ class SceneContext:
                 "path": a.get("path"),
                 "width": a.get("width"),
                 "height": a.get("height"),
+                **({"meta": a["meta"]} if "meta" in a else {}),
+                **({"placeholder": a["placeholder"]} if "placeholder" in a else {}),
                 **({"videoDuration": a["videoDuration"]} if "videoDuration" in a else {}),
                 **({"frameTime": a["frameTime"]} if "frameTime" in a else {}),
             }
             for a in self._assets.values()
         ]
+
+    def _collect_mesh_z_bounds(self, objs):
+        from mathutils import Vector
+        min_z = None
+        max_z = None
+        for obj in objs:
+            if getattr(obj, "type", None) != "MESH":
+                continue
+            for corner in obj.bound_box:
+                w = obj.matrix_world @ Vector(corner)
+                if min_z is None or w.z < min_z:
+                    min_z = w.z
+                if max_z is None or w.z > max_z:
+                    max_z = w.z
+        return min_z, max_z
+
+    def load_model(self, key, location=(0.0, 0.0, 0.0), rotation=(0.0, 0.0, 0.0), scale=1.0, ground=True):
+        """按稳定键导入 .glb 静态 3D 模型，返回父级 Empty（默认底面贴齐 Z=0）。"""
+        item = self._assets.get(str(key))
+        path = item.get("path") if item else None
+        if not path or not os.path.exists(path):
+            raise FileNotFoundError(f"静态 3D 模型不存在：{key}")
+
+        before = set(bpy.data.objects)
+        bpy.ops.import_scene.gltf(filepath=path)
+        created = [o for o in bpy.data.objects if o not in before]
+        if not created:
+            raise RuntimeError(f"导入模型未产生任何对象：{key}")
+
+        root_empty = bpy.data.objects.new(f"Model_{key}", None)
+        self.scene.collection.objects.link(root_empty)
+        created_set = set(created)
+        top_level = [o for o in created if o.parent not in created_set]
+        for o in top_level:
+            o.parent = root_empty
+
+        bpy.context.view_layer.update()
+        if ground:
+            min_z, _ = self._collect_mesh_z_bounds(created)
+            if min_z is not None:
+                for o in top_level:
+                    o.location.z -= min_z
+
+        if isinstance(scale, (int, float)):
+            root_empty.scale = (float(scale), float(scale), float(scale))
+        else:
+            root_empty.scale = tuple(float(v) for v in scale)
+        root_empty.rotation_euler = tuple(float(v) for v in rotation)
+        root_empty.location = tuple(float(v) for v in location)
+        bpy.context.view_layer.update()
+        return root_empty
+
+    def place_character(self, key, location=(0.0, 0.0, 0.0), rotation_z=0.0, height=None):
+        """按角色键导入 CC0 人形 .glb 或生成默认身高占位体，统一贴地 Z=0。"""
+        item = self._assets.get(str(key)) or {}
+        target_h = float(height if height is not None else item.get("height") or 1.7)
+        path = item.get("path")
+
+        if path and os.path.exists(path):
+            root_empty = self.load_model(key, location=(0.0, 0.0, 0.0), rotation=(0.0, 0.0, 0.0), scale=1.0, ground=True)
+            root_empty.name = f"Char_{key}"
+            children = [o for o in bpy.data.objects if o.parent == root_empty]
+            min_z, max_z = self._collect_mesh_z_bounds(children)
+            if min_z is not None and max_z is not None and (max_z - min_z) > 1e-4:
+                s = target_h / (max_z - min_z)
+                root_empty.scale = (s, s, s)
+            root_empty.rotation_euler = (0.0, 0.0, float(rotation_z))
+            root_empty.location = tuple(float(v) for v in location)
+            bpy.context.view_layer.update()
+            return root_empty
+
+        root_empty = bpy.data.objects.new(f"Char_{key}", None)
+        self.scene.collection.objects.link(root_empty)
+
+        body_h = target_h * 0.78
+        head_r = target_h * 0.11
+        bpy.ops.mesh.primitive_cylinder_add(radius=target_h * 0.14, depth=body_h, location=(0.0, 0.0, body_h / 2.0))
+        body = bpy.context.active_object
+        body.name = f"Char_{key}_Body"
+        body.parent = root_empty
+
+        bpy.ops.mesh.primitive_uv_sphere_add(radius=head_r, location=(0.0, 0.0, body_h + head_r))
+        head = bpy.context.active_object
+        head.name = f"Char_{key}_Head"
+        head.parent = root_empty
+
+        bpy.ops.mesh.primitive_cone_add(radius1=head_r * 0.35, depth=head_r * 0.8, location=(0.0, head_r * 1.1, body_h + head_r), rotation=(-1.5708, 0.0, 0.0))
+        facing = bpy.context.active_object
+        facing.name = f"Char_{key}_Facing"
+        facing.parent = root_empty
+
+        root_empty.rotation_euler = (0.0, 0.0, float(rotation_z))
+        root_empty.location = tuple(float(v) for v in location)
+        bpy.context.view_layer.update()
+        return root_empty
 
 
 def reset_scene(job):
