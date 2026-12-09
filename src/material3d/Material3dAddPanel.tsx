@@ -1,7 +1,8 @@
-import type { Cc0PropEntry, DesignSheet, ItchPropEntry, ProjectAsset } from '../api'
+import type { AppSettings, Cc0PropEntry, DesignSheet, ItchPropEntry, ProjectAsset } from '../api'
 import { cc0PropDisplayTitle } from './cc0PropDisplayTitle'
+import Material3dScultaPanel, { type ScultaGeneratedModel } from './Material3dScultaPanel'
 
-export type PropSource = 'project' | 'characters' | 'animals' | 'cc0' | 'itch'
+export type PropSource = 'project' | 'sculta' | 'characters' | 'animals' | 'cc0' | 'itch'
 
 /** 家具分组：清单里的 group 字段，Grab3D 侧才有；Poly Haven 的现代家具归入按品类推导的组 */
 export const FURNITURE_GROUPS: { id: string; label: string }[] = [
@@ -49,6 +50,10 @@ type Props = {
   onAddGltf: (url: string) => void
   onImportCc0: (prop: Cc0PropEntry) => void
   onImportItch: (prop: ItchPropEntry) => void
+  projectName?: string
+  settings?: AppSettings | null
+  onScultaModelReady?: (model: ScultaGeneratedModel) => void
+  toast?: (msg: string) => void
 }
 
 export default function Material3dAddPanel({
@@ -78,6 +83,10 @@ export default function Material3dAddPanel({
   onAddGltf,
   onImportCc0,
   onImportItch,
+  projectName = '',
+  settings = null,
+  onScultaModelReady,
+  toast,
 }: Props) {
   const catalogRows =
     propSource === 'characters'
@@ -221,6 +230,14 @@ export default function Material3dAddPanel({
           </button>
           <button
             type="button"
+            className={propSource === 'sculta' ? 'on' : undefined}
+            onClick={() => onPropSource('sculta')}
+            data-m3d-source-sculta
+          >
+            Sculta 生成
+          </button>
+          <button
+            type="button"
             className={propSource === 'characters' ? 'on' : undefined}
             onClick={() => onPropSource('characters')}
             data-m3d-source-characters
@@ -256,7 +273,17 @@ export default function Material3dAddPanel({
           </button>
         </nav>
 
-        {propSource === 'project' ? (
+        {propSource === 'sculta' ? (
+          <Material3dScultaPanel
+            projectName={projectName}
+            settings={settings}
+            toast={toast}
+            onModelReady={(m) => {
+              onScultaModelReady?.(m)
+              if (!onScultaModelReady) onAddGltf(m.url)
+            }}
+          />
+        ) : propSource === 'project' ? (
           gltfAssets.length === 0 ? (
             <p className="m3d-empty-inline">项目里还没有 GLB/glTF，可用下方库加入或从素材板上传</p>
           ) : (

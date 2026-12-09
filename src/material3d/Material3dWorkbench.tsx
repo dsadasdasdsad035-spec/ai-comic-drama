@@ -896,6 +896,13 @@ export default function Material3dWorkbench({
                 onAddGltf={addGltf}
                 onImportCc0={(p) => void importCc0ToAssets(p)}
                 onImportItch={(p) => void importItchToAssets(p)}
+                projectName={projectName}
+                toast={toast}
+                onScultaModelReady={(m) => {
+                  const bust = m.meta?.codeHash || String(Date.now())
+                  const nextUrl = `${m.url}${m.url.includes('?') ? '&' : '?'}v=${encodeURIComponent(bust)}`
+                  addGltf(nextUrl)
+                }}
               />
             ) : null}
             {railTab === 'compose' ? (

@@ -16,7 +16,8 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { execFile, spawn } from 'node:child_process'
 import { mediaPath, statePath } from './paths.mjs'
-import { CASE_MEDIA_SUBDIR } from './prompt-cases.mjs'
+
+const CASE_MEDIA_SUBDIR = 'prompt-cases'
 
 /** 作业状态根下的子目录；与 Blender 作业分开，清理互不影响 */
 const JOBS_DIR = '.rea-jobs'

@@ -35,7 +35,6 @@ import { createStageToolSet, createPiNativeToolSet, type StageToolSet } from './
 import type { CharacterExpressionSheet, CharacterSheet } from '../characters'
 import { readCharacters, type ProjectChar } from '../charMap'
 import { createMaterialTools } from './materialTools'
-import { createPromptCaseTools } from './promptCaseTools'
 import { createKnowledgeTools, KNOWLEDGE_TOOL_NAMES } from './knowledgeTools'
 import { defineTool, type ToolDef } from './tool'
 import { collectShotReferences, limitReferences } from '../shotReferences'
@@ -1067,8 +1066,6 @@ export function createBuiltinPlatformTools(input: BuiltinPlatformCtx): ToolDef[]
   byName.set('generate_clip', createGenerateClipTool(input))
   byName.set('generate_voice', createGenerateVoiceTool(input))
   byName.set('generate_narration', createGenerateNarrationTool(input))
-  // 案例库是全局作用域，与 list_projects 同层：不碰项目快照，未选项目也能查
-  for (const t of createPromptCaseTools()) byName.set(t.name, t)
   // 知识库：会话标识从上下文注入，工具参数里没有任何库字段（作用域由服务端钉死）
   for (const t of createKnowledgeTools({ sessionId: () => input.sessionId || '' })) {
     byName.set(t.name, t)
@@ -1122,9 +1119,6 @@ const PLATFORM_READ_TOOL_NAMES = [
   'read_asset_detail',
   'list_camera_lexicon',
   'get_camera_lexicon',
-  'list_prompt_cases',
-  'get_prompt_case',
-  'read_prompt_case_facets',
   'read_skill',
   'read_skill_text',
   'read_skill_file',

@@ -260,17 +260,7 @@ import {
   submitRenderJob,
 } from './blender.mjs'
 // @ts-ignore 宿主导块 .mjs
-import { compileScultaModel, getScultaStatus } from './sculta.mjs'
-// @ts-ignore 宿主导块 .mjs
-import {
-  cancelWhiteboxJob,
-  cleanupStaleWhiteboxJobs,
-  getWhiteboxJob,
-  listWhiteboxJobs,
-  shutdownWhiteboxJobs,
-  submitWhiteboxJob,
-  whiteboxHealth,
-} from './whitebox.mjs'
+import { compileScultaModel, extractScultaCodeBlock, getScultaSpecText, getScultaStatus } from './sculta.mjs'
 // @ts-ignore 宿主导块 .mjs
 import { ingestShot3dReference } from './shot3d-ingest.mjs'
 import {
@@ -306,30 +296,6 @@ import {
   touchSession as touchCreativeSession,
 } from './creative.mjs'
 import { promoteReversePack, reversePackToText } from './creative-promote.mjs'
-import {
-  caseFacetCounts as countPromptCaseFacets,
-  caseFacetSkeleton as getPromptCaseFacetSkeleton,
-  caseFacets as listPromptCaseFacets,
-  deleteCase as deletePromptCase,
-  deleteCaseFacet as deletePromptCaseFacet,
-  getCase as getPromptCase,
-  getCaseFacets as getPromptCaseFacets,
-  importCasesFromSource as importPromptCases,
-  listCaseSources as listPromptCaseSources,
-  listCases as listPromptCases,
-  patchCase as patchPromptCase,
-  previewCasesFromSource as previewPromptCases,
-  refreshCaseFacets as refreshPromptCaseFacets,
-  restoreCaseFacet as restorePromptCaseFacet,
-  saveCase as savePromptCase,
-  setCaseFacets as setPromptCaseFacets,
-} from './prompt-cases.mjs'
-import {
-  groupFacetPairs,
-  listTaxonomy as listFacetTaxonomy,
-  loadTaxonomy as loadFacetTaxonomy,
-  validateFacetPairs,
-} from './prompt-taxonomy.mjs'
 import {
   cancelReverseJob,
   createReverseJob,
@@ -3374,27 +3340,8 @@ export function runServerStartupTasks(root: string) {
    * 灌之前先比对 settings 里的哈希标记，已灌过同版本直接返回（一次 SELECT）。
    * 失败只打日志——用户仍可手工跑 scripts/sync-case-sources.mjs。
    */
-  void (async () => {
-    try {
-      const { seedPromptCases } = await import('./prompt-cases-seed.mjs')
-      const result = seedPromptCases(root, resolveRoot(root), {
-        log: (line: string) => console.log(line),
-      })
-      if (!result.seeded && result.reason && result.reason !== '已灌入过同版本种子') {
-        console.log(`[prompt-cases] 内置种子未灌入：${result.reason}`)
-      }
-    } catch (e) {
-      console.log(`[prompt-cases] 内置种子加载失败：${(e as Error)?.message || e}`)
-    }
-  })()
-
   try {
     cleanupStaleJobs(root)
-  } catch {
-    /* 清理失败不阻塞启动 */
-  }
-  try {
-    cleanupStaleWhiteboxJobs(root)
   } catch {
     /* 清理失败不阻塞启动 */
   }
@@ -3414,7 +3361,6 @@ export function runServerStartupTasks(root: string) {
 /** 退出前释放渲染作业与草稿 */
 export function runServerShutdownTasks() {
   shutdownRenderJobs()
-  shutdownWhiteboxJobs()
   discardAllDrafts()
 }
 
@@ -4118,376 +4064,6 @@ export function createAppHandler({ root }: { root: string }) {
           } catch (e: any) {
             res.statusCode = 502
             res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
-          }
-          return
-        }
-
-        // ---- 提示词案例库：全局作用域，不挂项目 ----
-        if (url === '/api/prompt-cases' || url.startsWith('/api/prompt-cases/')) {
-          res.setHeader('Content-Type', 'application/json; charset=utf-8')
-          const rootDir = resolveRoot(root)
-          try {
-            dbPath(rootDir)
-            const tail = url.slice('/api/prompt-cases'.length).replace(/^\/+/, '')
-            const q = new URL(req.url || '', 'http://x').searchParams
-
-            /** 分面参数在 URL 上重复出现：`facet=genre:a&facet=genre:b` */
-            const facetQuery = () => {
-              const taxonomy = loadFacetTaxonomy(rootDir)
-              const parsed = validateFacetPairs(taxonomy, q.getAll('facet'))
-              return {
-                taxonomy,
-                groups: groupFacetPairs(parsed.valid),
-                invalidFacets: parsed.invalid,
-              }
-            }
-            const caseQuery = (extra: Record<string, unknown> = {}) => ({
-              q: q.get('q') || '',
-              source: q.get('source') || '',
-              model: q.get('model') || '',
-              category: q.get('category') || '',
-              favorite: q.get('favorite') === '1',
-              sort: q.get('sort') || '',
-              page: q.get('page') || undefined,
-              pageSize: q.get('pageSize') || undefined,
-              ...extra,
-            })
-            const facetState = (caseId: string) => {
-              const all = getPromptCaseFacets(rootDir, caseId, { includeSuppressed: true })
-              return {
-                facets: all.filter((f: any) => !f.suppressed),
-                suppressedFacets: all.filter((f: any) => f.suppressed),
-              }
-            }
-
-            if (!tail && req.method === 'GET') {
-              const { taxonomy, groups, invalidFacets } = facetQuery()
-              // 非法轴/值不降级成「忽略该条件」：那会让用户以为筛选生效了，其实是全库
-              if (invalidFacets.length) {
-                res.end(
-                  JSON.stringify({
-                    ok: true,
-                    cases: [],
-                    total: 0,
-                    page: 1,
-                    pageSize: 24,
-                    totalPages: 1,
-                    invalidFacets,
-                    facets: listPromptCaseFacets(rootDir),
-                    facetCounts: [],
-                    taxonomyVersion: taxonomy.version,
-                  }),
-                )
-                return
-              }
-              const query = caseQuery({ facetGroups: groups })
-              const list = listPromptCases(rootDir, query)
-              res.end(
-                JSON.stringify({
-                  ok: true,
-                  ...list,
-                  facets: listPromptCaseFacets(rootDir),
-                  facetCounts: countPromptCaseFacets(rootDir, query),
-                  taxonomyVersion: taxonomy.version,
-                }),
-              )
-              return
-            }
-
-            if (tail === 'facets' && req.method === 'GET') {
-              const { taxonomy, groups, invalidFacets } = facetQuery()
-              if (invalidFacets.length) {
-                res.end(JSON.stringify({ ok: true, counts: [], invalidFacets, taxonomyVersion: taxonomy.version, taxonomy: listFacetTaxonomy(taxonomy) }))
-                return
-              }
-              const counts = countPromptCaseFacets(rootDir, caseQuery({ facetGroups: groups }))
-              res.end(
-                JSON.stringify({
-                  ok: true,
-                  facets: listPromptCaseFacets(rootDir),
-                  counts,
-                  // 按轴骨架：案例覆盖数必须 COUNT(DISTINCT case_id)，不能把 counts 里
-                  // 同轴各值的条数相加（一条案例在同一轴可以有多值，相加会重复统计）
-                  axisCases: getPromptCaseFacetSkeleton(rootDir),
-                  invalidFacets: [],
-                  taxonomyVersion: taxonomy.version,
-                  taxonomy: listFacetTaxonomy(taxonomy),
-                }),
-              )
-              return
-            }
-
-            if (tail === 'sources' && req.method === 'GET') {
-              res.end(JSON.stringify({ ok: true, sources: listPromptCaseSources() }))
-              return
-            }
-
-            // 预览只回摘要与令牌；提交只认预览签发过的 id
-            if (tail === 'import' && req.method === 'POST') {
-              const body = await readJson(req)
-              if (body?.preview) {
-                const result = await previewPromptCases(
-                  {
-                    source: body?.source,
-                    q: body?.q,
-                    model: body?.model,
-                    category: body?.category,
-                    limit: body?.limit,
-                  },
-                  {},
-                )
-                res.end(JSON.stringify({ ok: true, ...result }))
-                return
-              }
-              const result = await importPromptCases(rootDir, {
-                source: body?.source,
-                token: body?.token,
-                ids: body?.ids,
-              })
-              res.end(JSON.stringify({ ok: true, ...result }))
-              return
-            }
-
-            // ---- 自有片反推：作业化，轮询查进度 ----
-            if (tail === 'reverse/health' && req.method === 'GET') {
-              const health = await reaHealth({ bin: q.get('bin') || '', force: q.get('force') === '1' })
-              // 可选视觉模型：只回 key/label/model 与是否就是默认，不回 Key
-              const visionModels = listVisionModelOptions()
-              res.end(
-                JSON.stringify({
-                  ok: true,
-                  health,
-                  tiers: listReverseTiers(),
-                  visionModels,
-                }),
-              )
-              return
-            }
-
-            if (tail === 'reverse' && req.method === 'POST') {
-              const body = await readJson(req)
-              // 源视频必须是项目媒体里的视频：只收项目名 + 站内 URL，不接受任意本地路径
-              const project = safeProjectName(String(body?.project || ''))
-              const mediaUrl = String(body?.videoUrl || '').trim()
-              if (!project || !mediaUrl) {
-                res.statusCode = 400
-                res.end(JSON.stringify({ ok: false, message: '需要 project 与 videoUrl' }))
-                return
-              }
-              const project2 = readProject(resolveRoot(root), project)
-              if (!project2) {
-                res.statusCode = 404
-                res.end(JSON.stringify({ ok: false, message: `项目不存在：${project}` }))
-                return
-              }
-              const pm = parseProjectMediaUrl(mediaUrl)
-              if (!pm || pm.name !== project) {
-                res.statusCode = 400
-                res.end(JSON.stringify({ ok: false, message: `视频不在项目媒体里：${mediaUrl}` }))
-                return
-              }
-              let local = ''
-              try {
-                local = resolveProjectMediaPath(root, pm.name, pm.file)
-              } catch (e: any) {
-                res.statusCode = 400
-                res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
-                return
-              }
-              if (!fs.existsSync(local)) {
-                res.statusCode = 400
-                res.end(JSON.stringify({ ok: false, message: `视频文件不存在：${mediaUrl}` }))
-                return
-              }
-              const asset = (project2.assets || []).find(
-                (a: any) => String(a?.url || '').split('?')[0] === mediaUrl.split('?')[0],
-              )
-              /**
-               * 视觉模型：面板传了 vlmModelKey 就用它，否则跟「默认路由 → 视觉」。
-               * 一律经应用内的中转端点（SSE→JSON + apimart 代理），子进程只拿
-               * 内部令牌，拿不到渠道 Key。
-               */
-              const wantedKey = String(body?.vlmModelKey || '').trim()
-              const picked = pickVisionModel(wantedKey)
-              const internalToken = String(process.env.SB_STUDIO_INTERNAL_TOKEN || '').trim()
-              const selfBase = `http://127.0.0.1:${req.socket?.localPort || process.env.SB_PORT || 5273}`
-              const vlm =
-                picked.entry && picked.provider
-                  ? {
-                      ...vlmEnvFrom(picked.entry, picked.provider, {
-                        localProxy: `${selfBase}/api/prompt-cases/vlm-proxy`,
-                        internalToken,
-                      }),
-                      modelLabel: `${picked.entry.label || picked.entry.model}（${picked.provider.label || picked.provider.kind}）`,
-                    }
-                  : { env: {}, configured: false, modelLabel: '' }
-              if (body?.useVlm !== false && !vlm.configured) {
-                // 分情况给原因：模型的 Key 与内部令牌是两件事，混成一句话会误导用户
-                const reason = !picked.entry
-                  ? picked.error === 'model-key-not-found'
-                    ? `找不到视觉模型「${wantedKey}」，它可能已被删除或未启用`
-                    : '设置里还没有启用的视觉模型'
-                  : !picked.provider
-                    ? `模型「${picked.entry.label || picked.entry.model}」指向的渠道不存在`
-                    : '视觉复核通道未就绪（内部令牌缺失）'
-                res.statusCode = 400
-                res.end(JSON.stringify({ ok: false, kind: 'vlm-unavailable', message: `反推无法开启视觉复核：${reason}` }))
-                return
-              }
-              const job = await createReverseJob(root, {
-                videoPath: local,
-                videoUrl: mediaUrl,
-                durationSec: Number(body?.durationSec) || 0,
-                tier: body?.tier,
-                title: String(body?.title || asset?.title || ''),
-                useVlm: body?.useVlm !== false,
-                vlm,
-              })
-              res.end(JSON.stringify({ ok: true, job, vlmConfigured: vlm.configured }))
-              return
-            }
-
-            if (tail.startsWith('reverse/') && req.method === 'GET') {
-              const id = decodeURIComponent(tail.slice('reverse/'.length))
-              const job = getReverseJob(id)
-              if (!job) {
-                res.statusCode = 404
-                res.end(JSON.stringify({ ok: false, message: `拆解作业不存在：${id || '(空)'}` }))
-                return
-              }
-              res.end(JSON.stringify({ ok: true, job }))
-              return
-            }
-
-            if (tail.startsWith('reverse/') && req.method === 'DELETE') {
-              const id = decodeURIComponent(tail.slice('reverse/'.length))
-              const job = cancelReverseJob(id)
-              if (!job) {
-                res.statusCode = 404
-                res.end(JSON.stringify({ ok: false, message: `拆解作业不存在：${id || '(空)'}` }))
-                return
-              }
-              res.end(JSON.stringify({ ok: true, job }))
-              return
-            }
-
-            if (tail.startsWith('reverse/') && tail.endsWith('/adopt') && req.method === 'POST') {
-              const id = decodeURIComponent(tail.slice('reverse/'.length, -'/adopt'.length))
-              const job = getReverseJob(id)
-              if (!job) {
-                res.statusCode = 404
-                res.end(JSON.stringify({ ok: false, message: `拆解作业不存在：${id || '(空)'}` }))
-                return
-              }
-              if (job.status !== 'done') {
-                res.statusCode = 400
-                res.end(JSON.stringify({ ok: false, message: '作业还没完成，不能存入案例库' }))
-                return
-              }
-              const body = await readJson(req).catch(() => ({}))
-              const adopted = adoptReverseJob(id, { title: body?.title })
-              const saved = savePromptCase(rootDir, adopted)
-              // 逐镜制作方式落到 style-medium，详情页才能按「怎么做的」筛
-              const facets = refreshPromptCaseFacets(rootDir, saved.id)
-              res.end(JSON.stringify({ ok: true, case: { ...saved, facets } }))
-              return
-            }
-
-            if (!tail) {
-              res.statusCode = 405
-              res.end(JSON.stringify({ ok: false, message: '只支持 GET' }))
-              return
-            }
-
-            const id = decodeURIComponent(tail.split('/')[0] || '')
-            const sub = tail.split('/')[1] || ''
-
-            if (!sub && req.method === 'GET') {
-              const one = getPromptCase(rootDir, id)
-              if (!one) {
-                res.statusCode = 404
-                res.end(JSON.stringify({ ok: false, message: `案例不存在：${id || '(空)'}` }))
-                return
-              }
-              res.end(JSON.stringify({ ok: true, case: { ...one, ...facetState(id) } }))
-              return
-            }
-
-            if (sub === 'facets' && req.method === 'PATCH') {
-              const one = getPromptCase(rootDir, id)
-              if (!one) {
-                res.statusCode = 404
-                res.end(JSON.stringify({ ok: false, message: `案例不存在：${id || '(空)'}` }))
-                return
-              }
-              const body = await readJson(req)
-              const taxonomy = loadFacetTaxonomy(rootDir)
-              const toPairs = (raw: unknown) =>
-                (Array.isArray(raw) ? raw : []).map((x: any) =>
-                  typeof x === 'string' ? x : `${x?.axis || ''}:${x?.value || ''}`,
-                )
-              const add = validateFacetPairs(taxonomy, toPairs(body?.add))
-              const remove = validateFacetPairs(taxonomy, toPairs(body?.remove))
-              const restore = validateFacetPairs(taxonomy, toPairs(body?.restore))
-              const invalidFacets = [...add.invalid, ...remove.invalid, ...restore.invalid]
-              if (invalidFacets.length) {
-                res.statusCode = 400
-                res.end(
-                  JSON.stringify({
-                    ok: false,
-                    kind: 'invalid-facet',
-                    message: '分面参数不合法',
-                    invalidFacets,
-                  }),
-                )
-                return
-              }
-              if (add.valid.length) {
-                setPromptCaseFacets(
-                  rootDir,
-                  id,
-                  add.valid.map((p) => ({ axis: p.axis, value: p.value, source: 'manual' })),
-                  { taxonomyVersion: taxonomy.version },
-                )
-              }
-              for (const p of remove.valid) deletePromptCaseFacet(rootDir, id, p.axis, p.value)
-              for (const p of restore.valid) restorePromptCaseFacet(rootDir, id, p.axis, p.value)
-              const updated = getPromptCase(rootDir, id)
-              res.end(JSON.stringify({ ok: true, case: { ...updated, ...facetState(id) } }))
-              return
-            }
-
-            if (!sub && req.method === 'PATCH') {
-              const body = await readJson(req)
-              const patched = patchPromptCase(rootDir, id, {
-                ...(body?.note !== undefined ? { note: body.note } : {}),
-                ...(body?.favorite !== undefined ? { favorite: Boolean(body.favorite) } : {}),
-              })
-              if (!patched) {
-                res.statusCode = 404
-                res.end(JSON.stringify({ ok: false, message: `案例不存在：${id || '(空)'}` }))
-                return
-              }
-              res.end(JSON.stringify({ ok: true, case: patched }))
-              return
-            }
-
-            if (!sub && req.method === 'DELETE') {
-              const removed = deletePromptCase(rootDir, id)
-              if (!removed) {
-                res.statusCode = 404
-                res.end(JSON.stringify({ ok: false, message: `案例不存在：${id || '(空)'}` }))
-                return
-              }
-              res.end(JSON.stringify({ ok: true, removed: true }))
-              return
-            }
-
-            res.statusCode = 405
-            res.end(JSON.stringify({ ok: false, message: '不支持的方法' }))
-          } catch (e: any) {
-            res.statusCode = Number(e?.status) || 400
-            res.end(JSON.stringify({ ok: false, kind: e?.kind || 'prompt-case-error', message: e?.message || String(e) }))
           }
           return
         }
@@ -6632,75 +6208,133 @@ export function createAppHandler({ root }: { root: string }) {
               }))
               return
             }
+            if (action === 'generate') {
+              if (req.method !== 'POST') {
+                res.statusCode = 405
+                res.end(JSON.stringify({ ok: false, message: '只支持 POST' }))
+                return
+              }
+              const body = await readJson(req)
+              const modelKey = String(body.modelKey || '').trim() || undefined
+              const picked = pickModel('text', modelKey)
+              const entry = picked.entry
+              const provider = picked.provider
+              if (!entry || !provider) throw new Error('没有可用的文本模型，请在设置页配置模型')
+              const key = providerKey(provider)
+              if (!key) throw new Error('所选文本模型缺少 API Key')
+              const base = String(provider.baseUrl || 'https://ark.cn-beijing.volces.com/api/v3').replace(/\/+$/, '')
+
+              const engine = body.engine === 'cli' || body.engine === 'wasm' ? body.engine : 'auto'
+              const cliPath = String(body.cliPath || '')
+              const projectName = String(body.projectName || '').trim()
+              const rawId = String(body.assetId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '')
+              const assetId = rawId || `model-${Date.now().toString(36)}`
+              let outFile: string | undefined
+              let assetUrl: string | undefined
+              let fname: string | undefined
+              if (projectName) {
+                fname = `sculta-${assetId}.glb`
+                outFile = locateProjectMediaFile(root, projectName, fname)
+                assetUrl = `/project-assets/${encodeURIComponent(projectName)}/${encodeURIComponent(fname)}`
+              }
+
+              const specText = await getScultaSpecText(6000)
+              const currentCode = String(body.currentCode || '').trim()
+              const sysLines = [
+                '你是 Sculta 3D 建模专家。请根据用户需求输出合法的 Sculta-Pipe 静态 3D 模型代码。',
+                '要求：',
+                '1. 单位为米（1 unit = 1m），尽量让结构比例写实、部件命名清晰。',
+                '2. 必须将完整可执行的 Sculta-Pipe 代码包裹在 ```sculta 代码块中，并在代码块外用 1-2 句中文简述建模结果。',
+                '',
+                '## Sculta 官方语法规范',
+                specText,
+              ]
+              if (currentCode) {
+                sysLines.push('', '## 当前已有 Sculta 代码（在此基础上增量修改）', '```sculta', currentCode, '```')
+              }
+
+              const history = Array.isArray(body.messages)
+                ? body.messages
+                    .filter((m: any) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+                    .map((m: any) => ({ role: m.role, content: m.content }))
+                : []
+              if (!history.length) throw new Error('请输入建模描述')
+
+              const convo: { role: string; content: string }[] = [
+                { role: 'system', content: sysLines.join('\n') },
+                ...history,
+              ]
+
+              const MAX_RETRIES = 2
+              let lastCode = ''
+              let lastExplanation = ''
+              let lastError = ''
+
+              for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+                const r = await fetch(`${base}/chat/completions`, {
+                  method: 'POST',
+                  headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    model: entry.model,
+                    temperature: 0.2,
+                    messages: convo,
+                  }),
+                  signal: AbortSignal.timeout(60_000),
+                })
+                if (!r.ok) {
+                  const errTxt = await r.text().catch(() => '')
+                  throw new Error(`模型请求失败 (${r.status})：${errTxt.slice(0, 200)}`)
+                }
+                const raw = await r.text()
+                const j = parseChatBody(raw, r.headers.get('content-type') || '')
+                const reply = String((j as any)?.choices?.[0]?.message?.content ?? (j as any)?.reply ?? '').trim()
+                if (!reply) throw new Error('模型未返回内容')
+
+                const extracted = extractScultaCodeBlock(reply)
+                lastCode = extracted.code
+                lastExplanation = extracted.explanation
+
+                try {
+                  const compiled = await compileScultaModel(lastCode, { engine, cliPath, outFile })
+                  res.end(JSON.stringify({
+                    ok: true,
+                    assetId,
+                    ...(assetUrl ? { url: assetUrl, file: fname } : {}),
+                    code: lastCode,
+                    explanation: lastExplanation || '已生成并编译 Sculta 静态模型。',
+                    retries: attempt,
+                    engine: compiled.engine,
+                    engineVersion: compiled.engineVersion,
+                    meta: compiled.meta,
+                  }))
+                  return
+                } catch (compileErr: any) {
+                  lastError = compileErr?.message || String(compileErr)
+                  if (attempt < MAX_RETRIES) {
+                    convo.push({ role: 'assistant', content: reply })
+                    convo.push({
+                      role: 'user',
+                      content: `上面的 Sculta 代码编译失败，报错如下：\n${lastError}\n请严格按 Sculta 语法规范修复，并重新输出完整可编译的 \`\`\`sculta 代码块。`,
+                    })
+                  }
+                }
+              }
+
+              res.statusCode = 400
+              res.end(JSON.stringify({
+                ok: false,
+                message: `自动修正 ${MAX_RETRIES} 次后仍编译失败：${lastError}`,
+                code: lastCode,
+                explanation: lastExplanation,
+                retries: MAX_RETRIES,
+              }))
+              return
+            }
             res.statusCode = 404
             res.end(JSON.stringify({ ok: false, message: '未知的 Sculta 接口' }))
           } catch (e: any) {
             res.statusCode = 400
             res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
-          }
-          return
-        }
-
-        // ---- 视频转白模：体检 / 提交 / 进度 / 取消 ----
-        //
-        // 环境不合格时提交返回 code='env-missing' 并附体检明细，
-        // 前端据此展示缺什么、怎么装。绝不返回占位产物（见 spec）。
-        if (url.startsWith('/api/whitebox/')) {
-          res.setHeader('Content-Type', 'application/json; charset=utf-8')
-          const action = url.slice('/api/whitebox/'.length)
-          try {
-            if (action === 'health') {
-              const refresh = new URL(req.url || '', 'http://x').searchParams.get('refresh') === '1'
-              res.end(JSON.stringify(await whiteboxHealth(root, { refresh })))
-              return
-            }
-            if (action === 'jobs') {
-              if (req.method !== 'POST') {
-                res.statusCode = 405
-                res.end(JSON.stringify({ ok: false, message: '只支持 POST' }))
-                return
-              }
-              const body = await readJson(req)
-              const job = await submitWhiteboxJob(body, root)
-              res.end(JSON.stringify({ ok: true, job }))
-              return
-            }
-            if (action === 'progress') {
-              const id = new URL(req.url || '', 'http://x').searchParams.get('id') || ''
-              const job = getWhiteboxJob(id)
-              if (!job) throw new Error('作业不存在或已清理')
-              res.end(JSON.stringify({ ok: true, job }))
-              return
-            }
-            if (action === 'list') {
-              res.end(JSON.stringify({ ok: true, jobs: listWhiteboxJobs() }))
-              return
-            }
-            if (action === 'cancel') {
-              if (req.method !== 'POST') {
-                res.statusCode = 405
-                res.end(JSON.stringify({ ok: false, message: '只支持 POST' }))
-                return
-              }
-              const body = await readJson(req)
-              const job = cancelWhiteboxJob(String(body.id || ''))
-              if (!job) throw new Error('作业不存在')
-              res.end(JSON.stringify({ ok: true, job }))
-              return
-            }
-            res.statusCode = 404
-            res.end(JSON.stringify({ ok: false, message: '未知的白模接口' }))
-          } catch (e: any) {
-            const code = e?.code === 'env-missing' ? 409 : 400
-            res.statusCode = code
-            res.end(
-              JSON.stringify({
-                ok: false,
-                code: e?.code || 'error',
-                message: e?.message || String(e),
-                ...(e?.health ? { health: e.health } : {}),
-              }),
-            )
           }
           return
         }

@@ -319,3 +319,41 @@ export async function compileScultaModel(code, options = {}) {
     meta,
   }
 }
+
+let cachedScultaSpecText = null
+
+/**
+ * 读取并缓存 sculta-3d 内置的官方语法手册（安全截断至 ~6000 字符），供 LLM 提示词注入。
+ */
+export async function getScultaSpecText(maxChars = 6000) {
+  if (cachedScultaSpecText !== null) return cachedScultaSpecText.slice(0, maxChars)
+  try {
+    const mod = await import('sculta-3d')
+    if (typeof mod.getSpec === 'function') {
+      const raw = await mod.getSpec()
+      const text = typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2)
+      cachedScultaSpecText = text
+      return text.slice(0, maxChars)
+    }
+  } catch {
+    /* fallback below */
+  }
+  cachedScultaSpecText =
+    'Sculta-Pipe syntax: assign named primitives with `name = box(w, d, h)`, `cyl(r, h)`, `sphere(r)`, and chain transforms/booleans with `| translate(x, y, z) | rotate(rx, ry, rz) | cut(...) | union(...)`. Units are meters.'
+  return cachedScultaSpecText.slice(0, maxChars)
+}
+
+/**
+ * 从 LLM 回复中提取 Sculta-Pipe 代码块与自然语言说明。
+ */
+export function extractScultaCodeBlock(text) {
+  const raw = String(text || '').trim()
+  const fenceRe = /```(?:sculta|pipe|text|)?\s*\n([\s\S]*?)```/i
+  const match = raw.match(fenceRe)
+  if (match) {
+    const code = match[1].trim()
+    const explanation = raw.replace(match[0], '').trim()
+    return { code, explanation }
+  }
+  return { code: raw, explanation: '' }
+}

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { compileScultaModel, detectScultaCli, getScultaStatus, parseGlbGeometryMeta } from './server/sculta.mjs'
+import { compileScultaModel, detectScultaCli, extractScultaCodeBlock, getScultaSpecText, getScultaStatus, parseGlbGeometryMeta } from './server/sculta.mjs'
 
 async function main() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'verify-sculta-'))
@@ -117,6 +117,13 @@ exit 0
     assert.deepEqual(mapped.bbox.max, [4, 2, 2.5])
     assert.deepEqual(mapped.bbox.size, [4, 3, 2.5])
     assert.equal(mapped.parts[0].name, 'room_node')
+
+    // 7. getScultaSpecText + extractScultaCodeBlock
+    const specText = await getScultaSpecText(2000)
+    assert.ok(typeof specText === 'string' && specText.length > 20 && specText.length <= 2000, 'spec text should be non-empty and bounded')
+    const extracted = extractScultaCodeBlock('好的，已生成一张书桌：\n```sculta\ndesk = box(1.6, 0.8, 0.75)\n```\n尺寸为 1.6m x 0.8m。')
+    assert.equal(extracted.code, 'desk = box(1.6, 0.8, 0.75)')
+    assert.match(extracted.explanation, /书桌/)
 
     console.log('verify-sculta-compile: ALL PASSED')
   } finally {

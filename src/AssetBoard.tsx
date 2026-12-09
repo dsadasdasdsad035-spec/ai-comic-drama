@@ -44,11 +44,9 @@ import { BoardListToolbar } from './BoardListToolbar'
 import { BOARD_LIST_PAGE_SIZE, designListMatch, useBoardListFilter } from './boardListFilter'
 import CharacterBoard, { type CharacterBoardProps } from './CharacterBoard'
 import { MATERIAL_TAB_CHARACTER_KEY } from './shell/route'
-import PromptCaseTab from './promptCases/PromptCaseTab'
 import PromptLensTab from './promptLens/PromptLensTab'
 import HotspotTab from './hotspot/HotspotTab'
 import VoiceLibraryTab from './voices/VoiceLibraryTab'
-import WhiteboxTab from './whitebox/WhiteboxTab'
 
 const LazyMaterial3dStudio = lazy(() => import('./material3d/Material3dStudio'))
 
@@ -57,11 +55,9 @@ type MaterialTab =
   | 'video'
   | 'character'
   | 'studio3d'
-  | 'prompt-cases'
   | 'prompt-lens'
   | 'hotspot'
   | 'voices'
-  | 'whitebox'
 
 function readInitialMaterialTab(): MaterialTab {
   try {
@@ -95,8 +91,6 @@ type Props = {
   missing: Set<string>
   /** <img> 加载失败时补记缺失 */
   onImageMissing: (ref: string) => void
-  /** 提示词案例「应用到当前镜头」：写画面提示词或出片正文 */
-  onApplyPromptCase?: (caseId: string, slot: 'prompt' | 'videoPrompt') => void
   /** 侧栏「素材」徽标：设定卡条数 */
   projectAspect?: string
   onDesignCountChange?: (count: number) => void
@@ -105,17 +99,16 @@ type Props = {
   'embedded' | 'settings' | 'stagePick' | 'onPickStage' | 'projectName' | 'price' | 'toast' | 'missing' | 'onImageMissing'
 >
 
-/** 非设定类 tab（video / studio3d / prompt-cases / prompt-guide / whitebox）不走设定卡列表，
+/** 非设定类 tab（video / studio3d / prompt-lens / hotspot / voices）不走设定卡列表，
  *  但列表工具栏与空态文案在这里共用一份索引。给个兜底文案，避免索引越界。 */
-const KIND_LABEL: Record<DesignKind | 'whitebox', string> = {
+const KIND_LABEL: Record<DesignKind, string> = {
   scene: '场景',
   prop: '道具',
-  whitebox: '白模',
 }
 
 /** 设定卡列表只对 scene/prop 有意义；其它 tab 落到这里时用中性文案 */
 function kindLabel(tab: MaterialTab): string {
-  return tab === 'scene' || tab === 'prop' || tab === 'whitebox' ? KIND_LABEL[tab] : '素材'
+  return tab === 'scene' || tab === 'prop' ? KIND_LABEL[tab] : '素材'
 }
 
 /**
@@ -133,7 +126,6 @@ export default function AssetBoard({
   onPush,
   onPushView,
   onAddAssetCard,
-  onApplyPromptCase,
   toast,
   price,
   missing,
@@ -641,17 +633,13 @@ export default function AssetBoard({
    * 之前初始值是 0，于是徽标在打开 Tab 之前恒显示 0，而库里其实有货；
    * 未知就该显示未知，不能显示一个错的数字。
    */
-  const [caseCount, setCaseCount] = useState<number | null>(null)
-  /** 写作指南条数：同样 null 表示还没读过 */
-  const [importOpen, setImportOpen] = useState(false)
-  const [reverseOpen, setReverseOpen] = useState(false)
   useEffect(() => {
     setStudio3dCount((project?.material3dScenes || []).length)
   }, [project?.material3dScenes])
   const shown = useMemo(
     () =>
       tab === 'video' || tab === 'character' || tab === 'studio3d' ||
-      tab === 'prompt-cases' || tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'whitebox'
+      tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices'
         ? []
         : designs.filter((d) => d.kind === tab),
     [designs, tab],
@@ -661,7 +649,7 @@ export default function AssetBoard({
     designListMatch,
     BOARD_LIST_PAGE_SIZE,
     tab === 'character' || tab === 'video' || tab === 'studio3d' ||
-    tab === 'prompt-cases' || tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'whitebox' ? 'scene' : tab,
+    tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' ? 'scene' : tab,
   )
   const sceneCount = designs.filter((d) => d.kind === 'scene').length
   const propCount = designs.filter((d) => d.kind === 'prop').length
@@ -695,17 +683,13 @@ export default function AssetBoard({
                 ? projectName
                   ? `场景三维 ${studio3dCount} 个`
                   : '场景三维 · 先选择项目'
-              : tab === 'prompt-cases'
-                ? caseCount === null
-                  ? '全局案例库'
-                  : `全局案例库 · ${caseCount} 条`
               : projectName
                 ? `场景 ${sceneCount} · 道具 ${propCount} · 项目级设定`
                 : '先选择项目'}
           </span>
         }
         settings={
-          lexiconOpen || tab === 'video' || tab === 'studio3d' || tab === 'prompt-cases' || tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'whitebox' ? null : tab === 'character' ? (
+          lexiconOpen || tab === 'video' || tab === 'studio3d' || tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' ? null : tab === 'character' ? (
             <>
               <StageModelSelect
                 stage={'character' as Stage}
@@ -779,28 +763,6 @@ export default function AssetBoard({
             >
               + 添加视频
             </button>
-          ) : tab === 'prompt-cases' ? (
-            <>
-              <button
-                type="button"
-                className="btn-ghost"
-                data-prompt-case-import-open
-                onClick={() => setImportOpen(true)}
-                title="从公开案例站导入提示词案例"
-              >
-                导入外部案例
-              </button>
-              <button
-                type="button"
-                className="btn primary"
-                data-prompt-case-reverse-open
-                disabled={!projectName}
-                onClick={() => setReverseOpen(true)}
-                title={projectName ? '把项目视频库里的片子反推成逐镜提示词' : '先在顶栏选择项目'}
-              >
-                反推我的片子
-              </button>
-            </>
           ) : (
           <>
             <button
@@ -890,17 +852,6 @@ export default function AssetBoard({
         </button>
         <button
           type="button"
-          className={tab === 'prompt-cases' ? 'on' : ''}
-          data-prompt-case-tab
-          onClick={() => {
-            setLexiconOpen(false)
-            setTab('prompt-cases')
-          }}
-        >
-          提示词案例{caseCount === null ? null : <span>{caseCount}</span>}
-        </button>
-        <button
-          type="button"
           className={!lexiconOpen && tab === 'prompt-lens' ? 'on' : ''}
           data-prompt-lens-tab
           onClick={() => {
@@ -935,18 +886,6 @@ export default function AssetBoard({
         >
           音色库
         </button>
-        <button
-          type="button"
-          className={!lexiconOpen && tab === 'whitebox' ? 'on' : ''}
-          data-asset-whitebox-tab
-          onClick={() => {
-            setLexiconOpen(false)
-            setTab('whitebox')
-          }}
-          title="用 Depth Anything 3 把视频重建为白模 GLB"
-        >
-          视频转白模
-        </button>
         <span className="asset-tabs-hint">
           {lexiconOpen
             ? '镜头语言：运镜参照与白模 · 浏览器编排请用「场景三维」Tab；成片 MP4 用创意 Blender 三维专家'
@@ -956,17 +895,12 @@ export default function AssetBoard({
               ? '参考片与平台下载统一进视频库'
               : tab === 'studio3d'
                 ? '场景三维：立板/CC0 道具/Poly Haven · 成片仍在 Blender 专家'
-              : tab === 'prompt-cases'
-                ? '全局案例库：外部导入与外片反推共用 · 可复制或应用到当前镜头'
               : tab === 'prompt-lens'
                 ? 'Prompt Lens：参考视频拆解 · 视频剪辑 · 音频分析 · 样例画廊'
               : tab === 'hotspot'
                 ? '热点发现：基于 MediaCrawler 抓取多平台热门视频与文案'
               : tab === 'voices'
                 ? '音色库：项目固定音色样本，供角色卡与画布音频生成共用'
-              : tab === 'whitebox'
-                ? '视频转白模：DA3 估深度与位姿 · 产物可进「场景三维」摆机位'
-
               : `${withImage} 张有图 · ${designs.filter((d) => onCanvasDesignIds.has(d.id)).length} 张已在画布`}
         </span>
       </div>
@@ -1002,35 +936,12 @@ export default function AssetBoard({
           onAddAssetCard={onAddAssetCard}
           toast={toast}
         />
-      ) : tab === 'prompt-cases' ? (
-        <PromptCaseTab
-          projectName={projectName}
-          assets={project?.assets || []}
-          selectedShot={characterProps.selectedShot}
-          onApplyCase={onApplyPromptCase}
-          toast={toast}
-          onCountChange={setCaseCount}
-          importOpen={importOpen}
-          onImportOpenChange={setImportOpen}
-          reverseOpen={reverseOpen}
-          onReverseOpenChange={setReverseOpen}
-        />
       ) : tab === 'prompt-lens' ? (
         <PromptLensTab projectName={projectName} toast={toast} />
       ) : tab === 'hotspot' ? (
         <HotspotTab projectName={projectName} toast={toast} />
       ) : tab === 'voices' ? (
         <VoiceLibraryTab projectName={projectName} toast={toast} />
-      ) : tab === 'whitebox' ? (
-        <WhiteboxTab
-          projectName={projectName}
-          assets={project?.assets || []}
-          toast={toast}
-          onOpenStudio3d={() => {
-            setLexiconOpen(false)
-            setTab('studio3d')
-          }}
-        />
       ) : tab === 'studio3d' ? (
         <Suspense fallback={<div className="char-empty-board">正在加载三维引擎…</div>}>
           <LazyMaterial3dStudio

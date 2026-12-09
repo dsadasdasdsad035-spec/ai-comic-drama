@@ -38,9 +38,6 @@ const READ = new Set([
   'read_shot_video_inputs',
   'read_asset_inventory',
   'read_asset_detail',
-  'list_prompt_cases',
-  'get_prompt_case',
-  'read_prompt_case_facets',
   'list_projects',
   // 知识库：只读、无成本（上游 vector-search 不经 LLM），所以归「读项目」。
   // list_knowledge_bases 也是读：它只列库，不改选定。
@@ -124,9 +121,6 @@ export const DEFAULT_EXPERT_PLATFORM_TOOLS = [
   'read_shot_video_inputs',
   'read_asset_inventory',
   'read_asset_detail',
-  'list_prompt_cases',
-  'get_prompt_case',
-  'read_prompt_case_facets',
   'list_knowledge_bases',
   'search_knowledge',
   'read_knowledge_doc',
