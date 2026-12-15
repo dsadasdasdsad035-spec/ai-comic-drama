@@ -151,7 +151,7 @@ export async function sendBotGroupMessage({
 
   const replies = []
   const relayWarnings = []
-  const queue = initialTargets.map((botId) => ({
+  let currentLayer = initialTargets.map((botId) => ({
     botId,
     depth: 0,
     triggerText: text,
@@ -159,93 +159,126 @@ export async function sendBotGroupMessage({
   }))
   const spokenInRound = new Set()
 
-  while (queue.length > 0) {
-    const current = queue.shift()
-    if (!current || spokenInRound.has(current.botId)) continue
-    spokenInRound.add(current.botId)
-
-    const expert = group.members.find((m) => m.id === current.botId)
-    const history = listBotGroupMessageRows(group.id, { limit: 20 })
-      .map((m) => `${m.senderName || m.senderId}: ${m.content}`)
-      .join('\n')
-
-    let res
-    try {
-      res = await delegateToBot({
-        botId: current.botId,
-        task: current.triggerText,
-        context: `【多 Bot 群聊：${group.name}】\n群成员：${group.members.map((m) => `@${m.id}(${m.name})`).join('、')}\n最近聊天记录：\n${history}`,
-        sessionId: group.sessionId,
-        ...(dshBaseUrl ? { dshBaseUrl } : {}),
-        ...(internalToken ? { internalToken } : {}),
-        ...(fetchImpl ? { fetchImpl } : {}),
-        ...(runTurn ? { runTurn } : {}),
-      })
-    } catch (err) {
-      const baseMsg = err?.message || String(err)
-      const cause = err?.cause
-      const code = cause && typeof cause === 'object' && cause.code ? ` [${cause.code}]` : ''
-      res = { ok: false, error: `${baseMsg}${code}` }
+  while (currentLayer.length > 0) {
+    // 同一层统一去重并校验 spokenInRound，提前标记本层发言者
+    const batch = []
+    for (const item of currentLayer) {
+      if (!item || spokenInRound.has(item.botId)) continue
+      spokenInRound.add(item.botId)
+      batch.push(item)
     }
+    if (batch.length === 0) break
 
-    const replyText = res.ok
-      ? String(res.card?.output || res.summary || '').trim() || '（无输出）'
-      : `执行失败：${res.error || '未知错误'}`
-    const nextMentions = extractGroupMentions(replyText, group.members).filter((id) => id !== current.botId)
+    const settled = await Promise.allSettled(
+      batch.map(async (current) => {
+        const expert = group.members.find((m) => m.id === current.botId)
+        const history = listBotGroupMessageRows(group.id, { limit: 20 })
+          .map((m) => `${m.senderName || m.senderId}: ${m.content}`)
+          .join('\n')
 
-    const botMsg = insertBotGroupMessage({
-      groupId: group.id,
-      senderKind: 'bot',
-      senderId: current.botId,
-      senderName: expert?.name || current.botId,
-      content: replyText,
-      mentions: nextMentions,
-      relayDepth: current.depth,
-    })
-    replies.push(botMsg)
+        const botSessionId = group.sessionId
+          ? `${group.sessionId}:group:${group.id}:bot:${current.botId}`
+          : `group:${group.id}:bot:${current.botId}`
+        const groupContext = [
+          `【多 Bot 群聊：${group.name}】`,
+          `你的身份：${expert?.name || current.botId}（@${current.botId}）`,
+          `群成员：${group.members.map((m) => `@${m.id}(${m.name})`).join('、')}`,
+          '群聊协作要求：',
+          '1. 请严格遵循你的角色设定，直接用中文给出完整、清晰的最终回复。',
+          '2. 如需在群内点名其他成员接力协作，请在最终回复中直接使用 `@成员ID` 或 `@成员名`。',
+          '3. 除非当前任务明确要求查询本地文件或调用特定工具，否则不要调用无关的本地仓库探索/命令工具，也不要输出英文思考过程。',
+          `最近聊天记录：\n${history}`,
+        ].join('\n')
 
-    publishBotEvent({
-      eventType: 'group.message',
-      sessionId: group.sessionId,
-      payload: { groupId: group.id, message: botMsg },
-    })
-
-    // 若 Bot 回复中 @ 了其他群成员，且未超接力深度，自动接力发言；若对方本轮已发言则拦截并透出 relayWarning
-    const msgWarnings = []
-    if (nextMentions.length > 0 && current.depth < resolvedMaxRelayDepth) {
-      for (const targetBotId of nextMentions) {
-        if (!spokenInRound.has(targetBotId)) {
-          queue.push({
-            botId: targetBotId,
-            depth: current.depth + 1,
-            triggerText: replyText,
-            fromName: expert?.name || current.botId,
+        let res
+        try {
+          res = await delegateToBot({
+            botId: current.botId,
+            task: current.triggerText,
+            context: groupContext,
+            sessionId: botSessionId,
+            ...(dshBaseUrl ? { dshBaseUrl } : {}),
+            ...(internalToken ? { internalToken } : {}),
+            ...(fetchImpl ? { fetchImpl } : {}),
+            ...(runTurn ? { runTurn } : {}),
           })
-        } else {
-          const targetExpert = group.members.find((m) => m.id === targetBotId)
-          const targetLabel = targetExpert?.name ? `${targetExpert.name}(@${targetBotId})` : `@${targetBotId}`
-          const fromLabel = expert?.name || current.botId
-          const warning = `检测到循环接力：${fromLabel} 再次 @${targetLabel}，但 ${targetLabel} 本轮已发言，已自动拦截以防死循环。`
-          msgWarnings.push(warning)
-          relayWarnings.push(warning)
-          publishBotEvent({
-            eventType: 'group.relay_warning',
-            sessionId: group.sessionId,
-            payload: {
-              groupId: group.id,
-              messageId: botMsg.id,
-              fromBotId: current.botId,
-              targetBotId,
-              depth: current.depth,
-              relayWarning: warning,
-            },
-          })
+        } catch (err) {
+          const baseMsg = err?.message || String(err)
+          const cause = err?.cause
+          const code = cause && typeof cause === 'object' && cause.code ? ` [${cause.code}]` : ''
+          res = { ok: false, error: `${baseMsg}${code}` }
+        }
+
+        const replyText = res.ok
+          ? String(res.card?.output || res.summary || '').trim() || '（无输出）'
+          : `执行失败：${res.error || '未知错误'}`
+        const nextMentions = extractGroupMentions(replyText, group.members).filter((id) => id !== current.botId)
+
+        // 每个 Bot 完成后立即落库并推送 SSE 回群，无需等待同层最慢的 Bot
+        const botMsg = insertBotGroupMessage({
+          groupId: group.id,
+          senderKind: 'bot',
+          senderId: current.botId,
+          senderName: expert?.name || current.botId,
+          content: replyText,
+          mentions: nextMentions,
+          relayDepth: current.depth,
+        })
+        replies.push(botMsg)
+
+        publishBotEvent({
+          eventType: 'group.message',
+          sessionId: group.sessionId,
+          payload: { groupId: group.id, message: botMsg },
+        })
+
+        return { current, expert, res, replyText, nextMentions, botMsg }
+      })
+    )
+
+    // 等本层全部并发任务 settle 后，汇总本层所有成功回复中解析出的下一层 @ 接力目标（按 depth + 1）
+    const nextLayer = []
+    for (const outcome of settled) {
+      if (outcome.status !== 'fulfilled' || !outcome.value) continue
+      const { current, expert, res, replyText, nextMentions, botMsg } = outcome.value
+      const msgWarnings = []
+      if (res.ok && nextMentions.length > 0 && current.depth < resolvedMaxRelayDepth) {
+        for (const targetBotId of nextMentions) {
+          if (!spokenInRound.has(targetBotId)) {
+            nextLayer.push({
+              botId: targetBotId,
+              depth: current.depth + 1,
+              triggerText: replyText,
+              fromName: expert?.name || current.botId,
+            })
+          } else {
+            const targetExpert = group.members.find((m) => m.id === targetBotId)
+            const targetLabel = targetExpert?.name ? `${targetExpert.name}(@${targetBotId})` : `@${targetBotId}`
+            const fromLabel = expert?.name || current.botId
+            const warning = `检测到循环接力：${fromLabel} 再次 @${targetLabel}，但 ${targetLabel} 本轮已发言，已自动拦截以防死循环。`
+            msgWarnings.push(warning)
+            relayWarnings.push(warning)
+            publishBotEvent({
+              eventType: 'group.relay_warning',
+              sessionId: group.sessionId,
+              payload: {
+                groupId: group.id,
+                messageId: botMsg.id,
+                fromBotId: current.botId,
+                targetBotId,
+                depth: current.depth,
+                relayWarning: warning,
+              },
+            })
+          }
         }
       }
+      if (msgWarnings.length > 0) {
+        botMsg.relayWarning = msgWarnings.join('；')
+      }
     }
-    if (msgWarnings.length > 0) {
-      botMsg.relayWarning = msgWarnings.join('；')
-    }
+
+    currentLayer = nextLayer
   }
 
   return {

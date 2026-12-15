@@ -46,7 +46,7 @@ function buildBotSystemSections(botId, botConfig = {}, context = null) {
   const role = String(botConfig?.role || '').trim()
   parts.push(`你是 ${displayName}${role ? `（${role}）` : ''}。`)
 
-  const soul = String(botConfig?.soul || botConfig?.systemPrompt || botConfig?.prompt || '').trim()
+  const soul = String(botConfig?.systemPrompt || botConfig?.soul || botConfig?.prompt || '').trim()
   if (soul) parts.push(`## 角色设定\n${soul}`)
 
   const memory = String(botConfig?.memory || botConfig?.memoryText || '').trim()
@@ -98,38 +98,86 @@ function buildUserPrompt({ task, messages, context }) {
 /** 从 dsh StreamChunk 中提取文本增量与思考增量 */
 function extractChunkDelta(chunk) {
   if (!chunk || typeof chunk !== 'object') return { text: '', reasoning: '' }
-  if (chunk.type === 'text-delta' || chunk.type === 'text' || chunk.type === 'content') {
+  const chunkType = typeof chunk.type === 'string' ? chunk.type : ''
+  if (chunkType === 'text-delta' || chunkType === 'text' || chunkType === 'content') {
     const text = String(chunk.delta ?? chunk.text ?? chunk.content ?? '')
     return { text, reasoning: '' }
   }
-  if (chunk.type === 'reasoning-delta' || chunk.type === 'reasoning') {
+  if (chunkType === 'reasoning-delta' || chunkType === 'reasoning') {
     const reasoning = String(chunk.delta ?? chunk.text ?? chunk.reasoning ?? '')
     return { text: '', reasoning }
+  }
+  // 显式忽略工具调用参数增量、错误、结束与统计等非正文 chunk，避免污染回复文本
+  if (
+    chunkType &&
+    (chunkType.includes('tool') ||
+      chunkType.includes('error') ||
+      chunkType.includes('finish') ||
+      chunkType.includes('usage') ||
+      chunkType.includes('meta') ||
+      chunkType.includes('start') ||
+      chunkType.includes('end'))
+  ) {
+    return { text: '', reasoning: '' }
   }
   if (typeof chunk.delta === 'string') return { text: chunk.delta, reasoning: '' }
   if (typeof chunk.text === 'string') return { text: chunk.text, reasoning: '' }
   return { text: '', reasoning: '' }
 }
 
-/** 从 session 事件 log 中尽力提取最后一条 assistant 文本回复 */
+/** 从 assistant 消息对象中提取纯文本内容及是否包含工具调用 */
+function inspectAssistantMessage(msg) {
+  if (!msg || typeof msg !== 'object') return { text: '', hasToolCalls: false }
+  let text = ''
+  let hasToolCalls = Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0
+  if (typeof msg.content === 'string') {
+    text = msg.content
+  } else if (Array.isArray(msg.content)) {
+    const textParts = []
+    for (const p of msg.content) {
+      if (!p) continue
+      if (typeof p === 'string') {
+        textParts.push(p)
+      } else if (p.type === 'text') {
+        textParts.push(p.text || '')
+      } else if (p.type === 'tool-call' || p.type === 'tool_call') {
+        hasToolCalls = true
+      }
+    }
+    text = textParts.join('')
+  }
+  return { text, hasToolCalls }
+}
+
+/** 从 session 历史消息/事件中提取最后一条 assistant 文本回复（优先无 tool-call 的最终回复） */
 function extractLastAssistantText(session) {
   try {
     const surface = session?.surface
-    const messages = surface?.messages || session?.messages
+    const snapshot = typeof surface?.snapshot === 'function' ? surface.snapshot() : null
+    const messages = surface?.messages || snapshot?.messages || session?.messages
+    let fallbackText = ''
     if (Array.isArray(messages)) {
       for (let i = messages.length - 1; i >= 0; i -= 1) {
         const m = messages[i]
         if (m?.role !== 'assistant') continue
-        if (typeof m.content === 'string' && m.content.trim()) return m.content
-        if (Array.isArray(m.content)) {
-          const joined = m.content
-            .filter((p) => p && (p.type === 'text' || typeof p === 'string'))
-            .map((p) => (typeof p === 'string' ? p : p.text || ''))
-            .join('')
-          if (joined.trim()) return joined
-        }
+        const { text, hasToolCalls } = inspectAssistantMessage(m)
+        if (!text.trim()) continue
+        if (!hasToolCalls) return text
+        if (!fallbackText) fallbackText = text
       }
     }
+    const events = session?.events || session?.log
+    if (Array.isArray(events)) {
+      for (let i = events.length - 1; i >= 0; i -= 1) {
+        const ev = events[i]
+        if (ev?.type !== 'assistant/message') continue
+        const { text, hasToolCalls } = inspectAssistantMessage(ev?.data?.message || ev?.message)
+        if (!text.trim()) continue
+        if (!hasToolCalls) return text
+        if (!fallbackText) fallbackText = text
+      }
+    }
+    if (fallbackText) return fallbackText
   } catch {
     /* ignore */
   }
@@ -266,7 +314,9 @@ export class DshBotRunner {
     let handle = null
     let ownedTemporaryHandle = false
     let stepCount = 0
-    let accumulatedText = ''
+    let currentStepText = ''
+    let lastNonEmptyStepText = ''
+    let finalAssistantText = ''
     let lastAssistantText = ''
     let needsInputTriggered = false
     let lastTurnError = null
@@ -290,13 +340,18 @@ export class DshBotRunner {
     this.activeJobs.set(jobId, jobEntry)
 
     const systemSectionText = buildBotSystemSections(botId, botConfig, params?.context)
+    const sessionCacheKey = `${botId}::${sessionId}`
 
     try {
-      const existing = this.sessionHandles.get(sessionId)
+      const existing = this.sessionHandles.get(sessionCacheKey)
       if (existing && existing.handle?.agent) {
         handle = existing.handle
+        if (existing.state) {
+          existing.state.systemSectionText = systemSectionText
+        }
         existing.lastUsedAt = Date.now()
       } else {
+        const sessionState = { systemSectionText }
         const agentOptions = {}
         const defaultSelection = resolveDefaultModelSelection(this.ctx)
         if (defaultSelection?.provider) agentOptions.provider = defaultSelection.provider
@@ -321,23 +376,62 @@ export class DshBotRunner {
             cwd: typeof params?.context?.cwd === 'string' ? params.context.cwd : undefined,
           },
           setup: (agentCtx) => {
-            if (systemSectionText && agentCtx?.systemPrompt && typeof agentCtx.systemPrompt.register === 'function') {
+            if (sessionState.systemSectionText && agentCtx?.systemPrompt) {
+              if (typeof agentCtx.systemPrompt.section === 'function') {
+                try {
+                  agentCtx.systemPrompt.section({
+                    name: `bots-runtime:${botId}`,
+                    order: 0,
+                    text: () => sessionState.systemSectionText,
+                    interpolate: false,
+                    complete: true,
+                  })
+                } catch {
+                  /* 若宿主已存在其他 complete section，降级为普通高优先级 section */
+                  try {
+                    agentCtx.systemPrompt.section({
+                      name: `bots-runtime:${botId}`,
+                      order: -1000,
+                      text: () => sessionState.systemSectionText,
+                      interpolate: false,
+                    })
+                  } catch {
+                    /* ignore */
+                  }
+                }
+              } else if (typeof agentCtx.systemPrompt.register === 'function') {
+                try {
+                  agentCtx.systemPrompt.register({
+                    id: `bots-runtime:${botId}`,
+                    priority: 50,
+                    render: () => sessionState.systemSectionText,
+                  })
+                } catch {
+                  /* 兼容测试 mock 或旧版 register 签名 */
+                }
+              }
+            }
+            const allowedTools = Array.isArray(botConfig?.toolIds)
+              ? botConfig.toolIds.map(String).filter(Boolean)
+              : []
+            if (
+              allowedTools.length > 0 &&
+              !allowedTools.includes('*') &&
+              agentCtx?.tools &&
+              typeof agentCtx.tools.restrict === 'function'
+            ) {
               try {
-                agentCtx.systemPrompt.register({
-                  id: `bots-runtime:${botId}`,
-                  priority: 50,
-                  render: () => systemSectionText,
-                })
+                agentCtx.tools.restrict({ allow: allowedTools })
               } catch {
-                /* 某些版本 systemPrompt.register 签名不同时降级跳过，不阻断启动 */
+                /* ignore */
               }
             }
           },
         })
 
-        // 有显式 sessionId 时缓存以便多轮复用，临时会话执行后释放
+        // 有显式 sessionId 时按 botId::sessionId 缓存以便多轮复用，临时会话执行后释放
         if (params?.sessionId) {
-          this.sessionHandles.set(sessionId, { handle, botId, lastUsedAt: Date.now() })
+          this.sessionHandles.set(sessionCacheKey, { handle, botId, state: sessionState, lastUsedAt: Date.now() })
         } else {
           ownedTemporaryHandle = true
         }
@@ -345,6 +439,77 @@ export class DshBotRunner {
 
       const agent = handle.agent
       const scopeCtx = agent?.ctx || this.ctx
+      const targetSessionId = String(agent?.session?.id || sessionId)
+      const targetAgentId = String(agent?.id || targetSessionId)
+
+      /** 严格校验流式事件是否属于当前 session/agent，防止并发执行时串台 */
+      const isOwnStreamEvent = (payload) => {
+        if (!payload || typeof payload !== 'object') return false
+        const frame = payload.frame || payload
+        const evSessionId = frame?.sessionId || payload.sessionId || payload.agent?.session?.id
+        const evAgentId = payload.agent?.id
+        if (evSessionId) {
+          return String(evSessionId) === targetSessionId || String(evSessionId) === targetAgentId
+        }
+        if (evAgentId) {
+          return String(evAgentId) === targetAgentId || String(evAgentId) === targetSessionId
+        }
+        // 全局 ctx 总线上无标识事件一律丢弃，避免并发串台
+        return scopeCtx !== this.ctx
+      }
+
+      /** 严格校验 session/event 是否属于当前 session，防止并发执行时串台 */
+      const isOwnSessionEvent = (session) => {
+        if (!session) return false
+        if (agent?.session && session === agent.session) return true
+        const evSessionId = typeof session === 'string' ? session : session?.id
+        if (!evSessionId) return false
+        return String(evSessionId) === targetSessionId || String(evSessionId) === targetAgentId
+      }
+
+      const handleStreamEvent = (payload) => {
+        if (!isOwnStreamEvent(payload)) return
+        const frame = payload?.frame || payload
+        if (frame?.type === 'start') {
+          currentStepText = ''
+          return
+        }
+        if (frame?.type === 'chunk') {
+          const chunk = frame.chunk
+          if (chunk?.type === 'error') {
+            const errObj = chunk.error || chunk.failure || chunk
+            lastTurnError = {
+              code: String(errObj?.code || 'LLM_STREAM_ERROR'),
+              message: String(errObj?.message || 'LLM 流式调用失败'),
+            }
+            return
+          }
+          const { text, reasoning } = extractChunkDelta(chunk)
+          if (text || reasoning) {
+            if (text) {
+              currentStepText += text
+              if (currentStepText.trim()) lastNonEmptyStepText = currentStepText
+            }
+            emit({
+              type: 'delta',
+              text,
+              content: text,
+              ...(reasoning ? { reasoning } : {}),
+              jobId,
+              botId,
+              sessionId,
+            })
+          }
+        } else if (frame?.type === 'end' && (frame?.outcome?.kind === 'error' || frame?.outcome?.kind === 'abandoned')) {
+          const errObj = frame.outcome.error || frame.outcome.failure || frame.outcome
+          if (frame.outcome.kind === 'error' || !abortController.signal.aborted) {
+            lastTurnError = {
+              code: String(errObj?.code || 'LLM_STREAM_ERROR'),
+              message: String(errObj?.message || 'LLM 流式调用失败'),
+            }
+          }
+        }
+      }
 
       // 注册 ask_owner 挂起回调
       this.sessionNeedsInputHandlers.set(sessionId, (payload) => {
@@ -372,43 +537,19 @@ export class DshBotRunner {
         }
       })
 
-      // 订阅流式文本增量
+      // 订阅流式文本增量（同时兼容 dsh 原生 agent/assistant-stream 与旧版/测试 agent/stream）
       if (typeof scopeCtx?.on === 'function') {
-        listeners.push(
-          scopeCtx.on('agent/stream', (payload) => {
-            if (payload?.agent && payload.agent.id !== agent.id) return
-            const frame = payload?.frame || payload
-            if (frame?.type === 'chunk') {
-              const { text, reasoning } = extractChunkDelta(frame.chunk)
-              if (text || reasoning) {
-                if (text) accumulatedText += text
-                emit({
-                  type: 'delta',
-                  text,
-                  content: text,
-                  ...(reasoning ? { reasoning } : {}),
-                  jobId,
-                  botId,
-                  sessionId,
-                })
-              }
-            } else if (frame?.type === 'end' && frame?.outcome?.kind === 'error') {
-              const errObj = frame.outcome.error || frame.outcome
-              lastTurnError = {
-                code: String(errObj?.code || 'LLM_STREAM_ERROR'),
-                message: String(errObj?.message || 'LLM 流式调用失败'),
-              }
-            }
-          }),
-        )
+        listeners.push(scopeCtx.on('agent/assistant-stream', handleStreamEvent))
+        listeners.push(scopeCtx.on('agent/stream', handleStreamEvent))
 
         // 订阅 session 事件（工具调用、工具结果与步数上限控制）
         listeners.push(
           scopeCtx.on('session/event', (session, event) => {
-            if (session?.id && session.id !== agent.id) return
+            if (!isOwnSessionEvent(session)) return
             const type = String(event?.type || '')
             if (type === 'step/start') {
               stepCount += 1
+              currentStepText = ''
               if (stepCount > maxSteps) {
                 try {
                   agent.cancel?.('user')
@@ -446,19 +587,12 @@ export class DshBotRunner {
                 sessionId,
               })
             } else if (type === 'assistant/message') {
-              const msg = event?.data?.message
-              if (msg) {
-                let text = ''
-                if (typeof msg.content === 'string') {
-                  text = msg.content
-                } else if (Array.isArray(msg.content)) {
-                  text = msg.content
-                    .filter((p) => p && (p.type === 'text' || typeof p === 'string'))
-                    .map((p) => (typeof p === 'string' ? p : p.text || ''))
-                    .join('')
-                }
-                if (text.trim()) {
-                  lastAssistantText = text
+              const msg = event?.data?.message || event?.message
+              const { text, hasToolCalls } = inspectAssistantMessage(msg)
+              if (text.trim()) {
+                lastAssistantText = text
+                if (!hasToolCalls) {
+                  finalAssistantText = text
                 }
               }
             } else if (type === 'turn/end') {
@@ -512,8 +646,13 @@ export class DshBotRunner {
       }
 
       if (!needsInputTriggered) {
-        const finalReply = accumulatedText || lastAssistantText || extractLastAssistantText(agent.session)
-        if (lastTurnError && !finalReply) {
+        const finalReply =
+          finalAssistantText ||
+          (currentStepText.trim() ? currentStepText : '') ||
+          lastAssistantText ||
+          extractLastAssistantText(agent.session) ||
+          lastNonEmptyStepText
+        if (lastTurnError && !finalAssistantText) {
           emit({
             type: 'error',
             code: lastTurnError.code || 'BOT_EXECUTION_FAILED',

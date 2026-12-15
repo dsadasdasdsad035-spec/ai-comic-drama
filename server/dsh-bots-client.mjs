@@ -49,18 +49,65 @@ function normalizeBaseUrl(raw) {
   return s.replace(/\/+$/, '')
 }
 
-function isConnectionRefusedError(err) {
+const DEFAULT_READY_WAIT_MS = 10_000
+const DEFAULT_READY_POLL_MS = 350
+
+function isTransientConnectionError(err) {
   const msg = String(err?.message || '').toLowerCase()
-  const code = String(err?.code || err?.cause?.code || '').toUpperCase()
+  const causeMsg = String(err?.cause?.message || '').toLowerCase()
+  const code = String(err?.code || err?.cause?.code || err?.cause?.cause?.code || '').toUpperCase()
   return (
     code === 'ECONNREFUSED' ||
     code === 'ECONNRESET' ||
     code === 'ENOTFOUND' ||
     code === 'EHOSTUNREACH' ||
+    code === 'EPIPE' ||
+    code === 'ETIMEDOUT' ||
+    code === 'UND_ERR_SOCKET' ||
     code === 'UND_ERR_CONNECT_TIMEOUT' ||
+    code === 'UND_ERR_HEADERS_TIMEOUT' ||
+    code === 'UND_ERR_BODY_TIMEOUT' ||
     msg.includes('econnrefused') ||
-    msg.includes('fetch failed')
+    msg.includes('econnreset') ||
+    msg.includes('fetch failed') ||
+    msg.includes('socket hang up') ||
+    msg.includes('other side closed') ||
+    msg.includes('und_err_socket') ||
+    msg.includes('und_err_connect_timeout') ||
+    causeMsg.includes('econnrefused') ||
+    causeMsg.includes('econnreset') ||
+    causeMsg.includes('socket hang up') ||
+    causeMsg.includes('other side closed')
   )
+}
+
+function isRetryableHttpStatus(status) {
+  return status === 502 || status === 503 || status === 504
+}
+
+function hasEndpointSource({ dshBaseUrl = '' } = {}) {
+  return Boolean(
+    normalizeBaseUrl(dshBaseUrl || process.env.SB_DSH_BOTS_URL || process.env.SB_DSH_BASE_URL || '') ||
+      getHostResolver(),
+  )
+}
+
+function sleepWithAbort(ms, signal) {
+  if (signal?.aborted) {
+    return Promise.reject(new DshBotsClientError('任务已取消', { code: 'DSH_CANCELLED', statusCode: 499 }))
+  }
+  if (ms <= 0) return Promise.resolve()
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new DshBotsClientError('任务已取消', { code: 'DSH_CANCELLED', statusCode: 499 }))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener?.('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener?.('abort', onAbort, { once: true })
+  })
 }
 
 /**
@@ -160,28 +207,13 @@ function createTimeoutSignal(timeoutMs, parentSignal) {
   }
 }
 
-/**
- * GET /internal/dsh-bots/health
- */
-export async function checkDshBotsHealth({
-  dshBaseUrl = '',
-  internalToken = '',
-  ensureReady = false,
-  timeoutMs = 5000,
-  signal,
-  fetchImpl = fetch,
-} = {}) {
-  const { baseUrl, internalToken: token } = await resolveDshBotsEndpoint({
-    dshBaseUrl,
-    internalToken,
-    ensureReady,
-  })
+async function probeHealthOnce({ baseUrl, internalToken, timeoutMs = 2500, signal, fetchImpl = fetch }) {
   const endpoint = `${baseUrl}/internal/dsh-bots/health`
   const { signal: reqSignal, cleanup } = createTimeoutSignal(timeoutMs, signal)
   try {
     const res = await fetchImpl(endpoint, {
       method: 'GET',
-      headers: buildInternalHeaders(token, { Accept: 'application/json' }),
+      headers: buildInternalHeaders(internalToken, { Accept: 'application/json' }),
       signal: reqSignal,
     })
     if (!res.ok) {
@@ -195,14 +227,21 @@ export async function checkDshBotsHealth({
     }
   } catch (err) {
     if (err instanceof DshBotsClientError) throw err
-    if (signal?.aborted || err?.name === 'AbortError') {
-      throw new DshBotsClientError('健康检查已取消或超时', {
+    if (signal?.aborted) {
+      throw new DshBotsClientError('任务已取消', {
+        code: 'DSH_CANCELLED',
+        statusCode: 499,
+        cause: err,
+      })
+    }
+    if (err?.name === 'AbortError') {
+      throw new DshBotsClientError('健康检查超时', {
         code: 'DSH_NOT_READY',
         statusCode: 503,
         cause: err,
       })
     }
-    if (isConnectionRefusedError(err)) {
+    if (isTransientConnectionError(err)) {
       throw new DshBotsClientError(`无法连接 dsh 宿主（${endpoint}）：${err?.message || String(err)}`, {
         code: 'DSH_NOT_READY',
         statusCode: 503,
@@ -216,6 +255,149 @@ export async function checkDshBotsHealth({
     })
   } finally {
     cleanup()
+  }
+}
+
+/**
+ * 轮询等待 dsh 宿主就绪：hostResolver 返回可用地址且 GET /internal/dsh-bots/health 返回 200。
+ */
+export async function waitForDshBotsReady({
+  dshBaseUrl = '',
+  internalToken = '',
+  ensureReady = true,
+  maxWaitMs = DEFAULT_READY_WAIT_MS,
+  pollIntervalMs = DEFAULT_READY_POLL_MS,
+  timeoutMs = 2500,
+  signal,
+  fetchImpl = fetch,
+} = {}) {
+  if (signal?.aborted) {
+    throw new DshBotsClientError('任务已取消', { code: 'DSH_CANCELLED', statusCode: 499 })
+  }
+  if (!hasEndpointSource({ dshBaseUrl })) {
+    throw new DshBotsClientError(
+      'dsh 宿主尚未就绪（未解析到内部控制面地址），请确认创意宿主已启动',
+      { code: 'DSH_NOT_READY', statusCode: 503 },
+    )
+  }
+
+  const deadline = Date.now() + Math.max(0, Number(maxWaitMs) || DEFAULT_READY_WAIT_MS)
+  const interval = Math.max(50, Number(pollIntervalMs) || DEFAULT_READY_POLL_MS)
+  let lastErr = null
+
+  while (true) {
+    if (signal?.aborted) {
+      throw new DshBotsClientError('任务已取消', { code: 'DSH_CANCELLED', statusCode: 499 })
+    }
+
+    const remainingBefore = deadline - Date.now()
+    const probeTimeout = Math.max(200, Math.min(timeoutMs, remainingBefore > 0 ? remainingBefore : timeoutMs))
+
+    try {
+      const endpointInfo = await resolveDshBotsEndpoint({
+        dshBaseUrl,
+        internalToken,
+        ensureReady,
+      })
+      const health = await probeHealthOnce({
+        baseUrl: endpointInfo.baseUrl,
+        internalToken: endpointInfo.internalToken,
+        timeoutMs: probeTimeout,
+        signal,
+        fetchImpl,
+      })
+      return {
+        ...endpointInfo,
+        health,
+      }
+    } catch (err) {
+      if (signal?.aborted || err?.code === 'DSH_CANCELLED') {
+        throw new DshBotsClientError('任务已取消', { code: 'DSH_CANCELLED', statusCode: 499, cause: err })
+      }
+      // 鉴权失败等确定性错误立即抛出，不继续轮询
+      if (err instanceof DshBotsClientError && (err.statusCode === 401 || err.statusCode === 403 || err.code === 'DSH_AUTH_FAILED' || err.code === 'UNAUTHORIZED')) {
+        throw err
+      }
+      lastErr = err
+    }
+
+    const remainingAfter = deadline - Date.now()
+    if (remainingAfter <= 0) {
+      if (lastErr instanceof DshBotsClientError) throw lastErr
+      throw new DshBotsClientError(
+        `等待 dsh 宿主就绪超时（${maxWaitMs}ms）：${lastErr?.message || '宿主未响应'}`,
+        { code: 'DSH_NOT_READY', statusCode: 503, cause: lastErr },
+      )
+    }
+
+    await sleepWithAbort(Math.min(interval, remainingAfter), signal)
+  }
+}
+
+/**
+ * GET /internal/dsh-bots/health
+ */
+export async function checkDshBotsHealth({
+  dshBaseUrl = '',
+  internalToken = '',
+  ensureReady = false,
+  timeoutMs = 5000,
+  waitForReady = true,
+  maxWaitMs = DEFAULT_READY_WAIT_MS,
+  pollIntervalMs = DEFAULT_READY_POLL_MS,
+  signal,
+  fetchImpl = fetch,
+} = {}) {
+  const canWait = waitForReady && hasEndpointSource({ dshBaseUrl })
+  let endpointInfo
+  try {
+    endpointInfo = await resolveDshBotsEndpoint({
+      dshBaseUrl,
+      internalToken,
+      ensureReady,
+    })
+  } catch (err) {
+    if (!canWait || signal?.aborted) throw err
+    const ready = await waitForDshBotsReady({
+      dshBaseUrl,
+      internalToken,
+      ensureReady,
+      maxWaitMs,
+      pollIntervalMs,
+      timeoutMs,
+      signal,
+      fetchImpl,
+    })
+    return ready.health
+  }
+
+  try {
+    return await probeHealthOnce({
+      baseUrl: endpointInfo.baseUrl,
+      internalToken: endpointInfo.internalToken,
+      timeoutMs,
+      signal,
+      fetchImpl,
+    })
+  } catch (err) {
+    if (
+      canWait &&
+      !signal?.aborted &&
+      (err?.code === 'DSH_NOT_READY' || isRetryableHttpStatus(err?.statusCode) || isTransientConnectionError(err))
+    ) {
+      const ready = await waitForDshBotsReady({
+        dshBaseUrl,
+        internalToken,
+        ensureReady,
+        maxWaitMs,
+        pollIntervalMs,
+        timeoutMs,
+        signal,
+        fetchImpl,
+      })
+      return ready.health
+    }
+    throw err
   }
 }
 
@@ -269,8 +451,8 @@ export async function cancelDshBot({
   } catch (err) {
     return {
       ok: false,
-      code: isConnectionRefusedError(err) ? 'DSH_NOT_READY' : 'DSH_REQUEST_FAILED',
-      statusCode: isConnectionRefusedError(err) ? 503 : 500,
+      code: isTransientConnectionError(err) ? 'DSH_NOT_READY' : 'DSH_REQUEST_FAILED',
+      statusCode: isTransientConnectionError(err) ? 503 : 500,
       error: err?.message || String(err),
     }
   } finally {
@@ -294,6 +476,9 @@ export async function executeDshBot({
   extraTools,
   dshBaseUrl = '',
   internalToken = '',
+  maxWaitMs = DEFAULT_READY_WAIT_MS,
+  pollIntervalMs = DEFAULT_READY_POLL_MS,
+  maxRetries = 2,
   signal,
   onEvent = null,
   onDelta = null,
@@ -306,12 +491,30 @@ export async function executeDshBot({
     throw new DshBotsClientError('任务已取消', { code: 'DSH_CANCELLED', statusCode: 499 })
   }
 
-  const { baseUrl, internalToken: token } = await resolveDshBotsEndpoint({
-    dshBaseUrl,
-    internalToken,
-    ensureReady: true,
-  })
-  const endpoint = `${baseUrl}/internal/dsh-bots/execute`
+  const deadline = Date.now() + Math.max(0, Number(maxWaitMs) || DEFAULT_READY_WAIT_MS)
+  const canWait = hasEndpointSource({ dshBaseUrl })
+
+  let endpointInfo
+  try {
+    endpointInfo = await resolveDshBotsEndpoint({
+      dshBaseUrl,
+      internalToken,
+      ensureReady: true,
+    })
+  } catch (err) {
+    if (!canWait || signal?.aborted) throw err
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) throw err
+    endpointInfo = await waitForDshBotsReady({
+      dshBaseUrl,
+      internalToken,
+      ensureReady: true,
+      maxWaitMs: remaining,
+      pollIntervalMs,
+      signal,
+      fetchImpl,
+    })
+  }
 
   const payload = {
     jobId: String(jobId || ''),
@@ -331,8 +534,8 @@ export async function executeDshBot({
     cancelNotified = true
     void cancelDshBot({
       jobId: payload.jobId,
-      dshBaseUrl: baseUrl,
-      internalToken: token,
+      dshBaseUrl: endpointInfo.baseUrl,
+      internalToken: endpointInfo.internalToken,
       fetchImpl,
     })
   }
@@ -340,37 +543,81 @@ export async function executeDshBot({
   signal?.addEventListener?.('abort', onAbort, { once: true })
 
   let res
-  try {
-    res = await fetchImpl(endpoint, {
-      method: 'POST',
-      headers: buildInternalHeaders(token, {
-        'Content-Type': 'application/json',
-        Accept: 'application/x-ndjson, application/json',
-      }),
-      body: JSON.stringify(payload),
-      signal,
-    })
-  } catch (err) {
-    signal?.removeEventListener?.('abort', onAbort)
-    if (signal?.aborted || err?.name === 'AbortError') {
-      notifyRemoteCancel()
-      throw new DshBotsClientError('任务已取消', { code: 'DSH_CANCELLED', statusCode: 499, cause: err })
-    }
-    if (isConnectionRefusedError(err)) {
-      throw new DshBotsClientError(
-        `dsh 宿主尚未就绪或连接失败（${endpoint}）：${err?.message || String(err)}`,
-        { code: 'DSH_NOT_READY', statusCode: 503, cause: err },
-      )
-    }
-    throw new DshBotsClientError(
-      `调用 dsh-bots 执行接口失败（${endpoint}）：${err?.message || String(err)}`,
-      { code: 'DSH_REQUEST_FAILED', statusCode: 500, cause: err },
-    )
-  }
+  let attempt = 0
+  const retryLimit = Math.max(0, Number(maxRetries) || 0)
 
-  if (!res.ok) {
-    signal?.removeEventListener?.('abort', onAbort)
-    throw await parseErrorResponse(res, `dsh-bots 执行请求失败（HTTP ${res.status}）`)
+  while (true) {
+    const endpoint = `${endpointInfo.baseUrl}/internal/dsh-bots/execute`
+    let transientErr = null
+    try {
+      res = await fetchImpl(endpoint, {
+        method: 'POST',
+        headers: buildInternalHeaders(endpointInfo.internalToken, {
+          'Content-Type': 'application/json',
+          Accept: 'application/x-ndjson, application/json',
+        }),
+        body: JSON.stringify(payload),
+        signal,
+      })
+    } catch (err) {
+      if (signal?.aborted || err?.name === 'AbortError') {
+        signal?.removeEventListener?.('abort', onAbort)
+        notifyRemoteCancel()
+        throw new DshBotsClientError('任务已取消', { code: 'DSH_CANCELLED', statusCode: 499, cause: err })
+      }
+      if (isTransientConnectionError(err)) {
+        transientErr = new DshBotsClientError(
+          `dsh 宿主尚未就绪或连接失败（${endpoint}）：${err?.message || String(err)}`,
+          { code: 'DSH_NOT_READY', statusCode: 503, cause: err },
+        )
+      } else {
+        signal?.removeEventListener?.('abort', onAbort)
+        throw new DshBotsClientError(
+          `调用 dsh-bots 执行接口失败（${endpoint}）：${err?.message || String(err)}`,
+          { code: 'DSH_REQUEST_FAILED', statusCode: 500, cause: err },
+        )
+      }
+    }
+
+    if (!transientErr && !res.ok) {
+      const httpErr = await parseErrorResponse(res, `dsh-bots 执行请求失败（HTTP ${res.status}）`)
+      if (isRetryableHttpStatus(res.status)) {
+        transientErr = httpErr
+      } else {
+        signal?.removeEventListener?.('abort', onAbort)
+        throw httpErr
+      }
+    }
+
+    if (!transientErr) {
+      break
+    }
+
+    const remaining = deadline - Date.now()
+    if (!canWait || signal?.aborted || attempt >= retryLimit || remaining <= 0) {
+      signal?.removeEventListener?.('abort', onAbort)
+      throw transientErr
+    }
+
+    attempt += 1
+    try {
+      endpointInfo = await waitForDshBotsReady({
+        dshBaseUrl,
+        internalToken,
+        ensureReady: true,
+        maxWaitMs: remaining,
+        pollIntervalMs,
+        signal,
+        fetchImpl,
+      })
+    } catch (waitErr) {
+      signal?.removeEventListener?.('abort', onAbort)
+      if (signal?.aborted || waitErr?.code === 'DSH_CANCELLED') {
+        notifyRemoteCancel()
+        throw new DshBotsClientError('任务已取消', { code: 'DSH_CANCELLED', statusCode: 499, cause: waitErr })
+      }
+      throw waitErr
+    }
   }
 
   const ct = String(res.headers?.get?.('content-type') || '').toLowerCase()
