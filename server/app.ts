@@ -316,7 +316,7 @@ import {
   listAdapters as listIngestAdapters,
 } from './ingest.mjs'
 // @ts-ignore 宿主 .mjs
-import { deriveBotFromTemplate, getExpert, listAllExperts, listBuiltinExperts, mergeCustomExperts, saveCustomExperts, serveBuiltinExpertIcon } from './experts.mjs'
+import { createCustomExpert, deleteCustomExpert, deriveBotFromTemplate, getExpert, listAllExperts, listBuiltinExperts, mergeCustomExperts, saveCustomExperts, serveBuiltinExpertIcon, updateCustomExpert } from './experts.mjs'
 // @ts-ignore 宿主 .mjs
 import { getSessionBotId, setSessionBotId } from './bot-sessions.mjs'
 // @ts-ignore 宿主 .mjs
@@ -328,7 +328,7 @@ import { deleteBotTrigger, getBotTrigger, listBotTriggerRuns, listBotTriggers, r
 // @ts-ignore 宿主 .mjs
 import { handleBotWebhook, startBotScheduler } from './bot-scheduler.mjs'
 // @ts-ignore 宿主 .mjs
-import { createBotGroup, getBotGroup, listBotGroupMessages, listBotGroups, promoteGroupMessageToItem, sendBotGroupMessage, updateBotGroupMembers } from './bot-group-chat.mjs'
+import { createBotGroup, deleteBotGroup, getBotGroup, listBotGroupMessages, listBotGroups, promoteGroupMessageToItem, sendBotGroupMessage, updateBotGroupMembers } from './bot-group-chat.mjs'
 // @ts-ignore 宿主 .mjs
 import { cancelBotJob, getBotJob, initBotOrchestrator, listBotJobs, replyToDelegatedTask, retryBotJob, startBotJob } from './bot-orchestrator.mjs'
 // @ts-ignore 宿主 .mjs
@@ -5246,6 +5246,16 @@ export function createAppHandler({ root }: { root: string }) {
               res.end(JSON.stringify({ ok: true, group }))
               return
             }
+            if (parts.length === 1 && req.method === 'DELETE') {
+              const deleted = deleteBotGroup(parts[0])
+              if (!deleted) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: `群聊不存在：${parts[0]}` }))
+                return
+              }
+              res.end(JSON.stringify(deleted))
+              return
+            }
             if (parts.length === 2 && parts[1] === 'messages' && req.method === 'GET') {
               const limit = Number(q.get('limit') || 200)
               res.end(JSON.stringify({ ok: true, messages: listBotGroupMessages(parts[0], { limit }) }))
@@ -5279,7 +5289,7 @@ export function createAppHandler({ root }: { root: string }) {
               return
             }
             res.statusCode = 405
-            res.end(JSON.stringify({ ok: false, message: '支持 GET/POST /api/bots/groups, GET/PATCH /api/bots/groups/<id>, GET/POST /api/bots/groups/<id>/messages, POST /api/bots/groups/<id>/messages/<msgId>/to-item' }))
+            res.end(JSON.stringify({ ok: false, message: '支持 GET/POST /api/bots/groups, GET/PATCH/DELETE /api/bots/groups/<id>, GET/POST /api/bots/groups/<id>/messages, POST /api/bots/groups/<id>/messages/<msgId>/to-item' }))
           } catch (e: any) {
             res.statusCode = 400
             res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
@@ -5606,6 +5616,59 @@ export function createAppHandler({ root }: { root: string }) {
             res.end(JSON.stringify({ ok: false, message: '支持 GET/POST /api/bots/session' }))
           } catch (e: any) {
             res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+
+        // ---- 统一 Bot 管理接口（复用 experts 底层存储，实时生效） ----
+        if (url === '/api/bots' || url.startsWith('/api/bots/')) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            dbPath(resolveRoot(root))
+            const tail =
+              url === '/api/bots' ? '' : decodeURIComponent(url.slice('/api/bots/'.length).replace(/\/+$/, ''))
+            const parts = tail ? tail.split('/').filter(Boolean) : []
+            if (parts.length === 0 && req.method === 'GET') {
+              res.end(JSON.stringify({ ok: true, bots: listAllExperts() }))
+              return
+            }
+            if (parts.length === 0 && req.method === 'POST') {
+              const body = await readJson(req)
+              const bot = createCustomExpert(body || {})
+              notifySettingsChanged('experts')
+              res.statusCode = 201
+              res.end(JSON.stringify({ ok: true, bot }))
+              return
+            }
+            if (parts.length === 1 && req.method === 'GET') {
+              try {
+                const bot = getExpert(parts[0])
+                res.end(JSON.stringify({ ok: true, bot }))
+              } catch (e: any) {
+                const msg = e?.message || String(e)
+                res.statusCode = /不存在/.test(msg) ? 404 : 400
+                res.end(JSON.stringify({ ok: false, message: msg }))
+              }
+              return
+            }
+            if (parts.length === 1 && (req.method === 'PATCH' || req.method === 'PUT')) {
+              const body = await readJson(req)
+              const bot = updateCustomExpert(parts[0], body || {})
+              notifySettingsChanged('experts')
+              res.end(JSON.stringify({ ok: true, bot }))
+              return
+            }
+            if (parts.length === 1 && req.method === 'DELETE') {
+              const deleted = deleteCustomExpert(parts[0])
+              notifySettingsChanged('experts')
+              res.end(JSON.stringify({ ok: true, ...deleted }))
+              return
+            }
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '支持 GET/POST /api/bots 与 GET/PATCH/PUT/DELETE /api/bots/<id>' }))
+          } catch (e: any) {
+            res.statusCode = Number(e?.statusCode) || 400
             res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
           }
           return

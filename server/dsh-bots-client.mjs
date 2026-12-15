@@ -20,18 +20,27 @@ export class DshBotsClientError extends Error {
   }
 }
 
-/** @type {((opts?: { ensureReady?: boolean }) => Promise<string | { baseUrl?: string, internalToken?: string } | null> | string | { baseUrl?: string, internalToken?: string } | null) | null} */
-let hostResolver = null
+const HOST_RESOLVER_KEY = Symbol.for('storyboard.dshBotsHostResolver')
+
+/** @returns {((opts?: { ensureReady?: boolean }) => Promise<string | { baseUrl?: string, internalToken?: string } | null> | string | { baseUrl?: string, internalToken?: string } | null) | null} */
+function getHostResolver() {
+  const fn = globalThis[HOST_RESOLVER_KEY]
+  return typeof fn === 'function' ? fn : null
+}
 
 /**
  * 由主应用（server/index.mjs）注入 dsh 宿主动态地址解析器。
+ *
+ * 注意：server-build/app.mjs 由 esbuild 打包生成，会内联一份 dsh-bots-client.mjs，
+ * 而 server/index.mjs 直接 import 源码 ./dsh-bots-client.mjs。
+ * 挂在 globalThis[Symbol.for(...)] 上可确保源码与 bundle 共享同一解析器实例。
  */
 export function setDshBotsHostResolver(resolver) {
-  hostResolver = typeof resolver === 'function' ? resolver : null
+  globalThis[HOST_RESOLVER_KEY] = typeof resolver === 'function' ? resolver : null
 }
 
 export function clearDshBotsHostResolver() {
-  hostResolver = null
+  globalThis[HOST_RESOLVER_KEY] = null
 }
 
 function normalizeBaseUrl(raw) {
@@ -65,6 +74,7 @@ export async function resolveDshBotsEndpoint({
   let baseUrl = normalizeBaseUrl(dshBaseUrl || process.env.SB_DSH_BOTS_URL || process.env.SB_DSH_BASE_URL || '')
   let token = String(internalToken || process.env.SB_STUDIO_INTERNAL_TOKEN || '').trim()
 
+  const hostResolver = getHostResolver()
   if (!baseUrl && hostResolver) {
     try {
       const resolved = await hostResolver({ ensureReady })

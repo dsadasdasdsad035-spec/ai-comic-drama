@@ -2,26 +2,31 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowUpRight,
+  Bot,
   Check,
   Copy,
   ListPlus,
   MessageSquarePlus,
+  Plus,
   Send,
   Square,
+  Trash2,
   UserPlus,
   Users,
   X,
 } from 'lucide-react'
 import type { CreativeExpert } from '../creative/expertTypes'
 import {
+  createBotApi,
   createBotGroupApi,
+  deleteBotGroupApi,
   listBotGroupMessagesApi,
   listBotGroupsApi,
   promoteGroupMessageToItemApi,
   sendBotGroupMessageApi,
   updateBotGroupApi,
 } from './botP1Api'
-import type { BotGroup, BotGroupMember, BotGroupMessage } from './botP1Types'
+import type { BotGroup, BotGroupMember, BotGroupMessage, BotGroupRelayWarningEvent } from './botP1Types'
 
 const MAX_RELAY_DEPTH = 3
 
@@ -65,9 +70,16 @@ function renderMessageContent(content: string, members: BotGroupMember[]) {
 export interface BotGroupChatProps {
   experts: CreativeExpert[]
   onOpenItem?: (itemId: number) => void
+  onBotsChanged?: () => void | Promise<void>
+  onOpenRoster?: () => void
 }
 
-export default function BotGroupChat({ experts, onOpenItem }: BotGroupChatProps) {
+export default function BotGroupChat({
+  experts,
+  onOpenItem,
+  onBotsChanged,
+  onOpenRoster,
+}: BotGroupChatProps) {
   const [groups, setGroups] = useState<BotGroup[]>([])
   const [loadingGroups, setLoadingGroups] = useState(true)
   const [activeGroupId, setActiveGroupId] = useState<string>('')
@@ -84,9 +96,12 @@ export default function BotGroupChat({ experts, onOpenItem }: BotGroupChatProps)
   const [inFlightCount, setInFlightCount] = useState(0)
   const [busyBotIds, setBusyBotIds] = useState<string[]>([])
   const [interruptBanner, setInterruptBanner] = useState('')
+  const [relayWarningBanner, setRelayWarningBanner] = useState('')
+  const [relayWarningsByMsgId, setRelayWarningsByMsgId] = useState<Record<number, string>>({})
   const abortRef = useRef<AbortController | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const streamEndRef = useRef<HTMLDivElement | null>(null)
+  const activeGroupIdRef = useRef<string>('')
 
   // @Bot 补全浮层
   const [mentionOpen, setMentionOpen] = useState(false)
@@ -104,6 +119,19 @@ export default function BotGroupChat({ experts, onOpenItem }: BotGroupChatProps)
   const [modalDefaultBotId, setModalDefaultBotId] = useState('')
   const [modalSaving, setModalSaving] = useState(false)
   const [modalError, setModalError] = useState('')
+
+  // 拉群弹窗内快捷新建机器人
+  const [quickBotOpen, setQuickBotOpen] = useState(false)
+  const [quickBotName, setQuickBotName] = useState('')
+  const [quickBotDesc, setQuickBotDesc] = useState('')
+  const [quickBotSoul, setQuickBotSoul] = useState('')
+  const [quickBotSaving, setQuickBotSaving] = useState(false)
+  const [quickBotError, setQuickBotError] = useState('')
+
+  // 删除群聊确认弹窗（禁止 window.confirm）
+  const [deleteGroupTarget, setDeleteGroupTarget] = useState<BotGroup | null>(null)
+  const [deletingGroup, setDeletingGroup] = useState(false)
+  const [deleteGroupError, setDeleteGroupError] = useState('')
 
   // 转为 Item 轻量确认弹窗
   const [promoteTarget, setPromoteTarget] = useState<BotGroupMessage | null>(null)
@@ -152,10 +180,90 @@ export default function BotGroupChat({ experts, onOpenItem }: BotGroupChatProps)
   }, [loadGroups])
 
   useEffect(() => {
+    activeGroupIdRef.current = activeGroupId
+    setRelayWarningBanner('')
     if (activeGroupId) {
       void loadMessages(activeGroupId)
+    } else {
+      setMessages([])
     }
   }, [activeGroupId, loadMessages])
+
+  // 订阅 SSE：接收 group.relay_warning 与 group.deleted
+  useEffect(() => {
+    if (typeof EventSource === 'undefined') return
+    const es = new EventSource('/api/bots/events/stream')
+
+    const handleRelayWarningPayload = (payload: BotGroupRelayWarningEvent | null) => {
+      if (!payload || !payload.relayWarning) return
+      if (payload.groupId && payload.groupId !== activeGroupIdRef.current) return
+      setRelayWarningBanner(payload.relayWarning)
+      if (typeof payload.messageId === 'number' && payload.messageId > 0) {
+        const msgId = payload.messageId
+        const warnText = payload.relayWarning
+        setRelayWarningsByMsgId((prev) => ({ ...prev, [msgId]: warnText }))
+        setMessages((prev) =>
+          prev.map((m) => (m.id === msgId ? { ...m, relayWarning: m.relayWarning || warnText } : m)),
+        )
+      }
+    }
+
+    const handleGroupDeletedPayload = (payload: { groupId?: string } | null) => {
+      const removedId = payload?.groupId
+      if (!removedId) return
+      setGroups((prev) => {
+        const next = prev.filter((g) => g.id !== removedId)
+        if (activeGroupIdRef.current === removedId) {
+          setActiveGroupId(next[0]?.id || '')
+        }
+        return next
+      })
+    }
+
+    const onRelayWarning = (ev: Event) => {
+      try {
+        const raw = JSON.parse((ev as MessageEvent).data)
+        const payload = (raw?.payload || raw) as BotGroupRelayWarningEvent
+        handleRelayWarningPayload(payload)
+      } catch {
+        /* 忽略畸形事件 */
+      }
+    }
+
+    const onGroupDeleted = (ev: Event) => {
+      try {
+        const raw = JSON.parse((ev as MessageEvent).data)
+        const payload = (raw?.payload || raw) as { groupId?: string }
+        handleGroupDeletedPayload(payload)
+      } catch {
+        /* 忽略畸形事件 */
+      }
+    }
+
+    const onMessage = (ev: MessageEvent) => {
+      try {
+        const raw = JSON.parse(ev.data)
+        const eventType = raw?.eventType || raw?.type
+        if (eventType === 'group.relay_warning') {
+          handleRelayWarningPayload((raw?.payload || raw) as BotGroupRelayWarningEvent)
+        } else if (eventType === 'group.deleted') {
+          handleGroupDeletedPayload((raw?.payload || raw) as { groupId?: string })
+        }
+      } catch {
+        /* 忽略非 JSON 心跳 */
+      }
+    }
+
+    es.addEventListener('group.relay_warning', onRelayWarning)
+    es.addEventListener('group.deleted', onGroupDeleted)
+    es.onmessage = onMessage
+
+    return () => {
+      es.removeEventListener('group.relay_warning', onRelayWarning)
+      es.removeEventListener('group.deleted', onGroupDeleted)
+      es.close()
+    }
+  }, [])
 
   useEffect(() => {
     streamEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
@@ -167,6 +275,14 @@ export default function BotGroupChat({ experts, onOpenItem }: BotGroupChatProps)
       if (e.key !== 'Escape') return
       if (mentionOpen) {
         setMentionOpen(false)
+        return
+      }
+      if (deleteGroupTarget && !deletingGroup) {
+        setDeleteGroupTarget(null)
+        return
+      }
+      if (quickBotOpen && !quickBotSaving) {
+        setQuickBotOpen(false)
         return
       }
       if (promoteTarget) {
@@ -183,7 +299,7 @@ export default function BotGroupChat({ experts, onOpenItem }: BotGroupChatProps)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [mentionOpen, promoteTarget, groupModalMode, membersDrawerOpen])
+  }, [mentionOpen, deleteGroupTarget, deletingGroup, quickBotOpen, quickBotSaving, promoteTarget, groupModalMode, membersDrawerOpen])
 
   // 计算过滤后的 @Bot 候选
   const mentionCandidates = useMemo(() => {
@@ -305,13 +421,25 @@ export default function BotGroupChat({ experts, onOpenItem }: BotGroupChatProps)
         { content: text, senderName: '我', maxRelayDepth: MAX_RELAY_DEPTH },
         ctrl.signal,
       )
+      if (res.relayWarning) {
+        setRelayWarningBanner(res.relayWarning)
+      }
       setMessages((prev) => {
         const withoutTemp = prev.filter((m) => m.id !== tempId)
         const existingIds = new Set(withoutTemp.map((m) => m.id))
         const toAdd: BotGroupMessage[] = []
         if (res.message && !existingIds.has(res.message.id)) toAdd.push(res.message)
-        for (const r of res.replies || []) {
-          if (!existingIds.has(r.id)) toAdd.push(r)
+        const replies = res.replies || []
+        const hasMsgLevelWarn = replies.some((r) => Boolean(r.relayWarning))
+        for (let i = 0; i < replies.length; i += 1) {
+          const r = replies[i]
+          if (!existingIds.has(r.id)) {
+            const attachedWarn =
+              !r.relayWarning && !hasMsgLevelWarn && res.relayWarning && i === replies.length - 1
+                ? res.relayWarning
+                : r.relayWarning
+            toAdd.push(attachedWarn ? { ...r, relayWarning: attachedWarn } : r)
+          }
         }
         return [...withoutTemp, ...toAdd]
       })
@@ -423,6 +551,57 @@ export default function BotGroupChat({ experts, onOpenItem }: BotGroupChatProps)
     }
   }
 
+  const handleQuickCreateBot = async () => {
+    const name = quickBotName.trim()
+    if (!name) {
+      setQuickBotError('请填写机器人名称')
+      return
+    }
+    setQuickBotSaving(true)
+    setQuickBotError('')
+    try {
+      const created = await createBotApi({
+        name,
+        description: quickBotDesc.trim(),
+        soul: quickBotSoul.trim(),
+      })
+      await onBotsChanged?.()
+      setModalMemberIds((prev) => (prev.includes(created.id) ? prev : [...prev, created.id]))
+      setModalDefaultBotId((prev) => prev || created.id)
+      setQuickBotOpen(false)
+      setQuickBotName('')
+      setQuickBotDesc('')
+      setQuickBotSoul('')
+    } catch (e: unknown) {
+      setQuickBotError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setQuickBotSaving(false)
+    }
+  }
+
+  const handleConfirmDeleteGroup = async () => {
+    if (!deleteGroupTarget) return
+    setDeletingGroup(true)
+    setDeleteGroupError('')
+    try {
+      const targetId = deleteGroupTarget.id
+      await deleteBotGroupApi(targetId)
+      setGroups((prev) => {
+        const next = prev.filter((g) => g.id !== targetId)
+        if (activeGroupId === targetId) {
+          setActiveGroupId(next[0]?.id || '')
+          if (next.length === 0) setMessages([])
+        }
+        return next
+      })
+      setDeleteGroupTarget(null)
+    } catch (e: unknown) {
+      setDeleteGroupError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setDeletingGroup(false)
+    }
+  }
+
   const handleCopyMessage = async (msg: BotGroupMessage) => {
     try {
       await navigator.clipboard.writeText(msg.content)
@@ -477,7 +656,7 @@ export default function BotGroupChat({ experts, onOpenItem }: BotGroupChatProps)
   const enrichedMessages = useMemo(() => {
     return messages.map((msg, idx) => {
       let relayFromName = msg.relayFromName || ''
-      let relayWarning = msg.relayWarning || ''
+      let relayWarning = msg.relayWarning || relayWarningsByMsgId[msg.id] || ''
       if (msg.senderKind === 'bot' && msg.relayDepth > 0 && !relayFromName) {
         for (let j = idx - 1; j >= 0; j -= 1) {
           if (messages[j].senderKind === 'bot' && messages[j].relayDepth === msg.relayDepth - 1) {
@@ -496,7 +675,7 @@ export default function BotGroupChat({ experts, onOpenItem }: BotGroupChatProps)
       }
       return { ...msg, relayFromName, relayWarning }
     })
-  }, [messages])
+  }, [messages, relayWarningsByMsgId])
 
   return (
     <div className="bot-group-chat">
@@ -517,14 +696,22 @@ export default function BotGroupChat({ experts, onOpenItem }: BotGroupChatProps)
             groups.map((g) => {
               const active = g.id === activeGroupId
               return (
-                <button
+                <div
                   key={g.id}
-                  type="button"
                   className={`bot-gc-item ${active ? 'is-active' : ''}`}
+                  role="button"
+                  tabIndex={0}
                   aria-current={active ? 'page' : undefined}
                   onClick={() => {
                     setActiveGroupId(g.id)
                     setGroupListOpen(false)
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      setActiveGroupId(g.id)
+                      setGroupListOpen(false)
+                    }
                   }}
                 >
                   <div className="bot-gc-item-top">
@@ -533,8 +720,21 @@ export default function BotGroupChat({ experts, onOpenItem }: BotGroupChatProps)
                   </div>
                   <div className="bot-gc-item-meta">
                     <span className="bot-gc-count-pill">{g.memberBotIds.length} Bots</span>
+                    <button
+                      type="button"
+                      className="bot-gc-item-del"
+                      title={`删除群聊「${g.name}」`}
+                      aria-label={`删除群聊 ${g.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setDeleteGroupError('')
+                        setDeleteGroupTarget(g)
+                      }}
+                    >
+                      <Trash2 size={12} />
+                    </button>
                   </div>
-                </button>
+                </div>
               )
             })
           )}
@@ -569,14 +769,28 @@ export default function BotGroupChat({ experts, onOpenItem }: BotGroupChatProps)
           </div>
           <div className="bot-gc-header-right">
             {activeGroup && (
-              <button
-                type="button"
-                className="bot-gc-members-toggle"
-                onClick={() => setMembersDrawerOpen((v) => !v)}
-              >
-                <Users size={15} />
-                <span>群成员</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="bot-gc-delete-btn"
+                  onClick={() => {
+                    setDeleteGroupError('')
+                    setDeleteGroupTarget(activeGroup)
+                  }}
+                  title="删除当前群聊"
+                >
+                  <Trash2 size={14} />
+                  <span>删除群聊</span>
+                </button>
+                <button
+                  type="button"
+                  className="bot-gc-members-toggle"
+                  onClick={() => setMembersDrawerOpen((v) => !v)}
+                >
+                  <Users size={15} />
+                  <span>群成员</span>
+                </button>
+              </>
             )}
           </div>
         </header>
@@ -585,6 +799,18 @@ export default function BotGroupChat({ experts, onOpenItem }: BotGroupChatProps)
           <div className="bot-gc-banner is-error" role="alert">
             <span>{error}</span>
             <button type="button" onClick={() => setError('')} aria-label="关闭提示">
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
+        {relayWarningBanner && (
+          <div className="bot-gc-banner is-warn" role="alert">
+            <span className="bot-gc-banner-warn-text">
+              <AlertTriangle size={14} />
+              <span>{relayWarningBanner}</span>
+            </span>
+            <button type="button" onClick={() => setRelayWarningBanner('')} aria-label="关闭告警">
               <X size={14} />
             </button>
           </div>
@@ -857,10 +1083,38 @@ export default function BotGroupChat({ experts, onOpenItem }: BotGroupChatProps)
               </label>
 
               <div className="bot-field">
-                <span>
-                  选择成员 Bot（已选 <span className="bot-mono">{modalMemberIds.length}</span>
-                  {groupModalMode === 'create' ? '，至少 2 个' : ''}）
-                </span>
+                <div className="bot-field-head-row">
+                  <span>
+                    选择成员 Bot（已选 <span className="bot-mono">{modalMemberIds.length}</span>
+                    {groupModalMode === 'create' ? '，至少 2 个' : ''}）
+                  </span>
+                  <div className="bot-field-head-actions">
+                    <button
+                      type="button"
+                      className="bot-inline-link-btn"
+                      onClick={() => {
+                        setQuickBotError('')
+                        setQuickBotOpen(true)
+                      }}
+                    >
+                      <Plus size={12} />
+                      <span>新建机器人</span>
+                    </button>
+                    {onOpenRoster && (
+                      <button
+                        type="button"
+                        className="bot-inline-link-btn is-muted"
+                        onClick={() => {
+                          setGroupModalMode(null)
+                          onOpenRoster()
+                        }}
+                      >
+                        <Bot size={12} />
+                        <span>管理全部</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
                 <div className="bot-member-checklist">
                   {experts.map((ex) => {
                     const checked = modalMemberIds.includes(ex.id)
@@ -952,6 +1206,144 @@ export default function BotGroupChat({ experts, onOpenItem }: BotGroupChatProps)
                 onClick={() => void handleConfirmPromote()}
               >
                 {promoteSaving ? '创建中…' : '确认创建 Item'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* 拉群内快捷新建机器人弹窗 */}
+      {quickBotOpen && (
+        <div
+          className="bot-modal-backdrop"
+          role="presentation"
+          onClick={() => {
+            if (!quickBotSaving) setQuickBotOpen(false)
+          }}
+        >
+          <div
+            className="bot-modal"
+            style={{ width: 440 }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="快捷新建机器人"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bot-modal-head">
+              <h3>快捷新建机器人</h3>
+              <button
+                type="button"
+                className="bot-icon-btn"
+                disabled={quickBotSaving}
+                onClick={() => setQuickBotOpen(false)}
+                aria-label="关闭"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="bot-modal-body">
+              <label className="bot-field">
+                <span>机器人名称 *</span>
+                <input
+                  type="text"
+                  value={quickBotName}
+                  onChange={(e) => setQuickBotName(e.target.value)}
+                  placeholder="例如：剧情节奏顾问"
+                />
+              </label>
+              <label className="bot-field">
+                <span>角色定位 / 简介</span>
+                <input
+                  type="text"
+                  value={quickBotDesc}
+                  onChange={(e) => setQuickBotDesc(e.target.value)}
+                  placeholder="简述该机器人的核心职责"
+                />
+              </label>
+              <label className="bot-field">
+                <span>SOUL 提示词（可选）</span>
+                <textarea
+                  rows={3}
+                  value={quickBotSoul}
+                  onChange={(e) => setQuickBotSoul(e.target.value)}
+                  placeholder="可先简写人设，后续可在「机器人管理」中完善模型与技能"
+                />
+              </label>
+              {quickBotError && <div className="bot-form-error">{quickBotError}</div>}
+            </div>
+            <div className="bot-modal-foot">
+              <button
+                type="button"
+                className="bot-btn-ghost"
+                disabled={quickBotSaving}
+                onClick={() => setQuickBotOpen(false)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="bot-btn-accent"
+                disabled={quickBotSaving}
+                onClick={() => void handleQuickCreateBot()}
+              >
+                {quickBotSaving ? '创建中…' : '创建并加入候选'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 删除群聊确认弹窗 */}
+      {deleteGroupTarget && (
+        <div
+          className="bot-modal-backdrop"
+          role="presentation"
+          onClick={() => {
+            if (!deletingGroup) setDeleteGroupTarget(null)
+          }}
+        >
+          <div
+            className="bot-modal"
+            style={{ width: 420 }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="确认删除群聊"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bot-modal-head">
+              <h3>确认删除群聊</h3>
+              <button
+                type="button"
+                className="bot-icon-btn"
+                disabled={deletingGroup}
+                onClick={() => setDeleteGroupTarget(null)}
+                aria-label="关闭"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="bot-modal-body">
+              <p className="bot-confirm-text">
+                确定要删除群聊 <strong>{deleteGroupTarget.name}</strong> 及其历史消息吗？此操作不可撤销。
+              </p>
+              {deleteGroupError && <div className="bot-form-error">{deleteGroupError}</div>}
+            </div>
+            <div className="bot-modal-foot">
+              <button
+                type="button"
+                className="bot-btn-ghost"
+                disabled={deletingGroup}
+                onClick={() => setDeleteGroupTarget(null)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="bp2-btn bp2-btn-danger"
+                disabled={deletingGroup}
+                onClick={() => void handleConfirmDeleteGroup()}
+              >
+                <Trash2 size={13} />
+                <span>{deletingGroup ? '删除中…' : '确认删除'}</span>
               </button>
             </div>
           </div>

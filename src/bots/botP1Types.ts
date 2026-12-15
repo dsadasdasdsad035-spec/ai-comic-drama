@@ -1,4 +1,40 @@
 import type { BotItem } from './botTaskTypes'
+import type { CreativeExpert } from '../creative/expertTypes'
+
+export type BotProfile = CreativeExpert
+
+export interface BotUpsertPayload {
+  id?: string
+  name: string
+  description?: string
+  soul?: string
+  modelId?: string
+  skillIds?: string[]
+  mcpServerIds?: string[]
+  toolIds?: string[]
+  defaultKbId?: string
+  iconUrl?: string
+  imageDescription?: string
+  canDelegateTo?: string[]
+}
+
+export interface SendBotGroupMessageResult {
+  ok: boolean
+  groupId: string
+  message: BotGroupMessage
+  replies: BotGroupMessage[]
+  relayWarning?: string
+  relayWarnings?: string[]
+}
+
+export interface BotGroupRelayWarningEvent {
+  groupId: string
+  messageId?: number
+  fromBotId?: string
+  targetBotId?: string
+  depth?: number
+  relayWarning: string
+}
 
 export interface BotGroupMember {
   id: string

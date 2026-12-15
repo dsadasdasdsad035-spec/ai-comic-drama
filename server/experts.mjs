@@ -243,26 +243,120 @@ export function getExpert(id) {
 function normalizeCustomRow(row, builtinIds) {
   const id = safeExpertId(row.id)
   if (builtinIds.has(id)) throw new Error(`不能覆盖内置模板「${id}」`)
-  const modelId = normalizeOptionalId(row.modelId, 160)
+  const modelId = normalizeOptionalId(row.modelId ?? row.model, 160)
   const defaultKbId = normalizeOptionalId(row.defaultKbId, 160)
   const templateId = normalizeOptionalId(row.templateId, 80)
-  const mcpServerIds = normalizeStringList(row.mcpServerIds)
+  const mcpServerIds = normalizeStringList(row.mcpServerIds ?? row.mcpServers)
   const canDelegateTo = normalizeStringList(row.canDelegateTo)
+  const skillIds = Array.isArray(row.skillIds ?? row.skills) ? (row.skillIds ?? row.skills).map(String) : []
+  const toolIds = Array.isArray(row.toolIds ?? row.allowedTools) ? (row.toolIds ?? row.allowedTools).map(String) : []
+  const soul = String(row.soul ?? row.systemPrompt ?? '')
   return {
     id,
     name: String(row.name || id).slice(0, 120),
     description: String(row.description || '').slice(0, 500),
     iconUrl: String(row.iconUrl || '').trim().slice(0, 2000),
     imageDescription: String(row.imageDescription || '').slice(0, 500),
-    soul: String(row.soul || ''),
-    skillIds: Array.isArray(row.skillIds) ? row.skillIds.map(String) : [],
-    toolIds: Array.isArray(row.toolIds) ? row.toolIds.map(String) : [],
+    soul,
+    skillIds,
+    toolIds,
     ...(modelId ? { modelId } : {}),
     ...(defaultKbId ? { defaultKbId } : {}),
     ...(mcpServerIds.length ? { mcpServerIds } : {}),
     ...(templateId ? { templateId } : {}),
     ...(canDelegateTo.length ? { canDelegateTo } : {}),
   }
+}
+
+function httpError(message, statusCode) {
+  const err = new Error(message)
+  err.statusCode = statusCode
+  return err
+}
+
+function generateCustomExpertId() {
+  const existing = new Set(listAllExperts().map((e) => e.id))
+  for (let i = 0; i < 20; i += 1) {
+    const candidate = `bot-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+    if (ID_RE.test(candidate) && !existing.has(candidate)) return candidate
+  }
+  return `bot-${Date.now().toString(36)}`
+}
+
+/** 创建单个自定义 Bot / 专家 */
+export function createCustomExpert(input = {}) {
+  if (!input || typeof input !== 'object') throw httpError('请求体须为对象', 400)
+  const builtinIds = new Set(listBuiltinExperts().map((e) => e.id))
+  const rawId = String(input.id || '').trim()
+  const id = rawId ? safeExpertId(rawId) : generateCustomExpertId()
+  if (builtinIds.has(id)) {
+    throw httpError(`不能使用内置系统 Bot ID「${id}」`, 403)
+  }
+  const existingCustom = readCustomExperts().find((e) => e.id === id)
+  if (existingCustom) {
+    throw httpError(`Bot「${id}」已存在`, 409)
+  }
+  const next = normalizeCustomRow({ ...input, id }, builtinIds)
+  writeExpertFiles(next)
+  return getExpert(id)
+}
+
+/** 更新单个自定义 Bot / 专家（支持部分字段 PATCH 与全量 PUT） */
+export function updateCustomExpert(id, patch = {}) {
+  const safe = safeExpertId(id)
+  if (!patch || typeof patch !== 'object') throw httpError('请求体须为对象', 400)
+  const builtinIds = new Set(listBuiltinExperts().map((e) => e.id))
+  const existing = readCustomExperts().find((e) => e.id === safe)
+  if (!existing) {
+    if (builtinIds.has(safe)) {
+      throw httpError(`内置系统 Bot「${safe}」不允许直接修改，请先派生为自定义 Bot`, 403)
+    }
+    throw httpError(`Bot「${safe}」不存在`, 404)
+  }
+  const merged = {
+    ...existing,
+    ...(patch.name !== undefined ? { name: patch.name } : {}),
+    ...(patch.description !== undefined ? { description: patch.description } : {}),
+    ...(patch.iconUrl !== undefined ? { iconUrl: patch.iconUrl } : {}),
+    ...(patch.imageDescription !== undefined ? { imageDescription: patch.imageDescription } : {}),
+    ...(patch.soul !== undefined || patch.systemPrompt !== undefined
+      ? { soul: patch.soul ?? patch.systemPrompt ?? '' }
+      : {}),
+    ...(patch.skillIds !== undefined || patch.skills !== undefined
+      ? { skillIds: patch.skillIds ?? patch.skills ?? [] }
+      : {}),
+    ...(patch.toolIds !== undefined || patch.allowedTools !== undefined
+      ? { toolIds: patch.toolIds ?? patch.allowedTools ?? [] }
+      : {}),
+    ...(patch.modelId !== undefined || patch.model !== undefined
+      ? { modelId: patch.modelId ?? patch.model ?? '' }
+      : {}),
+    ...(patch.defaultKbId !== undefined ? { defaultKbId: patch.defaultKbId } : {}),
+    ...(patch.mcpServerIds !== undefined || patch.mcpServers !== undefined
+      ? { mcpServerIds: patch.mcpServerIds ?? patch.mcpServers ?? [] }
+      : {}),
+    ...(patch.templateId !== undefined ? { templateId: patch.templateId } : {}),
+    ...(patch.canDelegateTo !== undefined ? { canDelegateTo: patch.canDelegateTo } : {}),
+    id: safe,
+  }
+  const next = normalizeCustomRow(merged, builtinIds)
+  writeExpertFiles(next)
+  return getExpert(safe)
+}
+
+/** 删除单个自定义 Bot / 专家（内置系统 Bot 禁止删除） */
+export function deleteCustomExpert(id) {
+  const safe = safeExpertId(id)
+  const builtinIds = new Set(listBuiltinExperts().map((e) => e.id))
+  if (builtinIds.has(safe)) {
+    throw httpError(`内置系统 Bot「${safe}」禁止删除`, 403)
+  }
+  const dir = path.join(customExpertsDir(), safe)
+  if (!fs.existsSync(dir)) {
+    throw httpError(`Bot「${safe}」不存在`, 404)
+  }
+  fs.rmSync(dir, { recursive: true, force: true })
+  return { id: safe, deleted: true }
 }
 
 export function mergeCustomExperts(incoming, { replace = false } = {}) {

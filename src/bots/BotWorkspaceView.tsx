@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Brain, Clock, FolderOpen, MessagesSquare, Plug, Radar } from 'lucide-react'
-import { fetchExperts } from '../creative/expertApi'
+import { Bot, Brain, Clock, FolderOpen, MessagesSquare, Plug, Radar } from 'lucide-react'
 import type { CreativeExpert } from '../creative/expertTypes'
+import { listBotsApi } from './botP1Api'
 import { listBotArtifactsApi } from './botP2Api'
 import { useBotTaskStore } from './botTaskApi'
 import ArtifactDrawer from './ArtifactDrawer'
 import BotGroupChat from './BotGroupChat'
+import BotRosterPanel from './BotRosterPanel'
 import ConnectorManagerPanel from './ConnectorManagerPanel'
 import ItemDetailDrawer from './ItemDetailDrawer'
 import LookAroundPanel from './LookAroundPanel'
@@ -13,7 +14,7 @@ import MemoryManagerPanel from './MemoryManagerPanel'
 import TriggerManagerPanel from './TriggerManagerPanel'
 import './botP2.css'
 
-type BotTabKey = 'groups' | 'triggers' | 'memory' | 'connectors' | 'look-around'
+type BotTabKey = 'groups' | 'roster' | 'triggers' | 'memory' | 'connectors' | 'look-around'
 
 export default function BotWorkspaceView() {
   const [activeTab, setActiveTab] = useState<BotTabKey>('groups')
@@ -23,6 +24,15 @@ export default function BotWorkspaceView() {
   const [artifactCount, setArtifactCount] = useState<number>(0)
   const botStore = useBotTaskStore()
 
+  const refreshBots = useCallback(async () => {
+    try {
+      const list = await listBotsApi()
+      setExperts(list)
+    } catch {
+      setExperts([])
+    }
+  }, [])
+
   const refreshArtifactCount = useCallback(() => {
     void listBotArtifactsApi({ includeContent: false, limit: 100 })
       .then((list) => setArtifactCount(list.length))
@@ -30,11 +40,9 @@ export default function BotWorkspaceView() {
   }, [])
 
   useEffect(() => {
-    void fetchExperts()
-      .then((list) => setExperts(list))
-      .catch(() => setExperts([]))
+    void refreshBots()
     refreshArtifactCount()
-  }, [refreshArtifactCount])
+  }, [refreshBots, refreshArtifactCount])
 
   return (
     <div className="bot-workspace">
@@ -49,6 +57,16 @@ export default function BotWorkspaceView() {
           >
             <MessagesSquare size={15} />
             <span>多 Bot 群聊</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'roster'}
+            className={`bot-ws-tab ${activeTab === 'roster' ? 'is-active' : ''}`}
+            onClick={() => setActiveTab('roster')}
+          >
+            <Bot size={15} />
+            <span>机器人管理</span>
           </button>
           <button
             type="button"
@@ -110,7 +128,15 @@ export default function BotWorkspaceView() {
 
       <div className="bot-ws-content">
         {activeTab === 'groups' && (
-          <BotGroupChat experts={experts} onOpenItem={(id) => setSelectedItemId(id)} />
+          <BotGroupChat
+            experts={experts}
+            onOpenItem={(id) => setSelectedItemId(id)}
+            onBotsChanged={refreshBots}
+            onOpenRoster={() => setActiveTab('roster')}
+          />
+        )}
+        {activeTab === 'roster' && (
+          <BotRosterPanel bots={experts} onBotsChanged={refreshBots} />
         )}
         {activeTab === 'triggers' && <TriggerManagerPanel experts={experts} />}
         {activeTab === 'memory' && <MemoryManagerPanel experts={experts} />}

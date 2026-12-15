@@ -1146,6 +1146,17 @@ export function updateBotGroupRow(groupId, { name, memberBotIds, defaultBotId } 
   return getBotGroupRow(gid)
 }
 
+export function deleteBotGroupRow(groupId) {
+  const gid = String(groupId || '').trim()
+  if (!gid) return null
+  const existing = getBotGroupRow(gid)
+  if (!existing) return null
+  const db = getBotDb()
+  db.prepare('DELETE FROM bot_group_messages WHERE group_id = ?').run(gid)
+  db.prepare('DELETE FROM bot_group_chats WHERE id = ?').run(gid)
+  return existing
+}
+
 function mapGroupMessageRow(row) {
   if (!row) return null
   return {

@@ -17,8 +17,12 @@ export const name = 'bots-runtime'
  * tools / agents / sessions / agentLoop / systemPrompt 声明为可选，避免因不同 profile 裁剪导致 waiting for service 挂起。
  */
 export const inject = {
-  required: ['webServer'],
-  optional: ['tools', 'agents', 'sessions', 'agentLoop', 'systemPrompt'],
+  webServer: { required: true },
+  tools: { required: false },
+  agents: { required: false },
+  sessions: { required: false },
+  agentLoop: { required: false },
+  systemPrompt: { required: false },
 }
 
 /**

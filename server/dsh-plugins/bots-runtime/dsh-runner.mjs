@@ -3,8 +3,41 @@
  * dsh-session / dsh-tools 管线执行子 Bot，并将执行轨迹映射为标准 NDJSON 事件流。
  */
 import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
 
 const DEFAULT_MAX_STEPS = 12
+
+/** 从 dsh 宿主服务或 studio-default.json 解析默认模型选择（provider + model） */
+function resolveDefaultModelSelection(ctx) {
+  try {
+    const sel = ctx?.agentDefaultModel?.currentSelection?.()
+    if (sel?.provider && sel?.model) {
+      return {
+        provider: String(sel.provider),
+        model: String(sel.model),
+        ...(sel.reasoningEffort ? { reasoningEffort: sel.reasoningEffort } : {}),
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  const dshHome = String(process.env.DSH_HOME || '').trim()
+  if (dshHome) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(path.join(dshHome, 'studio-default.json'), 'utf8'))
+      if (parsed?.provider && parsed?.model) {
+        return {
+          provider: String(parsed.provider),
+          model: String(parsed.model),
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return null
+}
 
 /** 从 botConfig 与执行上下文拼装 Bot 专属系统提示词（soul + 分层 memory + 上下文） */
 function buildBotSystemSections(botId, botConfig = {}, context = null) {
@@ -234,7 +267,9 @@ export class DshBotRunner {
     let ownedTemporaryHandle = false
     let stepCount = 0
     let accumulatedText = ''
+    let lastAssistantText = ''
     let needsInputTriggered = false
+    let lastTurnError = null
     const listeners = []
 
     const jobEntry = {
@@ -263,6 +298,11 @@ export class DshBotRunner {
         existing.lastUsedAt = Date.now()
       } else {
         const agentOptions = {}
+        const defaultSelection = resolveDefaultModelSelection(this.ctx)
+        if (defaultSelection?.provider) agentOptions.provider = defaultSelection.provider
+        if (defaultSelection?.model) agentOptions.model = defaultSelection.model
+        if (defaultSelection?.reasoningEffort) agentOptions.reasoningEffort = defaultSelection.reasoningEffort
+
         if (botConfig.provider) agentOptions.provider = String(botConfig.provider)
         if (botConfig.model) agentOptions.model = String(botConfig.model)
         if (Number.isFinite(Number(botConfig.maxTokens)) && Number(botConfig.maxTokens) > 0) {
@@ -352,6 +392,12 @@ export class DshBotRunner {
                   sessionId,
                 })
               }
+            } else if (frame?.type === 'end' && frame?.outcome?.kind === 'error') {
+              const errObj = frame.outcome.error || frame.outcome
+              lastTurnError = {
+                code: String(errObj?.code || 'LLM_STREAM_ERROR'),
+                message: String(errObj?.message || 'LLM 流式调用失败'),
+              }
             }
           }),
         )
@@ -399,6 +445,31 @@ export class DshBotRunner {
                 botId,
                 sessionId,
               })
+            } else if (type === 'assistant/message') {
+              const msg = event?.data?.message
+              if (msg) {
+                let text = ''
+                if (typeof msg.content === 'string') {
+                  text = msg.content
+                } else if (Array.isArray(msg.content)) {
+                  text = msg.content
+                    .filter((p) => p && (p.type === 'text' || typeof p === 'string'))
+                    .map((p) => (typeof p === 'string' ? p : p.text || ''))
+                    .join('')
+                }
+                if (text.trim()) {
+                  lastAssistantText = text
+                }
+              }
+            } else if (type === 'turn/end') {
+              const reason = event?.data?.reason
+              if (reason?.kind === 'error') {
+                const errObj = reason.error || reason
+                lastTurnError = {
+                  code: String(errObj?.code || 'BOT_TURN_ERROR'),
+                  message: String(errObj?.message || 'dsh turn 执行失败'),
+                }
+              }
             }
           }),
         )
@@ -425,6 +496,7 @@ export class DshBotRunner {
         id: `msg_${crypto.randomUUID()}`,
         role: 'user',
         content: [{ type: 'text', text: promptText }],
+        source: { kind: 'user' },
       }
 
       if (typeof agent.followup === 'function') {
@@ -440,18 +512,29 @@ export class DshBotRunner {
       }
 
       if (!needsInputTriggered) {
-        const finalReply = accumulatedText || extractLastAssistantText(agent.session)
-        emit({
-          type: 'done',
-          output: finalReply,
-          reply: finalReply,
-          text: finalReply,
-          steps: stepCount,
-          aborted: abortController.signal.aborted,
-          jobId,
-          botId,
-          sessionId,
-        })
+        const finalReply = accumulatedText || lastAssistantText || extractLastAssistantText(agent.session)
+        if (lastTurnError && !finalReply) {
+          emit({
+            type: 'error',
+            code: lastTurnError.code || 'BOT_EXECUTION_FAILED',
+            message: lastTurnError.message || 'dsh 执行失败',
+            jobId,
+            botId,
+            sessionId,
+          })
+        } else {
+          emit({
+            type: 'done',
+            output: finalReply,
+            reply: finalReply,
+            text: finalReply,
+            steps: stepCount,
+            aborted: abortController.signal.aborted,
+            jobId,
+            botId,
+            sessionId,
+          })
+        }
       }
     } catch (err) {
       if (!needsInputTriggered) {

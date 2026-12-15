@@ -3,9 +3,12 @@ import type {
   BotGroupMessage,
   BotMemoryOverview,
   BotMemorySearchHit,
+  BotProfile,
   BotTrigger,
   BotTriggerRun,
+  BotUpsertPayload,
   PromoteGroupMessageResult,
+  SendBotGroupMessageResult,
 } from './botP1Types'
 
 async function readJson(res: Response): Promise<Record<string, unknown>> {
@@ -14,6 +17,50 @@ async function readJson(res: Response): Promise<Record<string, unknown>> {
     throw new Error(String(j.message || j.error || `HTTP ${res.status}`))
   }
   return j
+}
+
+// ============================================================================
+// 机器人花名册（Bots CRUD）
+// ============================================================================
+
+export async function listBotsApi(): Promise<BotProfile[]> {
+  const j = await readJson(await fetch('/api/bots'))
+  return Array.isArray(j.bots) ? (j.bots as BotProfile[]) : []
+}
+
+export async function createBotApi(payload: BotUpsertPayload): Promise<BotProfile> {
+  const j = await readJson(
+    await fetch('/api/bots', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  )
+  return j.bot as BotProfile
+}
+
+export async function updateBotApi(botId: string, payload: Partial<BotUpsertPayload>): Promise<BotProfile> {
+  const j = await readJson(
+    await fetch(`/api/bots/${encodeURIComponent(botId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  )
+  return j.bot as BotProfile
+}
+
+export async function deleteBotApi(botId: string): Promise<{ ok: boolean; deleted?: boolean; id?: string }> {
+  const j = await readJson(
+    await fetch(`/api/bots/${encodeURIComponent(botId)}`, {
+      method: 'DELETE',
+    }),
+  )
+  return {
+    ok: true,
+    deleted: Boolean(j.deleted ?? true),
+    id: typeof j.id === 'string' ? j.id : botId,
+  }
 }
 
 // ============================================================================
@@ -55,6 +102,21 @@ export async function updateBotGroupApi(
   return j.group as BotGroup
 }
 
+export async function deleteBotGroupApi(
+  groupId: string,
+): Promise<{ ok: boolean; deleted: boolean; id: string }> {
+  const j = await readJson(
+    await fetch(`/api/bots/groups/${encodeURIComponent(groupId)}`, {
+      method: 'DELETE',
+    }),
+  )
+  return {
+    ok: true,
+    deleted: Boolean(j.deleted ?? true),
+    id: typeof j.id === 'string' ? j.id : groupId,
+  }
+}
+
 export async function listBotGroupMessagesApi(groupId: string, limit = 200): Promise<BotGroupMessage[]> {
   const j = await readJson(
     await fetch(`/api/bots/groups/${encodeURIComponent(groupId)}/messages?limit=${encodeURIComponent(String(limit))}`),
@@ -70,12 +132,7 @@ export async function sendBotGroupMessageApi(
     maxRelayDepth?: number
   },
   signal?: AbortSignal,
-): Promise<{
-  ok: boolean
-  groupId: string
-  message: BotGroupMessage
-  replies: BotGroupMessage[]
-}> {
+): Promise<SendBotGroupMessageResult> {
   const j = await readJson(
     await fetch(`/api/bots/groups/${encodeURIComponent(groupId)}/messages`, {
       method: 'POST',
@@ -84,11 +141,22 @@ export async function sendBotGroupMessageApi(
       signal,
     }),
   )
+  const relayWarnings = Array.isArray(j.relayWarnings)
+    ? j.relayWarnings.map((w) => String(w)).filter(Boolean)
+    : undefined
+  const relayWarning =
+    typeof j.relayWarning === 'string' && j.relayWarning.trim()
+      ? j.relayWarning.trim()
+      : relayWarnings && relayWarnings.length > 0
+        ? relayWarnings.join('；')
+        : undefined
   return {
     ok: true,
     groupId: String(j.groupId || groupId),
     message: j.message as BotGroupMessage,
     replies: Array.isArray(j.replies) ? (j.replies as BotGroupMessage[]) : [],
+    ...(relayWarning ? { relayWarning } : {}),
+    ...(relayWarnings && relayWarnings.length > 0 ? { relayWarnings } : {}),
   }
 }
 

@@ -11,6 +11,7 @@ import { listAllExperts } from './experts.mjs'
 import {
   createBotGroupRow,
   createBotItem,
+  deleteBotGroupRow,
   getBotGroupMessageRow,
   getBotGroupRow,
   insertBotGroupMessage,
@@ -82,6 +83,17 @@ export function updateBotGroupMembers(groupId, { name, memberBotIds, defaultBotI
   return { ...updated, members: resolveMemberExperts(updated.memberBotIds) }
 }
 
+export function deleteBotGroup(groupId) {
+  const deleted = deleteBotGroupRow(groupId)
+  if (!deleted) return null
+  publishBotEvent({
+    eventType: 'group.deleted',
+    sessionId: deleted.sessionId,
+    payload: { groupId: deleted.id },
+  })
+  return { ok: true, deleted: true, id: deleted.id }
+}
+
 export function listBotGroupMessages(groupId, { limit = 200 } = {}) {
   return listBotGroupMessageRows(groupId, { limit })
 }
@@ -138,6 +150,7 @@ export async function sendBotGroupMessage({
   const resolvedMaxRelayDepth = Number.isFinite(parsedRelayDepth) ? Math.max(0, parsedRelayDepth) : 2
 
   const replies = []
+  const relayWarnings = []
   const queue = initialTargets.map((botId) => ({
     botId,
     depth: 0,
@@ -197,7 +210,8 @@ export async function sendBotGroupMessage({
       payload: { groupId: group.id, message: botMsg },
     })
 
-    // 若 Bot 回复中 @ 了其他群成员，且未超接力深度，自动接力发言
+    // 若 Bot 回复中 @ 了其他群成员，且未超接力深度，自动接力发言；若对方本轮已发言则拦截并透出 relayWarning
+    const msgWarnings = []
     if (nextMentions.length > 0 && current.depth < resolvedMaxRelayDepth) {
       for (const targetBotId of nextMentions) {
         if (!spokenInRound.has(targetBotId)) {
@@ -207,8 +221,30 @@ export async function sendBotGroupMessage({
             triggerText: replyText,
             fromName: expert?.name || current.botId,
           })
+        } else {
+          const targetExpert = group.members.find((m) => m.id === targetBotId)
+          const targetLabel = targetExpert?.name ? `${targetExpert.name}(@${targetBotId})` : `@${targetBotId}`
+          const fromLabel = expert?.name || current.botId
+          const warning = `检测到循环接力：${fromLabel} 再次 @${targetLabel}，但 ${targetLabel} 本轮已发言，已自动拦截以防死循环。`
+          msgWarnings.push(warning)
+          relayWarnings.push(warning)
+          publishBotEvent({
+            eventType: 'group.relay_warning',
+            sessionId: group.sessionId,
+            payload: {
+              groupId: group.id,
+              messageId: botMsg.id,
+              fromBotId: current.botId,
+              targetBotId,
+              depth: current.depth,
+              relayWarning: warning,
+            },
+          })
         }
       }
+    }
+    if (msgWarnings.length > 0) {
+      botMsg.relayWarning = msgWarnings.join('；')
     }
   }
 
@@ -217,6 +253,7 @@ export async function sendBotGroupMessage({
     groupId: group.id,
     message: userMessage,
     replies,
+    ...(relayWarnings.length > 0 ? { relayWarning: relayWarnings.join('；'), relayWarnings } : {}),
   }
 }
 

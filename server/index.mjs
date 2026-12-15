@@ -459,7 +459,7 @@ function setupStudio(actualPort) {
   setDshBotsHostResolver(async ({ ensureReady = true } = {}) => {
     if (!creativeHost) return null
     let st = creativeHost.status()
-    if (ensureReady && (st.state === 'idle' || st.state === 'stopped')) {
+    if (ensureReady && (st.state === 'idle' || st.state === 'stopped' || st.state === 'starting')) {
       try {
         await startHostForRequest()
       } catch {}
