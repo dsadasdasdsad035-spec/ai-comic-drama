@@ -36,6 +36,10 @@ const {
 } = await import('./server/bot-event-bus.mjs')
 const { compactMessagesIfNeeded } = await import('./server/bot-agent-loop.mjs')
 const {
+  setDshBotsHostResolver,
+  clearDshBotsHostResolver,
+} = await import('./server/dsh-bots-client.mjs')
+const {
   delegateToBot,
   replyToDelegatedTask,
   startBotJob,
@@ -43,22 +47,26 @@ const {
   retryBotJob,
 } = await import('./server/bot-orchestrator.mjs')
 
-function makeSseResponse(chunks) {
+function makeNdjsonResponse(frames) {
   const encoder = new TextEncoder()
   const stream = new ReadableStream({
     start(controller) {
-      for (const c of chunks) {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(c)}\n\n`))
+      for (const f of frames) {
+        controller.enqueue(encoder.encode(`${JSON.stringify(f)}\n`))
       }
-      controller.enqueue(encoder.encode('data: [DONE]\n\n'))
       controller.close()
     },
   })
   return new Response(stream, {
     status: 200,
-    headers: { 'Content-Type': 'text/event-stream' },
+    headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8' },
   })
 }
+
+setDshBotsHostResolver(() => ({
+  baseUrl: 'http://127.0.0.1:18789',
+  internalToken: 'p0-core-test-token',
+}))
 
 try {
   saveCustomExperts([
@@ -74,46 +82,38 @@ try {
   ])
 
   // ========================================================================
-  // 1. 多轮 Tool-Calling + 白名单校验 + 流式 delta 广播 + 上下文压缩
+  // 1. /internal/dsh-bots/execute 多轮 Tool-Calling + 流式 delta 广播 + 上下文压缩
   // ========================================================================
   const deltas = []
+  const toolEvents = []
   const unsubDelta = subscribeBotEvents(
     (frame) => {
       if (frame.eventType === 'job.step.delta') deltas.push(frame.payload.delta)
+      if (frame.eventType === 'job.tool_call' || frame.eventType === 'job.tool_result') {
+        toolEvents.push(frame)
+      }
     },
     { sessionId: 'sess-loop' },
   )
 
-  let callStep = 0
-  let capturedToolMessages = []
-  const mockFetchLoop = async (_url, init) => {
-    callStep += 1
-    const body = JSON.parse(init.body)
-    if (callStep === 1) {
-      // 第 1 轮：同时调用白名单内工具 search_lore 和越权工具 forbidden_tool
-      return makeSseResponse([
-        {
-          model: 'mock-llm',
-          choices: [
-            {
-              index: 0,
-              delta: {
-                tool_calls: [
-                  { index: 0, id: 'call_ok', function: { name: 'search_lore', arguments: '{"q":"赛博长安"}' } },
-                  { index: 1, id: 'call_deny', function: { name: 'forbidden_tool', arguments: '{}' } },
-                ],
-              },
-              finish_reason: 'tool_calls',
-            },
-          ],
-        },
-      ])
-    }
-    capturedToolMessages = body.messages.filter((m) => m.role === 'tool')
-    // 第 2 轮：流式输出最终答案
-    return makeSseResponse([
-      { model: 'mock-llm', choices: [{ index: 0, delta: { content: '第一集大纲：' } }] },
-      { model: 'mock-llm', choices: [{ index: 0, delta: { content: '赛博长安夜雨。' }, finish_reason: 'stop' }] },
+  let capturedExecuteBody = null
+  const mockFetchLoop = async (url, init) => {
+    assert.ok(String(url).endsWith('/internal/dsh-bots/execute'), `应调用 /internal/dsh-bots/execute，实际为 ${url}`)
+    assert.equal(init.headers['x-studio-internal'], 'p0-core-test-token')
+    capturedExecuteBody = JSON.parse(init.body)
+    return makeNdjsonResponse([
+      { type: 'tool_call', step: 1, callId: 'call_ok', toolCallId: 'call_ok', name: 'search_lore' },
+      { type: 'tool_result', step: 1, callId: 'call_ok', name: 'search_lore', ok: true },
+      { type: 'tool_call', step: 1, callId: 'call_deny', toolCallId: 'call_deny', name: 'forbidden_tool' },
+      { type: 'tool_result', step: 1, callId: 'call_deny', name: 'forbidden_tool', failed: true },
+      { type: 'delta', step: 2, delta: '第一集大纲：' },
+      { type: 'delta', step: 2, delta: '赛博长安夜雨。' },
+      {
+        type: 'done',
+        output: '第一集大纲：赛博长安夜雨。',
+        modelUsed: 'mock-dsh-llm',
+        steps: 2,
+      },
     ])
   }
 
@@ -125,7 +125,6 @@ try {
     extraTools: [
       { name: 'search_lore', description: '查设定', parameters: { type: 'object', properties: { q: { type: 'string' } } } },
     ],
-    toolExecutor: async ({ name, args }) => ({ ok: true, hit: `${name}:${args.q}` }),
     fetchImpl: mockFetchLoop,
   })
   unsubDelta()
@@ -134,9 +133,11 @@ try {
   assert.equal(loopRes.card.output, '第一集大纲：赛博长安夜雨。')
   assert.equal(loopRes.card.steps, 2)
   assert.deepEqual(deltas, ['第一集大纲：', '赛博长安夜雨。'])
-  assert.equal(capturedToolMessages.length, 2)
-  assert.match(capturedToolMessages[0].content, /search_lore:赛博长安/)
-  assert.match(capturedToolMessages[1].content, /权限拒绝/)
+  assert.equal(capturedExecuteBody.botId, 'writer-bot')
+  assert.equal(capturedExecuteBody.task, '写赛博长安大纲')
+  assert.deepEqual(capturedExecuteBody.botConfig.toolIds, ['search_lore'])
+  assert.ok(toolEvents.some((e) => e.eventType === 'job.tool_result' && e.payload.name === 'search_lore' && e.payload.ok === true))
+  assert.ok(toolEvents.some((e) => e.eventType === 'job.tool_result' && e.payload.name === 'forbidden_tool' && e.payload.ok === false))
 
   // 上下文预算压缩校验
   const compacted = compactMessagesIfNeeded(
@@ -166,34 +167,40 @@ try {
   assert.equal(item.status, 'in_progress')
 
   let askPhase = 0
-  const mockFetchAsk = async (_url, init) => {
+  const mockFetchAsk = async (url, init) => {
+    assert.ok(String(url).endsWith('/internal/dsh-bots/execute'), `应调用 /internal/dsh-bots/execute，实际为 ${url}`)
     askPhase += 1
     const body = JSON.parse(init.body)
     if (askPhase === 1) {
-      return makeSseResponse([
+      return makeNdjsonResponse([
         {
-          model: 'mock-llm',
-          choices: [
+          type: 'needs_input',
+          step: 1,
+          question: '请问主角年龄设定为多少岁？',
+          options: ['16岁', '18岁', '22岁'],
+          recommendedIndex: 1,
+          contextSummary: '开场戏需要确定主角年龄气质',
+          askToolCallId: 'call_ask_1',
+          messages: [
+            { role: 'user', content: body.task },
             {
-              index: 0,
-              delta: {
-                tool_calls: [
-                  {
-                    index: 0,
-                    id: 'call_ask_1',
-                    function: {
-                      name: 'ask_owner',
-                      arguments: JSON.stringify({
-                        question: '请问主角年龄设定为多少岁？',
-                        options: ['16岁', '18岁', '22岁'],
-                        recommendedIndex: 1,
-                        contextSummary: '开场戏需要确定主角年龄气质',
-                      }),
-                    },
+              role: 'assistant',
+              content: '',
+              tool_calls: [
+                {
+                  id: 'call_ask_1',
+                  type: 'function',
+                  function: {
+                    name: 'ask_owner',
+                    arguments: JSON.stringify({
+                      question: '请问主角年龄设定为多少岁？',
+                      options: ['16岁', '18岁', '22岁'],
+                      recommendedIndex: 1,
+                      contextSummary: '开场戏需要确定主角年龄气质',
+                    }),
                   },
-                ],
-              },
-              finish_reason: 'tool_calls',
+                },
+              ],
             },
           ],
         },
@@ -203,8 +210,9 @@ try {
     const toolReply = body.messages.find((m) => m.role === 'tool' && m.name === 'ask_owner')
     assert.ok(toolReply, '续跑消息应包含 ask_owner 的 tool 回复')
     assert.match(toolReply.content, /18岁/)
-    return makeSseResponse([
-      { model: 'mock-llm', choices: [{ index: 0, delta: { content: '已按 18 岁主角定稿开场！' }, finish_reason: 'stop' }] },
+    return makeNdjsonResponse([
+      { type: 'delta', step: 2, delta: '已按 18 岁主角定稿开场！' },
+      { type: 'done', output: '已按 18 岁主角定稿开场！', modelUsed: 'mock-dsh-llm', steps: 2 },
     ])
   }
 
@@ -351,6 +359,7 @@ try {
 
   console.log('verify-bot-p0-core: ALL PASSED')
 } finally {
+  clearDshBotsHostResolver()
   closeBotDb()
   fs.rmSync(tmpRoot, { recursive: true, force: true })
 }

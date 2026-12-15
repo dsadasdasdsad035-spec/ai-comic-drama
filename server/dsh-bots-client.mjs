@@ -1,0 +1,553 @@
+/**
+ * deepseek-harness (dsh) Bots 插件内部控制面客户端。
+ *
+ * 对齐架构设计书（docs/dsh-plugin-refactor-architecture.md）契约：
+ * - GET  /internal/dsh-bots/health
+ * - POST /internal/dsh-bots/execute  (application/x-ndjson 流式事件)
+ * - POST /internal/dsh-bots/cancel
+ *
+ * 鉴权：统一携带 x-studio-internal 密钥头。
+ * 降级保护：当 dsh 宿主尚未就绪时明确抛出 503 DSH_NOT_READY，绝不静默回退旁路裸调。
+ */
+
+export class DshBotsClientError extends Error {
+  constructor(message, { code = 'DSH_REQUEST_FAILED', statusCode = 500, details = null, cause = null } = {}) {
+    super(message, cause ? { cause } : undefined)
+    this.name = 'DshBotsClientError'
+    this.code = code
+    this.statusCode = statusCode
+    if (details != null) this.details = details
+  }
+}
+
+/** @type {((opts?: { ensureReady?: boolean }) => Promise<string | { baseUrl?: string, internalToken?: string } | null> | string | { baseUrl?: string, internalToken?: string } | null) | null} */
+let hostResolver = null
+
+/**
+ * 由主应用（server/index.mjs）注入 dsh 宿主动态地址解析器。
+ */
+export function setDshBotsHostResolver(resolver) {
+  hostResolver = typeof resolver === 'function' ? resolver : null
+}
+
+export function clearDshBotsHostResolver() {
+  hostResolver = null
+}
+
+function normalizeBaseUrl(raw) {
+  const s = String(raw || '').trim()
+  if (!s) return ''
+  return s.replace(/\/+$/, '')
+}
+
+function isConnectionRefusedError(err) {
+  const msg = String(err?.message || '').toLowerCase()
+  const code = String(err?.code || err?.cause?.code || '').toUpperCase()
+  return (
+    code === 'ECONNREFUSED' ||
+    code === 'ECONNRESET' ||
+    code === 'ENOTFOUND' ||
+    code === 'EHOSTUNREACH' ||
+    code === 'UND_ERR_CONNECT_TIMEOUT' ||
+    msg.includes('econnrefused') ||
+    msg.includes('fetch failed')
+  )
+}
+
+/**
+ * 解析 dsh 宿主内部地址与 x-studio-internal 密钥。
+ */
+export async function resolveDshBotsEndpoint({
+  dshBaseUrl = '',
+  internalToken = '',
+  ensureReady = true,
+} = {}) {
+  let baseUrl = normalizeBaseUrl(dshBaseUrl || process.env.SB_DSH_BOTS_URL || process.env.SB_DSH_BASE_URL || '')
+  let token = String(internalToken || process.env.SB_STUDIO_INTERNAL_TOKEN || '').trim()
+
+  if (!baseUrl && hostResolver) {
+    try {
+      const resolved = await hostResolver({ ensureReady })
+      if (typeof resolved === 'string') {
+        baseUrl = normalizeBaseUrl(resolved)
+      } else if (resolved && typeof resolved === 'object') {
+        baseUrl = normalizeBaseUrl(resolved.baseUrl || resolved.url || '')
+        if (!token && resolved.internalToken) {
+          token = String(resolved.internalToken).trim()
+        }
+      }
+    } catch (err) {
+      if (err instanceof DshBotsClientError) throw err
+      throw new DshBotsClientError(
+        `dsh 宿主尚未就绪：${err?.message || String(err)}`,
+        { code: 'DSH_NOT_READY', statusCode: 503, cause: err },
+      )
+    }
+  }
+
+  if (!baseUrl) {
+    throw new DshBotsClientError(
+      'dsh 宿主尚未就绪（未解析到内部控制面地址），请确认创意宿主已启动',
+      { code: 'DSH_NOT_READY', statusCode: 503 },
+    )
+  }
+
+  return { baseUrl, internalToken: token }
+}
+
+function buildInternalHeaders(internalToken, extra = {}) {
+  const headers = { ...extra }
+  if (internalToken) {
+    headers['x-studio-internal'] = internalToken
+  }
+  return headers
+}
+
+async function parseErrorResponse(res, fallbackMessage) {
+  const status = Number(res?.status || 500)
+  const rawText = await res.text().catch(() => '')
+  let payload = {}
+  try {
+    payload = rawText ? JSON.parse(rawText) : {}
+  } catch {
+    payload = {}
+  }
+  const msg =
+    String(payload?.error?.message || payload?.error || payload?.message || '').trim() ||
+    (rawText.trim() ? rawText.trim().slice(0, 300) : '') ||
+    fallbackMessage
+  const code =
+    String(payload?.code || payload?.error?.code || '').trim() ||
+    (status === 503
+      ? 'DSH_NOT_READY'
+      : status === 401 || status === 403
+        ? 'DSH_AUTH_FAILED'
+        : 'DSH_REQUEST_FAILED')
+  return new DshBotsClientError(`${msg} [HTTP ${status}]`, {
+    code,
+    statusCode: status,
+    details: payload,
+  })
+}
+
+function createTimeoutSignal(timeoutMs, parentSignal) {
+  const controller = new AbortController()
+  const onParentAbort = () => controller.abort(parentSignal?.reason || new Error('任务已取消'))
+  if (parentSignal) {
+    if (parentSignal.aborted) {
+      controller.abort(parentSignal.reason || new Error('任务已取消'))
+    } else {
+      parentSignal.addEventListener('abort', onParentAbort, { once: true })
+    }
+  }
+  const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(new Error(`请求超时（${timeoutMs}ms）`)), timeoutMs) : null
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      if (timer) clearTimeout(timer)
+      if (parentSignal) parentSignal.removeEventListener('abort', onParentAbort)
+    },
+  }
+}
+
+/**
+ * GET /internal/dsh-bots/health
+ */
+export async function checkDshBotsHealth({
+  dshBaseUrl = '',
+  internalToken = '',
+  ensureReady = false,
+  timeoutMs = 5000,
+  signal,
+  fetchImpl = fetch,
+} = {}) {
+  const { baseUrl, internalToken: token } = await resolveDshBotsEndpoint({
+    dshBaseUrl,
+    internalToken,
+    ensureReady,
+  })
+  const endpoint = `${baseUrl}/internal/dsh-bots/health`
+  const { signal: reqSignal, cleanup } = createTimeoutSignal(timeoutMs, signal)
+  try {
+    const res = await fetchImpl(endpoint, {
+      method: 'GET',
+      headers: buildInternalHeaders(token, { Accept: 'application/json' }),
+      signal: reqSignal,
+    })
+    if (!res.ok) {
+      throw await parseErrorResponse(res, `dsh-bots 健康检查失败（HTTP ${res.status}）`)
+    }
+    const data = await res.json().catch(() => ({}))
+    return {
+      ok: data?.ok !== false,
+      status: res.status,
+      ...data,
+    }
+  } catch (err) {
+    if (err instanceof DshBotsClientError) throw err
+    if (signal?.aborted || err?.name === 'AbortError') {
+      throw new DshBotsClientError('健康检查已取消或超时', {
+        code: 'DSH_NOT_READY',
+        statusCode: 503,
+        cause: err,
+      })
+    }
+    if (isConnectionRefusedError(err)) {
+      throw new DshBotsClientError(`无法连接 dsh 宿主（${endpoint}）：${err?.message || String(err)}`, {
+        code: 'DSH_NOT_READY',
+        statusCode: 503,
+        cause: err,
+      })
+    }
+    throw new DshBotsClientError(`dsh-bots 健康检查异常：${err?.message || String(err)}`, {
+      code: 'DSH_REQUEST_FAILED',
+      statusCode: 500,
+      cause: err,
+    })
+  } finally {
+    cleanup()
+  }
+}
+
+/**
+ * POST /internal/dsh-bots/cancel
+ */
+export async function cancelDshBot({
+  jobId,
+  dshBaseUrl = '',
+  internalToken = '',
+  timeoutMs = 5000,
+  fetchImpl = fetch,
+} = {}) {
+  const jid = String(jobId || '').trim()
+  if (!jid) return { ok: false, error: '缺少 jobId' }
+
+  let endpointInfo
+  try {
+    endpointInfo = await resolveDshBotsEndpoint({
+      dshBaseUrl,
+      internalToken,
+      ensureReady: false,
+    })
+  } catch (err) {
+    return {
+      ok: false,
+      code: err?.code || 'DSH_NOT_READY',
+      statusCode: err?.statusCode || 503,
+      error: err?.message || String(err),
+    }
+  }
+
+  const endpoint = `${endpointInfo.baseUrl}/internal/dsh-bots/cancel`
+  const { signal: reqSignal, cleanup } = createTimeoutSignal(timeoutMs, null)
+  try {
+    const res = await fetchImpl(endpoint, {
+      method: 'POST',
+      headers: buildInternalHeaders(endpointInfo.internalToken, {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      }),
+      body: JSON.stringify({ jobId: jid }),
+      signal: reqSignal,
+    })
+    if (!res.ok) {
+      const err = await parseErrorResponse(res, `取消 dsh 任务失败（HTTP ${res.status}）`)
+      return { ok: false, code: err.code, statusCode: err.statusCode, error: err.message }
+    }
+    const data = await res.json().catch(() => ({}))
+    return { ok: data?.ok !== false, jobId: jid, ...data }
+  } catch (err) {
+    return {
+      ok: false,
+      code: isConnectionRefusedError(err) ? 'DSH_NOT_READY' : 'DSH_REQUEST_FAILED',
+      statusCode: isConnectionRefusedError(err) ? 503 : 500,
+      error: err?.message || String(err),
+    }
+  } finally {
+    cleanup()
+  }
+}
+
+/**
+ * POST /internal/dsh-bots/execute
+ * 消费 application/x-ndjson 流式帧并返回最终执行结果或 needs_input 断点载荷。
+ */
+export async function executeDshBot({
+  jobId = '',
+  botId = '',
+  botConfig = null,
+  task = '',
+  context = '',
+  messages = null,
+  sessionId = '',
+  maxSteps,
+  extraTools,
+  dshBaseUrl = '',
+  internalToken = '',
+  signal,
+  onEvent = null,
+  onDelta = null,
+  onToolCall = null,
+  onToolResult = null,
+  onNeedsInput = null,
+  fetchImpl = fetch,
+} = {}) {
+  if (signal?.aborted) {
+    throw new DshBotsClientError('任务已取消', { code: 'DSH_CANCELLED', statusCode: 499 })
+  }
+
+  const { baseUrl, internalToken: token } = await resolveDshBotsEndpoint({
+    dshBaseUrl,
+    internalToken,
+    ensureReady: true,
+  })
+  const endpoint = `${baseUrl}/internal/dsh-bots/execute`
+
+  const payload = {
+    jobId: String(jobId || ''),
+    botId: String(botId || botConfig?.id || ''),
+    botConfig: botConfig || null,
+    task: String(task || ''),
+    context: String(context || ''),
+    messages: Array.isArray(messages) ? messages : null,
+    sessionId: String(sessionId || ''),
+    ...(maxSteps != null ? { maxSteps: Number(maxSteps) } : {}),
+    ...(Array.isArray(extraTools) && extraTools.length > 0 ? { extraTools } : {}),
+  }
+
+  let cancelNotified = false
+  const notifyRemoteCancel = () => {
+    if (cancelNotified || !payload.jobId) return
+    cancelNotified = true
+    void cancelDshBot({
+      jobId: payload.jobId,
+      dshBaseUrl: baseUrl,
+      internalToken: token,
+      fetchImpl,
+    })
+  }
+  const onAbort = () => notifyRemoteCancel()
+  signal?.addEventListener?.('abort', onAbort, { once: true })
+
+  let res
+  try {
+    res = await fetchImpl(endpoint, {
+      method: 'POST',
+      headers: buildInternalHeaders(token, {
+        'Content-Type': 'application/json',
+        Accept: 'application/x-ndjson, application/json',
+      }),
+      body: JSON.stringify(payload),
+      signal,
+    })
+  } catch (err) {
+    signal?.removeEventListener?.('abort', onAbort)
+    if (signal?.aborted || err?.name === 'AbortError') {
+      notifyRemoteCancel()
+      throw new DshBotsClientError('任务已取消', { code: 'DSH_CANCELLED', statusCode: 499, cause: err })
+    }
+    if (isConnectionRefusedError(err)) {
+      throw new DshBotsClientError(
+        `dsh 宿主尚未就绪或连接失败（${endpoint}）：${err?.message || String(err)}`,
+        { code: 'DSH_NOT_READY', statusCode: 503, cause: err },
+      )
+    }
+    throw new DshBotsClientError(
+      `调用 dsh-bots 执行接口失败（${endpoint}）：${err?.message || String(err)}`,
+      { code: 'DSH_REQUEST_FAILED', statusCode: 500, cause: err },
+    )
+  }
+
+  if (!res.ok) {
+    signal?.removeEventListener?.('abort', onAbort)
+    throw await parseErrorResponse(res, `dsh-bots 执行请求失败（HTTP ${res.status}）`)
+  }
+
+  const ct = String(res.headers?.get?.('content-type') || '').toLowerCase()
+  let accumulatedText = ''
+  let modelUsed = String(botConfig?.modelId || 'default')
+  let steps = 1
+  const toolLogs = []
+  let finalMessages = Array.isArray(messages) ? messages.map((m) => ({ ...m })) : []
+  let doneResult = null
+  let needsInputResult = null
+
+  const handleFrame = (frame) => {
+    if (!frame || typeof frame !== 'object') return
+    if (onEvent) onEvent(frame)
+
+    const type = String(frame.type || '').trim()
+    if (frame.modelUsed || frame.model) {
+      modelUsed = String(frame.modelUsed || frame.model)
+    }
+    if (Number.isFinite(Number(frame.step)) && Number(frame.step) > 0) {
+      steps = Math.max(steps, Number(frame.step))
+    }
+    if (Number.isFinite(Number(frame.steps)) && Number(frame.steps) > 0) {
+      steps = Math.max(steps, Number(frame.steps))
+    }
+
+    if (type === 'delta') {
+      const delta = String(frame.delta ?? frame.text ?? frame.content ?? '')
+      if (delta) {
+        accumulatedText += delta
+        if (onDelta) onDelta(delta, frame)
+      }
+      return
+    }
+
+    if (type === 'tool_call') {
+      if (onToolCall) onToolCall(frame)
+      return
+    }
+
+    if (type === 'tool_result') {
+      toolLogs.push({
+        step: Number(frame.step || steps || 1),
+        name: String(frame.name || frame.toolName || ''),
+        ok: frame.ok === false || frame.failed === true ? false : true,
+      })
+      if (onToolResult) onToolResult(frame)
+      return
+    }
+
+    if (type === 'needs_input') {
+      const options = Array.isArray(frame.options) ? frame.options.map(String) : []
+      const recommendedIndex =
+        Number.isInteger(frame.recommendedIndex) && frame.recommendedIndex >= 0
+          ? frame.recommendedIndex
+          : null
+      if (Array.isArray(frame.messages)) finalMessages = frame.messages
+      needsInputResult = {
+        needsInput: true,
+        question: String(frame.question || '').trim() || '请补充关键信息以继续执行任务',
+        options,
+        recommendedIndex,
+        contextSummary: String(frame.contextSummary || frame.reason || '').trim(),
+        askToolCallId: String(frame.askToolCallId || frame.toolCallId || frame.callId || ''),
+        messages: finalMessages,
+        modelUsed,
+        steps,
+        toolLogs: Array.isArray(frame.toolLogs) ? frame.toolLogs : toolLogs,
+      }
+      if (onNeedsInput) onNeedsInput(needsInputResult, frame)
+      return
+    }
+
+    if (type === 'done') {
+      const output = String(frame.output ?? frame.reply ?? frame.text ?? frame.content ?? accumulatedText).trim()
+      if (Array.isArray(frame.messages)) finalMessages = frame.messages
+      doneResult = {
+        output,
+        modelUsed: String(frame.modelUsed || frame.model || modelUsed),
+        steps: Number(frame.steps || steps || 1),
+        toolLogs: Array.isArray(frame.toolLogs) ? frame.toolLogs : toolLogs,
+        messages: finalMessages,
+        sessionId: String(frame.sessionId || sessionId || ''),
+      }
+      return
+    }
+
+    if (type === 'error') {
+      const errMsg = String(frame.error || frame.message || 'dsh-bots 执行发生错误').trim()
+      const errCode = String(frame.code || 'DSH_STREAM_ERROR').trim()
+      const statusCode = Number(frame.statusCode || (errCode === 'DSH_NOT_READY' ? 503 : 500))
+      throw new DshBotsClientError(errMsg, {
+        code: errCode,
+        statusCode,
+        details: frame,
+      })
+    }
+  }
+
+  try {
+    // 兼容非流式 JSON 响应
+    if (!res.body || (ct.includes('application/json') && !ct.includes('ndjson'))) {
+      const rawText = await res.text().catch(() => '')
+      const parsed = rawText ? JSON.parse(rawText) : {}
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) handleFrame(item)
+      } else if (parsed?.type) {
+        handleFrame(parsed)
+      } else if (parsed?.needsInput) {
+        handleFrame({ type: 'needs_input', ...parsed })
+      } else {
+        handleFrame({ type: 'done', ...parsed })
+      }
+    } else {
+      // 标准 application/x-ndjson 流式逐行解析
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder()
+      let buf = ''
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buf += decoder.decode(value, { stream: true })
+        const lines = buf.split('\n')
+        buf = lines.pop() || ''
+        for (const rawLine of lines) {
+          const line = rawLine.trim()
+          if (!line) continue
+          let frame
+          try {
+            frame = JSON.parse(line)
+          } catch {
+            continue
+          }
+          handleFrame(frame)
+        }
+      }
+      buf += decoder.decode()
+      if (buf.trim()) {
+        for (const rawLine of buf.split('\n')) {
+          const line = rawLine.trim()
+          if (!line) continue
+          try {
+            handleFrame(JSON.parse(line))
+          } catch {}
+        }
+      }
+    }
+  } catch (err) {
+    if (err instanceof DshBotsClientError) throw err
+    if (signal?.aborted || err?.name === 'AbortError') {
+      notifyRemoteCancel()
+      throw new DshBotsClientError('任务已取消', { code: 'DSH_CANCELLED', statusCode: 499, cause: err })
+    }
+    throw new DshBotsClientError(`解析 dsh-bots NDJSON 流失败：${err?.message || String(err)}`, {
+      code: 'DSH_STREAM_ERROR',
+      statusCode: 500,
+      cause: err,
+    })
+  } finally {
+    signal?.removeEventListener?.('abort', onAbort)
+  }
+
+  if (needsInputResult) return needsInputResult
+  if (doneResult) {
+    if (!doneResult.output) {
+      throw new DshBotsClientError('dsh-bots 返回空输出', {
+        code: 'DSH_EMPTY_OUTPUT',
+        statusCode: 502,
+      })
+    }
+    return doneResult
+  }
+
+  const fallbackOutput = accumulatedText.trim()
+  if (fallbackOutput) {
+    return {
+      output: fallbackOutput,
+      modelUsed,
+      steps,
+      toolLogs,
+      messages: finalMessages,
+      sessionId: String(sessionId || ''),
+    }
+  }
+
+  throw new DshBotsClientError('dsh-bots 流式响应提前结束且未返回 done 或有效输出', {
+    code: 'DSH_STREAM_INCOMPLETE',
+    statusCode: 502,
+  })
+}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import PromptDialog from '../PromptDialog'
 import {
   createKnowledgeBase,
@@ -15,6 +15,7 @@ import {
   type KnowledgeDoc,
   type KnowledgeSettingsView,
 } from '../api'
+import './knowledge.css'
 
 /**
  * 知识库视图（全局，只做维护）。
@@ -35,7 +36,39 @@ type Props = {
   onOpenSettings: () => void
 }
 
+type DocTypeFilter = 'all' | 'pdf' | 'md' | 'txt' | 'other'
+
+type ConfirmState =
+  | null
+  | { kind: 'deleteBase'; base: KnowledgeBaseSummary }
+  | { kind: 'purgeDoc'; doc: KnowledgeDoc }
+  | { kind: 'clearDocs'; base: KnowledgeBaseSummary; count: number }
+
 const NAME_MAX = 60
+
+const TYPE_FILTERS: Array<{ id: DocTypeFilter; label: string }> = [
+  { id: 'all', label: '全部' },
+  { id: 'pdf', label: 'PDF' },
+  { id: 'md', label: 'MD' },
+  { id: 'txt', label: 'TXT' },
+  { id: 'other', label: '其他' },
+]
+
+function extractDocExt(doc: KnowledgeDoc): string {
+  const fromTitle = doc.title?.match(/\.([a-zA-Z0-9]{1,8})$/)?.[1]
+  if (fromTitle) return fromTitle.toLowerCase()
+  const cleanedLoc = doc.location.replace(/-[0-9a-f-]{8,}\.json$/i, '')
+  const fromLoc = cleanedLoc.match(/\.([a-zA-Z0-9]{1,8})$/)?.[1]
+  if (fromLoc) return fromLoc.toLowerCase()
+  return 'doc'
+}
+
+function classifyDocExt(ext: string): Exclude<DocTypeFilter, 'all'> {
+  if (ext === 'pdf') return 'pdf'
+  if (ext === 'md' || ext === 'markdown' || ext === 'mdx') return 'md'
+  if (ext === 'txt') return 'txt'
+  return 'other'
+}
 
 export default function KnowledgeView({ toast, onOpenSettings }: Props) {
   const [settings, setSettings] = useState<KnowledgeSettingsView | null>(null)
@@ -52,10 +85,22 @@ export default function KnowledgeView({ toast, onOpenSettings }: Props) {
   const [accepted, setAccepted] = useState<string[]>([])
   const [busyDoc, setBusyDoc] = useState('')
   const [busyBase, setBusyBase] = useState('')
+  const [clearingDocs, setClearingDocs] = useState(false)
   /** 桌面端不能用 window.prompt，建库/改名走统一弹窗 */
-  const [namePrompt, setNamePrompt] = useState<null | { kind: 'create' } | { kind: 'rename'; base: KnowledgeBaseSummary }>(
-    null,
-  )
+  const [namePrompt, setNamePrompt] = useState<
+    null | { kind: 'create' } | { kind: 'rename'; base: KnowledgeBaseSummary }
+  >(null)
+  /** 站内暗色确认弹窗（替代原生 window.confirm） */
+  const [confirmState, setConfirmState] = useState<ConfirmState>(null)
+
+  /** 左侧库筛选 + 右侧文档搜索与类型胶囊筛选 */
+  const [baseFilter, setBaseFilter] = useState('')
+  const [docQuery, setDocQuery] = useState('')
+  const [docType, setDocType] = useState<DocTypeFilter>('all')
+
+  /** 全区拖拽上传状态 */
+  const [dragging, setDragging] = useState(false)
+  const dragCounterRef = useRef(0)
 
   const active = bases.find((b) => b.id === activeId) || null
 
@@ -117,6 +162,8 @@ export default function KnowledgeView({ toast, onOpenSettings }: Props) {
   }, [boot])
 
   useEffect(() => {
+    setDocQuery('')
+    setDocType('all')
     void loadDocs(activeId)
   }, [activeId, loadDocs])
 
@@ -126,6 +173,44 @@ export default function KnowledgeView({ toast, onOpenSettings }: Props) {
       .then((r) => setAccepted(r.extensions))
       .catch(() => setAccepted([]))
   }, [])
+
+  useEffect(() => {
+    if (!confirmState) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setConfirmState(null)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [confirmState])
+
+  const totalDocs = useMemo(
+    () => bases.reduce((sum, b) => sum + (b.docCount ?? 0), 0),
+    [bases],
+  )
+
+  const filteredBases = useMemo(() => {
+    const q = baseFilter.trim().toLowerCase()
+    if (!q) return bases
+    return bases.filter((b) => b.name.toLowerCase().includes(q))
+  }, [bases, baseFilter])
+
+  const filteredDocs = useMemo(() => {
+    const q = docQuery.trim().toLowerCase()
+    return docs.filter((d) => {
+      if (q) {
+        const hay = `${d.title || ''} ${d.location}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      if (docType !== 'all') {
+        const ext = extractDocExt(d)
+        if (classifyDocExt(ext) !== docType) return false
+      }
+      return true
+    })
+  }, [docs, docQuery, docType])
 
   const submitCreateBase = async (value: string) => {
     const trimmed = value.trim()
@@ -161,19 +246,7 @@ export default function KnowledgeView({ toast, onOpenSettings }: Props) {
     }
   }
 
-  const deleteBase = async (base: KnowledgeBaseSummary) => {
-    /*
-     * 确认文案必须说清「文档还在」：用户最怕的是删库把资料一起删了。
-     * 实际上删库只删本应用的库记录与上游的文档引用集合，文档池不受影响。
-     */
-    const n = base.docCount == null ? '若干' : String(base.docCount)
-    const ok = window.confirm(
-      `删除知识库「${base.name}」？\n\n` +
-        `库内的 ${n} 份文档不会被从文档池删除，只是不再属于这个库；` +
-        `如果它们只在这个库里，之后将没有库能检索到它们。\n\n` +
-        `删除后，选了这个库的创意会话需要重新选择知识库。`,
-    )
-    if (!ok) return
+  const executeDeleteBase = async (base: KnowledgeBaseSummary) => {
     setBusyBase(base.id)
     try {
       const r = await deleteKnowledgeBase(base.id)
@@ -187,8 +260,8 @@ export default function KnowledgeView({ toast, onOpenSettings }: Props) {
     }
   }
 
-  const doUpload = async (files: FileList | null) => {
-    if (!files?.length || !active) return
+  const doUpload = async (files: FileList | File[] | null) => {
+    if (!files || !files.length || !active) return
     // 先固化成数组：onChange 会立刻清空 input，FileList 也随之变空
     const list = Array.from(files)
     setUploading(true)
@@ -224,13 +297,7 @@ export default function KnowledgeView({ toast, onOpenSettings }: Props) {
     }
   }
 
-  const purgeDoc = async (doc: KnowledgeDoc) => {
-    const ok = window.confirm(
-      `彻底删除「${doc.title}」？\n\n` +
-        `这会从实例文档池删除该文档，其它库如果也挂了同一份文档，会一并失效。\n` +
-        `只想从这个库移除，请用「移出」。`,
-    )
-    if (!ok) return
+  const executePurgeDoc = async (doc: KnowledgeDoc) => {
     setBusyDoc(doc.location)
     try {
       await purgeKnowledgeDocs([doc.location])
@@ -243,212 +310,549 @@ export default function KnowledgeView({ toast, onOpenSettings }: Props) {
     }
   }
 
-  // ---- 未配置：整页引导
-  if (!loading && settings && !settings.enabled) {
+  const executeClearDocs = async (base: KnowledgeBaseSummary) => {
+    if (!docs.length) return
+    setClearingDocs(true)
+    try {
+      const locations = docs.map((d) => d.location)
+      await removeKnowledgeDocs(base.id, locations)
+      toast(`已清空「${base.name}」内的 ${locations.length} 份文档引用`)
+      await Promise.all([loadDocs(base.id), loadBases(base.id)])
+    } catch (e) {
+      toast((e as Error).message || '清空文档失败')
+    } finally {
+      setClearingDocs(false)
+    }
+  }
+
+  const handleConfirmSubmit = async () => {
+    const action = confirmState
+    setConfirmState(null)
+    if (!action) return
+    if (action.kind === 'deleteBase') {
+      await executeDeleteBase(action.base)
+    } else if (action.kind === 'purgeDoc') {
+      await executePurgeDoc(action.doc)
+    } else if (action.kind === 'clearDocs') {
+      await executeClearDocs(action.base)
+    }
+  }
+
+  // ---- 拖拽事件处理（右侧文档区）
+  const onWorkspaceDragEnter = (e: React.DragEvent) => {
+    if (!active || uploading) return
+    e.preventDefault()
+    e.stopPropagation()
+    dragCounterRef.current += 1
+    if (e.dataTransfer?.types?.includes('Files')) {
+      setDragging(true)
+    }
+  }
+
+  const onWorkspaceDragOver = (e: React.DragEvent) => {
+    if (!active || uploading) return
+    e.preventDefault()
+    e.stopPropagation()
+  }
+
+  const onWorkspaceDragLeave = (e: React.DragEvent) => {
+    if (!active) return
+    e.preventDefault()
+    e.stopPropagation()
+    dragCounterRef.current = Math.max(0, dragCounterRef.current - 1)
+    if (dragCounterRef.current === 0) {
+      setDragging(false)
+    }
+  }
+
+  const onWorkspaceDrop = (e: React.DragEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    dragCounterRef.current = 0
+    setDragging(false)
+    if (!active || uploading) return
+    const files = e.dataTransfer?.files
+    if (files?.length) {
+      void doUpload(files)
+    }
+  }
+
+  const isUnconfigured = !loading && settings && !settings.enabled
+
+  const statusBadge = isUnconfigured
+    ? { cls: 'is-muted', label: '未配置', icon: 'dot' as const }
+    : connError
+      ? { cls: 'is-error', label: '连接异常', icon: 'bang' as const }
+      : loading
+        ? { cls: 'is-muted', label: '连接中', icon: 'dot' as const }
+        : { cls: 'is-ok', label: '已连接', icon: 'dot' as const }
+
+  // ---- 未配置：顶部上下文带 + 居中引导卡片
+  if (isUnconfigured) {
     return (
       <div className="kb-view" data-knowledge-view data-knowledge-unconfigured>
-        <div className="kb-guide">
-          <h2>知识库还没有连接</h2>
-          <p>
-            知识库是一个可选的伴生服务：上传文档后，创意会话里的助手能按需检索。
-            不配置它不影响其它任何功能。
-          </p>
-          <ol>
-            <li>
-              启动一个 AnythingLLM 实例（默认 <code>127.0.0.1:3001</code>）。
-              <br />
-              <small>
-                docker run -d -p 3001:3001 --cap-add SYS_ADMIN
-                -v ~/anythingllm:/app/server/storage
-                -e STORAGE_DIR=/app/server/storage mintplexlabs/anythingllm
-              </small>
-            </li>
-            <li>在它的界面里生成一个 API Key（Settings → API Keys）。</li>
-            <li>
-              把地址与 Key 填进本应用的设置，点「保存并测试连接」。
-              <br />
-              <small>
-                <strong>对话模型不用你去上游配</strong>：本应用会把自己已配好的 MiniMax
-                渠道自动推过去。向量化模型用上游内置的即可。
-              </small>
-            </li>
-          </ol>
-          <button type="button" className="btn" data-knowledge-goto-settings onClick={onOpenSettings}>
-            去设置里填写
-          </button>
+        <header className="kb-topbar">
+          <div className="kb-topbar-left">
+            <h2 className="kb-topbar-title">知识库</h2>
+            <span className="kb-status-badge is-muted">
+              <span className="kb-status-dot" aria-hidden="true" />
+              未配置
+            </span>
+          </div>
+          <div className="kb-topbar-right">
+            <span className="kb-stats">0 个库 · 0 份文档</span>
+          </div>
+        </header>
+
+        <div className="kb-guide-wrap">
+          <div className="kb-guide-card">
+            <h2>尚未配置知识库服务</h2>
+            <p>
+              知识库是一个可选的伴生服务：上传文档后，创意会话里的助手能按需检索。
+              不配置它不影响其它任何功能。
+            </p>
+            <ol>
+              <li>
+                启动一个 AnythingLLM 实例（默认 <code>127.0.0.1:3001</code>）。
+                <small>
+                  docker run -d -p 3001:3001 --cap-add SYS_ADMIN
+                  -v ~/anythingllm:/app/server/storage
+                  -e STORAGE_DIR=/app/server/storage mintplexlabs/anythingllm
+                </small>
+              </li>
+              <li>在它的界面里生成一个 API Key（Settings → API Keys）。</li>
+              <li>
+                把地址与 Key 填进本应用的设置，点「保存并测试连接」。
+                <small>
+                  <strong>对话模型不用你去上游配</strong>：本应用会把自己已配好的 MiniMax
+                  渠道自动推过去。向量化模型用上游内置的即可。
+                </small>
+              </li>
+            </ol>
+            <button
+              type="button"
+              className="kb-btn-primary"
+              data-knowledge-goto-settings
+              onClick={onOpenSettings}
+            >
+              前往设置配置
+            </button>
+          </div>
         </div>
       </div>
     )
   }
 
+  const acceptPreview = accepted.length ? accepted.slice(0, 6) : ['.pdf', '.md', '.txt']
+
   return (
     <div className="kb-view" data-knowledge-view>
-      <header className="kb-head">
-        <div>
-          <h2>知识库</h2>
-          <span className="kb-sub">
-            {bases.length
-              ? `${bases.length} 个库 · 问答在创意会话里（会话头部选库）`
-              : '还没有知识库'}
+      {/* 顶部 48px 上下文带 */}
+      <header className="kb-topbar">
+        <div className="kb-topbar-left">
+          <h2 className="kb-topbar-title">知识库</h2>
+          <span className={`kb-status-badge ${statusBadge.cls}`}>
+            {statusBadge.icon === 'bang' ? (
+              <span aria-hidden="true">!</span>
+            ) : (
+              <span className="kb-status-dot" aria-hidden="true" />
+            )}
+            {statusBadge.label}
           </span>
         </div>
-        <div className="kb-head-actions">
+        <div className="kb-topbar-right">
+          <span className="kb-stats">
+            {bases.length} 个库 · {totalDocs} 份文档
+          </span>
           <button
             type="button"
-            className="btn"
+            className="kb-btn-secondary"
+            onClick={() => void boot()}
+            title="重新读取知识库列表"
+          >
+            刷新
+          </button>
+          <button
+            type="button"
+            className="kb-btn-primary"
             data-knowledge-create
             onClick={() => setNamePrompt({ kind: 'create' })}
           >
-            新建知识库
-          </button>
-          <button type="button" className="btn-ghost" onClick={() => void boot()} title="重新读取">
-            刷新
+            + 新建知识库
           </button>
         </div>
       </header>
 
+      {/* 连接异常横幅：保留下方已有列表不白屏 */}
       {connError ? (
-        <div className="kb-banner" data-knowledge-conn-error>
-          <span>{connError}</span>
-          <button type="button" className="btn-ghost" onClick={() => void boot()}>
-            重试
+        <div className="kb-conn-banner" data-knowledge-conn-error role="alert">
+          <div className="kb-conn-banner-msg">
+            <svg
+              className="kb-conn-banner-icon"
+              width="15"
+              height="15"
+              viewBox="0 0 16 16"
+              fill="none"
+              aria-hidden="true"
+            >
+              <circle cx="8" cy="8" r="6.5" stroke="currentColor" strokeWidth="1.4" />
+              <path d="M8 4.5V8.5M8 11.2V11.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            </svg>
+            <span className="kb-conn-banner-text">{connError}</span>
+          </div>
+          <button type="button" className="kb-conn-retry" onClick={() => void boot()}>
+            重新连接
           </button>
         </div>
       ) : null}
 
-      <div className="kb-body">
-        <section className="kb-bases" data-knowledge-base-list>
-          <div className="kb-docs-head">
-            <strong>库</strong>
+      {/* 主体左右分栏 */}
+      <div className="kb-main">
+        {/* 左侧 260px 库列表 */}
+        <aside className="kb-sidebar" data-knowledge-base-list>
+          <div className="kb-sidebar-head">
+            <span className="kb-sidebar-label">知识库列表</span>
           </div>
-          {loading ? (
-            <div className="kb-empty">正在读取…</div>
-          ) : bases.length === 0 ? (
-            <div className="kb-empty" data-knowledge-no-base>
-              还没有知识库。新建一个，再把剧本、设定或参考资料传进去。
-            </div>
-          ) : (
-            <ul>
-              {bases.map((b) => (
-                <li
-                  key={b.id}
-                  data-knowledge-base-row
-                  data-active={b.id === activeId ? '' : undefined}
-                  className={b.id === activeId ? 'is-active' : undefined}
-                  onClick={() => setActiveId(b.id)}
+
+          {bases.length >= 5 ? (
+            <div className="kb-sidebar-filter">
+              <div className="kb-search-wrap">
+                <svg
+                  className="kb-search-icon"
+                  width="13"
+                  height="13"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
                 >
-                  <div className="kb-doc-main">
-                    <span className="kb-doc-title" title={b.upstreamSlug}>
-                      {b.name}
-                    </span>
-                    <span className="kb-doc-meta">
-                      {b.broken
-                        ? '上游已丢失'
-                        : b.docCount == null
-                          ? '—'
-                          : `${b.docCount} 份文档`}
-                    </span>
-                  </div>
-                  <div className="kb-doc-actions">
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      disabled={busyBase === b.id}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        setNamePrompt({ kind: 'rename', base: b })
-                      }}
-                    >
-                      改名
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-ghost is-danger"
-                      data-knowledge-delete-base
-                      disabled={busyBase === b.id}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        void deleteBase(b)
-                      }}
-                    >
-                      删除
-                    </button>
-                  </div>
-                </li>
+                  <circle cx="7" cy="7" r="4.8" stroke="currentColor" strokeWidth="1.4" />
+                  <path d="M10.8 10.8L14 14" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                </svg>
+                <input
+                  type="text"
+                  className="kb-search-input"
+                  placeholder="筛选知识库…"
+                  value={baseFilter}
+                  onChange={(e) => setBaseFilter(e.target.value)}
+                />
+              </div>
+            </div>
+          ) : null}
+
+          {loading ? (
+            <div className="kb-skeleton-list" aria-busy="true" aria-label="正在加载知识库">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="kb-skeleton-bar is-base" />
               ))}
+            </div>
+          ) : bases.length === 0 ? (
+            <div className="kb-sidebar-empty" data-knowledge-no-base>
+              还没有知识库。点击右上角「+ 新建知识库」，再把剧本、设定或参考资料传进去。
+            </div>
+          ) : filteredBases.length === 0 ? (
+            <div className="kb-sidebar-empty">没有匹配「{baseFilter}」的知识库。</div>
+          ) : (
+            <ul className="kb-base-list">
+              {filteredBases.map((b) => {
+                const isActive = b.id === activeId
+                return (
+                  <li
+                    key={b.id}
+                    data-knowledge-base-row
+                    data-active={isActive ? '' : undefined}
+                    aria-current={isActive ? 'true' : undefined}
+                    className={`kb-base-item ${isActive ? 'is-active' : ''}`}
+                    onClick={() => setActiveId(b.id)}
+                  >
+                    <div className="kb-base-info">
+                      <span className="kb-base-name" title={b.upstreamSlug}>
+                        {b.name}
+                      </span>
+                      <span className={`kb-base-count ${b.broken ? 'is-broken' : ''}`}>
+                        {b.broken ? '已丢失' : b.docCount == null ? '—' : b.docCount}
+                      </span>
+                    </div>
+                    <div className="kb-base-actions">
+                      <button
+                        type="button"
+                        className="kb-icon-btn"
+                        title="重命名"
+                        aria-label={`重命名 ${b.name}`}
+                        disabled={busyBase === b.id}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setNamePrompt({ kind: 'rename', base: b })
+                        }}
+                      >
+                        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                          <path
+                            d="M11.3 2.7a1.5 1.5 0 0 1 2.1 2.1L5.8 12.4 2.5 13.5l1.1-3.3 7.7-7.5Z"
+                            stroke="currentColor"
+                            strokeWidth="1.35"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      </button>
+                      <button
+                        type="button"
+                        className="kb-icon-btn is-danger"
+                        title="删除知识库"
+                        aria-label={`删除 ${b.name}`}
+                        data-knowledge-delete-base
+                        disabled={busyBase === b.id}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setConfirmState({ kind: 'deleteBase', base: b })
+                        }}
+                      >
+                        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                          <path
+                            d="M3 4.5h10M6 4.5V3.2A1.2 1.2 0 0 1 7.2 2h1.6A1.2 1.2 0 0 1 10 3.2v1.3m-5.5 0 .7 8.3A1.2 1.2 0 0 0 6.4 14h3.2a1.2 1.2 0 0 0 1.2-1.2l.7-8.3"
+                            stroke="currentColor"
+                            strokeWidth="1.35"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      </button>
+                    </div>
+                  </li>
+                )
+              })}
             </ul>
           )}
-        </section>
+        </aside>
 
-        <section className="kb-docs" data-knowledge-doc-list>
-          <div className="kb-docs-head">
-            <strong>{active ? `${active.name} 的文档` : '文档'}</strong>
-            {accepted.length ? <span className="kb-accept">支持 {accepted.join(' ')}</span> : null}
+        {/* 右侧文档工作区（支持全区拖拽上传） */}
+        <section
+          className="kb-workspace"
+          data-knowledge-doc-list
+          onDragEnter={onWorkspaceDragEnter}
+          onDragOver={onWorkspaceDragOver}
+          onDragLeave={onWorkspaceDragLeave}
+          onDrop={onWorkspaceDrop}
+        >
+          {dragging && active ? (
+            <div className="kb-drop-overlay" aria-live="polite">
+              <div className="kb-drop-overlay-title">松开即可上传至「{active.name}」</div>
+              <div className="kb-drop-overlay-sub">
+                支持 {acceptPreview.join(' ')}
+                {accepted.length > 6 ? ' 等格式' : ''}
+              </div>
+            </div>
+          ) : null}
+
+          <div className="kb-workspace-head">
+            <div className="kb-workspace-title-group">
+              <h3 className="kb-workspace-title">{active ? active.name : '文档'}</h3>
+              {active ? (
+                <span className="kb-workspace-count">{docs.length} 份</span>
+              ) : null}
+            </div>
             {active ? (
-              <label className={`btn ${uploading ? 'is-busy' : ''}`} data-knowledge-upload>
-                {uploading ? '上传中…' : '上传文档'}
-                <input
-                  type="file"
-                  multiple
-                  hidden
-                  accept={accepted.join(',')}
-                  onChange={(e) => {
-                    void doUpload(e.target.files)
-                    e.currentTarget.value = ''
-                  }}
-                />
-              </label>
+              <div className="kb-workspace-actions">
+                <button
+                  type="button"
+                  className="kb-btn-danger-ghost"
+                  disabled={!docs.length || clearingDocs || uploading}
+                  onClick={() =>
+                    setConfirmState({ kind: 'clearDocs', base: active, count: docs.length })
+                  }
+                >
+                  {clearingDocs ? '清空中…' : '清空文档'}
+                </button>
+                <label className={`kb-btn-primary ${uploading ? 'is-busy' : ''}`} data-knowledge-upload>
+                  {uploading ? '上传中…' : '上传文档'}
+                  <input
+                    type="file"
+                    multiple
+                    hidden
+                    disabled={uploading}
+                    accept={accepted.join(',')}
+                    onChange={(e) => {
+                      void doUpload(e.target.files)
+                      e.currentTarget.value = ''
+                    }}
+                  />
+                </label>
+              </div>
             ) : null}
           </div>
-          {!active ? (
-            <div className="kb-empty">先在上面选一个库，或新建一个。</div>
-          ) : loadingDocs ? (
-            <div className="kb-empty">正在读取…</div>
-          ) : docsError ? (
-            <div className="kb-empty" data-knowledge-doc-error>
-              {docsError}
+
+          {active && !docsError && docs.length > 0 ? (
+            <div className="kb-toolbar">
+              <div className="kb-search-wrap kb-doc-search">
+                <svg
+                  className="kb-search-icon"
+                  width="13"
+                  height="13"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <circle cx="7" cy="7" r="4.8" stroke="currentColor" strokeWidth="1.4" />
+                  <path d="M10.8 10.8L14 14" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                </svg>
+                <input
+                  type="text"
+                  className="kb-search-input"
+                  placeholder="搜索当前库文档…"
+                  value={docQuery}
+                  onChange={(e) => setDocQuery(e.target.value)}
+                />
+              </div>
+              <div className="kb-filter-pills" role="group" aria-label="按文档类型筛选">
+                {TYPE_FILTERS.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className={`kb-pill ${docType === t.id ? 'is-active' : ''}`}
+                    onClick={() => setDocType(t.id)}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
             </div>
-          ) : docs.length === 0 ? (
-            <div className="kb-empty" data-knowledge-empty>
-              这个库还没有文档。上传剧本、设定或参考资料，创意会话里提问时就会用到。
-            </div>
-          ) : (
-            <ul>
-              {docs.map((d) => (
-                <li key={d.location} data-knowledge-doc-row>
-                  <div className="kb-doc-main">
-                    <span className="kb-doc-title" title={d.location}>
-                      {d.title || d.location}
+          ) : null}
+
+          <div className="kb-doc-scroll">
+            {!active ? (
+              <div className="kb-empty-card">
+                <p className="kb-empty-title">选择一个知识库</p>
+                <p className="kb-empty-desc">
+                  在左侧选择一个知识库查看文档，或点击右上角「+ 新建知识库」。
+                </p>
+              </div>
+            ) : loadingDocs ? (
+              <div className="kb-skeleton-list is-docs" aria-busy="true" aria-label="正在加载文档">
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="kb-skeleton-bar" />
+                ))}
+              </div>
+            ) : docsError ? (
+              <div className="kb-error-card" data-knowledge-doc-error>
+                {docsError}
+              </div>
+            ) : docs.length === 0 ? (
+              <div className="kb-empty-card" data-knowledge-empty>
+                <div className="kb-empty-icon" aria-hidden="true">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+                    <path
+                      d="M12 16V4m0 0-4 4m4-4 4 4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </div>
+                <h4 className="kb-empty-title">拖拽文件到此处，或点击上传</h4>
+                <p className="kb-empty-desc">
+                  这个库还没有文档。上传剧本、设定或参考资料，创意会话里提问时即可按需检索。
+                </p>
+                <div className="kb-ext-tags">
+                  {acceptPreview.map((ext) => (
+                    <span key={ext} className="kb-ext-tag">
+                      {ext}
                     </span>
-                    {d.wordCount ? <span className="kb-doc-meta">{d.wordCount} 词</span> : null}
-                  </div>
-                  <div className="kb-doc-actions">
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      disabled={busyDoc === d.location}
-                      onClick={() => void removeDoc(d)}
-                      title="只从这个库移除，文档留在实例文档池"
+                  ))}
+                  {accepted.length > 6 ? (
+                    <span className="kb-ext-tag">+{accepted.length - 6}</span>
+                  ) : null}
+                </div>
+                <label className={`kb-btn-primary ${uploading ? 'is-busy' : ''}`}>
+                  {uploading ? '上传中…' : '选择文件上传'}
+                  <input
+                    type="file"
+                    multiple
+                    hidden
+                    disabled={uploading}
+                    accept={accepted.join(',')}
+                    onChange={(e) => {
+                      void doUpload(e.target.files)
+                      e.currentTarget.value = ''
+                    }}
+                  />
+                </label>
+              </div>
+            ) : filteredDocs.length === 0 ? (
+              <div className="kb-empty-card">
+                <p className="kb-empty-title">没有匹配的文档</p>
+                <p className="kb-empty-desc">尝试清空搜索词或切换类型筛选条件。</p>
+                <button
+                  type="button"
+                  className="kb-btn-secondary"
+                  onClick={() => {
+                    setDocQuery('')
+                    setDocType('all')
+                  }}
+                >
+                  重置筛选
+                </button>
+              </div>
+            ) : (
+              <ul className="kb-doc-list">
+                {filteredDocs.map((d) => {
+                  const ext = extractDocExt(d)
+                  const extKind = classifyDocExt(ext)
+                  const isBusy = busyDoc === d.location
+                  return (
+                    <li
+                      key={d.location}
+                      data-knowledge-doc-row
+                      className={`kb-doc-row ${isBusy ? 'is-busy' : ''}`}
                     >
-                      移出
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-ghost is-danger"
-                      disabled={busyDoc === d.location}
-                      onClick={() => void purgeDoc(d)}
-                      title="从实例文档池彻底删除"
-                    >
-                      删除
-                    </button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
+                      <span
+                        className={`kb-ext-badge ${
+                          extKind === 'pdf'
+                            ? 'is-pdf'
+                            : extKind === 'md'
+                              ? 'is-md'
+                              : extKind === 'txt'
+                                ? 'is-txt'
+                                : ''
+                        }`}
+                      >
+                        {ext.slice(0, 4)}
+                      </span>
+                      <span className="kb-doc-name" title={d.location}>
+                        {d.title || d.location}
+                      </span>
+                      <span className="kb-doc-stat">
+                        {d.wordCount ? `${d.wordCount.toLocaleString()} 词` : '—'}
+                      </span>
+                      <div className="kb-doc-row-actions">
+                        <button
+                          type="button"
+                          className="kb-row-btn"
+                          disabled={isBusy}
+                          onClick={() => void removeDoc(d)}
+                          title="只从这个库移除，文档留在实例文档池"
+                        >
+                          {isBusy ? <span className="kb-spinner" aria-hidden="true" /> : null}
+                          移出
+                        </button>
+                        <button
+                          type="button"
+                          className="kb-row-btn is-danger"
+                          disabled={isBusy}
+                          onClick={() => setConfirmState({ kind: 'purgeDoc', doc: d })}
+                          title="从实例文档池彻底删除"
+                        >
+                          删除
+                        </button>
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </div>
         </section>
       </div>
 
+      {/* 建库 / 重命名弹窗 */}
       <PromptDialog
         open={namePrompt?.kind === 'create'}
         title="新建知识库"
@@ -466,10 +870,61 @@ export default function KnowledgeView({ toast, onOpenSettings }: Props) {
         label="新名称"
         defaultValue={namePrompt?.kind === 'rename' ? namePrompt.base.name : ''}
         confirmText="保存"
-        validate={(v) => nameOk(v) && namePrompt?.kind === 'rename' && v.trim() !== namePrompt.base.name}
+        validate={(v) =>
+          nameOk(v) && namePrompt?.kind === 'rename' && v.trim() !== namePrompt.base.name
+        }
         onCancel={() => setNamePrompt(null)}
         onConfirm={(v) => void submitRenameBase(v)}
       />
+
+      {/* 站内暗色确认弹窗（替代原生 window.confirm） */}
+      {confirmState ? (
+        <div
+          className="kb-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setConfirmState(null)}
+        >
+          <div className="kb-modal" onClick={(e) => e.stopPropagation()}>
+            <h3 className="kb-modal-title">
+              {confirmState.kind === 'deleteBase'
+                ? `删除知识库「${confirmState.base.name}」？`
+                : confirmState.kind === 'purgeDoc'
+                  ? `彻底删除「${confirmState.doc.title}」？`
+                  : `清空「${confirmState.base.name}」内的文档？`}
+            </h3>
+            <p className="kb-modal-body">
+              {confirmState.kind === 'deleteBase'
+                ? `库内的 ${
+                    confirmState.base.docCount == null ? '若干' : String(confirmState.base.docCount)
+                  } 份文档不会被从文档池删除，只是不再属于这个库；如果它们只在这个库里，之后将没有库能检索到它们。\n\n删除后，选了这个库的创意会话需要重新选择知识库。`
+                : confirmState.kind === 'purgeDoc'
+                  ? '这会从实例文档池彻底删除该文档，其它库如果也挂载了同一份文档，会一并失效。\n\n如果只想从当前库移除，请使用「移出」。'
+                  : `将从当前库移出全部 ${confirmState.count} 份文档引用。文档仍保留在实例文档池中，不会被彻底删除。`}
+            </p>
+            <div className="kb-modal-actions">
+              <button
+                type="button"
+                className="kb-btn-secondary"
+                onClick={() => setConfirmState(null)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="kb-btn-danger-solid"
+                onClick={() => void handleConfirmSubmit()}
+              >
+                {confirmState.kind === 'deleteBase'
+                  ? '确认删除库'
+                  : confirmState.kind === 'purgeDoc'
+                    ? '确认彻底删除'
+                    : '确认清空'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }

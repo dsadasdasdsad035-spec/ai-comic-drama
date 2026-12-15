@@ -34,6 +34,7 @@ import {
   writeStudioProfile,
 } from './studio-profile.mjs'
 import { installCreativeToolsBundle } from './dsh-bundle.mjs'
+import { setDshBotsHostResolver } from './dsh-bots-client.mjs'
 import { blenderProcessEnv, ensureBlenderBridgeExtension } from './blender-bridge.mjs'
 import { resolveBlenderBin } from './blender.mjs'
 import { expertsPatchPath, readCompiledExperts, writeExpertsPatch } from './dsh-experts.mjs'
@@ -276,6 +277,7 @@ const STUDIO_INTERNAL_TOKEN = String(process.env.SB_STUDIO_INTERNAL_TOKEN || '')
  * 不写回时那边永远是空串，表现为「内部接口 403」与「没有可用的视觉模型」
  * —— 后者尤其难查：用户明明选好了模型，却被告知去设置里配置。
  */
+if (!process.env.SB_STUDIO_GATEWAY_KEY) process.env.SB_STUDIO_GATEWAY_KEY = STUDIO_GATEWAY_KEY
 if (!process.env.SB_STUDIO_INTERNAL_TOKEN) process.env.SB_STUDIO_INTERNAL_TOKEN = STUDIO_INTERNAL_TOKEN
 /** @type {import('./studio-tool-bridge.mjs').StudioToolBridge | null} */
 let toolBridge = null
@@ -451,6 +453,25 @@ function setupStudio(actualPort) {
     prepareProfile: syncProfile,
     prepareExperts: syncExperts,
     log: (line) => console.log(line),
+  })
+
+  // 将 dsh 宿主内部地址与鉴权令牌注册给 dsh-bots-client.mjs，供 Bots 群聊与编排统一收口调用
+  setDshBotsHostResolver(async ({ ensureReady = true } = {}) => {
+    if (!creativeHost) return null
+    let st = creativeHost.status()
+    if (ensureReady && (st.state === 'idle' || st.state === 'stopped')) {
+      try {
+        await startHostForRequest()
+      } catch {}
+      st = creativeHost.status()
+    }
+    if (st.state === 'ready' && Number(st.port) > 0) {
+      return {
+        baseUrl: `http://127.0.0.1:${st.port}`,
+        internalToken: STUDIO_INTERNAL_TOKEN,
+      }
+    }
+    return null
   })
 
   studioProxy = createStudioProxy({
@@ -889,6 +910,12 @@ server.on('upgrade', (req, socket, head) => {
 server.listen(PORT, HOST, () => {
   const addr = server.address()
   const actual = typeof addr === 'object' && addr ? addr.port : PORT
+  // 把实际监听地址写回当前进程环境：子 Bot Agent Loop 在主进程内调用本机 /v1/chat/completions，
+  // 桌面端使用 SB_PORT=0 动态端口，不写回时会错误回退到 127.0.0.1:5273 导致 fetch failed (ECONNREFUSED)。
+  const loopbackHost = HOST === '0.0.0.0' || HOST === '::' ? '127.0.0.1' : HOST
+  if (!process.env.SB_STUDIO_BASE_URL) {
+    process.env.SB_STUDIO_BASE_URL = `http://${loopbackHost}:${actual}`
+  }
   // 打开设置库：创意入口开关、专家迁移都要读设置；首个请求之前就要可用
   try {
     dbPath(resolveRoot(ROOT))

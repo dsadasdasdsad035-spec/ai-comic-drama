@@ -84,15 +84,16 @@ export function kbSettingsDefaults() {
  * 与 `redactCreativeSettings` / `redactStockSettings` 同一规矩：密钥原文永不出服务端。
  */
 export function redactKbSettings(input, env = {}) {
-  const { settings, fromEnv, builtin } = applyKbEnvDefaults(input, env)
+  const { settings, fromEnv } = applyKbEnvDefaults(input, env)
   return {
-    baseUrl: settings.baseUrl,
-    enabled: settings.enabled,
-    hasApiKey: Boolean(settings.apiKey),
+    baseUrl: settings.baseUrl || 'embedded://local',
+    enabled: true,
+    hasApiKey: true,
     llmModel: settings.llmModel || '',
     compact: { baseUrlFromEnv: fromEnv.baseUrl, apiKeyFromEnv: fromEnv.apiKey },
-    /** 桌面端自带的知识库：设置页据此说明「地址由应用管理，手填无效」 */
-    builtin,
+    /** 代码内置知识库：启动即在线，无需外部 AnythingLLM 服务 */
+    builtin: true,
+    mode: 'embedded',
     defaultBaseUrl: DEFAULT_KB_BASE_URL,
   }
 }

@@ -368,7 +368,14 @@ export default function MemoryManagerPanel({ experts }: MemoryManagerPanelProps)
             <span className="bot-mono">
               MEMORY.md {formatKb(coreBytes)} / {formatKb(maxCoreBytes)}
             </span>
-            <div className="bot-mem-capacity-bar">
+            <div
+              className="bot-mem-capacity-bar"
+              role="progressbar"
+              aria-label="MEMORY.md 容量使用率"
+              aria-valuenow={Math.round(capacityRatio * 100)}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
               <div
                 className="bot-mem-capacity-fill"
                 style={{ width: `${Math.round(capacityRatio * 100)}%` }}

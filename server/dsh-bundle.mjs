@@ -28,6 +28,8 @@ export const BLENDER_PLUGIN_BUNDLE = 'dsh-blender-plugin'
 export const KNOWLEDGE_UI_PLUGIN = 'dsh-plugin-knowledge-ui'
 /** 自定义 Bots 切换与管理 bundle：在会话头部提供 Bot 切换、模板派生与 @Bot 点名 */
 export const BOTS_UI_PLUGIN = 'dsh-plugin-bots-ui'
+/** Bots 群聊与编排运行时 bundle：在 dsh 宿主内执行子 Bot 并暴露 /internal/dsh-bots/* 内部控制面 */
+export const BOTS_RUNTIME_BUNDLE = 'dsh-plugin-bots-runtime'
 
 /**
  * web profile 的基础层。必须完整保留：`dsh.profile.bundles` 是**全量选择**，
@@ -59,6 +61,11 @@ export function knowledgeUiSourceDir(root) {
 /** 自定义 Bots 切换与管理插件源目录 */
 export function botsUiSourceDir(root) {
   return path.join(root, 'server', 'dsh-plugins', 'bots-ui')
+}
+
+/** Bots 群聊与编排运行时插件源目录 */
+export function botsRuntimeSourceDir(root) {
+  return path.join(root, 'server', 'dsh-plugins', 'bots-runtime')
 }
 
 /** profile 目录：与 studio-profile.mjs 的 profilePatchPath 保持同一位置约定 */
@@ -247,6 +254,26 @@ export function installCreativeToolsBundle({ dshHome, root, log = () => {} }) {
     changed = true
   }
 
+  const botsRuntimeSource = botsRuntimeSourceDir(root)
+  const botsRuntimeDest = path.join(target, 'node_modules', BOTS_RUNTIME_BUNDLE)
+  if (
+    copyPluginPackage(
+      botsRuntimeSource,
+      botsRuntimeDest,
+      [
+        'index.js',
+        'package.json',
+        'cordis.patch.yml',
+        'dsh-runner.mjs',
+        'internal-routes.mjs',
+        'tool-registrations.mjs',
+      ],
+      log,
+    )
+  ) {
+    changed = true
+  }
+
   // profile 的 package.json：dsh 按 dependencies + dsh.profile.bundles 决定加载哪些层
   const manifestPath = path.join(target, 'package.json')
   let manifest = {}
@@ -267,6 +294,7 @@ export function installCreativeToolsBundle({ dshHome, root, log = () => {} }) {
   manifest.dependencies[CREATIVE_EXPERT_PLUGIN] = `file:${expertPluginSourceDir(root)}`
   manifest.dependencies[KNOWLEDGE_UI_PLUGIN] = `file:${knowledgeUiSourceDir(root)}`
   manifest.dependencies[BOTS_UI_PLUGIN] = `file:${botsUiSourceDir(root)}`
+  manifest.dependencies[BOTS_RUNTIME_BUNDLE] = `file:${botsRuntimeSourceDir(root)}`
   const bundles = Array.isArray(manifest.dsh?.profile?.bundles) && manifest.dsh.profile.bundles.length
     ? [...manifest.dsh.profile.bundles]
     : [...BASE_BUNDLES]
@@ -277,6 +305,7 @@ export function installCreativeToolsBundle({ dshHome, root, log = () => {} }) {
   if (!bundles.includes(CREATIVE_TOOLS_BUNDLE)) bundles.push(CREATIVE_TOOLS_BUNDLE)
   if (!bundles.includes(KNOWLEDGE_UI_PLUGIN)) bundles.push(KNOWLEDGE_UI_PLUGIN)
   if (!bundles.includes(BOTS_UI_PLUGIN)) bundles.push(BOTS_UI_PLUGIN)
+  if (!bundles.includes(BOTS_RUNTIME_BUNDLE)) bundles.push(BOTS_RUNTIME_BUNDLE)
   const blenderPkg = blenderPluginDir(root)
   const blenderEntry = path.join(blenderPkg, 'lib', 'index.js')
   if (fs.existsSync(blenderEntry)) {

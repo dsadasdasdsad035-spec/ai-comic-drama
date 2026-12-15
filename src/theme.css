@@ -25471,19 +25471,28 @@ button.crumb:hover {
 .bot-ws-subbar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 44px;
-  padding: 0 20px;
+  justify-content: space-between;
+  gap: 12px;
+  height: 46px;
+  padding: 0 16px;
   background: var(--chrome-2);
   border-bottom: 1px solid var(--chrome-line);
   flex-shrink: 0;
+}
+
+.bot-ws-tablist {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+  min-width: 0;
 }
 
 .bot-ws-tab {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 44px;
+  height: 46px;
   padding: 0 14px;
   background: transparent;
   border: none;
@@ -25492,6 +25501,7 @@ button.crumb:hover {
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
+  white-space: nowrap;
   transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
 }
 
@@ -25504,7 +25514,53 @@ button.crumb:hover {
   border-bottom-color: var(--accent);
 }
 
+.bot-ws-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.bot-ws-artifact-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line-2);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.bot-ws-artifact-btn:hover {
+  background: var(--panel);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.bot-ws-artifact-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
 .bot-ws-tab:focus-visible,
+.bot-ws-artifact-btn:focus-visible,
 .bot-gc-new-btn:focus-visible,
 .bot-gc-item:focus-visible,
 .bot-btn-accent:focus-visible,
@@ -25537,19 +25593,19 @@ button.crumb:hover {
   color: var(--muted);
 }
 
-/* 通用按钮 */
+/* 通用按钮（三档统一：常规 30px / 紧凑 24px / 主按钮 --accent + #070b11） */
 .bot-btn-accent {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 32px;
+  height: 30px;
   padding: 0 12px;
   border-radius: 6px;
   border: 1px solid var(--accent);
   background: var(--accent);
   color: #070b11;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
   transition: opacity var(--dur-fast) var(--ease);
@@ -25569,13 +25625,13 @@ button.crumb:hover {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 32px;
+  height: 30px;
   padding: 0 12px;
   border-radius: 6px;
   border: 1px solid var(--line-2);
   background: transparent;
   color: var(--text-2);
-  font-size: 13px;
+  font-size: 12.5px;
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
@@ -25589,13 +25645,13 @@ button.crumb:hover {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 26px;
+  height: 24px;
   padding: 0 8px;
   border-radius: 5px;
   border: 1px solid var(--line);
   background: transparent;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 11.5px;
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
@@ -25620,31 +25676,32 @@ button.crumb:hover {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 32px;
+  height: 30px;
   padding: 0 10px;
   border-radius: 6px;
   border: 1px solid var(--danger);
-  background: rgba(248, 113, 113, 0.08);
+  background: rgba(248, 113, 113, 0.12);
   color: var(--danger);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
 }
 
 .bot-btn-danger-outline:hover {
-  background: rgba(248, 113, 113, 0.16);
+  background: rgba(248, 113, 113, 0.2);
 }
 
 .bot-btn-danger-sm {
   display: inline-flex;
   align-items: center;
-  height: 26px;
+  height: 24px;
   padding: 0 8px;
   border-radius: 5px;
   border: 1px solid var(--danger);
   background: var(--danger);
   color: #070b11;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -25653,13 +25710,13 @@ button.crumb:hover {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 32px;
+  height: 30px;
   padding: 0 14px;
   border-radius: 6px;
   border: 1px solid var(--danger);
   background: var(--danger);
   color: #070b11;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -25927,14 +25984,16 @@ button.crumb:hover {
   position: relative;
   display: flex;
   gap: 10px;
-  padding: 10px 14px;
+  width: 100%;
+  max-width: 760px;
+  padding: 12px 14px;
   border-radius: 8px;
   background: var(--bg-2);
   border: 1px solid var(--line);
 }
 
 .bot-gc-msg.is-owner {
-  background: var(--panel);
+  background: var(--panel-2);
   border-color: var(--line-2);
 }
 
@@ -26134,7 +26193,7 @@ button.crumb:hover {
   border-radius: 8px;
   padding: 4px;
   z-index: 40;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 
 .bot-mention-option {
@@ -26145,15 +26204,21 @@ button.crumb:hover {
   padding: 7px 8px;
   border-radius: 6px;
   border: none;
+  border-left: 2px solid transparent;
   background: transparent;
   color: var(--text);
   text-align: left;
   cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
 }
 
 .bot-mention-option.is-selected,
 .bot-mention-option:hover {
   background: var(--accent-dim);
+}
+
+.bot-mention-option.is-selected {
+  border-left-color: var(--accent);
 }
 
 .bot-mention-info {
@@ -26348,9 +26413,15 @@ button.crumb:hover {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 18px 24px;
+  padding: 20px 24px;
   gap: 14px;
   overflow-y: auto;
+}
+
+.bot-trigger-panel > *,
+.bot-memory-panel > * {
+  width: 100%;
+  max-width: 1120px;
 }
 
 .bot-panel-toolbar {
@@ -26359,6 +26430,8 @@ button.crumb:hover {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
+  min-height: 40px;
+  margin-bottom: 2px;
 }
 
 .bot-panel-toolbar-left {
@@ -26403,7 +26476,7 @@ button.crumb:hover {
 .bot-trigger-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .bot-trigger-card {
@@ -26411,10 +26484,16 @@ button.crumb:hover {
   grid-template-columns: minmax(180px, 1.1fr) minmax(220px, 1.3fr) auto;
   align-items: center;
   gap: 16px;
-  padding: 12px 16px;
+  padding: 14px 16px;
   border-radius: 8px;
   background: var(--bg-2);
   border: 1px solid var(--line);
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+
+.bot-trigger-card:hover {
+  border-color: var(--line-2);
+  background: var(--panel-2);
 }
 
 .bot-trigger-title-row {
@@ -26427,11 +26506,13 @@ button.crumb:hover {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 7px;
+  height: 20px;
+  padding: 0 7px;
   border-radius: 999px;
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 600;
+  line-height: 1;
 }
 
 .bot-kind-pill.is-cron {
@@ -26466,9 +26547,10 @@ button.crumb:hover {
 
 .bot-cron-expr,
 .bot-webhook-url {
-  padding: 2px 7px;
-  border-radius: 5px;
-  background: var(--panel-2);
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--bg);
+  border: 1px solid var(--line);
   color: var(--text);
   font-size: 12px;
 }
@@ -26517,19 +26599,27 @@ button.crumb:hover {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
   font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
 }
 
 .bot-status-badge.is-ok {
+  background: rgba(74, 222, 128, 0.12);
   color: var(--ok);
 }
 
 .bot-status-badge.is-danger {
+  background: rgba(248, 113, 113, 0.12);
   color: var(--danger);
 }
 
 .bot-status-badge.is-muted {
+  background: rgba(125, 147, 171, 0.12);
   color: var(--muted);
 }
 
@@ -26643,6 +26733,8 @@ button.crumb:hover {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
+  min-height: 40px;
+  margin-bottom: 2px;
 }
 
 .bot-mem-topbar-left,
@@ -26654,33 +26746,39 @@ button.crumb:hover {
 }
 
 .bot-mem-bot-select {
-  height: 32px;
+  height: 30px;
   padding: 0 10px;
   border-radius: 6px;
   border: 1px solid var(--line-2);
   background: var(--panel);
   color: var(--text);
-  font-size: 13px;
+  font-size: 12.5px;
 }
 
 .bot-mem-capacity {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
   font-size: 11.5px;
   color: var(--text-2);
 }
 
 .bot-mem-capacity.is-warn {
   color: var(--warn);
+  border-color: rgba(251, 191, 36, 0.35);
 }
 
 .bot-mem-capacity-bar {
-  width: 150px;
-  height: 5px;
+  width: 72px;
+  height: 4px;
   border-radius: 999px;
   background: var(--panel-2);
   overflow: hidden;
+  flex-shrink: 0;
 }
 
 .bot-mem-capacity-fill {
@@ -26784,14 +26882,20 @@ button.crumb:hover {
 .bot-mem-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .bot-mem-card {
-  padding: 10px 14px;
+  padding: 14px 16px;
   border-radius: 8px;
   background: var(--bg-2);
   border: 1px solid var(--line);
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+
+.bot-mem-card:hover {
+  border-color: var(--line-2);
+  background: var(--panel-2);
 }
 
 .bot-mem-card-head {
@@ -26814,11 +26918,15 @@ button.crumb:hover {
 }
 
 .bot-mem-source-pill {
-  padding: 1px 7px;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
   border-radius: 999px;
   background: rgba(56, 189, 248, 0.12);
   color: var(--accent);
   font-size: 11px;
+  line-height: 1;
 }
 
 .bot-mem-card-actions {

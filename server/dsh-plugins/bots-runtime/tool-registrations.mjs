@@ -1,0 +1,282 @@
+/**
+ * 向 dsh 宿主的 ctx.tools 注册 Bots 编排工具：
+ * - ask_owner：挂起当前 Bot 执行并向用户发起追问（触发 needs_input 事件）
+ * - delegate_to_bot：向指定子 Bot 委派任务（优先走主应用工具桥以落库，降级本地 runner）
+ * - run_bot_dag：按依赖关系编排多 Bot DAG 执行
+ */
+import { INTERNAL_TOKEN_HEADER } from './internal-routes.mjs'
+
+async function forwardToApp(baseUrl, internalToken, toolName, args, exec) {
+  const res = await fetch(`${baseUrl}/api/studio/tools/execute`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      [INTERNAL_TOKEN_HEADER]: internalToken,
+    },
+    body: JSON.stringify({
+      name: toolName,
+      args,
+      project: String(args?.project || process.env.SB_STUDIO_PROJECT || ''),
+      episode: Number(args?.episode || process.env.SB_STUDIO_EPISODE || 1),
+      sessionId: String(exec?.agent?.session?.id || exec?.session?.id || exec?.sessionId || ''),
+    }),
+    signal: exec?.signal,
+  })
+  const payload = await res.json().catch(() => ({ ok: false, message: `HTTP ${res.status}` }))
+  if (!res.ok) {
+    throw new Error(payload?.message || payload?.error || `工具桥返回 ${res.status}`)
+  }
+  return payload
+}
+
+/** 通用工具输出包装 */
+function makeToolOutput() {
+  return {
+    schema: {
+      type: 'object',
+      additionalProperties: true,
+      properties: {
+        summary: { description: '模型可见摘要' },
+        details: { description: '完整结果' },
+        failed: { type: 'boolean' },
+      },
+      required: ['summary'],
+    },
+    render: (_args, value) => [{ type: 'text', text: JSON.stringify(value?.summary ?? value) }],
+  }
+}
+
+/**
+ * 向 ctx.tools 注册编排工具。
+ * @param {any} ctx Cordis Context
+ * @param {import('./dsh-runner.mjs').DshBotRunner} runner
+ * @param {{ baseUrl?: string, internalToken?: string }} options
+ * @returns {() => void}
+ */
+export function registerOrchestrationTools(ctx, runner, options = {}) {
+  if (!ctx?.tools || typeof ctx.tools.register !== 'function') {
+    ctx?.logger?.warn?.('[bots-runtime] ctx.tools 不可用，跳过编排工具注册')
+    return () => {}
+  }
+
+  const baseUrl = String(options?.baseUrl || process.env.SB_STUDIO_BASE_URL || '').replace(/\/+$/, '')
+  const internalToken = String(options?.internalToken || process.env.SB_STUDIO_INTERNAL_TOKEN || '')
+  const disposers = []
+
+  const safeRegister = (def) => {
+    try {
+      const dispose = ctx.tools.register(def)
+      if (typeof dispose === 'function') disposers.push(dispose)
+    } catch (err) {
+      // 若 creative-tools 已注册同名工具（如 delegate_to_bot），不阻断插件启动
+      ctx?.logger?.warn?.(`[bots-runtime] 工具 ${def.name} 注册跳过：${err?.message || String(err)}`)
+    }
+  }
+
+  // 1. ask_owner：挂起当前轮次并向用户发起追问
+  safeRegister({
+    name: 'ask_owner',
+    description: '当任务缺少关键信息或需要用户做决策时，暂停当前执行并向用户提问等待回复。',
+    parameters: {
+      type: 'object',
+      properties: {
+        question: { type: 'string', description: '向用户提出的问题' },
+        options: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '可选的快捷选项列表',
+        },
+        reason: { type: 'string', description: '需要用户介入的原因' },
+      },
+      required: ['question'],
+    },
+    output: makeToolOutput(),
+    presentCall: (args) => ({
+      card: 'generic',
+      title: `询问用户：${String(args?.question || '').slice(0, 40)}`,
+      kind: 'other',
+    }),
+    execute: async (args, exec) => {
+      const sessionId = String(exec?.agent?.session?.id || exec?.session?.id || exec?.sessionId || '')
+      const payload = {
+        question: String(args?.question || '请确认下一步操作'),
+        options: Array.isArray(args?.options) ? args.options : undefined,
+        reason: args?.reason ? String(args.reason) : undefined,
+        callId: String(exec?.rootCallId || ''),
+      }
+      const signaled = runner.signalNeedsInput(sessionId, payload)
+      const summary = {
+        ok: true,
+        needsInput: true,
+        signaled,
+        question: payload.question,
+        options: payload.options,
+      }
+      return { summary, details: summary, failed: false }
+    },
+  })
+
+  // 2. delegate_to_bot：向子 Bot 委派任务
+  safeRegister({
+    name: 'delegate_to_bot',
+    description: '将子任务委派给指定 botId 的专业 Bot 执行，并返回其执行结果。',
+    parameters: {
+      type: 'object',
+      properties: {
+        botId: { type: 'string', description: '目标子 Bot ID' },
+        task: { type: 'string', description: '委派给子 Bot 的具体任务说明' },
+        context: { type: 'object', description: '可选上下文信息' },
+        maxSteps: { type: 'number', description: '可选最大执行步数' },
+      },
+      required: ['botId', 'task'],
+    },
+    output: makeToolOutput(),
+    presentCall: (args) => ({
+      card: 'generic',
+      title: `委派子 Bot：${args?.botId || ''}`,
+      kind: 'execute',
+    }),
+    execute: async (args, exec) => {
+      if (baseUrl && internalToken) {
+        try {
+          const payload = await forwardToApp(baseUrl, internalToken, 'delegate_to_bot', args, exec)
+          return {
+            summary: payload?.summary ?? payload,
+            details: payload,
+            failed: payload?.ok === false,
+          }
+        } catch (err) {
+          ctx?.logger?.warn?.(`[bots-runtime] delegate_to_bot 转发主应用失败，回退本地 runner：${err?.message || err}`)
+        }
+      }
+
+      let reply = ''
+      let failed = false
+      let errorMessage = ''
+      await runner.execute(
+        {
+          botId: String(args?.botId || ''),
+          task: String(args?.task || ''),
+          context: args?.context,
+          maxSteps: args?.maxSteps,
+          signal: exec?.signal,
+        },
+        (ev) => {
+          if (ev.type === 'done') reply = ev.reply || ev.text || ''
+          if (ev.type === 'error') {
+            failed = true
+            errorMessage = ev.message || '子 Bot 执行失败'
+          }
+        },
+      )
+      const summary = failed
+        ? { ok: false, botId: args?.botId, error: errorMessage }
+        : { ok: true, botId: args?.botId, reply }
+      return { summary, details: summary, failed }
+    },
+  })
+
+  // 3. run_bot_dag：按依赖关系编排多 Bot DAG
+  safeRegister({
+    name: 'run_bot_dag',
+    description: '按依赖关系编排并执行多个子 Bot 任务节点（DAG），同层无依赖节点并行执行。',
+    parameters: {
+      type: 'object',
+      properties: {
+        steps: {
+          type: 'array',
+          description: 'DAG 节点列表',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', description: '节点唯一 ID' },
+              botId: { type: 'string', description: '执行该节点的 Bot ID' },
+              task: { type: 'string', description: '节点任务描述' },
+              dependsOn: {
+                type: 'array',
+                items: { type: 'string' },
+                description: '前置依赖节点 ID 列表',
+              },
+            },
+            required: ['id', 'botId', 'task'],
+          },
+        },
+      },
+      required: ['steps'],
+    },
+    output: makeToolOutput(),
+    presentCall: (args) => ({
+      card: 'generic',
+      title: `编排 Bot DAG（${Array.isArray(args?.steps) ? args.steps.length : 0} 步）`,
+      kind: 'execute',
+    }),
+    execute: async (args, exec) => {
+      const steps = Array.isArray(args?.steps) ? args.steps : []
+      if (steps.length === 0) {
+        const empty = { ok: false, message: 'steps 不能为空' }
+        return { summary: empty, details: empty, failed: true }
+      }
+
+      const results = {}
+      const remaining = new Map(steps.map((s) => [String(s.id), s]))
+      let failedAny = false
+
+      while (remaining.size > 0) {
+        const ready = []
+        for (const step of remaining.values()) {
+          const deps = Array.isArray(step.dependsOn) ? step.dependsOn.map(String) : []
+          if (deps.every((d) => Object.prototype.hasOwnProperty.call(results, d))) {
+            ready.push(step)
+          }
+        }
+        if (ready.length === 0) {
+          const cycleErr = { ok: false, message: 'DAG 存在循环依赖或缺失前置节点', results }
+          return { summary: cycleErr, details: cycleErr, failed: true }
+        }
+
+        await Promise.all(
+          ready.map(async (step) => {
+            remaining.delete(String(step.id))
+            const deps = Array.isArray(step.dependsOn) ? step.dependsOn.map(String) : []
+            const upstream = deps.map((d) => `[${d}]: ${results[d]?.reply || ''}`).join('\n')
+            const mergedTask = upstream ? `${step.task}\n\n前置节点输出：\n${upstream}` : step.task
+
+            let reply = ''
+            let errMsg = ''
+            await runner.execute(
+              {
+                botId: String(step.botId),
+                task: mergedTask,
+                signal: exec?.signal,
+              },
+              (ev) => {
+                if (ev.type === 'done') reply = ev.reply || ev.text || ''
+                if (ev.type === 'error') errMsg = ev.message || '执行失败'
+              },
+            )
+            if (errMsg) failedAny = true
+            results[String(step.id)] = {
+              botId: step.botId,
+              ok: !errMsg,
+              reply,
+              ...(errMsg ? { error: errMsg } : {}),
+            }
+          }),
+        )
+      }
+
+      const summary = { ok: !failedAny, results }
+      return { summary, details: summary, failed: failedAny }
+    },
+  })
+
+  return () => {
+    for (const dispose of disposers) {
+      try {
+        dispose()
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+}

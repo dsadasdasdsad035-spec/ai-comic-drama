@@ -21,6 +21,7 @@ import {
   addBotItemComment,
 } from './bot-db.mjs'
 import { runBotAgentLoop } from './bot-agent-loop.mjs'
+import { cancelDshBot } from './dsh-bots-client.mjs'
 import { publishBotEvent } from './bot-event-bus.mjs'
 
 export const DEFAULT_MAX_DELEGATION_DEPTH = 2
@@ -54,6 +55,7 @@ export async function delegateToBot({
   itemId = null,
   jobId = '',
   sessionId = '',
+  dshBaseUrl,
   gatewayUrl,
   internalToken,
   signal,
@@ -106,6 +108,7 @@ export async function delegateToBot({
       itemId,
       jobId,
       sessionId,
+      dshBaseUrl,
       gatewayUrl,
       internalToken,
       signal,
@@ -137,9 +140,10 @@ export async function delegateToBot({
         callChain,
       })
 
-      if (runTurn !== defaultRunTurn || gatewayUrl || internalToken || toolExecutor || fetchImpl) {
+      if (runTurn !== defaultRunTurn || dshBaseUrl || gatewayUrl || internalToken || toolExecutor || fetchImpl) {
         runtimeOverridesByTask.set(taskId, {
           maxDepth,
+          dshBaseUrl,
           gatewayUrl,
           internalToken,
           extraTools,
@@ -250,11 +254,21 @@ export async function delegateToBot({
       },
     }
   } catch (e) {
-    const msg = e?.message || String(e)
+    const rawMsg = e?.message || String(e)
+    const cause = e?.cause
+    let msg = rawMsg
+    if (cause && typeof cause === 'object') {
+      const code = cause.code ? String(cause.code) : ''
+      const cMsg = cause.message ? String(cause.message) : ''
+      const extras = [code, cMsg].filter((v) => v && !rawMsg.includes(v))
+      if (extras.length > 0) msg = `${rawMsg} [${extras.join(': ')}]`
+    }
     return {
       ok: false,
       botId: bot.id,
       botName: bot.name,
+      ...(e?.code ? { code: String(e.code) } : {}),
+      ...(e?.statusCode ? { statusCode: Number(e.statusCode) } : {}),
       error: `子 Bot「${bot.name}」执行失败：${msg}`,
       retryable: true,
       card: {
@@ -265,6 +279,8 @@ export async function delegateToBot({
         status: 'failed',
         task: taskText,
         error: msg,
+        ...(e?.code ? { code: String(e.code) } : {}),
+        ...(e?.statusCode ? { statusCode: Number(e.statusCode) } : {}),
         depth: depth + 1,
       },
     }
@@ -276,6 +292,7 @@ export async function replyToDelegatedTask({
   taskId,
   reply,
   runTurn,
+  dshBaseUrl,
   gatewayUrl,
   internalToken,
   extraTools,
@@ -374,6 +391,7 @@ export async function replyToDelegatedTask({
     itemId: state.itemId,
     jobId: state.jobId,
     sessionId,
+    dshBaseUrl: dshBaseUrl || overrides.dshBaseUrl,
     gatewayUrl: gatewayUrl || overrides.gatewayUrl,
     internalToken: internalToken || overrides.internalToken,
     extraTools: extraTools || overrides.extraTools,
@@ -452,6 +470,9 @@ export async function runBotDag({
   sessionId = '',
   maxConcurrency = 3,
   nodeTimeoutMs = 120_000,
+  dshBaseUrl,
+  internalToken,
+  fetchImpl,
   signal,
   runTurn,
 } = {}) {
@@ -554,6 +575,9 @@ export async function runBotDag({
         itemId,
         jobId,
         sessionId,
+        dshBaseUrl,
+        internalToken,
+        fetchImpl,
         signal: nodeController.signal,
         ...(runTurn ? { runTurn } : {}),
       })
@@ -643,6 +667,7 @@ function executeJobAsync({
   depth,
   itemId,
   sessionId,
+  dshBaseUrl,
   gatewayUrl,
   internalToken,
   extraTools,
@@ -653,7 +678,19 @@ function executeJobAsync({
   controller,
 }) {
   const runner = isDag
-    ? runBotDag({ tasks, callChain, depth, itemId, jobId, sessionId, signal: controller.signal, runTurn })
+    ? runBotDag({
+        tasks,
+        callChain,
+        depth,
+        itemId,
+        jobId,
+        sessionId,
+        dshBaseUrl,
+        internalToken,
+        fetchImpl,
+        signal: controller.signal,
+        runTurn,
+      })
     : delegateToBot({
         botId,
         task,
@@ -663,6 +700,7 @@ function executeJobAsync({
         itemId,
         jobId,
         sessionId,
+        dshBaseUrl,
         gatewayUrl,
         internalToken,
         extraTools,
@@ -732,6 +770,7 @@ export function startBotJob({
   itemId = null,
   parentJobId = '',
   sessionId = '',
+  dshBaseUrl,
   gatewayUrl,
   internalToken,
   extraTools,
@@ -785,6 +824,7 @@ export function startBotJob({
     depth,
     itemId,
     sessionId,
+    dshBaseUrl,
     gatewayUrl,
     internalToken,
     extraTools,
@@ -840,6 +880,8 @@ export function cancelBotJob(jobId) {
       controller.abort()
     } catch {}
   }
+  // 通知 dsh 宿主中止对应 AbortController 与活跃子会话（best-effort，不阻塞取消返回）
+  void cancelDshBot({ jobId: jid }).catch(() => {})
   publishBotEvent({
     eventType: 'job.cancelled',
     itemId: job.itemId,

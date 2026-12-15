@@ -1,0 +1,4 @@
+# Bots 群聊与编排运行时插件层：挂入 dsh 插件树，提供 /internal/dsh-bots/* 内部控制面与编排工具
+- insert:
+    - id: bots-runtime
+      name: dsh-plugin-bots-runtime

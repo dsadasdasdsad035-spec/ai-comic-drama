@@ -34,6 +34,8 @@ export declare function redactKbSettings(
   llmModel: string
   /** 桌面端自带知识库：设置页据此说明地址由应用管理 */
   builtin: boolean
+  /** 知识库运行模式：内置引擎恒为 embedded */
+  mode: 'embedded'
   compact: { baseUrlFromEnv: boolean; apiKeyFromEnv: boolean }
   defaultBaseUrl: string
 }

@@ -151,7 +151,6 @@ import {
   redactStockSettings,
 } from './stock-settings.mjs'
 import {
-  applyKbEnvDefaults,
   mergeKbSettings,
   normalizeKbSettings,
   redactKbSettings,
@@ -159,9 +158,9 @@ import {
 import {
   MAX_KB_UPLOAD_BYTES,
   baseSlugOf,
-  createKnowledgeClient,
   translateKbError,
 } from './knowledge.mjs'
+import { createEmbeddedKnowledgeClient } from './knowledge-embedded.mjs'
 import {
   StockError,
   describeProviders as describeStockProviders,
@@ -1245,18 +1244,14 @@ let appRoot = ''
  * 设置库是空的。只做读时兜底（设置页显示）会让「页面说已配置、请求说没配置」
  * 两边打架 —— 这是验收里实际抓到的缺陷。
  */
-const kbClient = createKnowledgeClient({
-  getSettings: () => applyKbEnvDefaults(getAppSettings().knowledge, process.env).settings,
-  getExternalFetch: () => getExternalFetch() as unknown as (url: string, init?: unknown) => Promise<Response>,
-  /**
-   * 上游实例的 documents 目录。
-   *
-   * 为什么需要：`GET /v1/document/:name` 只返回元数据，正文只在实例磁盘上的
-   * `documents/<folder>/<name>.json` 的 pageContent 里。本应用与上游同机时可直接读。
-   * 桌面内置时由主进程通过 SB_KNOWLEDGE_DOCUMENTS_DIR 注入；
-   * 外部部署时不设，读正文会退回「只有元数据」（工具仍可用，只是没有全文）。
-   */
-  getDocumentsRoot: () => String(process.env.SB_KNOWLEDGE_DOCUMENTS_DIR || '').trim(),
+const kbClient = createEmbeddedKnowledgeClient({
+  getDataDir: () => {
+    const fromEnv = String(process.env.SB_KNOWLEDGE_DATA_DIR || '').trim()
+    if (fromEnv) return fromEnv
+    const stateRoot = String(process.env.SB_STATE_ROOT || '').trim()
+    if (stateRoot) return path.join(stateRoot, 'knowledge')
+    return path.join(resolveRoot(appRoot || process.cwd()), '.knowledge')
+  },
   log: (line: string) => console.log(line),
 })
 
@@ -7623,6 +7618,19 @@ export function createAppHandler({ root }: { root: string }) {
             )
           }
           try {
+            if (url === '/api/knowledge/health' && req.method === 'GET') {
+              const r = await kbClient.test()
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  mode: 'embedded',
+                  status: 'online',
+                  workspaceCount: r.workspaceCount,
+                }),
+              )
+              return
+            }
+
             if (url === '/api/knowledge/settings' && req.method === 'GET') {
               res.end(
                 JSON.stringify({
@@ -7736,12 +7744,12 @@ export function createAppHandler({ root }: { root: string }) {
                   const r = await kbClient.deleteWorkspace(row.upstreamSlug)
                   if (r.deleted === false && r.reason !== 'not-found') {
                     warnings.push(
-                      `上游知识库未清理（${r.reason || '未知原因'}）：可在 AnythingLLM 控制台删除「${row.upstreamSlug}」`,
+                      `内置知识库索引未清理（${r.reason || '未知原因'}）：${row.upstreamSlug}`,
                     )
                   }
                 } catch (e: any) {
                   warnings.push(
-                    `上游知识库未清理：${e?.message || String(e)}（可在 AnythingLLM 控制台删除「${row.upstreamSlug}」）`,
+                    `内置知识库索引未清理：${e?.message || String(e)}（${row.upstreamSlug}）`,
                   )
                 }
                 res.end(

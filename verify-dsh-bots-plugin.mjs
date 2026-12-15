@@ -1,0 +1,512 @@
+/**
+ * verify-dsh-bots-plugin.mjs
+ *
+ * 轨道 B 端到端验收脚本：
+ * 1. 静态检查：确认 server/bot-agent-loop.mjs 已彻底清除 /v1/chat/completions 旁路裸调；
+ * 2. 降级保护：确认 dsh 宿主未就绪时明确返回 503 DSH_NOT_READY（绝不静默回退）；
+ * 3. 契约与流式闭环（默认起本地 mock dsh-plugin-bots-runtime；也可通过 --base <url> 联调真实 dsh）：
+ *    - GET  /internal/dsh-bots/health + x-studio-internal 鉴权校验
+ *    - POST /internal/dsh-bots/execute NDJSON 流式帧（delta / tool_call / tool_result / done）
+ *    - 群聊 @Bot 回复（sendBotGroupMessage -> delegateToBot -> runBotAgentLoop -> dsh-bots-client）
+ *    - needs_input 断点挂起 + replyToDelegatedTask 续跑闭环
+ *    - cancelBotJob 取消并触发 POST /internal/dsh-bots/cancel
+ */
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import http from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
+
+// 使用独立临时状态目录，避免污染本机真实 bot-db
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'verify-dsh-bots-'))
+process.env.SB_STATE_ROOT = tmpRoot
+
+const {
+  DshBotsClientError,
+  checkDshBotsHealth,
+  executeDshBot,
+  cancelDshBot,
+  setDshBotsHostResolver,
+  clearDshBotsHostResolver,
+} = await import('./server/dsh-bots-client.mjs')
+const { runBotAgentLoop } = await import('./server/bot-agent-loop.mjs')
+const {
+  delegateToBot,
+  replyToDelegatedTask,
+  startBotJob,
+  cancelBotJob,
+  getBotJob,
+} = await import('./server/bot-orchestrator.mjs')
+const { createBotGroup, sendBotGroupMessage } = await import('./server/bot-group-chat.mjs')
+const { subscribeBotEvents } = await import('./server/bot-event-bus.mjs')
+const { listAllExperts } = await import('./server/experts.mjs')
+const { DshBotRunner } = await import('./server/dsh-plugins/bots-runtime/dsh-runner.mjs')
+const { registerInternalBotRoutes } = await import('./server/dsh-plugins/bots-runtime/internal-routes.mjs')
+
+const TEST_BOT_ID = listAllExperts()[0]?.id || 'expert-omni'
+
+const INTERNAL_TOKEN = 'test-dsh-internal-token-2026'
+
+let passed = 0
+function ok(label) {
+  passed += 1
+  console.log(`  [PASS] ${label}`)
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = []
+    req.on('data', (c) => chunks.push(c))
+    req.on('end', () => {
+      try {
+        const raw = Buffer.concat(chunks).toString('utf8').trim()
+        resolve(raw ? JSON.parse(raw) : {})
+      } catch (e) {
+        reject(e)
+      }
+    })
+    req.on('error', reject)
+  })
+}
+
+async function startMockDshRuntime() {
+  const cancelledJobIds = []
+  const executedRequests = []
+
+  const server = http.createServer(async (req, res) => {
+    const url = String(req.url || '').split('?')[0]
+    const token = String(req.headers['x-studio-internal'] || '')
+    if (token !== INTERNAL_TOKEN) {
+      res.writeHead(403, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ ok: false, code: 'DSH_AUTH_FAILED', error: 'invalid x-studio-internal token' }))
+      return
+    }
+
+    if (req.method === 'GET' && url === '/internal/dsh-bots/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          ok: true,
+          plugin: 'dsh-plugin-bots-runtime',
+          services: ['webServer', 'tools', 'session', 'agent'],
+        }),
+      )
+      return
+    }
+
+    if (req.method === 'POST' && url === '/internal/dsh-bots/cancel') {
+      const body = await readJsonBody(req)
+      if (body.jobId) cancelledJobIds.push(String(body.jobId))
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, jobId: body.jobId || '', cancelled: true }))
+      return
+    }
+
+    if (req.method === 'POST' && url === '/internal/dsh-bots/execute') {
+      const body = await readJsonBody(req)
+      executedRequests.push(body)
+
+      res.writeHead(200, {
+        'Content-Type': 'application/x-ndjson; charset=utf-8',
+        'Cache-Control': 'no-cache',
+      })
+
+      const writeFrame = (obj) => {
+        if (!res.writableEnded) res.write(`${JSON.stringify(obj)}\n`)
+      }
+
+      // 场景：长耗时任务，用于测试 cancel
+      if (String(body.task || '').includes('__SLOW_CANCEL__')) {
+        writeFrame({ type: 'delta', step: 1, delta: '开始执行长任务...' })
+        const timer = setTimeout(() => {
+          writeFrame({ type: 'done', output: '不应到达这里', steps: 1 })
+          res.end()
+        }, 10_000)
+        req.on('close', () => clearTimeout(timer))
+        return
+      }
+
+      // 场景：needs_input 挂起与续跑
+      if (String(body.task || '').includes('__ASK_OWNER__')) {
+        const hasAnswer =
+          Array.isArray(body.messages) &&
+          body.messages.some((m) => m.role === 'tool' && m.name === 'ask_owner')
+        if (!hasAnswer) {
+          writeFrame({ type: 'delta', step: 1, delta: '需要确认方案。' })
+          writeFrame({
+            type: 'needs_input',
+            step: 1,
+            question: '请选择画面风格？',
+            options: ['赛博朋克', '水墨国风'],
+            recommendedIndex: 1,
+            contextSummary: '分镜准备就绪，待确认画风',
+            askToolCallId: 'call_ask_1',
+            messages: [
+              { role: 'user', content: body.task },
+              {
+                role: 'assistant',
+                content: '',
+                tool_calls: [
+                  {
+                    id: 'call_ask_1',
+                    type: 'function',
+                    function: { name: 'ask_owner', arguments: '{"question":"请选择画面风格？"}' },
+                  },
+                ],
+              },
+            ],
+          })
+          res.end()
+          return
+        }
+        writeFrame({ type: 'delta', step: 2, delta: '已收到风格选择，' })
+        writeFrame({ type: 'delta', step: 2, delta: '继续完成分镜输出。' })
+        writeFrame({
+          type: 'done',
+          output: '已收到风格选择，继续完成分镜输出。',
+          modelUsed: 'dsh-mock-model',
+          steps: 2,
+        })
+        res.end()
+        return
+      }
+
+      // 默认场景：模拟工具调用 + 流式 delta + done
+      writeFrame({ type: 'tool_call', step: 1, name: 'read_project_script', toolCallId: 'tc_1' })
+      writeFrame({ type: 'tool_result', step: 1, name: 'read_project_script', ok: true })
+      writeFrame({ type: 'delta', step: 1, delta: `[dsh:${body.botId}] ` })
+      writeFrame({ type: 'delta', step: 1, delta: `已处理：${body.task}` })
+      writeFrame({
+        type: 'done',
+        output: `[dsh:${body.botId}] 已处理：${body.task}`,
+        modelUsed: 'dsh-mock-model',
+        steps: 1,
+      })
+      res.end()
+      return
+    }
+
+    res.writeHead(404, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ ok: false, error: 'not found' }))
+  })
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const addr = server.address()
+  return {
+    baseUrl: `http://127.0.0.1:${addr.port}`,
+    cancelledJobIds,
+    executedRequests,
+    close: () => new Promise((resolve) => server.close(resolve)),
+  }
+}
+
+try {
+  console.log('=== verify-dsh-bots-plugin.mjs 开始验收 ===')
+
+  // 1. 静态检查：彻底清理旁路裸调 /v1/chat/completions
+  const loopSrc = fs.readFileSync(path.resolve('./server/bot-agent-loop.mjs'), 'utf8')
+  const nonCommentLines = loopSrc
+    .split('\n')
+    .filter((l) => !l.trim().startsWith('*') && !l.trim().startsWith('//'))
+    .join('\n')
+  assert.ok(
+    !nonCommentLines.includes('/v1/chat/completions'),
+    'server/bot-agent-loop.mjs 代码逻辑中不得再出现 /v1/chat/completions 旁路调用',
+  )
+  assert.ok(
+    nonCommentLines.includes('executeDshBot'),
+    'server/bot-agent-loop.mjs 必须收口至 executeDshBot',
+  )
+  ok('静态检查：已彻底移除 /v1/chat/completions 旁路裸调，全面收口至 executeDshBot')
+
+  // 2. 降级保护：dsh 宿主未就绪时明确抛出 503 DSH_NOT_READY
+  clearDshBotsHostResolver()
+  delete process.env.SB_DSH_BOTS_URL
+  delete process.env.SB_DSH_BASE_URL
+  let notReadyErr = null
+  try {
+    await runBotAgentLoop({ bot: { id: 'director', name: '导演' }, task: '测试未就绪' })
+  } catch (e) {
+    notReadyErr = e
+  }
+  assert.ok(notReadyErr instanceof DshBotsClientError, '未就绪时应抛出 DshBotsClientError')
+  assert.equal(notReadyErr.code, 'DSH_NOT_READY')
+  assert.equal(notReadyErr.statusCode, 503)
+  ok('降级保护：dsh 宿主未就绪时明确返回 503 DSH_NOT_READY，无静默回退')
+
+  // 3. 启动 mock dsh-plugin-bots-runtime 验证完整契约与流式链路
+  const mock = await startMockDshRuntime()
+  try {
+    setDshBotsHostResolver(() => ({ baseUrl: mock.baseUrl, internalToken: INTERNAL_TOKEN }))
+
+    // 3a. 鉴权失败校验
+    let authErr = null
+    try {
+      await checkDshBotsHealth({ dshBaseUrl: mock.baseUrl, internalToken: 'wrong-token' })
+    } catch (e) {
+      authErr = e
+    }
+    assert.equal(authErr?.statusCode, 403)
+    assert.equal(authErr?.code, 'DSH_AUTH_FAILED')
+    ok('内部鉴权：错误 x-studio-internal 返回 403 DSH_AUTH_FAILED')
+
+    // 3b. health 检查
+    const health = await checkDshBotsHealth()
+    assert.equal(health.ok, true)
+    assert.equal(health.plugin, 'dsh-plugin-bots-runtime')
+    ok('健康检查：GET /internal/dsh-bots/health 返回 200 OK')
+
+    // 3c. 流式事件映射 + 群聊 @Bot 回复
+    const receivedEvents = []
+    const unsub = subscribeBotEvents((ev) => receivedEvents.push(ev))
+    try {
+      const group = createBotGroup({
+        name: 'dsh 联调测试群',
+        memberBotIds: [TEST_BOT_ID],
+        defaultBotId: TEST_BOT_ID,
+        sessionId: 'sess-dsh-test',
+      })
+      const chatRes = await sendBotGroupMessage({
+        groupId: group.id,
+        content: `@${TEST_BOT_ID} 请输出第一场镜头概要`,
+      })
+      assert.equal(chatRes.ok, true)
+      assert.equal(chatRes.replies.length, 1)
+      assert.ok(chatRes.replies[0].content.includes(`[dsh:${TEST_BOT_ID}]`))
+      assert.ok(receivedEvents.some((e) => e.eventType === 'job.step.delta'))
+      assert.ok(receivedEvents.some((e) => e.eventType === 'job.tool_call'))
+      assert.ok(receivedEvents.some((e) => e.eventType === 'job.tool_result'))
+      assert.ok(receivedEvents.some((e) => e.eventType === 'group.message'))
+    } finally {
+      unsub()
+    }
+    ok('群聊 @Bot + NDJSON 流式链路：delta/tool_call/tool_result 实时广播至 bot-event-bus')
+
+    // 3d. needs_input 断点挂起与 replyToDelegatedTask 续跑
+    const askRes = await delegateToBot({
+      botId: TEST_BOT_ID,
+      task: '__ASK_OWNER__ 准备分镜',
+      sessionId: 'sess-dsh-ask',
+    })
+    assert.equal(askRes.ok, true)
+    assert.equal(askRes.status, 'needs_input')
+    assert.equal(askRes.question, '请选择画面风格？')
+    assert.ok(askRes.taskId)
+
+    const resumeRes = await replyToDelegatedTask({
+      taskId: askRes.taskId,
+      reply: '水墨国风',
+    })
+    assert.equal(resumeRes.ok, true)
+    assert.ok(resumeRes.card?.output?.includes('继续完成分镜输出'))
+    ok('断点续跑：needs_input 挂起与 replyToDelegatedTask 续跑闭环通过')
+
+    // 3e. cancelBotJob 中断取消并触发 /internal/dsh-bots/cancel
+    const started = startBotJob({
+      botId: TEST_BOT_ID,
+      task: '__SLOW_CANCEL__ 长耗时任务',
+      sessionId: 'sess-dsh-cancel',
+    })
+    assert.equal(started.ok, true)
+    await new Promise((r) => setTimeout(r, 80))
+    const cancelRes = cancelBotJob(started.jobId)
+    assert.equal(cancelRes.ok, true)
+    assert.equal(getBotJob(started.jobId).job.status, 'cancelled')
+    await new Promise((r) => setTimeout(r, 120))
+    assert.ok(
+      mock.cancelledJobIds.includes(started.jobId),
+      `应调用 POST /internal/dsh-bots/cancel 取消 ${started.jobId}`,
+    )
+    ok('取消语义：cancelBotJob 同步中止本地与 dsh 宿主侧活跃任务')
+  } finally {
+    clearDshBotsHostResolver()
+    await mock.close()
+  }
+
+  // 4. 对接真实轨道 A 插件（server/dsh-plugins/bots-runtime/）端到端联调
+  const realRoutes = new Map()
+  const eventListeners = new Map()
+  const emitCtxEvent = (name, ...args) => {
+    for (const fn of eventListeners.get(name) || []) fn(...args)
+  }
+  const fakeCordisCtx = {
+    webServer: {
+      register(route) {
+        realRoutes.set(route.path, route.handler)
+        return () => realRoutes.delete(route.path)
+      },
+    },
+    on(name, fn) {
+      if (!eventListeners.has(name)) eventListeners.set(name, new Set())
+      eventListeners.get(name).add(fn)
+      return () => eventListeners.get(name)?.delete(fn)
+    },
+    tools: {},
+    sessions: {},
+    agentLoop: {},
+    systemPrompt: {},
+    agents: {
+      async create(opts) {
+        const agentId = opts?.sessionId || opts?.session?.id || 'agent-real-1'
+        let idleResolve = null
+        let cancelled = false
+        let pendingTimer = null
+        const agent = {
+          id: agentId,
+          ctx: fakeCordisCtx,
+          session: { id: agentId, messages: [] },
+          cancel() {
+            cancelled = true
+            if (pendingTimer) {
+              clearTimeout(pendingTimer)
+              pendingTimer = null
+            }
+            if (idleResolve) {
+              const r = idleResolve
+              idleResolve = null
+              r()
+            }
+          },
+          followup(userMessage) {
+            const text = userMessage?.content?.[0]?.text || ''
+            if (text.includes('__REAL_SLOW__')) {
+              pendingTimer = setTimeout(() => {
+                if (idleResolve) {
+                  const r = idleResolve
+                  idleResolve = null
+                  r()
+                }
+              }, 10_000)
+              return
+            }
+            queueMicrotask(() => {
+              if (cancelled) return
+              emitCtxEvent('session/event', agent.session, { type: 'step/start' })
+              if (text.includes('__REAL_ASK__')) {
+                realRunner.signalNeedsInput(agentId, {
+                  question: '真实插件追问：确认发布？',
+                  options: ['确认', '取消'],
+                  recommendedIndex: 0,
+                  reason: '高风险操作确认',
+                  callId: 'real_ask_1',
+                })
+                if (idleResolve) {
+                  const r = idleResolve
+                  idleResolve = null
+                  r()
+                }
+                return
+              }
+              emitCtxEvent('session/event', agent.session, {
+                type: 'tool/call',
+                data: { callId: 'real_tc_1', name: 'read_project_script', args: {} },
+              })
+              emitCtxEvent('session/event', agent.session, {
+                type: 'tool/result',
+                data: { callId: 'real_tc_1', name: 'read_project_script', failed: false, result: 'ok' },
+              })
+              emitCtxEvent('agent/stream', {
+                agent,
+                frame: { type: 'chunk', chunk: { type: 'text-delta', delta: '[real-track-a] 联调成功' } },
+              })
+              if (idleResolve) {
+                const r = idleResolve
+                idleResolve = null
+                r()
+              }
+            })
+          },
+          whenIdle() {
+            return new Promise((resolve) => {
+              if (cancelled) return resolve()
+              idleResolve = resolve
+            })
+          },
+        }
+        return { agent, dispose: async () => {} }
+      },
+    },
+  }
+
+  const realRunner = new DshBotRunner(fakeCordisCtx)
+  const disposeRealRoutes = registerInternalBotRoutes(fakeCordisCtx, realRunner, {
+    internalToken: INTERNAL_TOKEN,
+  })
+  const realServer = http.createServer((req, res) => {
+    const pathname = String(req.url || '').split('?')[0]
+    const handler = realRoutes.get(pathname)
+    if (!handler) {
+      res.writeHead(404, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ ok: false, error: 'not found' }))
+      return
+    }
+    Promise.resolve(handler(req, res)).catch((err) => {
+      if (!res.writableEnded) {
+        res.writeHead(500, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ ok: false, error: err?.message || String(err) }))
+      }
+    })
+  })
+  await new Promise((resolve) => realServer.listen(0, '127.0.0.1', resolve))
+  const realBaseUrl = `http://127.0.0.1:${realServer.address().port}`
+
+  try {
+    setDshBotsHostResolver(() => ({ baseUrl: realBaseUrl, internalToken: INTERNAL_TOKEN }))
+
+    // 4a. 真实插件鉴权校验（401 UNAUTHORIZED）
+    let realAuthErr = null
+    try {
+      await checkDshBotsHealth({ dshBaseUrl: realBaseUrl, internalToken: 'bad-token' })
+    } catch (e) {
+      realAuthErr = e
+    }
+    assert.equal(realAuthErr?.statusCode, 401)
+    assert.equal(realAuthErr?.code, 'UNAUTHORIZED')
+
+    // 4b. 真实插件健康检查
+    const realHealth = await checkDshBotsHealth()
+    assert.equal(realHealth.ok, true)
+    assert.equal(realHealth.plugin, 'dsh-plugin-bots-runtime')
+    assert.equal(realHealth.agentReady, true)
+
+    // 4c. 真实插件 execute 流式执行 + 事件映射
+    const realLoop = await runBotAgentLoop({
+      bot: { id: TEST_BOT_ID, name: '联调 Bot' },
+      task: '执行真实轨道 A 联调',
+      sessionId: 'sess-real-track-a',
+      jobId: 'job-real-1',
+    })
+    assert.equal(realLoop.output, '[real-track-a] 联调成功')
+    assert.equal(realLoop.toolLogs.length, 1)
+    assert.equal(realLoop.toolLogs[0].ok, true)
+
+    // 4d. 真实插件 needs_input 挂起
+    const realAsk = await runBotAgentLoop({
+      bot: { id: TEST_BOT_ID, name: '联调 Bot' },
+      task: '__REAL_ASK__',
+      sessionId: 'sess-real-ask',
+      jobId: 'job-real-ask',
+    })
+    assert.equal(realAsk.needsInput, true)
+    assert.equal(realAsk.question, '真实插件追问：确认发布？')
+    assert.equal(realAsk.recommendedIndex, 0)
+    assert.equal(realAsk.contextSummary, '高风险操作确认')
+    assert.equal(realAsk.askToolCallId, 'real_ask_1')
+
+    // 4e. 真实插件 cancel 语义
+    const cancelResReal = await cancelDshBot({ jobId: 'non-existent-job' })
+    assert.equal(cancelResReal.ok, true)
+    assert.equal(cancelResReal.cancelled, false)
+
+    ok('真实轨道 A 插件联调：health / 401 鉴权 / execute NDJSON / needs_input / cancel 全部通过')
+  } finally {
+    clearDshBotsHostResolver()
+    disposeRealRoutes()
+    await realRunner.dispose()
+    await new Promise((resolve) => realServer.close(resolve))
+  }
+
+  console.log(`=== verify-dsh-bots-plugin.mjs 全部通过（${passed} 项断言）===`)
+} finally {
+  fs.rmSync(tmpRoot, { recursive: true, force: true })
+}

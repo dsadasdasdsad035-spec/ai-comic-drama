@@ -575,9 +575,9 @@ export const ConnectorManagerPanel: React.FC<ConnectorManagerPanelProps> = ({
 
   return (
     <section className={`bp2-conn-panel ${className}`.trim()} aria-label="外部连接器管理">
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+      <div className="bp2-conn-header">
         <div>
-          <strong style={{ fontSize: 14.5 }}>外部连接器（Connectors）</strong>
+          <strong style={{ fontSize: 16 }}>外部连接器（Connectors）</strong>
           <span style={{ marginLeft: 8, fontSize: 12, color: 'var(--muted)' }}>
             接入 GitHub / 飞书 / Slack，驱动事件入站与远程审批
           </span>

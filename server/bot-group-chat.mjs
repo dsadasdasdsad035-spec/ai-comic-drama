@@ -96,6 +96,9 @@ export async function sendBotGroupMessage({
   senderName = '我',
   content = '',
   maxRelayDepth = 2,
+  dshBaseUrl,
+  internalToken,
+  fetchImpl,
   runTurn,
 } = {}) {
   const group = getBotGroup(groupId)
@@ -153,13 +156,24 @@ export async function sendBotGroupMessage({
       .map((m) => `${m.senderName || m.senderId}: ${m.content}`)
       .join('\n')
 
-    const res = await delegateToBot({
-      botId: current.botId,
-      task: current.triggerText,
-      context: `【多 Bot 群聊：${group.name}】\n群成员：${group.members.map((m) => `@${m.id}(${m.name})`).join('、')}\n最近聊天记录：\n${history}`,
-      sessionId: group.sessionId,
-      ...(runTurn ? { runTurn } : {}),
-    })
+    let res
+    try {
+      res = await delegateToBot({
+        botId: current.botId,
+        task: current.triggerText,
+        context: `【多 Bot 群聊：${group.name}】\n群成员：${group.members.map((m) => `@${m.id}(${m.name})`).join('、')}\n最近聊天记录：\n${history}`,
+        sessionId: group.sessionId,
+        ...(dshBaseUrl ? { dshBaseUrl } : {}),
+        ...(internalToken ? { internalToken } : {}),
+        ...(fetchImpl ? { fetchImpl } : {}),
+        ...(runTurn ? { runTurn } : {}),
+      })
+    } catch (err) {
+      const baseMsg = err?.message || String(err)
+      const cause = err?.cause
+      const code = cause && typeof cause === 'object' && cause.code ? ` [${cause.code}]` : ''
+      res = { ok: false, error: `${baseMsg}${code}` }
+    }
 
     const replyText = res.ok
       ? String(res.card?.output || res.summary || '').trim() || '（无输出）'

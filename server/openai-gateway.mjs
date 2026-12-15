@@ -15,7 +15,7 @@ const STREAM_DONE = '[DONE]'
 export function resolveModelId(raw, models) {
   const id = String(raw || '').trim()
   const ids = models.map((m) => m.id)
-  if (!id) return { modelKey: '', id: ids[0] || 'sb/default' }
+  if (!id || id === 'default' || id === 'sb/default') return { modelKey: '', id: ids[0] || 'sb/default' }
   if (id.startsWith('sb/')) {
     const key = id.slice(3)
     if (models.some((m) => m.key === key)) return { modelKey: key, id }
@@ -216,35 +216,67 @@ export function createOpenAIGateway({ baseUrl, getModels, getCreativeMaxTokens, 
     const streamedToolIndexes = new Set()
     let text = ''
     let finishReason = ''
+    let errored = false
 
     const reader = upstream.body?.getReader()
     if (reader) {
       const decoder = new TextDecoder()
       let buffer = ''
       let finished = false
-      while (!finished) {
-        const { value, done } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true })
-        let at
-        while ((at = buffer.indexOf('\n\n')) >= 0) {
-          const frame = buffer.slice(0, at)
-          buffer = buffer.slice(at + 2)
-          for (const line of frame.split('\n')) {
-            if (!line.startsWith('data:')) continue
-            const raw = line.slice(5).trim()
-            if (!raw) continue
-            let event
-            try {
-              event = JSON.parse(raw)
-            } catch {
-              continue
+      const processFrame = (frame) => {
+        for (const line of frame.split('\n')) {
+          const trimmed = line.replace(/\r$/, '')
+          if (!trimmed.startsWith('data:')) continue
+          const raw = trimmed.slice(5).trim()
+          if (!raw) continue
+          let event
+          try {
+            event = JSON.parse(raw)
+          } catch {
+            continue
+          }
+          if (event.type === 'text_delta' && event.delta) {
+            text += String(event.delta)
+            write({ id, object: 'chat.completion.chunk', created, model: modelId, choices: [{ index: 0, delta: { content: String(event.delta) }, finish_reason: null }] })
+          } else if (event.type === 'tool_call_delta') {
+            streamedToolIndexes.add(Number(event.index ?? 0))
+            write({
+              id,
+              object: 'chat.completion.chunk',
+              created,
+              model: modelId,
+              choices: [
+                {
+                  index: 0,
+                  delta: {
+                    tool_calls: [
+                      {
+                        index: Number(event.index ?? 0),
+                        ...(event.id ? { id: String(event.id) } : {}),
+                        type: 'function',
+                        function: {
+                          ...(event.name ? { name: String(event.name) } : {}),
+                          ...(event.delta ? { arguments: String(event.delta) } : {}),
+                        },
+                      },
+                    ],
+                  },
+                  finish_reason: null,
+                },
+              ],
+            })
+          } else if (event.type === 'done') {
+            const toolCalls = Array.isArray(event.toolCalls) ? event.toolCalls : []
+            // 渠道可能不发增量、只在 done 里给完整文本（例如非流式上游或本地 Mock）：
+            // 这种情况必须补一次 content，否则宿主收到的是一条空回复
+            const finalText = typeof event.text === 'string' ? event.text : ''
+            if (finalText.length > text.length) {
+              const rest = finalText.slice(text.length)
+              write({ id, object: 'chat.completion.chunk', created, model: modelId, choices: [{ index: 0, delta: { content: rest }, finish_reason: null }] })
+              text = finalText
             }
-            if (event.type === 'text_delta' && event.delta) {
-              text += String(event.delta)
-              write({ id, object: 'chat.completion.chunk', created, model: modelId, choices: [{ index: 0, delta: { content: String(event.delta) }, finish_reason: null }] })
-            } else if (event.type === 'tool_call_delta') {
-              streamedToolIndexes.add(Number(event.index ?? 0))
+            if (toolCalls.length && streamedToolIndexes.size === 0) {
+              // 渠道没有流式工具增量：在收尾时整段补一次，否则宿主永远收不到工具调用
               write({
                 id,
                 object: 'chat.completion.chunk',
@@ -254,76 +286,58 @@ export function createOpenAIGateway({ baseUrl, getModels, getCreativeMaxTokens, 
                   {
                     index: 0,
                     delta: {
-                      tool_calls: [
-                        {
-                          index: Number(event.index ?? 0),
-                          ...(event.id ? { id: String(event.id) } : {}),
-                          type: 'function',
-                          function: {
-                            ...(event.name ? { name: String(event.name) } : {}),
-                            ...(event.delta ? { arguments: String(event.delta) } : {}),
-                          },
-                        },
-                      ],
+                      tool_calls: toolCalls.map((call, index) => ({
+                        index,
+                        id: call.id,
+                        type: 'function',
+                        function: { name: call.name, arguments: call.arguments },
+                      })),
                     },
                     finish_reason: null,
                   },
                 ],
               })
-            } else if (event.type === 'done') {
-              const toolCalls = Array.isArray(event.toolCalls) ? event.toolCalls : []
-              // 渠道可能不发增量、只在 done 里给完整文本（例如非流式上游或本地 Mock）：
-              // 这种情况必须补一次 content，否则宿主收到的是一条空回复
-              const finalText = typeof event.text === 'string' ? event.text : ''
-              if (finalText.length > text.length) {
-                const rest = finalText.slice(text.length)
-                write({ id, object: 'chat.completion.chunk', created, model: modelId, choices: [{ index: 0, delta: { content: rest }, finish_reason: null }] })
-                text = finalText
-              }
-              if (toolCalls.length && streamedToolIndexes.size === 0) {
-                // 渠道没有流式工具增量：在收尾时整段补一次，否则宿主永远收不到工具调用
-                write({
-                  id,
-                  object: 'chat.completion.chunk',
-                  created,
-                  model: modelId,
-                  choices: [
-                    {
-                      index: 0,
-                      delta: {
-                        tool_calls: toolCalls.map((call, index) => ({
-                          index,
-                          id: call.id,
-                          type: 'function',
-                          function: { name: call.name, arguments: call.arguments },
-                        })),
-                      },
-                      finish_reason: null,
-                    },
-                  ],
-                })
-              }
-              finishReason = toolCalls.length ? 'tool_calls' : 'stop'
-              if (event.usage && body.stream_options?.include_usage) {
-                write({ id, object: 'chat.completion.chunk', created, model: modelId, choices: [], usage: event.usage })
-              }
-              finished = true
-            } else if (event.type === 'error') {
-              write(errorBody(event.message || '模型调用失败', 'api_error', event.kind || 'upstream_error'))
-              finished = true
             }
+            finishReason = toolCalls.length ? 'tool_calls' : 'stop'
+            if (event.usage && body.stream_options?.include_usage) {
+              write({ id, object: 'chat.completion.chunk', created, model: modelId, choices: [], usage: event.usage })
+            }
+            finished = true
+          } else if (event.type === 'error') {
+            errored = true
+            log(`[gateway] 上游流式错误：${event.message || '模型调用失败'}`)
+            write(errorBody(event.message || '模型调用失败', 'api_error', event.kind || 'upstream_error'))
+            finished = true
           }
         }
       }
+      while (!finished) {
+        const { value, done } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n')
+        let at
+        while ((at = buffer.indexOf('\n\n')) >= 0) {
+          const frame = buffer.slice(0, at)
+          buffer = buffer.slice(at + 2)
+          processFrame(frame)
+          if (finished) break
+        }
+      }
+      if (!finished) {
+        buffer += decoder.decode().replace(/\r\n/g, '\n')
+        if (buffer.trim()) processFrame(buffer)
+      }
     }
 
-    write({
-      id,
-      object: 'chat.completion.chunk',
-      created,
-      model: modelId,
-      choices: [{ index: 0, delta: {}, finish_reason: finishReason || 'stop' }],
-    })
+    if (!errored) {
+      write({
+        id,
+        object: 'chat.completion.chunk',
+        created,
+        model: modelId,
+        choices: [{ index: 0, delta: {}, finish_reason: finishReason || 'stop' }],
+      })
+    }
     if (res.writableEnded || res.destroyed) return
     res.write(sseFrame(STREAM_DONE))
     res.end()
@@ -336,35 +350,41 @@ export function createOpenAIGateway({ baseUrl, getModels, getCreativeMaxTokens, 
     if (!reader) return out
     const decoder = new TextDecoder()
     let buffer = ''
+    const processFrame = (frame) => {
+      for (const line of frame.split('\n')) {
+        const trimmed = line.replace(/\r$/, '')
+        if (!trimmed.startsWith('data:')) continue
+        const raw = trimmed.slice(5).trim()
+        if (!raw) continue
+        let event
+        try {
+          event = JSON.parse(raw)
+        } catch {
+          continue
+        }
+        if (event.type === 'text_delta' && event.delta) out.text += String(event.delta)
+        else if (event.type === 'done') {
+          if (typeof event.text === 'string' && event.text.length >= out.text.length) out.text = event.text
+          if (Array.isArray(event.toolCalls)) out.toolCalls = event.toolCalls
+          if (event.usage) out.usage = event.usage
+        } else if (event.type === 'error') {
+          throw new Error(event.message || '模型调用失败')
+        }
+      }
+    }
     for (;;) {
       const { value, done } = await reader.read()
       if (done) break
-      buffer += decoder.decode(value, { stream: true })
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n')
       let at
       while ((at = buffer.indexOf('\n\n')) >= 0) {
         const frame = buffer.slice(0, at)
         buffer = buffer.slice(at + 2)
-        for (const line of frame.split('\n')) {
-          if (!line.startsWith('data:')) continue
-          const raw = line.slice(5).trim()
-          if (!raw) continue
-          let event
-          try {
-            event = JSON.parse(raw)
-          } catch {
-            continue
-          }
-          if (event.type === 'text_delta' && event.delta) out.text += String(event.delta)
-          else if (event.type === 'done') {
-            if (typeof event.text === 'string' && event.text.length >= out.text.length) out.text = event.text
-            if (Array.isArray(event.toolCalls)) out.toolCalls = event.toolCalls
-            if (event.usage) out.usage = event.usage
-          } else if (event.type === 'error') {
-            throw new Error(event.message || '模型调用失败')
-          }
-        }
+        processFrame(frame)
       }
     }
+    buffer += decoder.decode().replace(/\r\n/g, '\n')
+    if (buffer.trim()) processFrame(buffer)
     return out
   }
 
