@@ -1,0 +1,4 @@
+# 自定义 Bots 切换与管理插件层
+- insert:
+    - id: bots-ui
+      name: dsh-plugin-bots-ui

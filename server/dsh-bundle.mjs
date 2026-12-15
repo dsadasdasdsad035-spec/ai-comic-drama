@@ -26,6 +26,8 @@ export const BLENDER_PLUGIN_BUNDLE = 'dsh-blender-plugin'
  * 与 creative-tools 同为本地 bundle（需要 patch 层才能新增插件行）。
  */
 export const KNOWLEDGE_UI_PLUGIN = 'dsh-plugin-knowledge-ui'
+/** 自定义 Bots 切换与管理 bundle：在会话头部提供 Bot 切换、模板派生与 @Bot 点名 */
+export const BOTS_UI_PLUGIN = 'dsh-plugin-bots-ui'
 
 /**
  * web profile 的基础层。必须完整保留：`dsh.profile.bundles` 是**全量选择**，
@@ -52,6 +54,11 @@ export function expertPluginSourceDir(root) {
 /** 知识库选择器插件源目录 */
 export function knowledgeUiSourceDir(root) {
   return path.join(root, 'server', 'dsh-plugins', 'knowledge-ui')
+}
+
+/** 自定义 Bots 切换与管理插件源目录 */
+export function botsUiSourceDir(root) {
+  return path.join(root, 'server', 'dsh-plugins', 'bots-ui')
 }
 
 /** profile 目录：与 studio-profile.mjs 的 profilePatchPath 保持同一位置约定 */
@@ -227,6 +234,19 @@ export function installCreativeToolsBundle({ dshHome, root, log = () => {} }) {
     changed = true
   }
 
+  const botsSource = botsUiSourceDir(root)
+  const botsDest = path.join(target, 'node_modules', BOTS_UI_PLUGIN)
+  if (
+    copyPluginPackage(
+      botsSource,
+      botsDest,
+      ['index.js', 'client.js', 'package.json', 'cordis.patch.yml'],
+      log,
+    )
+  ) {
+    changed = true
+  }
+
   // profile 的 package.json：dsh 按 dependencies + dsh.profile.bundles 决定加载哪些层
   const manifestPath = path.join(target, 'package.json')
   let manifest = {}
@@ -246,6 +266,7 @@ export function installCreativeToolsBundle({ dshHome, root, log = () => {} }) {
   // 闸门插件是普通依赖（无 dsh.bundle），装进 profile 只为能被按名解析
   manifest.dependencies[CREATIVE_EXPERT_PLUGIN] = `file:${expertPluginSourceDir(root)}`
   manifest.dependencies[KNOWLEDGE_UI_PLUGIN] = `file:${knowledgeUiSourceDir(root)}`
+  manifest.dependencies[BOTS_UI_PLUGIN] = `file:${botsUiSourceDir(root)}`
   const bundles = Array.isArray(manifest.dsh?.profile?.bundles) && manifest.dsh.profile.bundles.length
     ? [...manifest.dsh.profile.bundles]
     : [...BASE_BUNDLES]
@@ -255,6 +276,7 @@ export function installCreativeToolsBundle({ dshHome, root, log = () => {} }) {
   }
   if (!bundles.includes(CREATIVE_TOOLS_BUNDLE)) bundles.push(CREATIVE_TOOLS_BUNDLE)
   if (!bundles.includes(KNOWLEDGE_UI_PLUGIN)) bundles.push(KNOWLEDGE_UI_PLUGIN)
+  if (!bundles.includes(BOTS_UI_PLUGIN)) bundles.push(BOTS_UI_PLUGIN)
   const blenderPkg = blenderPluginDir(root)
   const blenderEntry = path.join(blenderPkg, 'lib', 'index.js')
   if (fs.existsSync(blenderEntry)) {

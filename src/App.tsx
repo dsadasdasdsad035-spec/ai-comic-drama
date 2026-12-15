@@ -43,6 +43,7 @@ import {
   accountHash,
   clearLastView,
   hubHash,
+  botsHash,
   knowledgeHash,
   navigate,
   parseHash,
@@ -104,6 +105,7 @@ import {
 import { resolveEpisodeTarget, setEpisodeTargetSeconds } from './productionContext'
 import StudioFrame from './creative/StudioFrame'
 import KnowledgeView from './knowledge/KnowledgeView'
+import BotWorkspaceView from './bots/BotWorkspaceView'
 import { postStudioCanvasContext } from './creative/pushStudioCanvasContext'
 import { useStudioProjectSync } from './creative/useStudioProjectSync'
 import { resolveStudioMount } from './creative/keepalive'
@@ -4735,6 +4737,30 @@ function Shell() {
             accountReady={session.status !== 'loading'}
           />
         </div>
+      ) : gated.kind === 'bots' ? (
+        <div className="app bot-global" data-bots-global>
+          <header className="topbar">
+            <nav className="crumbs" aria-label="位置">
+              <button type="button" className="crumb crumb-hub" onClick={replaceWithHub} title="返回项目大厅">
+                项目
+              </button>
+              <span className="crumb-sep" aria-hidden>
+                /
+              </span>
+              <span className="crumb crumb-view" aria-current="page">
+                Bot 协作
+              </span>
+            </nav>
+            <div className="spacer" />
+            <div className="topbar-tools">
+              <TaskCenter />
+              <ThemeToggle />
+            </div>
+          </header>
+          <div className="app-main">
+            <BotWorkspaceView />
+          </div>
+        </div>
       ) : gated.kind === 'knowledge' ? (
         /*
          * 全局知识库页：库是独立命名的资源，与项目无关。
@@ -4791,7 +4817,7 @@ function Shell() {
         onNavigate={changeView}
         onReturnHub={replaceWithHub}
         onOpenGlobal={(hash) => navigate(hash)}
-        activeGlobal={route.kind === 'knowledge' ? knowledgeHash() : ''}
+        activeGlobal={route.kind === 'knowledge' ? knowledgeHash() : route.kind === 'bots' ? botsHash() : ''}
         projectSlot={
           <ProjectMenu
             currentProjectName={projectName}

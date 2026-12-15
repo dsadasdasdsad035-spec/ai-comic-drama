@@ -1,4 +1,5 @@
 import {
+  Bot,
   Clapperboard,
   FileText,
   Images,
@@ -63,7 +64,7 @@ export const NAV_ITEMS: NavItem[] = [
  * 也会让 `isViewId()` 开始认一个没有项目的视图。
  */
 export type GlobalNavItem = {
-  id: 'knowledge'
+  id: 'knowledge' | 'bots'
   label: string
   icon: LucideIcon
   /** 目标 hash，由外壳直接 navigate */
@@ -71,6 +72,7 @@ export type GlobalNavItem = {
 }
 
 export const GLOBAL_NAV_ITEMS: GlobalNavItem[] = [
+  { id: 'bots', label: 'Bot 协作', icon: Bot, hash: '#/bots' },
   { id: 'knowledge', label: '知识库', icon: Library, hash: '#/knowledge' },
 ]
 

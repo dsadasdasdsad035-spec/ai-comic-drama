@@ -19,6 +19,8 @@ export type Route =
    * 放进项目视图组就意味着「必须先开一个项目才能管库」，而库本来就跨项目。
    */
   | { kind: 'knowledge' }
+  /** 全局 Bot 协作工作台（多 Bot 群聊 / 触发器 / 分层记忆） */
+  | { kind: 'bots' }
   | { kind: 'project'; project: string; view: ViewId }
 
 export const ROUTE_EVENT = 'sb-route'
@@ -45,6 +47,11 @@ export function projectHash(project: string, view: ViewId): string {
 /** 全局知识库页地址 */
 export function knowledgeHash(): string {
   return '#/knowledge'
+}
+
+/** 全局 Bot 协作工作台地址 */
+export function botsHash(): string {
+  return '#/bots'
 }
 
 /**
@@ -99,6 +106,8 @@ export function parseHash(rawHash: string): Route {
   }
   // 全局知识库页：库跨项目，没有项目也能进
   if (rest === 'knowledge') return { kind: 'knowledge' }
+  // 全局 Bot 协作工作台
+  if (rest === 'bots') return { kind: 'bots' }
   const parts = rest.split('/')
   if (parts[0] !== 'p' || parts.length < 2) return { kind: 'hub' }
   let project = ''
@@ -117,6 +126,7 @@ export function parseHash(rawHash: string): Route {
   // 不能因为 ViewId 里已经没有它而落到「未知视图回落概览」。
   if (rawView === 'account') return { kind: 'account' }
   if (rawView === 'knowledge') return { kind: 'knowledge' }
+  if (rawView === 'bots') return { kind: 'bots' }
   const view: ViewId = isViewId(rawView) ? rawView : 'overview'
   return { kind: 'project', project, view }
 }

@@ -1,0 +1,875 @@
+/**
+ * 多 Bot 编排执行器（持久化状态机 + 真 Agent Loop + EventBus 异步唤醒）。
+ *
+ * 保持原有全部导出函数签名向后兼容：
+ * - delegateToBot / replyToDelegatedTask / runBotDag
+ * - startBotJob / getBotJob / listBotJobs / cancelBotJob / retryBotJob
+ * 底层状态全部落库至 server/bot-db.mjs（SQLite WAL），彻底取代进程内存 Map。
+ */
+import { getExpert } from './experts.mjs'
+import {
+  getBotDb,
+  recoverOrphanBotJobs,
+  insertBotJob,
+  updateBotJob,
+  getBotJobRow,
+  listBotJobRows,
+  createBotDelegation,
+  getBotDelegation,
+  markBotDelegationAnswered,
+  updateBotItem,
+  addBotItemComment,
+} from './bot-db.mjs'
+import { runBotAgentLoop } from './bot-agent-loop.mjs'
+import { publishBotEvent } from './bot-event-bus.mjs'
+
+export const DEFAULT_MAX_DELEGATION_DEPTH = 2
+
+/** 仅存放当前进程运行中 Job 的 AbortController（非持久化状态） */
+const activeControllers = new Map()
+/** 仅用于同进程单测透传自定义 runTurn / gatewayUrl 等非序列化运行时句柄 */
+const runtimeOverridesByTask = new Map()
+
+function ensureDbReady() {
+  getBotDb({ autoRecover: true })
+}
+
+export function initBotOrchestrator() {
+  getBotDb({ autoRecover: false })
+  return recoverOrphanBotJobs()
+}
+
+async function defaultRunTurn(params) {
+  return runBotAgentLoop(params)
+}
+
+export async function delegateToBot({
+  botId,
+  task,
+  context = '',
+  messages = null,
+  depth = 0,
+  callChain = [],
+  maxDepth = DEFAULT_MAX_DELEGATION_DEPTH,
+  itemId = null,
+  jobId = '',
+  sessionId = '',
+  gatewayUrl,
+  internalToken,
+  signal,
+  extraTools,
+  toolExecutor,
+  fetchImpl,
+  maxSteps,
+  runTurn = defaultRunTurn,
+}) {
+  ensureDbReady()
+  const targetId = String(botId || '').trim()
+  const taskText = String(task || '').trim()
+  if (!targetId) return { ok: false, error: '缺少目标 botId' }
+  if (!taskText) return { ok: false, error: '缺少委派任务说明 task' }
+
+  if (depth >= maxDepth) {
+    return {
+      ok: false,
+      error: `超过最大委派深度（${maxDepth} 层），已拒绝向 Bot「${targetId}」递归委派。`,
+      card: { botId: targetId, status: 'denied', error: `超过最大委派深度（${maxDepth} 层）`, depth },
+    }
+  }
+  if (callChain.includes(targetId)) {
+    return {
+      ok: false,
+      error: `检测到循环委派（${[...callChain, targetId].join(' -> ')}），已拒绝执行。`,
+      card: { botId: targetId, status: 'denied', error: '检测到循环委派', depth },
+    }
+  }
+
+  let bot
+  try {
+    bot = getExpert(targetId)
+  } catch (e) {
+    return {
+      ok: false,
+      error: e?.message || `目标 Bot「${targetId}」不存在`,
+      card: { botId: targetId, status: 'failed', error: '目标 Bot 不存在', depth },
+    }
+  }
+
+  try {
+    const res = await runTurn({
+      bot,
+      task: taskText,
+      context: String(context || '').trim(),
+      messages,
+      depth: depth + 1,
+      callChain: [...callChain, targetId],
+      itemId,
+      jobId,
+      sessionId,
+      gatewayUrl,
+      internalToken,
+      signal,
+      extraTools,
+      toolExecutor,
+      fetchImpl,
+      maxSteps,
+    })
+
+    // 支持子 Bot 中途反向追问（对标 Orca ask/reply）
+    if (res?.needsInput && res?.question) {
+      const taskId = `bt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+      const options = Array.isArray(res.options) ? res.options.map(String) : []
+      const recommendedIdx =
+        Number.isInteger(res.recommendedIndex) && res.recommendedIndex >= 0 ? res.recommendedIndex : null
+
+      createBotDelegation({
+        taskId,
+        jobId,
+        itemId,
+        botId: bot.id,
+        task: taskText,
+        context: String(context || '').trim(),
+        messages: Array.isArray(res.messages) ? res.messages : [],
+        question: String(res.question),
+        options,
+        recommendedIdx,
+        depth,
+        callChain,
+      })
+
+      if (runTurn !== defaultRunTurn || gatewayUrl || internalToken || toolExecutor || fetchImpl) {
+        runtimeOverridesByTask.set(taskId, {
+          maxDepth,
+          gatewayUrl,
+          internalToken,
+          extraTools,
+          toolExecutor,
+          fetchImpl,
+          maxSteps,
+          sessionId,
+          runTurn,
+        })
+      }
+
+      // 联动：若关联 Item，自动置为 needs_you 并写入决策卡片评论
+      if (itemId != null) {
+        updateBotItem(itemId, { status: 'needs_you' })
+        addBotItemComment({
+          itemId,
+          authorKind: 'bot',
+          authorId: bot.id,
+          body: res.contextSummary || `子 Bot「${bot.name}」需要你拍板：${res.question}`,
+          asks: [
+            {
+              taskId,
+              question: String(res.question),
+              options,
+              recommendedIndex: recommendedIdx,
+              answer: '',
+            },
+          ],
+        })
+        publishBotEvent({
+          eventType: 'item.needs_you',
+          itemId,
+          jobId,
+          sessionId,
+          payload: {
+            taskId,
+            botId: bot.id,
+            botName: bot.name,
+            question: String(res.question),
+            options,
+            recommendedIndex: recommendedIdx,
+          },
+        })
+      }
+
+      publishBotEvent({
+        eventType: 'delegation.needs_input',
+        itemId,
+        jobId,
+        sessionId,
+        payload: {
+          taskId,
+          botId: bot.id,
+          botName: bot.name,
+          question: String(res.question),
+          options,
+          recommendedIndex: recommendedIdx,
+        },
+      })
+
+      return {
+        ok: true,
+        status: 'needs_input',
+        taskId,
+        botId: bot.id,
+        botName: bot.name,
+        question: String(res.question),
+        options,
+        recommendedIndex: recommendedIdx,
+        summary: `【子 Bot：${bot.name} 需要补充信息（taskId: ${taskId}）】\n${res.question}`,
+        card: {
+          kind: 'bot-delegation',
+          taskId,
+          botId: bot.id,
+          botName: bot.name,
+          modelId: res?.modelUsed || bot.modelId || 'default',
+          status: 'needs_input',
+          task: taskText,
+          question: String(res.question),
+          options,
+          recommendedIndex: recommendedIdx,
+          depth: depth + 1,
+        },
+      }
+    }
+
+    const output = String(res?.output || '').trim()
+    const summary = output.length > 600 ? `${output.slice(0, 600)}…` : output
+    return {
+      ok: true,
+      botId: bot.id,
+      botName: bot.name,
+      modelUsed: res?.modelUsed || bot.modelId || 'default',
+      summary: `【子 Bot：${bot.name}】\n${summary}`,
+      card: {
+        kind: 'bot-delegation',
+        botId: bot.id,
+        botName: bot.name,
+        modelId: res?.modelUsed || bot.modelId || 'default',
+        defaultKbId: bot.defaultKbId || '',
+        mcpServerIds: bot.mcpServerIds || [],
+        status: 'done',
+        task: taskText,
+        output,
+        steps: res?.steps || 1,
+        toolLogs: res?.toolLogs || [],
+        depth: depth + 1,
+      },
+    }
+  } catch (e) {
+    const msg = e?.message || String(e)
+    return {
+      ok: false,
+      botId: bot.id,
+      botName: bot.name,
+      error: `子 Bot「${bot.name}」执行失败：${msg}`,
+      retryable: true,
+      card: {
+        kind: 'bot-delegation',
+        botId: bot.id,
+        botName: bot.name,
+        modelId: bot.modelId || 'default',
+        status: 'failed',
+        task: taskText,
+        error: msg,
+        depth: depth + 1,
+      },
+    }
+  }
+}
+
+/** 回复挂起中的子 Bot 追问并从持久化断点续跑（ask/reply） */
+export async function replyToDelegatedTask({
+  taskId,
+  reply,
+  runTurn,
+  gatewayUrl,
+  internalToken,
+  extraTools,
+  toolExecutor,
+  fetchImpl,
+  maxSteps,
+} = {}) {
+  ensureDbReady()
+  const tid = String(taskId || '').trim()
+  const state = getBotDelegation(tid)
+  if (!state) return { ok: false, error: `未找到挂起中的子任务：${tid || '(空)'}` }
+  if (state.status !== 'pending') {
+    return { ok: false, error: `子任务 ${tid} 当前状态为 ${state.status}，无法重复回复` }
+  }
+
+  const answerText = String(reply || '').trim()
+  const updated = markBotDelegationAnswered(tid, answerText)
+  if (!updated) {
+    return { ok: false, error: `子任务 ${tid} 已被其他请求处理` }
+  }
+
+  const overrides = runtimeOverridesByTask.get(tid) || {}
+  runtimeOverridesByTask.delete(tid)
+
+  const sessionId = overrides.sessionId || (state.jobId ? getBotJobRow(state.jobId)?.sessionId || '' : '')
+
+  // 联动：若关联 Item，切回 in_progress 并写入用户回复评论
+  if (state.itemId != null) {
+    updateBotItem(state.itemId, { status: 'in_progress' })
+    addBotItemComment({
+      itemId: state.itemId,
+      authorKind: 'owner',
+      authorId: 'owner',
+      body: `已回复追问（${tid}）：${answerText}`,
+    })
+    publishBotEvent({
+      eventType: 'item.updated',
+      itemId: state.itemId,
+      jobId: state.jobId,
+      sessionId,
+      payload: { status: 'in_progress', resumedTaskId: tid },
+    })
+  }
+
+  publishBotEvent({
+    eventType: 'delegation.resumed',
+    itemId: state.itemId,
+    jobId: state.jobId,
+    sessionId,
+    payload: { taskId: tid, botId: state.botId, answer: answerText },
+  })
+
+  if (state.jobId) {
+    updateBotJob(state.jobId, { status: 'running', finishedAt: '' })
+  }
+
+  // 恢复多轮 Agent Loop 消息快照
+  let resumedMessages = null
+  if (Array.isArray(state.messages) && state.messages.length > 0) {
+    resumedMessages = state.messages.map((m) => ({ ...m }))
+    const lastMsg = resumedMessages[resumedMessages.length - 1]
+    const askCall = Array.isArray(lastMsg?.tool_calls)
+      ? lastMsg.tool_calls.find((tc) => tc?.function?.name === 'ask_owner')
+      : null
+    if (askCall) {
+      resumedMessages.push({
+        role: 'tool',
+        tool_call_id: askCall.id,
+        name: 'ask_owner',
+        content: JSON.stringify({ ok: true, answer: answerText }),
+      })
+    } else {
+      resumedMessages.push({
+        role: 'user',
+        content: `【用户/主 Bot 回复】\n${answerText}`,
+      })
+    }
+  }
+
+  const mergedContext = [
+    state.context,
+    `【子 Bot 追问】${state.question}`,
+    `【用户/主 Bot 回复】${answerText}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+
+  const result = await delegateToBot({
+    botId: state.botId,
+    task: state.task,
+    context: mergedContext,
+    messages: resumedMessages,
+    depth: state.depth,
+    callChain: state.callChain,
+    maxDepth: overrides.maxDepth ?? DEFAULT_MAX_DELEGATION_DEPTH,
+    itemId: state.itemId,
+    jobId: state.jobId,
+    sessionId,
+    gatewayUrl: gatewayUrl || overrides.gatewayUrl,
+    internalToken: internalToken || overrides.internalToken,
+    extraTools: extraTools || overrides.extraTools,
+    toolExecutor: toolExecutor || overrides.toolExecutor,
+    fetchImpl: fetchImpl || overrides.fetchImpl,
+    maxSteps: maxSteps || overrides.maxSteps,
+    runTurn: runTurn || overrides.runTurn || defaultRunTurn,
+  })
+
+  // 同步更新关联 Job 状态
+  if (state.jobId) {
+    const finishedAt = new Date().toISOString()
+    if (result?.status === 'needs_input') {
+      updateBotJob(state.jobId, { status: 'needs_input', result, finishedAt })
+    } else if (result?.ok) {
+      updateBotJob(state.jobId, { status: 'done', result, error: '', finishedAt })
+      publishBotEvent({
+        eventType: 'job.completed',
+        itemId: state.itemId,
+        jobId: state.jobId,
+        sessionId,
+        payload: { jobId: state.jobId, summary: result.summary || '' },
+      })
+    } else {
+      updateBotJob(state.jobId, { status: 'failed', result, error: result?.error || '续跑失败', finishedAt })
+      publishBotEvent({
+        eventType: 'job.failed',
+        itemId: state.itemId,
+        jobId: state.jobId,
+        sessionId,
+        payload: { jobId: state.jobId, error: result?.error || '续跑失败' },
+      })
+    }
+  }
+
+  return result
+}
+
+/**
+ * 简单计数信号量，用于 DAG 并发度限流。
+ */
+function createSemaphore(limit) {
+  const max = Math.max(1, Number(limit) || 3)
+  let active = 0
+  const queue = []
+  return {
+    async acquire() {
+      if (active < max) {
+        active += 1
+        return
+      }
+      await new Promise((resolve) => queue.push(resolve))
+      active += 1
+    },
+    release() {
+      active = Math.max(0, active - 1)
+      const next = queue.shift()
+      if (next) next()
+    },
+  }
+}
+
+/**
+ * 多 Bot 任务 DAG 编排调度器（对标 Orca Task DAG）。
+ *
+ * P1 增强：
+ * - 并发信号量限流（maxConcurrency，默认 3），防止瞬时打爆网关/本地资源；
+ * - 单节点超时熔断（nodeTimeoutMs，默认 120_000ms），超时触发 AbortController 并自动跳过下游依赖节点。
+ */
+export async function runBotDag({
+  tasks = [],
+  callChain = [],
+  depth = 0,
+  itemId = null,
+  jobId = '',
+  sessionId = '',
+  maxConcurrency = 3,
+  nodeTimeoutMs = 120_000,
+  signal,
+  runTurn,
+} = {}) {
+  ensureDbReady()
+  if (!Array.isArray(tasks) || tasks.length === 0) {
+    return { ok: false, error: 'DAG 任务列表不能为空' }
+  }
+  const byId = new Map()
+  for (const t of tasks) {
+    const id = String(t?.id || '').trim()
+    if (!id) return { ok: false, error: 'DAG 节点缺少 id' }
+    if (byId.has(id)) return { ok: false, error: `DAG 节点 id 重复：${id}` }
+    byId.set(id, {
+      id,
+      botId: String(t?.botId || '').trim(),
+      task: String(t?.task || '').trim(),
+      dependsOn: Array.isArray(t?.dependsOn) ? t.dependsOn.map(String) : [],
+      timeoutMs: t?.timeoutMs != null ? Number(t.timeoutMs) : Number(nodeTimeoutMs) || 120_000,
+    })
+  }
+  for (const node of byId.values()) {
+    for (const dep of node.dependsOn) {
+      if (!byId.has(dep)) return { ok: false, error: `节点「${node.id}」依赖了不存在的节点「${dep}」` }
+    }
+  }
+
+  // 预先做 Kahn 拓扑环检测，避免异步调度中死锁
+  {
+    const inDegree = new Map()
+    const dependents = new Map()
+    for (const node of byId.values()) {
+      inDegree.set(node.id, node.dependsOn.length)
+      for (const dep of node.dependsOn) {
+        if (!dependents.has(dep)) dependents.set(dep, [])
+        dependents.get(dep).push(node.id)
+      }
+    }
+    const q = [...inDegree.entries()].filter(([, d]) => d === 0).map(([id]) => id)
+    let visited = 0
+    while (q.length > 0) {
+      const cur = q.shift()
+      visited += 1
+      for (const nxt of dependents.get(cur) || []) {
+        const nd = inDegree.get(nxt) - 1
+        inDegree.set(nxt, nd)
+        if (nd === 0) q.push(nxt)
+      }
+    }
+    if (visited < byId.size) {
+      const cyclic = [...inDegree.entries()].filter(([, d]) => d > 0).map(([id]) => id)
+      return {
+        ok: false,
+        error: `检测到 DAG 循环依赖，无法继续调度：${cyclic.join(', ')}`,
+        results: {},
+      }
+    }
+  }
+
+  const results = new Map()
+  const remaining = new Set(byId.keys())
+  const inFlight = new Set()
+  const semaphore = createSemaphore(maxConcurrency)
+
+  async function runSingleNode(node) {
+    const failedDep = node.dependsOn.find((dep) => !results.get(dep)?.ok)
+    if (failedDep) {
+      return {
+        ok: false,
+        error: `前置依赖节点「${failedDep}」失败，已跳过本节点`,
+        skipped: true,
+      }
+    }
+
+    await semaphore.acquire()
+    const nodeController = new AbortController()
+    const onParentAbort = () => nodeController.abort(signal?.reason || new Error('DAG 已取消'))
+    if (signal) {
+      if (signal.aborted) {
+        semaphore.release()
+        return { ok: false, error: 'DAG 任务已取消', cancelled: true }
+      }
+      signal.addEventListener('abort', onParentAbort, { once: true })
+    }
+
+    const timeoutMs = Math.max(0, Number(node.timeoutMs) || 0)
+    let timedOut = false
+    let timer = null
+
+    try {
+      const depContext = node.dependsOn
+        .map((dep) => `【前置节点 ${dep} 结果】\n${results.get(dep)?.card?.output || results.get(dep)?.summary || ''}`)
+        .join('\n\n')
+
+      const execPromise = delegateToBot({
+        botId: node.botId,
+        task: node.task,
+        context: depContext,
+        depth,
+        callChain,
+        itemId,
+        jobId,
+        sessionId,
+        signal: nodeController.signal,
+        ...(runTurn ? { runTurn } : {}),
+      })
+
+      if (timeoutMs > 0) {
+        const timeoutPromise = new Promise((resolve) => {
+          timer = setTimeout(() => {
+            timedOut = true
+            nodeController.abort(new Error(`节点超时 (${timeoutMs}ms)`))
+            resolve({
+              ok: false,
+              timedOut: true,
+              error: `节点「${node.id}」执行超时（${timeoutMs}ms），已触发熔断`,
+            })
+          }, timeoutMs)
+        })
+        return await Promise.race([execPromise, timeoutPromise])
+      }
+      return await execPromise
+    } catch (e) {
+      if (timedOut) {
+        return {
+          ok: false,
+          timedOut: true,
+          error: `节点「${node.id}」执行超时（${timeoutMs}ms），已触发熔断`,
+        }
+      }
+      return { ok: false, error: e?.message || String(e) }
+    } finally {
+      if (timer) clearTimeout(timer)
+      if (signal) signal.removeEventListener('abort', onParentAbort)
+      semaphore.release()
+    }
+  }
+
+  await new Promise((resolveAll) => {
+    const scheduleReady = () => {
+      if (signal?.aborted) {
+        if (inFlight.size === 0) resolveAll()
+        return
+      }
+      if (remaining.size === 0 && inFlight.size === 0) {
+        resolveAll()
+        return
+      }
+      const ready = [...remaining]
+        .filter((id) => !inFlight.has(id))
+        .map((id) => byId.get(id))
+        .filter((node) => node.dependsOn.every((dep) => results.has(dep)))
+
+      for (const node of ready) {
+        inFlight.add(node.id)
+        runSingleNode(node).then((res) => {
+          results.set(node.id, res)
+          remaining.delete(node.id)
+          inFlight.delete(node.id)
+          scheduleReady()
+        })
+      }
+    }
+    scheduleReady()
+  })
+
+  if (signal?.aborted) {
+    return { ok: false, error: 'DAG 任务已取消', results: Object.fromEntries(results) }
+  }
+
+  const allOk = [...results.values()].every((r) => r.ok)
+  const summaryLines = [...results.entries()].map(
+    ([id, r]) => `- ${id} (${r.botName || r.botId || '?'}): ${r.ok ? '成功' : `失败 - ${r.error}`}`,
+  )
+  return {
+    ok: allOk,
+    results: Object.fromEntries(results),
+    summary: `DAG 编排完成（${[...results.values()].filter((r) => r.ok).length}/${results.size} 成功）：\n${summaryLines.join('\n')}`,
+  }
+}
+
+function executeJobAsync({
+  jobId,
+  isDag,
+  botId,
+  task,
+  context,
+  tasks,
+  callChain,
+  depth,
+  itemId,
+  sessionId,
+  gatewayUrl,
+  internalToken,
+  extraTools,
+  toolExecutor,
+  fetchImpl,
+  maxSteps,
+  runTurn,
+  controller,
+}) {
+  const runner = isDag
+    ? runBotDag({ tasks, callChain, depth, itemId, jobId, sessionId, signal: controller.signal, runTurn })
+    : delegateToBot({
+        botId,
+        task,
+        context,
+        callChain,
+        depth,
+        itemId,
+        jobId,
+        sessionId,
+        gatewayUrl,
+        internalToken,
+        extraTools,
+        toolExecutor,
+        fetchImpl,
+        maxSteps,
+        signal: controller.signal,
+        ...(runTurn ? { runTurn } : {}),
+      })
+
+  Promise.resolve(runner)
+    .then((res) => {
+      activeControllers.delete(jobId)
+      const current = getBotJobRow(jobId)
+      if (!current || current.status === 'cancelled') return
+      const finishedAt = new Date().toISOString()
+      if (res?.status === 'needs_input') {
+        updateBotJob(jobId, { status: 'needs_input', result: res, finishedAt })
+      } else if (res?.ok) {
+        updateBotJob(jobId, { status: 'done', result: res, error: '', finishedAt })
+        publishBotEvent({
+          eventType: 'job.completed',
+          itemId,
+          jobId,
+          sessionId,
+          payload: { jobId, kind: isDag ? 'dag' : 'single', botId, summary: res?.summary || '' },
+        })
+      } else {
+        const errMsg = res?.error || '后台任务执行失败'
+        updateBotJob(jobId, { status: 'failed', result: res, error: errMsg, finishedAt })
+        publishBotEvent({
+          eventType: 'job.failed',
+          itemId,
+          jobId,
+          sessionId,
+          payload: { jobId, kind: isDag ? 'dag' : 'single', botId, error: errMsg },
+        })
+      }
+    })
+    .catch((e) => {
+      activeControllers.delete(jobId)
+      const current = getBotJobRow(jobId)
+      if (!current || current.status === 'cancelled') return
+      const finishedAt = new Date().toISOString()
+      const errMsg = e?.message || String(e)
+      updateBotJob(jobId, { status: 'failed', error: errMsg, finishedAt })
+      publishBotEvent({
+        eventType: 'job.failed',
+        itemId,
+        jobId,
+        sessionId,
+        payload: { jobId, kind: isDag ? 'dag' : 'single', botId, error: errMsg },
+      })
+    })
+}
+
+/**
+ * 启动后台非阻塞 Bot Job（单 Bot 或 DAG），落库 bot_jobs 并立即返回 jobId 与 status: 'running'。
+ */
+export function startBotJob({
+  botId = '',
+  task = '',
+  context = '',
+  tasks = null,
+  callChain = [],
+  depth = 0,
+  itemId = null,
+  parentJobId = '',
+  sessionId = '',
+  gatewayUrl,
+  internalToken,
+  extraTools,
+  toolExecutor,
+  fetchImpl,
+  maxSteps,
+  runTurn,
+} = {}) {
+  ensureDbReady()
+  const isDag = Array.isArray(tasks) && tasks.length > 0
+  if (!isDag && (!String(botId || '').trim() || !String(task || '').trim())) {
+    return { ok: false, error: 'startBotJob 需要提供 (botId + task) 或非空 tasks 数组' }
+  }
+  const jobId = `bjob-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+  const controller = new AbortController()
+  activeControllers.set(jobId, controller)
+
+  const cleanBotId = isDag ? '' : String(botId).trim()
+  const cleanTask = isDag ? '' : String(task).trim()
+  const dagSpec = isDag ? { tasks, context } : { context }
+
+  insertBotJob({
+    jobId,
+    itemId,
+    parentJobId,
+    sessionId,
+    kind: isDag ? 'dag' : 'single',
+    botId: cleanBotId,
+    task: cleanTask,
+    status: 'running',
+    dagSpec,
+    startedAt: new Date().toISOString(),
+  })
+
+  publishBotEvent({
+    eventType: 'job.started',
+    itemId,
+    jobId,
+    sessionId,
+    payload: { jobId, kind: isDag ? 'dag' : 'single', botId: cleanBotId },
+  })
+
+  executeJobAsync({
+    jobId,
+    isDag,
+    botId: cleanBotId,
+    task: cleanTask,
+    context,
+    tasks,
+    callChain,
+    depth,
+    itemId,
+    sessionId,
+    gatewayUrl,
+    internalToken,
+    extraTools,
+    toolExecutor,
+    fetchImpl,
+    maxSteps,
+    runTurn,
+    controller,
+  })
+
+  return {
+    ok: true,
+    jobId,
+    kind: isDag ? 'dag' : 'single',
+    status: 'running',
+    summary: `已启动后台异步任务 ${jobId}（${isDag ? `${tasks.length} 个 DAG 节点` : `Bot: ${botId}`}），主对话可继续进行，随时用 get_bot_job 查询进度。`,
+  }
+}
+
+export function getBotJob(jobId) {
+  ensureDbReady()
+  const jid = String(jobId || '').trim()
+  const job = getBotJobRow(jid)
+  if (!job) return { ok: false, error: `未找到后台任务：${jid || '(空)'}` }
+  return { ok: true, job }
+}
+
+export function listBotJobs(filter = {}) {
+  ensureDbReady()
+  return {
+    ok: true,
+    jobs: listBotJobRows(filter),
+  }
+}
+
+export function cancelBotJob(jobId) {
+  ensureDbReady()
+  const jid = String(jobId || '').trim()
+  const job = getBotJobRow(jid)
+  if (!job) return { ok: false, error: `未找到后台任务：${jid || '(空)'}` }
+  if (job.status !== 'running' && job.status !== 'needs_input' && job.status !== 'queued') {
+    return { ok: true, job, summary: `任务 ${jid} 已处于终态（${job.status}）` }
+  }
+  const updated = updateBotJob(jid, {
+    status: 'cancelled',
+    finishedAt: new Date().toISOString(),
+    error: '任务已被手动取消',
+  })
+  const controller = activeControllers.get(jid)
+  if (controller) {
+    activeControllers.delete(jid)
+    try {
+      controller.abort()
+    } catch {}
+  }
+  publishBotEvent({
+    eventType: 'job.cancelled',
+    itemId: job.itemId,
+    jobId: jid,
+    sessionId: job.sessionId,
+    payload: { jobId: jid },
+  })
+  return { ok: true, job: updated, summary: `已取消后台任务 ${jid}` }
+}
+
+/**
+ * 对失败/中断/已取消的后台任务一键重试（启动新 Job 并记录 parentJobId）。
+ */
+export function retryBotJob(jobId, overrides = {}) {
+  ensureDbReady()
+  const jid = String(jobId || '').trim()
+  const orig = getBotJobRow(jid)
+  if (!orig) return { ok: false, error: `未找到后台任务：${jid || '(空)'}` }
+  if (orig.status === 'running') {
+    return { ok: false, error: `任务 ${jid} 正在运行中，无需重试` }
+  }
+  const isDag = orig.kind === 'dag'
+  return startBotJob({
+    botId: orig.botId,
+    task: orig.task,
+    context: orig.dagSpec?.context || '',
+    tasks: isDag ? orig.dagSpec?.tasks || [] : null,
+    itemId: orig.itemId,
+    parentJobId: orig.jobId,
+    sessionId: orig.sessionId,
+    ...overrides,
+  })
+}

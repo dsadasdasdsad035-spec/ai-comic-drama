@@ -20,9 +20,10 @@ export function apply(ctx, config) {
   const toolIds = Array.isArray(config?.toolIds) ? config.toolIds.map(String).filter(Boolean) : []
   const skillIds = Array.isArray(config?.skillIds) ? config.skillIds.map(String).filter(Boolean) : []
   const expertId = String(config?.expertId || '')
+  const dynamic = Boolean(config?.dynamic)
 
-  // 工具子集：空数组等于「没声明」，此时不限制，避免一个手写错的 preset 变成无工具会话
-  if (toolIds.length) {
+  // 工具子集：静态 preset 模式下收窄可见工具；动态 Bot 模式下由主应用工具桥按 sessionId -> botId 实时校验
+  if (!dynamic && toolIds.length) {
     try {
       ctx.effect(() => ctx.tools.restrict({ allow: toolIds }))
     } catch (e) {
@@ -30,7 +31,7 @@ export function apply(ctx, config) {
     }
   }
 
-  const allowedSkills = skillIds.length ? new Set(skillIds) : null
+  const allowedSkills = !dynamic && skillIds.length ? new Set(skillIds) : null
   if (expertId || allowedSkills) {
     ctx.on('tools/pre-execute', (exec, next) => {
       if (expertId && exec && typeof exec === 'object') exec.studioExpertId = expertId
@@ -39,7 +40,7 @@ export function apply(ctx, config) {
         if (id && !allowedSkills.has(id)) {
           return {
             kind: 'deny',
-            reason: `专家「${expertId}」的技能白名单不含「${id}」，请改用白名单内的技能。`,
+            reason: `Bot「${expertId}」的技能白名单不含「${id}」，请改用白名单内的技能。`,
           }
         }
       }

@@ -15,6 +15,12 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
+import { getSessionBotId } from './bot-sessions.mjs'
+import { getExpert } from './experts.mjs'
+import { callMcpTool, listMcpToolsForBot } from './mcp-hub.mjs'
+import { cancelBotJob, delegateToBot, getBotJob, listBotJobs, replyToDelegatedTask, runBotDag, startBotJob } from './bot-orchestrator.mjs'
+import { appendBotMemory, readBotMemory } from './bot-memory.mjs'
+import { attachMcpToBot, attachSkillToBot } from './bot-self-extend.mjs'
 import {
   resolveExpertSkillAllowlist,
   resolveExpertToolNames,
@@ -226,7 +232,146 @@ export class StudioToolBridge {
     if (this.catalogCache.generation === this.toolsGeneration && this.catalogCache.list) {
       return this.catalogCache.list
     }
-    const list = expandStudioToolCatalog(catalogFromTools([...tools.values()], this.log))
+    const extraBotTools = [
+      {
+        name: "list_mcp_tools",
+        description: "列出当前 Bot 已授权的自定义 MCP Server 提供的全部可用工具",
+        parameters: { type: "object", properties: {}, additionalProperties: false },
+      },
+      {
+        name: "call_mcp_tool",
+        description: "调用当前 Bot 已授权的自定义 MCP Server 工具",
+        parameters: {
+          type: "object",
+          properties: {
+            serverId: { type: "string", description: "MCP Server ID" },
+            toolName: { type: "string", description: "目标工具名" },
+            arguments: { type: "object", description: "工具参数对象" },
+          },
+          required: ["serverId", "toolName"],
+        },
+      },
+      {
+        name: "bot_attach_mcp",
+        description: "经用户审批确认后，为当前 Bot 接入并绑定自定义 MCP Server（支持新建并测试连接，或绑定已有 serverId），免重启即时生效",
+        parameters: {
+          type: "object",
+          properties: {
+            serverId: { type: "string", description: "MCP Server ID" },
+            server: {
+              type: "object",
+              description: "可选：新增或更新的 MCP Server 配置（含 id/name/transport/url 或 command/args）",
+            },
+            autoFork: { type: "boolean", description: "当前为内置模板时是否自动派生自定义 Bot（默认 true）" },
+          },
+        },
+      },
+      {
+        name: "bot_attach_skill",
+        description: "经用户审批确认后，为当前 Bot 绑定已有技能或写入新 SKILL.md 技能包并加入 skillIds，免重启即时生效",
+        parameters: {
+          type: "object",
+          properties: {
+            skillId: { type: "string", description: "技能 ID（小写字母、数字、-、_）" },
+            content: { type: "string", description: "可选：新技能的 SKILL.md 完整正文" },
+            autoFork: { type: "boolean", description: "当前为内置模板时是否自动派生自定义 Bot（默认 true）" },
+          },
+          required: ["skillId"],
+        },
+      },
+      {
+        name: "bot_memory_read",
+        description: "读取当前 Bot 的长期记忆日志（memory.md）",
+        parameters: { type: "object", properties: {}, additionalProperties: false },
+      },
+      {
+        name: "bot_memory_append",
+        description: "向当前 Bot 的长期记忆日志（memory.md）追加一条跨会话记忆",
+        parameters: {
+          type: "object",
+          properties: {
+            entry: { type: "string", description: "要记住的偏好、规范或结论" },
+            tag: { type: "string", description: "可选标签，如 style / rule" },
+          },
+          required: ["entry"],
+        },
+      },
+      {
+        name: "reply_to_bot",
+        description: "回复挂起中正在反向追问（needs_input）的子 Bot 任务并继续执行",
+        parameters: {
+          type: "object",
+          properties: {
+            taskId: { type: "string", description: "delegate_to_bot 返回的 taskId" },
+            reply: { type: "string", description: "补充给子 Bot 的信息或决策" },
+          },
+          required: ["taskId", "reply"],
+        },
+      },
+      {
+        name: "start_bot_job",
+        description: "后台非阻塞启动单个子 Bot 或任务 DAG，立即返回 jobId 与 running 状态，不阻塞主对话",
+        parameters: {
+          type: "object",
+          properties: {
+            botId: { type: "string", description: "单 Bot 模式时的目标 botId" },
+            task: { type: "string", description: "单 Bot 模式时的任务说明" },
+            context: { type: "string", description: "可选上下文" },
+            tasks: { type: "array", description: "DAG 模式时的节点数组", items: { type: "object" } },
+          },
+        },
+      },
+      {
+        name: "get_bot_job",
+        description: "查询后台异步 Bot Job 的状态与结果；不传 jobId 则列出全部近期后台任务",
+        parameters: {
+          type: "object",
+          properties: {
+            jobId: { type: "string", description: "可选：start_bot_job 返回的 jobId" },
+          },
+        },
+      },
+      {
+        name: "cancel_bot_job",
+        description: "取消正在运行的后台异步 Bot Job",
+        parameters: {
+          type: "object",
+          properties: {
+            jobId: { type: "string", description: "要取消的 jobId" },
+          },
+          required: ["jobId"],
+        },
+      },
+      {
+        name: "run_bot_dag",
+        description: "按任务 DAG 依赖图并发调度多个子 Bot 协作执行，自动把上游输出传给下游",
+        parameters: {
+          type: "object",
+          properties: {
+            tasks: {
+              type: "array",
+              description: "DAG 节点数组，每项含 id, botId, task, 可选 dependsOn[]",
+              items: { type: "object" },
+            },
+          },
+          required: ["tasks"],
+        },
+      },
+      {
+        name: "delegate_to_bot",
+        description: "将专业子任务委派给指定 Bot 按其独立配置（Soul、专属模型、技能、工具、MCP）执行并返回摘要与执行卡片",
+        parameters: {
+          type: "object",
+          properties: {
+            botId: { type: "string", description: "目标子 Bot 的 id" },
+            task: { type: "string", description: "委派给子 Bot 的具体任务说明" },
+            context: { type: "string", description: "可选的背景上下文摘要" },
+          },
+          required: ["botId", "task"],
+        },
+      },
+    ]
+    const list = [...expandStudioToolCatalog(catalogFromTools([...tools.values()], this.log)), ...extraBotTools]
     this.catalogBuilds += 1
     this.catalogCache = { generation: this.toolsGeneration, list }
     return list
@@ -241,6 +386,81 @@ export class StudioToolBridge {
     const tools = await this.ensureLoaded(projectName, epNo)
     if (typeof this.resetReadSnapshot === 'function') this.resetReadSnapshot()
     const resolvedName = resolveStudioToolName(name)
+    const dynamicSessionBotId = getSessionBotId(sessionId) || String(expertId || "").trim()
+    if (resolvedName === "bot_memory_read") {
+      if (!dynamicSessionBotId) return { ok: false, error: "当前会话未绑定 Bot" }
+      return { ok: true, botId: dynamicSessionBotId, content: readBotMemory(dynamicSessionBotId) }
+    }
+    if (resolvedName === "bot_memory_append") {
+      if (!dynamicSessionBotId) return { ok: false, error: "当前会话未绑定 Bot" }
+      return appendBotMemory(dynamicSessionBotId, args?.entry, { tag: args?.tag || "" })
+    }
+    if (resolvedName === "reply_to_bot") {
+      return replyToDelegatedTask({ taskId: args?.taskId, reply: args?.reply })
+    }
+    if (resolvedName === "start_bot_job") {
+      return startBotJob({
+        botId: args?.botId,
+        task: args?.task,
+        context: args?.context || "",
+        tasks: args?.tasks,
+        callChain: dynamicSessionBotId ? [dynamicSessionBotId] : [],
+      })
+    }
+    if (resolvedName === "get_bot_job") {
+      return args?.jobId ? getBotJob(args.jobId) : listBotJobs()
+    }
+    if (resolvedName === "cancel_bot_job") {
+      return cancelBotJob(args?.jobId)
+    }
+    if (resolvedName === "run_bot_dag") {
+      return runBotDag({
+        tasks: args?.tasks,
+        callChain: dynamicSessionBotId ? [dynamicSessionBotId] : [],
+      })
+    }
+    if (resolvedName === "bot_attach_mcp") {
+      return attachMcpToBot({
+        sessionId: String(sessionId || "").trim(),
+        botId: dynamicSessionBotId,
+        serverId: args?.serverId,
+        server: args?.server,
+        autoFork: args?.autoFork !== false,
+      })
+    }
+    if (resolvedName === "bot_attach_skill") {
+      return attachSkillToBot({
+        sessionId: String(sessionId || "").trim(),
+        botId: dynamicSessionBotId,
+        skillId: args?.skillId,
+        content: args?.content || "",
+        autoFork: args?.autoFork !== false,
+      })
+    }
+    if (resolvedName === "list_mcp_tools" || resolvedName === "call_mcp_tool" || resolvedName === "delegate_to_bot") {
+      let activeBot = null
+      if (dynamicSessionBotId) {
+        try { activeBot = getExpert(dynamicSessionBotId) } catch {}
+      }
+      const allowedMcp = activeBot && Array.isArray(activeBot.mcpServerIds) ? activeBot.mcpServerIds : null
+      if (resolvedName === "list_mcp_tools") {
+        return listMcpToolsForBot(allowedMcp)
+      }
+      if (resolvedName === "call_mcp_tool") {
+        return callMcpTool({
+          serverId: args?.serverId,
+          toolName: args?.toolName,
+          args: args?.arguments || args?.args || {},
+          allowedServerIds: allowedMcp,
+        })
+      }
+      return delegateToBot({
+        botId: args?.botId,
+        task: args?.task,
+        context: args?.context || "",
+        callChain: dynamicSessionBotId ? [dynamicSessionBotId] : [],
+      })
+    }
     let tool = tools.get(resolvedName)
     /*
      * 知识库工具按本次会话**现建**，不复用工具表里的那份。
@@ -258,7 +478,9 @@ export class StudioToolBridge {
     if (!tool) {
       return { ok: false, error: `没有名为「${name}」的工具` }
     }
-    const expert = String(expertId || '').trim()
+    // 动态 Bot 优先：会话在 /studio/ 头部切换 Bot 或修改配置后无需重启 dsh，立即按 sessionId -> botId 生效
+    const sessionBotId = getSessionBotId(sessionId)
+    const expert = sessionBotId || String(expertId || '').trim()
     this.invokeExpertAllowlist = expert ? resolveExpertSkillAllowlist(expert, this.root).ids : null
     if (expert) {
       const allowedTools = resolveExpertToolNames(expert, [...tools.keys()])

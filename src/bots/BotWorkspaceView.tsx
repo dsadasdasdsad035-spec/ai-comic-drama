@@ -1,0 +1,121 @@
+import { useEffect, useState } from 'react'
+import { Brain, Clock, FolderOpen, MessagesSquare, Plug, Radar } from 'lucide-react'
+import { fetchExperts } from '../creative/expertApi'
+import type { CreativeExpert } from '../creative/expertTypes'
+import { useBotTaskStore } from './botTaskApi'
+import ArtifactDrawer from './ArtifactDrawer'
+import BotGroupChat from './BotGroupChat'
+import ConnectorManagerPanel from './ConnectorManagerPanel'
+import ItemDetailDrawer from './ItemDetailDrawer'
+import LookAroundPanel from './LookAroundPanel'
+import MemoryManagerPanel from './MemoryManagerPanel'
+import TriggerManagerPanel from './TriggerManagerPanel'
+import './botP2.css'
+
+type BotTabKey = 'groups' | 'triggers' | 'memory' | 'connectors' | 'look-around'
+
+export default function BotWorkspaceView() {
+  const [activeTab, setActiveTab] = useState<BotTabKey>('groups')
+  const [experts, setExperts] = useState<CreativeExpert[]>([])
+  const [selectedItemId, setSelectedItemId] = useState<number | null>(null)
+  const [artifactDrawerOpen, setArtifactDrawerOpen] = useState(false)
+  const botStore = useBotTaskStore()
+
+  useEffect(() => {
+    void fetchExperts()
+      .then((list) => setExperts(list))
+      .catch(() => setExperts([]))
+  }, [])
+
+  return (
+    <div className="bot-workspace">
+      <div className="bot-ws-subbar" role="tablist" aria-label="Bot 协作模块">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'groups'}
+          className={`bot-ws-tab ${activeTab === 'groups' ? 'is-active' : ''}`}
+          onClick={() => setActiveTab('groups')}
+        >
+          <MessagesSquare size={15} />
+          <span>多 Bot 群聊</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'triggers'}
+          className={`bot-ws-tab ${activeTab === 'triggers' ? 'is-active' : ''}`}
+          onClick={() => setActiveTab('triggers')}
+        >
+          <Clock size={15} />
+          <span>自动化触发器</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'memory'}
+          className={`bot-ws-tab ${activeTab === 'memory' ? 'is-active' : ''}`}
+          onClick={() => setActiveTab('memory')}
+        >
+          <Brain size={15} />
+          <span>分层记忆</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'connectors'}
+          className={`bot-ws-tab ${activeTab === 'connectors' ? 'is-active' : ''}`}
+          onClick={() => setActiveTab('connectors')}
+        >
+          <Plug size={15} />
+          <span>外部连接器</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'look-around'}
+          className={`bot-ws-tab ${activeTab === 'look-around' ? 'is-active' : ''}`}
+          onClick={() => setActiveTab('look-around')}
+        >
+          <Radar size={15} />
+          <span>主动巡检</span>
+        </button>
+        <button
+          type="button"
+          className="bot-ws-tab"
+          style={{ marginLeft: 'auto' }}
+          onClick={() => setArtifactDrawerOpen(true)}
+          title="打开 Artifact 交付物抽屉"
+        >
+          <FolderOpen size={15} />
+          <span>Artifact 交付物</span>
+        </button>
+      </div>
+
+      <div className="bot-ws-content">
+        {activeTab === 'groups' && (
+          <BotGroupChat experts={experts} onOpenItem={(id) => setSelectedItemId(id)} />
+        )}
+        {activeTab === 'triggers' && <TriggerManagerPanel experts={experts} />}
+        {activeTab === 'memory' && <MemoryManagerPanel experts={experts} />}
+        {activeTab === 'connectors' && <ConnectorManagerPanel />}
+        {activeTab === 'look-around' && (
+          <LookAroundPanel onOpenItem={(id) => setSelectedItemId(id)} />
+        )}
+      </div>
+
+      {selectedItemId != null && (
+        <ItemDetailDrawer
+          itemId={selectedItemId}
+          streamingByJobId={botStore.streamingByJobId}
+          onClose={() => setSelectedItemId(null)}
+        />
+      )}
+
+      <ArtifactDrawer
+        open={artifactDrawerOpen}
+        onClose={() => setArtifactDrawerOpen(false)}
+      />
+    </div>
+  )
+}

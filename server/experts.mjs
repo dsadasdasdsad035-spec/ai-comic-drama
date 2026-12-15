@@ -51,6 +51,16 @@ function repoExpertsDir() {
   return path.join(process.cwd(), 'experts')
 }
 
+function normalizeStringList(val) {
+  if (!Array.isArray(val)) return []
+  return [...new Set(val.map((v) => String(v || '').trim()).filter(Boolean))]
+}
+
+function normalizeOptionalId(val, maxLen = 120) {
+  const s = String(val || '').trim()
+  return s ? s.slice(0, maxLen) : ''
+}
+
 function readBuiltinExpert(dir, id) {
   const manifestPath = path.join(dir, 'manifest.json')
   const soulPath = path.join(dir, 'soul.md')
@@ -59,6 +69,10 @@ function readBuiltinExpert(dir, id) {
   const soul = fs.readFileSync(soulPath, 'utf8')
   const expertId = String(manifest.id || id).trim()
   if (expertId !== id) return null
+  const modelId = normalizeOptionalId(manifest.modelId, 160)
+  const defaultKbId = normalizeOptionalId(manifest.defaultKbId, 160)
+  const mcpServerIds = normalizeStringList(manifest.mcpServerIds)
+  const canDelegateTo = normalizeStringList(manifest.canDelegateTo)
   return {
     id: expertId,
     name: String(manifest.name || expertId),
@@ -68,6 +82,10 @@ function readBuiltinExpert(dir, id) {
     soul,
     skillIds: Array.isArray(manifest.skillIds) ? manifest.skillIds.map(String) : [],
     toolIds: Array.isArray(manifest.toolIds) ? manifest.toolIds.map(String) : [],
+    ...(modelId ? { modelId } : {}),
+    ...(defaultKbId ? { defaultKbId } : {}),
+    ...(mcpServerIds.length ? { mcpServerIds } : {}),
+    ...(canDelegateTo.length ? { canDelegateTo } : {}),
     source: 'builtin',
   }
 }
@@ -124,17 +142,31 @@ function migrateLegacyCustomExperts(log = () => {}) {
   }
 }
 
-/** 写一个自定义专家到宿主配置目录 */
+/** 写一个自定义专家 / Bot 到宿主配置目录 */
 function writeExpertFiles(expert) {
   const id = safeExpertId(expert.id)
   const dir = path.join(customExpertsDir(), id)
   fs.mkdirSync(dir, { recursive: true })
+  const modelId = normalizeOptionalId(expert.modelId, 160)
+  const defaultKbId = normalizeOptionalId(expert.defaultKbId, 160)
+  const templateId = normalizeOptionalId(expert.templateId, 80)
+  const mcpServerIds = normalizeStringList(expert.mcpServerIds)
+  const canDelegateTo = normalizeStringList(expert.canDelegateTo)
+  const iconUrl = String(expert.iconUrl || '').trim().slice(0, 2000)
+  const imageDescription = String(expert.imageDescription || '').slice(0, 500)
   const manifest = {
     id,
     name: String(expert.name || id).slice(0, 120),
     description: String(expert.description || '').slice(0, 500),
+    ...(iconUrl ? { iconUrl } : {}),
+    ...(imageDescription ? { imageDescription } : {}),
     skillIds: Array.isArray(expert.skillIds) ? expert.skillIds.map(String) : [],
     toolIds: Array.isArray(expert.toolIds) ? expert.toolIds.map(String) : [],
+    ...(modelId ? { modelId } : {}),
+    ...(defaultKbId ? { defaultKbId } : {}),
+    ...(mcpServerIds.length ? { mcpServerIds } : {}),
+    ...(templateId ? { templateId } : {}),
+    ...(canDelegateTo.length ? { canDelegateTo } : {}),
     source: 'custom',
   }
   fs.writeFileSync(path.join(dir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
@@ -167,6 +199,11 @@ function readCustomExperts() {
     } catch {
       continue
     }
+    const modelId = normalizeOptionalId(manifest.modelId, 160)
+    const defaultKbId = normalizeOptionalId(manifest.defaultKbId, 160)
+    const templateId = normalizeOptionalId(manifest.templateId, 80)
+    const mcpServerIds = normalizeStringList(manifest.mcpServerIds)
+    const canDelegateTo = normalizeStringList(manifest.canDelegateTo)
     out.push({
       id,
       name: String(manifest.name || id),
@@ -176,6 +213,11 @@ function readCustomExperts() {
       soul: fs.readFileSync(soulPath, 'utf8'),
       skillIds: Array.isArray(manifest.skillIds) ? manifest.skillIds.map(String) : [],
       toolIds: Array.isArray(manifest.toolIds) ? manifest.toolIds.map(String) : [],
+      ...(modelId ? { modelId } : {}),
+      ...(defaultKbId ? { defaultKbId } : {}),
+      ...(mcpServerIds.length ? { mcpServerIds } : {}),
+      ...(templateId ? { templateId } : {}),
+      ...(canDelegateTo.length ? { canDelegateTo } : {}),
       source: 'custom',
     })
   }
@@ -198,6 +240,31 @@ export function getExpert(id) {
   return getBuiltinExpert(safe)
 }
 
+function normalizeCustomRow(row, builtinIds) {
+  const id = safeExpertId(row.id)
+  if (builtinIds.has(id)) throw new Error(`不能覆盖内置模板「${id}」`)
+  const modelId = normalizeOptionalId(row.modelId, 160)
+  const defaultKbId = normalizeOptionalId(row.defaultKbId, 160)
+  const templateId = normalizeOptionalId(row.templateId, 80)
+  const mcpServerIds = normalizeStringList(row.mcpServerIds)
+  const canDelegateTo = normalizeStringList(row.canDelegateTo)
+  return {
+    id,
+    name: String(row.name || id).slice(0, 120),
+    description: String(row.description || '').slice(0, 500),
+    iconUrl: String(row.iconUrl || '').trim().slice(0, 2000),
+    imageDescription: String(row.imageDescription || '').slice(0, 500),
+    soul: String(row.soul || ''),
+    skillIds: Array.isArray(row.skillIds) ? row.skillIds.map(String) : [],
+    toolIds: Array.isArray(row.toolIds) ? row.toolIds.map(String) : [],
+    ...(modelId ? { modelId } : {}),
+    ...(defaultKbId ? { defaultKbId } : {}),
+    ...(mcpServerIds.length ? { mcpServerIds } : {}),
+    ...(templateId ? { templateId } : {}),
+    ...(canDelegateTo.length ? { canDelegateTo } : {}),
+  }
+}
+
 export function mergeCustomExperts(incoming, { replace = false } = {}) {
   const builtinIds = new Set(listBuiltinExperts().map((e) => e.id))
   const base = replace ? [] : readCustomExperts()
@@ -205,18 +272,8 @@ export function mergeCustomExperts(incoming, { replace = false } = {}) {
   if (!Array.isArray(incoming)) throw new Error('experts 须为数组')
   for (const row of incoming) {
     if (!row || typeof row !== 'object') continue
-    const id = safeExpertId(row.id)
-    if (builtinIds.has(id)) throw new Error(`不能覆盖内置专家「${id}」`)
-    byId.set(id, {
-      id,
-      name: String(row.name || id).slice(0, 120),
-      description: String(row.description || '').slice(0, 500),
-      iconUrl: String(row.iconUrl || '').trim().slice(0, 2000),
-      imageDescription: String(row.imageDescription || '').slice(0, 500),
-      soul: String(row.soul || ''),
-      skillIds: Array.isArray(row.skillIds) ? row.skillIds.map(String) : [],
-      toolIds: Array.isArray(row.toolIds) ? row.toolIds.map(String) : [],
-    })
+    const next = normalizeCustomRow(row, builtinIds)
+    byId.set(next.id, next)
   }
   // 合并结果同样落盘：调用方不该关心「是新增还是覆盖」
   for (const row of byId.values()) writeExpertFiles(row)
@@ -246,23 +303,41 @@ export function saveCustomExperts(experts) {
   const normalized = []
   for (const row of experts) {
     if (!row || typeof row !== 'object') continue
-    const id = safeExpertId(row.id)
-    if (builtinIds.has(id)) throw new Error(`不能覆盖内置专家「${id}」`)
-    const next = {
-      id,
-      name: String(row.name || id).slice(0, 120),
-      description: String(row.description || '').slice(0, 500),
-      iconUrl: String(row.iconUrl || '').trim().slice(0, 2000),
-      imageDescription: String(row.imageDescription || '').slice(0, 500),
-      soul: String(row.soul || ''),
-      skillIds: Array.isArray(row.skillIds) ? row.skillIds.map(String) : [],
-      toolIds: Array.isArray(row.toolIds) ? row.toolIds.map(String) : [],
-    }
+    const next = normalizeCustomRow(row, builtinIds)
     writeExpertFiles(next)
     normalized.push(next)
   }
   removeExpertsNotIn(new Set(normalized.map((e) => e.id)))
   return normalized
+}
+
+/** 从内置模板库派生一份自定义 Bot 草稿（不落盘，由调用方保存） */
+export function deriveBotFromTemplate(templateId, { id, name } = {}) {
+  const tpl = getBuiltinExpert(templateId)
+  const existingIds = new Set(listAllExperts().map((e) => e.id))
+  let nextId = String(id || '').trim()
+  if (!nextId) {
+    let n = 1
+    while (existingIds.has(`${tpl.id}-custom-${n}`)) n += 1
+    nextId = `${tpl.id}-custom-${n}`
+  }
+  safeExpertId(nextId)
+  return {
+    id: nextId,
+    name: String(name || `${tpl.name}（自定义）`).slice(0, 120),
+    description: tpl.description,
+    iconUrl: tpl.iconUrl || '',
+    imageDescription: tpl.imageDescription || '',
+    soul: tpl.soul,
+    skillIds: [...tpl.skillIds],
+    toolIds: [...tpl.toolIds],
+    ...(tpl.modelId ? { modelId: tpl.modelId } : {}),
+    ...(tpl.defaultKbId ? { defaultKbId: tpl.defaultKbId } : {}),
+    ...(tpl.mcpServerIds?.length ? { mcpServerIds: [...tpl.mcpServerIds] } : {}),
+    ...(tpl.canDelegateTo?.length ? { canDelegateTo: [...tpl.canDelegateTo] } : {}),
+    templateId: tpl.id,
+    source: 'custom',
+  }
 }
 
 const ICON_MIME = {

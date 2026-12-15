@@ -64,6 +64,10 @@ function draftFingerprint(e: CreativeExpert): string {
     soul: e.soul,
     skillIds: [...e.skillIds].sort(),
     toolIds: [...e.toolIds].sort(),
+    modelId: e.modelId || '',
+    defaultKbId: e.defaultKbId || '',
+    mcpServerIds: [...(e.mcpServerIds || [])].sort(),
+    canDelegateTo: [...(e.canDelegateTo || [])].sort(),
   })
 }
 
@@ -385,18 +389,40 @@ export function ExpertSettingsPanel({ toast }: Props) {
   return (
     <div className="expert-settings" data-settings-experts>
       <p className="st-hint">
-        专家 = 宿主的一份 Agent preset：选中后仅使用专家 soul、技能白名单与工具白名单。保存会重新编译
-        preset，宿主正在运行时会被重启；专家只能在<strong>空白会话</strong>里切换，已开始过任务的会话保持不变。
+        自定义 Bots（兼容存量创意专家）：内置专家即<strong>内置模板库</strong>，可一键派生自定义 Bot；每个 Bot
+        可独立绑定 Soul、专属模型、默认知识库、技能白名单、内置工具与自定义 MCP，修改后<strong>免重启即时生效</strong>，并可在{' '}
+        <code>/studio/</code> 会话头部直接切换或通过 <code>@Bot名</code> 点名协作。
       </p>
       <div className="skill-market-toolbar" style={{ marginBottom: 12 }}>
         <input
           type="search"
           className="skill-market-search"
-          placeholder="搜索名称、id、说明…"
+          placeholder="搜索 Bot 名称、id、说明…"
           value={keyword}
           onChange={(e) => setKeyword(e.target.value)}
-          aria-label="搜索专家"
+          aria-label="搜索 Bot"
         />
+        <select
+          className="st-field"
+          value=""
+          aria-label="从模板库创建 Bot"
+          onChange={(e) => {
+            const tplId = e.target.value
+            if (!tplId) return
+            const tpl = experts.find((x) => x.source === 'builtin' && x.id === tplId)
+            if (tpl) forkBuiltinToCustom(tpl)
+          }}
+          style={{ maxWidth: 200 }}
+        >
+          <option value="">+ 从模板库创建 Bot…</option>
+          {experts
+            .filter((x) => x.source === 'builtin')
+            .map((tpl) => (
+              <option key={tpl.id} value={tpl.id}>
+                模板：{tpl.name}
+              </option>
+            ))}
+        </select>
         <span className="st-hint" style={{ margin: '0 auto 0 8px' }}>
           共 {visibleExperts.length} 个
         </span>
@@ -534,6 +560,36 @@ export function ExpertSettingsPanel({ toast }: Props) {
                         value={draft.imageDescription || ''}
                         onChange={(e) => setDraft({ ...draft, imageDescription: e.target.value })}
                         placeholder="卡片图标的无障碍说明"
+                      />
+                    </label>
+                    <label className="st-field">
+                      <span>专属模型 ID（留空沿用默认模型）</span>
+                      <input
+                        value={draft.modelId || ''}
+                        onChange={(e) => setDraft({ ...draft, modelId: e.target.value.trim() || undefined })}
+                        placeholder="如 deepseek-chat / claude-sonnet-4"
+                      />
+                    </label>
+                    <label className="st-field">
+                      <span>默认知识库 ID（切换 Bot 时自动绑定到当前会话）</span>
+                      <input
+                        value={draft.defaultKbId || ''}
+                        onChange={(e) => setDraft({ ...draft, defaultKbId: e.target.value.trim() || undefined })}
+                        placeholder="如 kb-worldbuilding"
+                      />
+                    </label>
+                    <label className="st-field">
+                      <span>归属自定义 MCP Server IDs（逗号分隔）</span>
+                      <input
+                        value={(draft.mcpServerIds || []).join(', ')}
+                        onChange={(e) => {
+                          const list = e.target.value
+                            .split(/[,，\s]+/)
+                            .map((s) => s.trim())
+                            .filter(Boolean)
+                          setDraft({ ...draft, mcpServerIds: list.length ? list : undefined })
+                        }}
+                        placeholder="如 mcp-notion, mcp-github"
                       />
                     </label>
                   </>

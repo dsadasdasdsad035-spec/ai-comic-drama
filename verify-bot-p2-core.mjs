@@ -1,0 +1,361 @@
+/**
+ * P2 核心能力回归测试（verify-bot-p2-core.mjs）：
+ * 1. Artifact CRUD、关联 Item/Session/Group、大小与 MIME/JSON 安全校验、预览读取；
+ * 2. Connector 凭据 AES-256-GCM 加密存储与严格脱敏、连通性测试、通知发送、
+ *    外部事件归一化写入 EventBus 驱动 Wait Trigger、外部审批回调唤醒挂起 Delegation；
+ * 3. Look-around 配置持久化、只读巡检扫描（待决策 Item / 失败 Job / 外部事件）、
+ *    fingerprint 去重、采纳一键转 Item 与忽略操作。
+ */
+import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+// 使用独立临时状态目录，避免污染本机状态
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-p2-verify-'))
+process.env.SB_STATE_ROOT = tmpRoot
+
+const { saveCustomExperts } = await import('./server/experts.mjs')
+saveCustomExperts([{ id: 'writer-bot', name: '编剧 Bot', soul: '负责剧本与评审' }])
+
+const { closeBotDb, createBotItem, getBotItem, insertBotJob, updateBotItem } = await import('./server/bot-db.mjs')
+const {
+  createBotArtifact,
+  deleteBotArtifact,
+  getBotArtifact,
+  getBotArtifactPreview,
+  listBotArtifacts,
+  MAX_ARTIFACT_BYTES,
+  updateBotArtifact,
+} = await import('./server/bot-artifacts.mjs')
+const {
+  deleteBotConnector,
+  getBotConnector,
+  getConnectorOAuthUrl,
+  handleBotConnectorEvent,
+  listBotConnectors,
+  listConnectorProviders,
+  sendBotConnectorNotification,
+  testBotConnectorConnection,
+  upsertBotConnector,
+} = await import('./server/bot-connectors.mjs')
+const {
+  acceptLookAroundSuggestion,
+  dismissLookAroundSuggestion,
+  getLookAroundConfig,
+  listLookAroundSuggestions,
+  runLookAroundNow,
+  stopLookAroundScheduler,
+  updateLookAroundConfig,
+} = await import('./server/bot-look-around.mjs')
+const { delegateToBot } = await import('./server/bot-orchestrator.mjs')
+const { startBotScheduler, stopBotScheduler } = await import('./server/bot-scheduler.mjs')
+const { upsertBotTrigger } = await import('./server/bot-triggers.mjs')
+
+let passed = 0
+function ok(label) {
+  passed += 1
+  console.log(`  ✓ ${label}`)
+}
+
+async function run() {
+  console.log('=== P2 核心能力验证 (verify-bot-p2-core.mjs) ===')
+
+  // --------------------------------------------------------------------------
+  // 1. Artifact CRUD、关联与安全校验
+  // --------------------------------------------------------------------------
+  const baseItem = createBotItem({
+    title: 'P2 验收工单',
+    description: '用于验证 Artifact 关联与巡检',
+    doneMeans: '所有断言通过',
+    ownerBotId: 'writer-bot',
+    sessionId: 'sess-p2-01',
+  })
+
+  const mdArt = createBotArtifact({
+    title: '角色设定文档',
+    kind: 'markdown',
+    content: '# 主角设定\n\n赛博朋克风格少年。',
+    itemId: baseItem.id,
+    sessionId: 'sess-p2-01',
+    groupId: 'grp-p2-01',
+    createdBy: 'writer-bot',
+  })
+  assert.ok(mdArt.id.startsWith('art-'))
+  assert.equal(mdArt.itemId, baseItem.id)
+  assert.equal(mdArt.sessionId, 'sess-p2-01')
+  assert.equal(mdArt.groupId, 'grp-p2-01')
+  ok('Artifact 创建与 Item/Session/Group 关联成功')
+
+  const tableArt = createBotArtifact({
+    title: '分镜预算表',
+    kind: 'json_table',
+    content: { columns: ['镜头', '预算'], rows: [['S01', 120], ['S02', 200]] },
+    itemId: baseItem.id,
+  })
+  const chartArt = createBotArtifact({
+    title: '成本分布图',
+    kind: 'chart',
+    content: { type: 'bar', data: [10, 20, 30] },
+    itemId: baseItem.id,
+  })
+  const htmlArt = createBotArtifact({
+    title: '交付物预览页',
+    kind: 'html',
+    content: '<div><h1>Hello Artifact</h1></div>',
+    itemId: baseItem.id,
+  })
+
+  const byItem = listBotArtifacts({ itemId: baseItem.id })
+  assert.equal(byItem.length, 4)
+  const byKind = listBotArtifacts({ kind: 'chart', itemId: baseItem.id })
+  assert.equal(byKind.length, 1)
+  assert.equal(byKind[0].id, chartArt.id)
+  ok('Artifact 列表与多维度筛选正常')
+
+  const tablePreview = getBotArtifactPreview(tableArt.id)
+  assert.deepEqual(tablePreview.parsed.columns, ['镜头', '预算'])
+  const htmlPreview = getBotArtifactPreview(htmlArt.id)
+  assert.equal(htmlPreview.sandbox, 'allow-scripts')
+  assert.equal(htmlPreview.sandbox.includes('allow-same-origin'), false)
+  ok('Artifact 预览读取（JSON 自动解析 & HTML 沙箱提示）正常')
+
+  const updatedMd = updateBotArtifact(mdArt.id, { title: '角色设定文档 v2', content: '# v2' })
+  assert.equal(updatedMd.title, '角色设定文档 v2')
+  assert.equal(getBotArtifact(mdArt.id).content, '# v2')
+  assert.equal(deleteBotArtifact(htmlArt.id), true)
+  assert.equal(getBotArtifact(htmlArt.id), null)
+  ok('Artifact 更新与删除正常')
+
+  assert.throws(
+    () => createBotArtifact({ title: '坏 MIME', kind: 'markdown', mimeType: 'application/pdf', content: 'x' }),
+    /不匹配/,
+  )
+  assert.throws(
+    () => createBotArtifact({ title: '坏 JSON', kind: 'json_table', content: '{invalid' }),
+    /合法 JSON/,
+  )
+  assert.throws(
+    () => createBotArtifact({ title: '超限', kind: 'text', content: 'a'.repeat(MAX_ARTIFACT_BYTES + 10) }),
+    /大小限制/,
+  )
+  ok('Artifact MIME/JSON/大小安全校验生效')
+
+  // --------------------------------------------------------------------------
+  // 2. Connector 凭据脱敏、连通性测试、事件归一化与外部审批回调
+  // --------------------------------------------------------------------------
+  const providers = listConnectorProviders()
+  const providerIds = providers.map((p) => p.id)
+  assert.ok(providerIds.includes('github'))
+  assert.ok(providerIds.includes('feishu'))
+  assert.ok(providerIds.includes('slack'))
+  ok('内置 GitHub / Feishu / Slack Provider 注册完整')
+
+  const ghConn = upsertBotConnector({
+    id: 'conn-gh-1',
+    provider: 'github',
+    name: '主仓库 GitHub',
+    authMode: 'oauth',
+    config: { repo: 'acme/demo', oauthClientId: 'cid-123', oauthRedirectUri: 'http://localhost/cb' },
+    credentials: { accessToken: 'gho_super_secret_token_9876', webhookSecret: 'whsec_test_12345' },
+  })
+  assert.equal(ghConn.hasCredentials, true)
+  assert.equal('credentialsEnc' in ghConn, false)
+  assert.equal(ghConn.credentialsMasked.accessToken, 'gho****9876')
+  assert.equal(ghConn.credentialsMasked.webhookSecret, 'whs****2345')
+  assert.ok(getConnectorOAuthUrl('conn-gh-1', { state: 'st1' }).includes('client_id=cid-123'))
+  assert.equal(listBotConnectors({ provider: 'github' }).length, 1)
+  ok('Connector 凭据加密存储与严格脱敏、OAuth 授权地址生成正常')
+
+  const mockFetchOk = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ login: 'octocat', id: 99, html_url: 'https://github.com/acme/demo/issues/99', ok: true, ts: '123.45' }),
+  })
+  const testRes = await testBotConnectorConnection('conn-gh-1', { fetchImpl: mockFetchOk })
+  assert.equal(testRes.ok, true)
+  assert.equal(testRes.connector.status, 'connected')
+  const notifyRes = await sendBotConnectorNotification('conn-gh-1', {
+    title: '构建完成',
+    message: '所有测试通过',
+    fetchImpl: mockFetchOk,
+  })
+  assert.equal(notifyRes.ok, true)
+  ok('Connector 连通性测试与通知发送正常')
+
+  // 飞书 & Slack 连接器
+  upsertBotConnector({
+    id: 'conn-fs-1',
+    provider: 'feishu',
+    name: '飞书群机器人',
+    config: { webhookUrl: 'https://open.feishu.cn/mock-hook' },
+    credentials: { webhookSecret: 'fs_sec_123456' },
+  })
+  const fsTest = await testBotConnectorConnection('conn-fs-1', { fetchImpl: mockFetchOk })
+  assert.equal(fsTest.ok, true)
+
+  upsertBotConnector({
+    id: 'conn-sl-1',
+    provider: 'slack',
+    name: 'Slack 频道',
+    config: { channelId: 'C12345' },
+    credentials: { token: 'xoxb-secret-token-7788' },
+  })
+  assert.equal(getBotConnector('conn-sl-1').credentialsMasked.token, 'xox****7788')
+  const slTest = await testBotConnectorConnection('conn-sl-1', { fetchImpl: mockFetchOk })
+  assert.equal(slTest.ok, true)
+  ok('飞书与 Slack 适配器配置与连通性测试正常')
+
+  // 外部事件归一化 -> 写入 EventBus -> 触发 wait Trigger
+  let waitTriggered = false
+  startBotScheduler({
+    intervalMs: 60_000,
+    runTurn: async () => {
+      waitTriggered = true
+      return { output: 'wait-done', summary: 'ok' }
+    },
+  })
+  upsertBotTrigger({
+    id: 'trig-wait-gh-pr',
+    botId: 'writer-bot',
+    name: '等待 GitHub PR 打开',
+    kind: 'wait',
+    eventFilter: 'github.pr.opened',
+    once: true,
+    prompt: '收到 PR 事件后自动评审',
+  })
+
+  const ghPayloadObj = {
+    action: 'opened',
+    pull_request: { title: 'feat: P2 connectors' },
+    sender: { login: 'alice' },
+    repository: { full_name: 'acme/demo' },
+  }
+  const ghRawBody = JSON.stringify(ghPayloadObj)
+  const badSigRes = await handleBotConnectorEvent({
+    connectorId: 'conn-gh-1',
+    eventName: 'pull_request',
+    headers: { 'x-hub-signature-256': 'sha256=bad' },
+    rawBody: ghRawBody,
+    payload: ghPayloadObj,
+  })
+  assert.equal(badSigRes.ok, false)
+  assert.equal(badSigRes.statusCode, 401)
+
+  const validSig = `sha256=${crypto.createHmac('sha256', 'whsec_test_12345').update(ghRawBody).digest('hex')}`
+  const ghEvRes = await handleBotConnectorEvent({
+    connectorId: 'conn-gh-1',
+    eventName: 'pull_request',
+    headers: { 'x-hub-signature-256': validSig },
+    rawBody: ghRawBody,
+    payload: ghPayloadObj,
+  })
+  assert.equal(ghEvRes.ok, true)
+  assert.equal(ghEvRes.event.eventType, 'github.pr.opened')
+  await new Promise((r) => setTimeout(r, 80))
+  assert.equal(waitTriggered, true)
+  stopBotScheduler()
+  ok('Connector Webhook 签名校验、事件归一化写入 EventBus 并触发 Wait Trigger 正常')
+
+  // 外部审批回调 -> 自动唤醒挂起 Delegation
+  const pendingRes = await delegateToBot({
+    botId: 'writer-bot',
+    task: '起草大纲',
+    runTurn: async () => ({
+      needsInput: true,
+      question: '是否采用方案 A？',
+      options: ['方案 A', '方案 B'],
+    }),
+  })
+  assert.equal(pendingRes.status, 'needs_input')
+  const approvalCallbackRes = await handleBotConnectorEvent({
+    connectorId: 'conn-sl-1',
+    eventName: 'block_actions',
+    payload: {
+      user: { username: 'bob' },
+      actions: [
+        {
+          value: JSON.stringify({
+            taskId: pendingRes.taskId,
+            decision: 'approved',
+            answer: '同意采用方案 A',
+          }),
+        },
+      ],
+    },
+    runTurn: async ({ task }) => ({
+      output: `已按外部审批继续完成：${task.slice(0, 20)}`,
+      summary: '审批续跑完成',
+    }),
+  })
+  assert.equal(approvalCallbackRes.ok, true)
+  assert.equal(approvalCallbackRes.approval.taskId, pendingRes.taskId)
+  assert.equal(approvalCallbackRes.approval.result.ok, true)
+  ok('Connector 外部审批回调自动唤醒挂起 Delegation 正常')
+
+  assert.equal(deleteBotConnector('conn-fs-1'), true)
+  assert.equal(getBotConnector('conn-fs-1'), null)
+  ok('Connector 删除正常')
+
+  // --------------------------------------------------------------------------
+  // 3. Look-around 巡检、建议生成、去重、采纳转 Item 与忽略
+  // --------------------------------------------------------------------------
+  const cfg1 = updateLookAroundConfig({ enabled: false, intervalMinutes: 15, staleItemMinutes: 60 })
+  assert.equal(cfg1.intervalMinutes, 15)
+  assert.equal(getLookAroundConfig().staleItemMinutes, 60)
+
+  // 构造一个 needs_you Item 与一个 failed Job
+  updateBotItem(baseItem.id, { expectedVersion: baseItem.version, status: 'needs_you' })
+  insertBotJob({
+    jobId: 'bjob-p2-failed-1',
+    itemId: baseItem.id,
+    kind: 'single',
+    botId: 'writer-bot',
+    task: '渲染分镜预览',
+    status: 'failed',
+    error: '上游超时',
+  })
+
+  const scan1 = runLookAroundNow()
+  assert.equal(scan1.ok, true)
+  assert.ok(scan1.createdCount >= 3, `应至少生成 item/job/connector_event 3 类建议，实际 ${scan1.createdCount}`)
+
+  // 再次巡检：fingerprint 去重，不应重复创建相同 pending 建议
+  const scan2 = runLookAroundNow()
+  assert.equal(scan2.createdCount, 0)
+  ok('Look-around 巡检扫描（needs_you Item / failed Job / 外部事件）与去重正常')
+
+  const pendingSuggestions = listLookAroundSuggestions({ status: 'pending' })
+  assert.ok(pendingSuggestions.length >= 3)
+
+  const toAccept = pendingSuggestions[0]
+  const acceptRes = acceptLookAroundSuggestion(toAccept.id, { ownerBotId: 'writer-bot' })
+  assert.equal(acceptRes.ok, true)
+  assert.equal(acceptRes.suggestion.status, 'accepted')
+  assert.ok(acceptRes.item.id > 0)
+  assert.equal(getBotItem(acceptRes.item.id).title, toAccept.title)
+  ok('Look-around 建议采纳一键转 Item 正常')
+
+  const toDismiss = pendingSuggestions[1]
+  const dismissRes = dismissLookAroundSuggestion(toDismiss.id)
+  assert.equal(dismissRes.ok, true)
+  assert.equal(dismissRes.suggestion.status, 'dismissed')
+  ok('Look-around 建议忽略正常')
+
+  stopLookAroundScheduler()
+  closeBotDb()
+  fs.rmSync(tmpRoot, { recursive: true, force: true })
+  console.log(`\n🎉 全部 ${passed} 项 P2 核心断言通过！`)
+}
+
+run().catch((err) => {
+  console.error('❌ P2 验证失败：', err)
+  try {
+    stopBotScheduler()
+    stopLookAroundScheduler()
+    closeBotDb()
+    fs.rmSync(tmpRoot, { recursive: true, force: true })
+  } catch {}
+  process.exit(1)
+})

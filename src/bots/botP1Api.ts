@@ -1,0 +1,254 @@
+import type {
+  BotGroup,
+  BotGroupMessage,
+  BotMemoryOverview,
+  BotMemorySearchHit,
+  BotTrigger,
+  BotTriggerRun,
+  PromoteGroupMessageResult,
+} from './botP1Types'
+
+async function readJson(res: Response): Promise<Record<string, unknown>> {
+  const j = (await res.json().catch(() => ({}))) as Record<string, unknown>
+  if (!res.ok || j.ok === false) {
+    throw new Error(String(j.message || j.error || `HTTP ${res.status}`))
+  }
+  return j
+}
+
+// ============================================================================
+// 多 Bot 群聊（Groups）
+// ============================================================================
+
+export async function listBotGroupsApi(): Promise<BotGroup[]> {
+  const j = await readJson(await fetch('/api/bots/groups'))
+  return Array.isArray(j.groups) ? (j.groups as BotGroup[]) : []
+}
+
+export async function createBotGroupApi(payload: {
+  name: string
+  memberBotIds: string[]
+  defaultBotId?: string
+  sessionId?: string
+}): Promise<BotGroup> {
+  const j = await readJson(
+    await fetch('/api/bots/groups', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  )
+  return j.group as BotGroup
+}
+
+export async function updateBotGroupApi(
+  groupId: string,
+  payload: { name?: string; memberBotIds?: string[]; defaultBotId?: string },
+): Promise<BotGroup> {
+  const j = await readJson(
+    await fetch(`/api/bots/groups/${encodeURIComponent(groupId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  )
+  return j.group as BotGroup
+}
+
+export async function listBotGroupMessagesApi(groupId: string, limit = 200): Promise<BotGroupMessage[]> {
+  const j = await readJson(
+    await fetch(`/api/bots/groups/${encodeURIComponent(groupId)}/messages?limit=${encodeURIComponent(String(limit))}`),
+  )
+  return Array.isArray(j.messages) ? (j.messages as BotGroupMessage[]) : []
+}
+
+export async function sendBotGroupMessageApi(
+  groupId: string,
+  payload: {
+    content: string
+    senderName?: string
+    maxRelayDepth?: number
+  },
+  signal?: AbortSignal,
+): Promise<{
+  ok: boolean
+  groupId: string
+  message: BotGroupMessage
+  replies: BotGroupMessage[]
+}> {
+  const j = await readJson(
+    await fetch(`/api/bots/groups/${encodeURIComponent(groupId)}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    }),
+  )
+  return {
+    ok: true,
+    groupId: String(j.groupId || groupId),
+    message: j.message as BotGroupMessage,
+    replies: Array.isArray(j.replies) ? (j.replies as BotGroupMessage[]) : [],
+  }
+}
+
+export async function promoteGroupMessageToItemApi(
+  groupId: string,
+  messageId: number,
+  payload: { title?: string; doneMeans?: string; ownerBotId?: string },
+): Promise<PromoteGroupMessageResult> {
+  const j = await readJson(
+    await fetch(`/api/bots/groups/${encodeURIComponent(groupId)}/messages/${encodeURIComponent(String(messageId))}/to-item`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  )
+  return j as unknown as PromoteGroupMessageResult
+}
+
+// ============================================================================
+// 触发器（Triggers & Webhooks）
+// ============================================================================
+
+export async function listBotTriggersApi(filter?: { kind?: string; botId?: string }): Promise<BotTrigger[]> {
+  const qs = new URLSearchParams()
+  if (filter?.kind) qs.set('kind', filter.kind)
+  if (filter?.botId) qs.set('botId', filter.botId)
+  const suffix = qs.toString() ? `?${qs.toString()}` : ''
+  const j = await readJson(await fetch(`/api/bots/triggers${suffix}`))
+  return Array.isArray(j.triggers) ? (j.triggers as BotTrigger[]) : []
+}
+
+export async function upsertBotTriggerApi(trigger: Partial<BotTrigger> & { id: string; botId: string; prompt: string }): Promise<BotTrigger[]> {
+  const j = await readJson(
+    await fetch('/api/bots/triggers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ trigger }),
+    }),
+  )
+  return Array.isArray(j.triggers) ? (j.triggers as BotTrigger[]) : []
+}
+
+export async function toggleBotTriggerApi(id: string, enabled: boolean): Promise<BotTrigger> {
+  const j = await readJson(
+    await fetch(`/api/bots/triggers/${encodeURIComponent(id)}/toggle`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled }),
+    }),
+  )
+  return j.trigger as BotTrigger
+}
+
+export async function deleteBotTriggerApi(id: string): Promise<BotTrigger[]> {
+  const j = await readJson(
+    await fetch(`/api/bots/triggers/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  )
+  return Array.isArray(j.triggers) ? (j.triggers as BotTrigger[]) : []
+}
+
+export async function runBotTriggerNowApi(id: string, context = ''): Promise<{ ok: boolean; trigger?: BotTrigger; summary?: string; error?: string }> {
+  const j = await readJson(
+    await fetch(`/api/bots/triggers/${encodeURIComponent(id)}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ context }),
+    }),
+  )
+  return j as unknown as { ok: boolean; trigger?: BotTrigger; summary?: string; error?: string }
+}
+
+export async function listBotTriggerRunsApi(triggerId: string, limit = 50): Promise<BotTriggerRun[]> {
+  const j = await readJson(
+    await fetch(`/api/bots/triggers/${encodeURIComponent(triggerId)}/runs?limit=${encodeURIComponent(String(limit))}`),
+  )
+  return Array.isArray(j.runs) ? (j.runs as BotTriggerRun[]) : []
+}
+
+// ============================================================================
+// 分层记忆（Memory）
+// ============================================================================
+
+export async function getBotMemoryOverviewApi(botId: string): Promise<BotMemoryOverview> {
+  const j = await readJson(await fetch(`/api/bots/memory/overview?botId=${encodeURIComponent(botId)}`))
+  return j as unknown as BotMemoryOverview
+}
+
+export async function searchBotMemoryApi(botId: string, q: string, tag = '', limit = 80): Promise<BotMemorySearchHit[]> {
+  const qs = new URLSearchParams({ botId, q, limit: String(limit) })
+  if (tag) qs.set('tag', tag)
+  const j = await readJson(await fetch(`/api/bots/memory/search?${qs.toString()}`))
+  return Array.isArray(j.hits) ? (j.hits as BotMemorySearchHit[]) : []
+}
+
+export async function readBotMemoryTopicApi(botId: string, topic: string): Promise<string> {
+  const j = await readJson(
+    await fetch(`/api/bots/memory/topic?botId=${encodeURIComponent(botId)}&topic=${encodeURIComponent(topic)}`),
+  )
+  return String(j.content || '')
+}
+
+export async function writeBotMemoryApi(botId: string, content: string): Promise<{ ok: boolean; bytes: number; truncated: boolean }> {
+  const j = await readJson(
+    await fetch('/api/bots/memory', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ botId, content }),
+    }),
+  )
+  return j as unknown as { ok: boolean; bytes: number; truncated: boolean }
+}
+
+export async function writeBotMemoryTopicApi(botId: string, topic: string, content: string): Promise<{ ok: boolean; bytes: number }> {
+  const j = await readJson(
+    await fetch('/api/bots/memory/topic', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ botId, topic, content }),
+    }),
+  )
+  return j as unknown as { ok: boolean; bytes: number }
+}
+
+export async function appendBotMemoryApi(botId: string, entry: string, opts?: { tag?: string; topic?: string }): Promise<{ ok: boolean }> {
+  const j = await readJson(
+    await fetch('/api/bots/memory', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ botId, entry, tag: opts?.tag || '', topic: opts?.topic || '' }),
+    }),
+  )
+  return j as unknown as { ok: boolean }
+}
+
+export async function readBotJournalApi(botId: string, month: string): Promise<string> {
+  const j = await readJson(
+    await fetch(`/api/bots/memory/journal?botId=${encodeURIComponent(botId)}&month=${encodeURIComponent(month)}`),
+  )
+  return String(j.content || '')
+}
+
+export async function forgetBotMemoryApi(botId: string, fact: string, topic = ''): Promise<{ ok: boolean; removedCount: number }> {
+  const j = await readJson(
+    await fetch('/api/bots/memory/forget', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ botId, fact, topic }),
+    }),
+  )
+  return j as unknown as { ok: boolean; removedCount: number }
+}
+
+export async function clearBotMemoryApi(botId: string, includeTopics = true, includeJournals = true): Promise<{ ok: boolean }> {
+  const qs = new URLSearchParams({
+    botId,
+    includeTopics: includeTopics ? '1' : '0',
+    includeJournals: includeJournals ? '1' : '0',
+  })
+  const j = await readJson(await fetch(`/api/bots/memory?${qs.toString()}`, { method: 'DELETE' }))
+  return j as unknown as { ok: boolean }
+}

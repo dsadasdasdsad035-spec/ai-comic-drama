@@ -1,0 +1,1653 @@
+/**
+ * Bot 编排持久化层（基于 Node 24 原生 node:sqlite + WAL 模式）。
+ *
+ * 落地 6 张核心表：
+ * - bot_items
+ * - bot_item_comments
+ * - bot_jobs
+ * - bot_delegations
+ * - bot_triggers
+ * - bot_events
+ *
+ * 提供乐观锁（version）控制、服务重启孤儿任务自动恢复与存量 bot-triggers.json 迁移。
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { statePath } from './paths.mjs'
+
+const VALID_ITEM_STATUSES = new Set(['in_progress', 'needs_you', 'waiting', 'done', 'cancelled'])
+const VALID_JOB_STATUSES = new Set(['queued', 'running', 'needs_input', 'done', 'failed', 'cancelled'])
+
+let cachedDb = null
+let cachedDbPath = ''
+let recoveredDbPath = ''
+
+export function botDbPath() {
+  return statePath(process.cwd(), 'dsh', 'bot-state.db')
+}
+
+function nowIso() {
+  return new Date().toISOString()
+}
+
+function safeJsonParse(raw, fallback) {
+  if (raw == null || raw === '') return fallback
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return fallback
+  }
+}
+
+function initSchema(db) {
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+    PRAGMA busy_timeout = 5000;
+
+    CREATE TABLE IF NOT EXISTS bot_items (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      title           TEXT NOT NULL,
+      description     TEXT NOT NULL DEFAULT '',
+      done_means      TEXT NOT NULL DEFAULT '',
+      owner_bot_id    TEXT NOT NULL,
+      session_id      TEXT NOT NULL DEFAULT '',
+      status          TEXT NOT NULL DEFAULT 'in_progress'
+                      CHECK (status IN ('in_progress', 'needs_you', 'waiting', 'done', 'cancelled')),
+      waiting_note    TEXT NOT NULL DEFAULT '',
+      version         INTEGER NOT NULL DEFAULT 1,
+      created_at      TEXT NOT NULL,
+      updated_at      TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_bot_items_status ON bot_items(status, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_bot_items_session ON bot_items(session_id);
+
+    CREATE TABLE IF NOT EXISTS bot_item_comments (
+      id               INTEGER PRIMARY KEY AUTOINCREMENT,
+      item_id          INTEGER NOT NULL REFERENCES bot_items(id) ON DELETE CASCADE,
+      author_kind      TEXT NOT NULL CHECK (author_kind IN ('owner', 'bot', 'system')),
+      author_id        TEXT NOT NULL,
+      body             TEXT NOT NULL,
+      asks_json        TEXT NOT NULL DEFAULT '[]',
+      attachments_json TEXT NOT NULL DEFAULT '[]',
+      created_at       TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_bot_item_comments_item ON bot_item_comments(item_id, id ASC);
+
+    CREATE TABLE IF NOT EXISTS bot_jobs (
+      job_id          TEXT PRIMARY KEY,
+      item_id         INTEGER REFERENCES bot_items(id) ON DELETE SET NULL,
+      parent_job_id   TEXT NOT NULL DEFAULT '',
+      session_id      TEXT NOT NULL DEFAULT '',
+      kind            TEXT NOT NULL CHECK (kind IN ('single', 'dag', 'dag_node')),
+      bot_id          TEXT NOT NULL DEFAULT '',
+      task            TEXT NOT NULL DEFAULT '',
+      status          TEXT NOT NULL DEFAULT 'queued'
+                      CHECK (status IN ('queued', 'running', 'needs_input', 'done', 'failed', 'cancelled')),
+      dag_spec_json   TEXT NOT NULL DEFAULT '{}',
+      result_json     TEXT NOT NULL DEFAULT '{}',
+      error           TEXT NOT NULL DEFAULT '',
+      workspace_path  TEXT NOT NULL DEFAULT '',
+      started_at      TEXT NOT NULL,
+      finished_at     TEXT NOT NULL DEFAULT '',
+      updated_at      TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_bot_jobs_item ON bot_jobs(item_id);
+    CREATE INDEX IF NOT EXISTS idx_bot_jobs_status ON bot_jobs(status);
+
+    CREATE TABLE IF NOT EXISTS bot_delegations (
+      task_id         TEXT PRIMARY KEY,
+      job_id          TEXT NOT NULL DEFAULT '',
+      item_id         INTEGER REFERENCES bot_items(id) ON DELETE SET NULL,
+      bot_id          TEXT NOT NULL,
+      task            TEXT NOT NULL,
+      context         TEXT NOT NULL DEFAULT '',
+      messages_json   TEXT NOT NULL DEFAULT '[]',
+      question        TEXT NOT NULL,
+      options_json    TEXT NOT NULL DEFAULT '[]',
+      recommended_idx INTEGER DEFAULT NULL,
+      depth           INTEGER NOT NULL DEFAULT 0,
+      call_chain_json TEXT NOT NULL DEFAULT '[]',
+      status          TEXT NOT NULL DEFAULT 'pending'
+                      CHECK (status IN ('pending', 'answered', 'cancelled')),
+      answer          TEXT NOT NULL DEFAULT '',
+      created_at      TEXT NOT NULL,
+      answered_at     TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_bot_delegations_status ON bot_delegations(status);
+
+    CREATE TABLE IF NOT EXISTS bot_triggers (
+      id              TEXT PRIMARY KEY,
+      bot_id          TEXT NOT NULL,
+      item_id         INTEGER REFERENCES bot_items(id) ON DELETE SET NULL,
+      name            TEXT NOT NULL,
+      kind            TEXT NOT NULL CHECK (kind IN ('cron', 'webhook', 'wait')),
+      schedule        TEXT NOT NULL DEFAULT '',
+      event_filter    TEXT NOT NULL DEFAULT '',
+      deadline_at     TEXT NOT NULL DEFAULT '',
+      once            INTEGER NOT NULL DEFAULT 0,
+      webhook_secret  TEXT NOT NULL DEFAULT '',
+      prompt          TEXT NOT NULL,
+      enabled         INTEGER NOT NULL DEFAULT 1,
+      last_run_at     TEXT NOT NULL DEFAULT '',
+      last_status     TEXT NOT NULL DEFAULT '',
+      last_summary    TEXT NOT NULL DEFAULT '',
+      next_run_at     TEXT NOT NULL DEFAULT '',
+      updated_at      TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS bot_events (
+      seq             INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_type      TEXT NOT NULL,
+      item_id         INTEGER DEFAULT NULL,
+      job_id          TEXT NOT NULL DEFAULT '',
+      session_id      TEXT NOT NULL DEFAULT '',
+      payload_json    TEXT NOT NULL,
+      created_at      TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_bot_events_session_seq ON bot_events(session_id, seq);
+
+    CREATE TABLE IF NOT EXISTS bot_trigger_runs (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      trigger_id      TEXT NOT NULL,
+      job_id          TEXT NOT NULL DEFAULT '',
+      status          TEXT NOT NULL DEFAULT 'done',
+      reason          TEXT NOT NULL DEFAULT '',
+      summary         TEXT NOT NULL DEFAULT '',
+      started_at      TEXT NOT NULL,
+      finished_at     TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_bot_trigger_runs_trigger ON bot_trigger_runs(trigger_id, id DESC);
+
+    CREATE TABLE IF NOT EXISTS bot_group_chats (
+      id              TEXT PRIMARY KEY,
+      name            TEXT NOT NULL,
+      member_bot_ids  TEXT NOT NULL DEFAULT '[]',
+      default_bot_id  TEXT NOT NULL DEFAULT '',
+      session_id      TEXT NOT NULL DEFAULT '',
+      created_at      TEXT NOT NULL,
+      updated_at      TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS bot_group_messages (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      group_id        TEXT NOT NULL REFERENCES bot_group_chats(id) ON DELETE CASCADE,
+      sender_kind     TEXT NOT NULL CHECK (sender_kind IN ('owner', 'bot', 'system')),
+      sender_id       TEXT NOT NULL,
+      sender_name     TEXT NOT NULL DEFAULT '',
+      content         TEXT NOT NULL,
+      mentions_json   TEXT NOT NULL DEFAULT '[]',
+      relay_depth     INTEGER NOT NULL DEFAULT 0,
+      item_id         INTEGER REFERENCES bot_items(id) ON DELETE SET NULL,
+      created_at      TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_bot_group_messages_group ON bot_group_messages(group_id, id ASC);
+
+    CREATE TABLE IF NOT EXISTS bot_artifacts (
+      id              TEXT PRIMARY KEY,
+      title           TEXT NOT NULL,
+      kind            TEXT NOT NULL
+                      CHECK (kind IN ('html', 'markdown', 'json_table', 'chart', 'text', 'json')),
+      mime_type       TEXT NOT NULL DEFAULT 'text/plain',
+      content         TEXT NOT NULL DEFAULT '',
+      size_bytes      INTEGER NOT NULL DEFAULT 0,
+      summary         TEXT NOT NULL DEFAULT '',
+      metadata_json   TEXT NOT NULL DEFAULT '{}',
+      item_id         INTEGER REFERENCES bot_items(id) ON DELETE SET NULL,
+      session_id      TEXT NOT NULL DEFAULT '',
+      group_id        TEXT NOT NULL DEFAULT '',
+      created_by      TEXT NOT NULL DEFAULT 'system',
+      created_at      TEXT NOT NULL,
+      updated_at      TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_bot_artifacts_item ON bot_artifacts(item_id, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_bot_artifacts_session ON bot_artifacts(session_id, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_bot_artifacts_group ON bot_artifacts(group_id, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_bot_artifacts_kind ON bot_artifacts(kind, updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS bot_connectors (
+      id              TEXT PRIMARY KEY,
+      provider        TEXT NOT NULL,
+      name            TEXT NOT NULL,
+      auth_mode       TEXT NOT NULL DEFAULT 'token'
+                      CHECK (auth_mode IN ('token', 'oauth')),
+      config_json     TEXT NOT NULL DEFAULT '{}',
+      credentials_enc TEXT NOT NULL DEFAULT '',
+      enabled         INTEGER NOT NULL DEFAULT 1,
+      status          TEXT NOT NULL DEFAULT 'unconfigured',
+      last_tested_at  TEXT NOT NULL DEFAULT '',
+      last_error      TEXT NOT NULL DEFAULT '',
+      created_at      TEXT NOT NULL,
+      updated_at      TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_bot_connectors_provider ON bot_connectors(provider, updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS bot_suggestions (
+      id                 TEXT PRIMARY KEY,
+      fingerprint        TEXT NOT NULL DEFAULT '',
+      source             TEXT NOT NULL DEFAULT 'system',
+      severity           TEXT NOT NULL DEFAULT 'info'
+                         CHECK (severity IN ('info', 'warn', 'high')),
+      title              TEXT NOT NULL,
+      description        TEXT NOT NULL DEFAULT '',
+      recommended_action TEXT NOT NULL DEFAULT '',
+      owner_bot_id       TEXT NOT NULL DEFAULT '',
+      related_item_id    INTEGER REFERENCES bot_items(id) ON DELETE SET NULL,
+      related_job_id     TEXT NOT NULL DEFAULT '',
+      related_event_seq  INTEGER DEFAULT NULL,
+      payload_json       TEXT NOT NULL DEFAULT '{}',
+      status             TEXT NOT NULL DEFAULT 'pending'
+                         CHECK (status IN ('pending', 'accepted', 'dismissed')),
+      accepted_item_id   INTEGER REFERENCES bot_items(id) ON DELETE SET NULL,
+      created_at         TEXT NOT NULL,
+      updated_at         TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_bot_suggestions_status ON bot_suggestions(status, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_bot_suggestions_fingerprint ON bot_suggestions(fingerprint, status);
+
+    CREATE TABLE IF NOT EXISTS bot_kv_settings (
+      key             TEXT PRIMARY KEY,
+      value_json      TEXT NOT NULL DEFAULT '{}',
+      updated_at      TEXT NOT NULL
+    );
+  `)
+  try {
+    db.exec("ALTER TABLE bot_triggers ADD COLUMN timezone TEXT NOT NULL DEFAULT ''")
+  } catch {
+    // 列已存在时忽略
+  }
+}
+
+function migrateLegacyTriggersIfNeeded(db) {
+  try {
+    const countRow = db.prepare('SELECT COUNT(*) AS cnt FROM bot_triggers').get()
+    if (Number(countRow?.cnt || 0) > 0) return
+    const legacyFile = statePath(process.cwd(), 'dsh', 'bot-triggers.json')
+    if (!fs.existsSync(legacyFile)) return
+    const raw = fs.readFileSync(legacyFile, 'utf8')
+    const arr = safeJsonParse(raw, [])
+    if (!Array.isArray(arr) || arr.length === 0) return
+    const stmt = db.prepare(`
+      INSERT OR IGNORE INTO bot_triggers (
+        id, bot_id, item_id, name, kind, schedule, event_filter, deadline_at,
+        once, webhook_secret, prompt, enabled, last_run_at, last_status,
+        last_summary, next_run_at, updated_at
+      ) VALUES (?, ?, NULL, ?, ?, ?, '', '', 0, '', ?, ?, ?, ?, ?, '', ?)
+    `)
+    const ts = nowIso()
+    for (const row of arr) {
+      if (!row?.id || !row?.botId || !row?.prompt) continue
+      const kind = ['cron', 'webhook', 'wait'].includes(row.kind) ? row.kind : 'cron'
+      stmt.run(
+        String(row.id),
+        String(row.botId),
+        String(row.name || row.id),
+        kind,
+        String(row.schedule || ''),
+        String(row.prompt),
+        row.enabled === false ? 0 : 1,
+        String(row.lastRunAt || ''),
+        String(row.lastStatus || ''),
+        String(row.lastSummary || ''),
+        String(row.updatedAt || ts),
+      )
+    }
+    const bakFile = `${legacyFile}.bak`
+    if (!fs.existsSync(bakFile)) {
+      fs.copyFileSync(legacyFile, bakFile)
+    }
+  } catch {
+    // 迁移失败不阻断启动
+  }
+}
+
+export function getBotDb({ autoRecover = false } = {}) {
+  const targetPath = botDbPath()
+  if (cachedDb && cachedDbPath === targetPath) {
+    if (autoRecover && recoveredDbPath !== targetPath) {
+      recoveredDbPath = targetPath
+      recoverOrphanBotJobs()
+    }
+    return cachedDb
+  }
+  closeBotDb()
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true })
+  const db = new DatabaseSync(targetPath)
+  initSchema(db)
+  migrateLegacyTriggersIfNeeded(db)
+  cachedDb = db
+  cachedDbPath = targetPath
+  if (autoRecover) {
+    recoveredDbPath = targetPath
+    recoverOrphanBotJobs()
+  }
+  return cachedDb
+}
+
+export function closeBotDb() {
+  if (cachedDb) {
+    try {
+      cachedDb.close()
+    } catch {}
+  }
+  cachedDb = null
+  cachedDbPath = ''
+  recoveredDbPath = ''
+}
+
+// ============================================================================
+// Items CRUD & 乐观锁
+// ============================================================================
+
+function mapItemRow(row) {
+  if (!row) return null
+  return {
+    id: Number(row.id),
+    title: row.title,
+    description: row.description,
+    doneMeans: row.done_means,
+    ownerBotId: row.owner_bot_id,
+    sessionId: row.session_id,
+    status: row.status,
+    waitingNote: row.waiting_note,
+    version: Number(row.version),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }
+}
+
+export function createBotItem({
+  title,
+  description = '',
+  doneMeans = '',
+  ownerBotId = '',
+  sessionId = '',
+  status = 'in_progress',
+  waitingNote = '',
+} = {}) {
+  const cleanTitle = String(title || '').trim()
+  const cleanOwner = String(ownerBotId || '').trim()
+  if (!cleanTitle) throw new Error('Item 缺少 title')
+  if (!cleanOwner) throw new Error('Item 缺少 ownerBotId')
+  const st = VALID_ITEM_STATUSES.has(status) ? status : 'in_progress'
+  const ts = nowIso()
+  const db = getBotDb()
+  const info = db
+    .prepare(
+      `INSERT INTO bot_items (
+        title, description, done_means, owner_bot_id, session_id, status, waiting_note, version, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+    )
+    .run(
+      cleanTitle,
+      String(description || ''),
+      String(doneMeans || ''),
+      cleanOwner,
+      String(sessionId || ''),
+      st,
+      String(waitingNote || ''),
+      ts,
+      ts,
+    )
+  return getBotItem(Number(info.lastInsertRowid))
+}
+
+export function getBotItem(id) {
+  const numId = Number(id)
+  if (!Number.isInteger(numId) || numId <= 0) return null
+  const db = getBotDb()
+  const row = db.prepare('SELECT * FROM bot_items WHERE id = ?').get(numId)
+  return mapItemRow(row)
+}
+
+export function listBotItems({ status = '', sessionId = '', limit = 50, offset = 0 } = {}) {
+  const db = getBotDb()
+  const clauses = []
+  const params = []
+  if (status && VALID_ITEM_STATUSES.has(status)) {
+    clauses.push('status = ?')
+    params.push(status)
+  }
+  if (sessionId) {
+    clauses.push('session_id = ?')
+    params.push(String(sessionId))
+  }
+  const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''
+  const lim = Math.max(1, Math.min(200, Number(limit) || 50))
+  const off = Math.max(0, Number(offset) || 0)
+  const rows = db
+    .prepare(`SELECT * FROM bot_items ${where} ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`)
+    .all(...params, lim, off)
+  const totalRow = db.prepare(`SELECT COUNT(*) AS cnt FROM bot_items ${where}`).get(...params)
+  return {
+    items: rows.map(mapItemRow),
+    total: Number(totalRow?.cnt || 0),
+    limit: lim,
+    offset: off,
+  }
+}
+
+export function countActiveWorkForItem(itemId) {
+  const numId = Number(itemId)
+  if (!Number.isInteger(numId) || numId <= 0) return { runningJobs: 0, pendingDelegations: 0 }
+  const db = getBotDb()
+  const j = db
+    .prepare("SELECT COUNT(*) AS cnt FROM bot_jobs WHERE item_id = ? AND status IN ('queued', 'running', 'needs_input')")
+    .get(numId)
+  const d = db
+    .prepare("SELECT COUNT(*) AS cnt FROM bot_delegations WHERE item_id = ? AND status = 'pending'")
+    .get(numId)
+  return {
+    runningJobs: Number(j?.cnt || 0),
+    pendingDelegations: Number(d?.cnt || 0),
+  }
+}
+
+/**
+ * 更新 Item（支持乐观锁 version 校验）。
+ * 若传入 expectedVersion（或回退读取 version）且不匹配，返回 { ok: false, code: 'VERSION_CONFLICT', status: 409, currentVersion, item }。
+ */
+export function updateBotItem(
+  id,
+  { title, description, doneMeans, status, waitingNote, expectedVersion, version, force = false } = {},
+) {
+  const numId = Number(id)
+  if (!Number.isInteger(numId) || numId <= 0) {
+    return { ok: false, code: 'NOT_FOUND', status: 404, error: `Item 不存在：${id}` }
+  }
+  const current = getBotItem(numId)
+  if (!current) {
+    return { ok: false, code: 'NOT_FOUND', status: 404, error: `Item 不存在：${id}` }
+  }
+  if (status !== undefined && !VALID_ITEM_STATUSES.has(status)) {
+    return { ok: false, code: 'INVALID_STATUS', status: 400, error: `非法 Item 状态：${status}` }
+  }
+  if (status === 'done' && !force) {
+    const active = countActiveWorkForItem(numId)
+    if (active.runningJobs > 0 || active.pendingDelegations > 0) {
+      return {
+        ok: false,
+        code: 'ITEM_HAS_ACTIVE_WORK',
+        status: 409,
+        error: `Item #${numId} 仍有未完成任务（runningJobs=${active.runningJobs}, pendingDelegations=${active.pendingDelegations}），传 force=true 可强制关闭`,
+        active,
+      }
+    }
+  }
+
+  const nextTitle = title !== undefined ? String(title).trim() : current.title
+  const nextDesc = description !== undefined ? String(description) : current.description
+  const nextDoneMeans = doneMeans !== undefined ? String(doneMeans) : current.doneMeans
+  const nextStatus = status !== undefined ? status : current.status
+  const nextWaiting = waitingNote !== undefined ? String(waitingNote) : current.waitingNote
+  const rawExpectedVersion = expectedVersion ?? version
+  const checkVersion = rawExpectedVersion !== undefined && rawExpectedVersion !== null ? Number(rawExpectedVersion) : current.version
+  const ts = nowIso()
+
+  const db = getBotDb()
+  const info = db
+    .prepare(
+      `UPDATE bot_items
+       SET title = ?, description = ?, done_means = ?, status = ?, waiting_note = ?,
+           version = version + 1, updated_at = ?
+       WHERE id = ? AND version = ?`,
+    )
+    .run(nextTitle, nextDesc, nextDoneMeans, nextStatus, nextWaiting, ts, numId, checkVersion)
+
+  if (Number(info.changes) === 0) {
+    const latest = getBotItem(numId)
+    return {
+      ok: false,
+      code: 'VERSION_CONFLICT',
+      status: 409,
+      error: `乐观锁冲突：期望版本 ${checkVersion}，当前版本 ${latest?.version ?? '?'}`,
+      currentVersion: latest?.version ?? null,
+      item: latest,
+    }
+  }
+  return { ok: true, item: getBotItem(numId) }
+}
+
+function mapCommentRow(row) {
+  if (!row) return null
+  return {
+    id: Number(row.id),
+    itemId: Number(row.item_id),
+    authorKind: row.author_kind,
+    authorId: row.author_id,
+    body: row.body,
+    asks: safeJsonParse(row.asks_json, []),
+    attachments: safeJsonParse(row.attachments_json, []),
+    createdAt: row.created_at,
+  }
+}
+
+export function addBotItemComment({
+  itemId,
+  authorKind = 'owner',
+  authorId = 'owner',
+  body = '',
+  asks = [],
+  attachments = [],
+} = {}) {
+  const numId = Number(itemId)
+  if (!Number.isInteger(numId) || numId <= 0) throw new Error(`无效 itemId：${itemId}`)
+  const kind = ['owner', 'bot', 'system'].includes(authorKind) ? authorKind : 'owner'
+  const ts = nowIso()
+  const db = getBotDb()
+  const info = db
+    .prepare(
+      `INSERT INTO bot_item_comments (item_id, author_kind, author_id, body, asks_json, attachments_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      numId,
+      kind,
+      String(authorId || kind),
+      String(body || ''),
+      JSON.stringify(Array.isArray(asks) ? asks : []),
+      JSON.stringify(Array.isArray(attachments) ? attachments : []),
+      ts,
+    )
+  const row = db.prepare('SELECT * FROM bot_item_comments WHERE id = ?').get(Number(info.lastInsertRowid))
+  return mapCommentRow(row)
+}
+
+export function listBotItemComments(itemId) {
+  const numId = Number(itemId)
+  if (!Number.isInteger(numId) || numId <= 0) return []
+  const db = getBotDb()
+  const rows = db.prepare('SELECT * FROM bot_item_comments WHERE item_id = ? ORDER BY id ASC').all(numId)
+  return rows.map(mapCommentRow)
+}
+
+// ============================================================================
+// Jobs CRUD & 孤儿任务恢复
+// ============================================================================
+
+function mapJobRow(row) {
+  if (!row) return null
+  const result = safeJsonParse(row.result_json, null)
+  const dagSpec = safeJsonParse(row.dag_spec_json, null)
+  return {
+    jobId: row.job_id,
+    itemId: row.item_id != null ? Number(row.item_id) : null,
+    parentJobId: row.parent_job_id,
+    sessionId: row.session_id,
+    kind: row.kind,
+    botId: row.bot_id,
+    task: row.task,
+    status: row.status,
+    dagSpec: dagSpec && Object.keys(dagSpec).length > 0 ? dagSpec : null,
+    result: result && Object.keys(result).length > 0 ? result : null,
+    summary: result?.summary || row.error || '',
+    error: row.error,
+    workspacePath: row.workspace_path,
+    startedAt: row.started_at,
+    finishedAt: row.finished_at,
+    updatedAt: row.updated_at,
+  }
+}
+
+export function insertBotJob({
+  jobId,
+  itemId = null,
+  parentJobId = '',
+  sessionId = '',
+  kind = 'single',
+  botId = '',
+  task = '',
+  status = 'running',
+  dagSpec = null,
+  workspacePath = '',
+  startedAt = nowIso(),
+} = {}) {
+  const db = getBotDb()
+  const ts = nowIso()
+  db.prepare(
+    `INSERT INTO bot_jobs (
+      job_id, item_id, parent_job_id, session_id, kind, bot_id, task, status,
+      dag_spec_json, result_json, error, workspace_path, started_at, finished_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', '', ?, ?, '', ?)`,
+  ).run(
+    String(jobId),
+    itemId != null ? Number(itemId) : null,
+    String(parentJobId || ''),
+    String(sessionId || ''),
+    ['single', 'dag', 'dag_node'].includes(kind) ? kind : 'single',
+    String(botId || ''),
+    String(task || ''),
+    VALID_JOB_STATUSES.has(status) ? status : 'running',
+    JSON.stringify(dagSpec || {}),
+    String(workspacePath || ''),
+    String(startedAt),
+    ts,
+  )
+  return getBotJobRow(jobId)
+}
+
+export function updateBotJob(jobId, { status, result, error, finishedAt } = {}) {
+  const db = getBotDb()
+  const existing = getBotJobRow(jobId)
+  if (!existing) return null
+  const nextStatus = status && VALID_JOB_STATUSES.has(status) ? status : existing.status
+  const nextResult = result !== undefined ? result : existing.result
+  const nextError = error !== undefined ? String(error) : existing.error
+  const nextFinished = finishedAt !== undefined ? String(finishedAt) : existing.finishedAt
+  const ts = nowIso()
+  db.prepare(
+    `UPDATE bot_jobs
+     SET status = ?, result_json = ?, error = ?, finished_at = ?, updated_at = ?
+     WHERE job_id = ?`,
+  ).run(nextStatus, JSON.stringify(nextResult || {}), nextError, nextFinished, ts, String(jobId))
+  return getBotJobRow(jobId)
+}
+
+export function getBotJobRow(jobId) {
+  const jid = String(jobId || '').trim()
+  if (!jid) return null
+  const db = getBotDb()
+  const row = db.prepare('SELECT * FROM bot_jobs WHERE job_id = ?').get(jid)
+  return mapJobRow(row)
+}
+
+export function listBotJobRows({ itemId = null, status = '', sessionId = '', limit = 100 } = {}) {
+  const db = getBotDb()
+  const clauses = []
+  const params = []
+  if (itemId != null && Number.isInteger(Number(itemId))) {
+    clauses.push('item_id = ?')
+    params.push(Number(itemId))
+  }
+  if (status && VALID_JOB_STATUSES.has(status)) {
+    clauses.push('status = ?')
+    params.push(status)
+  }
+  if (sessionId) {
+    clauses.push('session_id = ?')
+    params.push(String(sessionId))
+  }
+  const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''
+  const lim = Math.max(1, Math.min(500, Number(limit) || 100))
+  const rows = db
+    .prepare(`SELECT * FROM bot_jobs ${where} ORDER BY started_at DESC, rowid DESC LIMIT ?`)
+    .all(...params, lim)
+  return rows.map(mapJobRow)
+}
+
+/**
+ * 服务启动崩溃恢复：将残留 status='running' 的孤儿任务标为 failed，
+ * 并向关联 Item 写入系统评论。
+ */
+export function recoverOrphanBotJobs() {
+  const db = getBotDb()
+  const orphans = db.prepare("SELECT * FROM bot_jobs WHERE status = 'running'").all()
+  if (!orphans.length) return []
+  const ts = nowIso()
+  const reason = '服务重启导致任务中断，可点击重试'
+  const updateStmt = db.prepare(
+    "UPDATE bot_jobs SET status = 'failed', error = ?, finished_at = ?, updated_at = ? WHERE job_id = ?",
+  )
+  const recovered = []
+  for (const row of orphans) {
+    updateStmt.run(reason, ts, ts, row.job_id)
+    if (row.item_id != null) {
+      try {
+        addBotItemComment({
+          itemId: Number(row.item_id),
+          authorKind: 'system',
+          authorId: 'system',
+          body: `后台任务 ${row.job_id} 因服务重启中断，已自动标记为失败，可点击重试。`,
+        })
+      } catch {}
+    }
+    recovered.push(getBotJobRow(row.job_id))
+  }
+  return recovered
+}
+
+// ============================================================================
+// Delegations CRUD（ask_owner 挂起与断点恢复）
+// ============================================================================
+
+function mapDelegationRow(row) {
+  if (!row) return null
+  return {
+    taskId: row.task_id,
+    jobId: row.job_id,
+    itemId: row.item_id != null ? Number(row.item_id) : null,
+    botId: row.bot_id,
+    task: row.task,
+    context: row.context,
+    messages: safeJsonParse(row.messages_json, []),
+    question: row.question,
+    options: safeJsonParse(row.options_json, []),
+    recommendedIdx: row.recommended_idx != null ? Number(row.recommended_idx) : null,
+    depth: Number(row.depth),
+    callChain: safeJsonParse(row.call_chain_json, []),
+    status: row.status,
+    answer: row.answer,
+    createdAt: row.created_at,
+    answeredAt: row.answered_at,
+  }
+}
+
+export function createBotDelegation({
+  taskId,
+  jobId = '',
+  itemId = null,
+  botId,
+  task,
+  context = '',
+  messages = [],
+  question,
+  options = [],
+  recommendedIdx = null,
+  depth = 0,
+  callChain = [],
+} = {}) {
+  const db = getBotDb()
+  const ts = nowIso()
+  db.prepare(
+    `INSERT INTO bot_delegations (
+      task_id, job_id, item_id, bot_id, task, context, messages_json,
+      question, options_json, recommended_idx, depth, call_chain_json,
+      status, answer, created_at, answered_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', ?, '')`,
+  ).run(
+    String(taskId),
+    String(jobId || ''),
+    itemId != null ? Number(itemId) : null,
+    String(botId || ''),
+    String(task || ''),
+    String(context || ''),
+    JSON.stringify(Array.isArray(messages) ? messages : []),
+    String(question || ''),
+    JSON.stringify(Array.isArray(options) ? options : []),
+    recommendedIdx != null ? Number(recommendedIdx) : null,
+    Number(depth || 0),
+    JSON.stringify(Array.isArray(callChain) ? callChain : []),
+    ts,
+  )
+  return getBotDelegation(taskId)
+}
+
+export function getBotDelegation(taskId) {
+  const tid = String(taskId || '').trim()
+  if (!tid) return null
+  const db = getBotDb()
+  const row = db.prepare('SELECT * FROM bot_delegations WHERE task_id = ?').get(tid)
+  return mapDelegationRow(row)
+}
+
+export function listBotDelegations({ status = '', itemId = null, limit = 100 } = {}) {
+  const db = getBotDb()
+  const clauses = []
+  const params = []
+  if (status && ['pending', 'answered', 'cancelled'].includes(status)) {
+    clauses.push('status = ?')
+    params.push(status)
+  }
+  if (itemId != null && Number.isInteger(Number(itemId))) {
+    clauses.push('item_id = ?')
+    params.push(Number(itemId))
+  }
+  const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''
+  const lim = Math.max(1, Math.min(500, Number(limit) || 100))
+  const rows = db
+    .prepare(`SELECT * FROM bot_delegations ${where} ORDER BY created_at DESC LIMIT ?`)
+    .all(...params, lim)
+  return rows.map(mapDelegationRow)
+}
+
+export function markBotDelegationAnswered(taskId, answer) {
+  const tid = String(taskId || '').trim()
+  const db = getBotDb()
+  const ts = nowIso()
+  const info = db
+    .prepare(
+      "UPDATE bot_delegations SET status = 'answered', answer = ?, answered_at = ? WHERE task_id = ? AND status = 'pending'",
+    )
+    .run(String(answer || ''), ts, tid)
+  if (Number(info.changes) === 0) return null
+  return getBotDelegation(tid)
+}
+
+// ============================================================================
+// Events 审计与断线补发
+// ============================================================================
+
+export function appendBotEvent({ eventType, itemId = null, jobId = '', sessionId = '', payload = {} } = {}) {
+  const db = getBotDb()
+  const ts = nowIso()
+  const info = db
+    .prepare(
+      `INSERT INTO bot_events (event_type, item_id, job_id, session_id, payload_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      String(eventType || 'unknown'),
+      itemId != null ? Number(itemId) : null,
+      String(jobId || ''),
+      String(sessionId || ''),
+      JSON.stringify(payload ?? {}),
+      ts,
+    )
+  return {
+    seq: Number(info.lastInsertRowid),
+    eventType: String(eventType || 'unknown'),
+    itemId: itemId != null ? Number(itemId) : null,
+    jobId: String(jobId || ''),
+    sessionId: String(sessionId || ''),
+    timestamp: ts,
+    payload: payload ?? {},
+  }
+}
+
+export function listBotEventsAfter(lastSeq = 0, { sessionId = '', limit = 200 } = {}) {
+  const db = getBotDb()
+  const seq = Math.max(0, Number(lastSeq) || 0)
+  const lim = Math.max(1, Math.min(1000, Number(limit) || 200))
+  const rows = sessionId
+    ? db
+        .prepare(
+          "SELECT * FROM bot_events WHERE seq > ? AND (session_id = ? OR session_id = '') ORDER BY seq ASC LIMIT ?",
+        )
+        .all(seq, String(sessionId), lim)
+    : db.prepare('SELECT * FROM bot_events WHERE seq > ? ORDER BY seq ASC LIMIT ?').all(seq, lim)
+  return rows.map((row) => ({
+    seq: Number(row.seq),
+    eventType: row.event_type,
+    itemId: row.item_id != null ? Number(row.item_id) : null,
+    jobId: row.job_id,
+    sessionId: row.session_id,
+    timestamp: row.created_at,
+    payload: safeJsonParse(row.payload_json, {}),
+  }))
+}
+
+// ============================================================================
+// Triggers & Trigger Runs CRUD
+// ============================================================================
+
+function mapTriggerRow(row) {
+  if (!row) return null
+  return {
+    id: row.id,
+    botId: row.bot_id,
+    itemId: row.item_id != null ? Number(row.item_id) : null,
+    name: row.name,
+    kind: row.kind,
+    schedule: row.schedule || '',
+    timezone: row.timezone || '',
+    eventFilter: row.event_filter || '',
+    deadlineAt: row.deadline_at || '',
+    once: Number(row.once || 0) === 1,
+    webhookSecret: row.webhook_secret || '',
+    prompt: row.prompt || '',
+    enabled: Number(row.enabled ?? 1) === 1,
+    lastRunAt: row.last_run_at || '',
+    lastStatus: row.last_status || '',
+    lastSummary: row.last_summary || '',
+    nextRunAt: row.next_run_at || '',
+    updatedAt: row.updated_at || '',
+  }
+}
+
+export function listBotTriggerRows({ kind = '', enabled = null, botId = '' } = {}) {
+  const db = getBotDb()
+  const clauses = []
+  const params = []
+  if (kind && ['cron', 'webhook', 'wait'].includes(kind)) {
+    clauses.push('kind = ?')
+    params.push(kind)
+  }
+  if (enabled !== null && enabled !== undefined) {
+    clauses.push('enabled = ?')
+    params.push(enabled ? 1 : 0)
+  }
+  if (botId) {
+    clauses.push('bot_id = ?')
+    params.push(String(botId))
+  }
+  const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''
+  const rows = db.prepare(`SELECT * FROM bot_triggers ${where} ORDER BY updated_at DESC, id ASC`).all(...params)
+  return rows.map(mapTriggerRow)
+}
+
+export function getBotTriggerRow(id) {
+  const tid = String(id || '').trim()
+  if (!tid) return null
+  const db = getBotDb()
+  const row = db.prepare('SELECT * FROM bot_triggers WHERE id = ?').get(tid)
+  return mapTriggerRow(row)
+}
+
+export function upsertBotTriggerRow(trigger) {
+  const db = getBotDb()
+  const ts = nowIso()
+  db.prepare(
+    `INSERT INTO bot_triggers (
+      id, bot_id, item_id, name, kind, schedule, timezone, event_filter, deadline_at,
+      once, webhook_secret, prompt, enabled, last_run_at, last_status,
+      last_summary, next_run_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      bot_id = excluded.bot_id,
+      item_id = excluded.item_id,
+      name = excluded.name,
+      kind = excluded.kind,
+      schedule = excluded.schedule,
+      timezone = excluded.timezone,
+      event_filter = excluded.event_filter,
+      deadline_at = excluded.deadline_at,
+      once = excluded.once,
+      webhook_secret = excluded.webhook_secret,
+      prompt = excluded.prompt,
+      enabled = excluded.enabled,
+      last_run_at = excluded.last_run_at,
+      last_status = excluded.last_status,
+      last_summary = excluded.last_summary,
+      next_run_at = excluded.next_run_at,
+      updated_at = excluded.updated_at`,
+  ).run(
+    String(trigger.id),
+    String(trigger.botId),
+    trigger.itemId != null ? Number(trigger.itemId) : null,
+    String(trigger.name || trigger.id),
+    String(trigger.kind || 'cron'),
+    String(trigger.schedule || ''),
+    String(trigger.timezone || ''),
+    String(trigger.eventFilter || ''),
+    String(trigger.deadlineAt || ''),
+    trigger.once ? 1 : 0,
+    String(trigger.webhookSecret || ''),
+    String(trigger.prompt || ''),
+    trigger.enabled === false ? 0 : 1,
+    String(trigger.lastRunAt || ''),
+    String(trigger.lastStatus || ''),
+    String(trigger.lastSummary || ''),
+    String(trigger.nextRunAt || ''),
+    ts,
+  )
+  return getBotTriggerRow(trigger.id)
+}
+
+export function deleteBotTriggerRow(id) {
+  const tid = String(id || '').trim()
+  if (!tid) return false
+  const db = getBotDb()
+  const info = db.prepare('DELETE FROM bot_triggers WHERE id = ?').run(tid)
+  return Number(info.changes) > 0
+}
+
+export function updateBotTriggerRunState(id, patch = {}) {
+  const tid = String(id || '').trim()
+  if (!tid) return null
+  const db = getBotDb()
+  const sets = ['updated_at = ?']
+  const params = [nowIso()]
+  if (patch.enabled !== undefined) {
+    sets.push('enabled = ?')
+    params.push(patch.enabled ? 1 : 0)
+  }
+  if (patch.lastRunAt !== undefined) {
+    sets.push('last_run_at = ?')
+    params.push(String(patch.lastRunAt || ''))
+  }
+  if (patch.lastStatus !== undefined) {
+    sets.push('last_status = ?')
+    params.push(String(patch.lastStatus || ''))
+  }
+  if (patch.lastSummary !== undefined) {
+    sets.push('last_summary = ?')
+    params.push(String(patch.lastSummary || '').slice(0, 400))
+  }
+  if (patch.nextRunAt !== undefined) {
+    sets.push('next_run_at = ?')
+    params.push(String(patch.nextRunAt || ''))
+  }
+  params.push(tid)
+  db.prepare(`UPDATE bot_triggers SET ${sets.join(', ')} WHERE id = ?`).run(...params)
+  return getBotTriggerRow(tid)
+}
+
+/**
+ * 原子抢占一次性触发器（enabled: 1 -> 0），确保事件与 Deadline 并发到达时仅触发一次。
+ */
+export function claimBotTriggerOnce(id) {
+  const tid = String(id || '').trim()
+  if (!tid) return false
+  const db = getBotDb()
+  const info = db
+    .prepare('UPDATE bot_triggers SET enabled = 0, updated_at = ? WHERE id = ? AND enabled = 1')
+    .run(nowIso(), tid)
+  return Number(info.changes) > 0
+}
+
+export function insertBotTriggerRun({
+  triggerId,
+  jobId = '',
+  status = 'done',
+  reason = '',
+  summary = '',
+  startedAt = '',
+  finishedAt = '',
+} = {}) {
+  const db = getBotDb()
+  const ts = nowIso()
+  const info = db
+    .prepare(
+      `INSERT INTO bot_trigger_runs (trigger_id, job_id, status, reason, summary, started_at, finished_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      String(triggerId || ''),
+      String(jobId || ''),
+      String(status || 'done'),
+      String(reason || ''),
+      String(summary || '').slice(0, 800),
+      String(startedAt || ts),
+      String(finishedAt || ts),
+    )
+  return {
+    id: Number(info.lastInsertRowid),
+    triggerId: String(triggerId || ''),
+    jobId: String(jobId || ''),
+    status: String(status || 'done'),
+    reason: String(reason || ''),
+    summary: String(summary || '').slice(0, 800),
+    startedAt: String(startedAt || ts),
+    finishedAt: String(finishedAt || ts),
+  }
+}
+
+export function listBotTriggerRuns(triggerId = '', { limit = 50 } = {}) {
+  const db = getBotDb()
+  const lim = Math.max(1, Math.min(200, Number(limit) || 50))
+  const tid = String(triggerId || '').trim()
+  const rows = tid
+    ? db
+        .prepare('SELECT * FROM bot_trigger_runs WHERE trigger_id = ? ORDER BY id DESC LIMIT ?')
+        .all(tid, lim)
+    : db.prepare('SELECT * FROM bot_trigger_runs ORDER BY id DESC LIMIT ?').all(lim)
+  return rows.map((row) => ({
+    id: Number(row.id),
+    triggerId: row.trigger_id,
+    jobId: row.job_id,
+    status: row.status,
+    reason: row.reason,
+    summary: row.summary,
+    startedAt: row.started_at,
+    finishedAt: row.finished_at,
+  }))
+}
+
+// ============================================================================
+// Multi-Bot Group Chats CRUD
+// ============================================================================
+
+function mapGroupRow(row) {
+  if (!row) return null
+  return {
+    id: row.id,
+    name: row.name,
+    memberBotIds: safeJsonParse(row.member_bot_ids, []),
+    defaultBotId: row.default_bot_id || '',
+    sessionId: row.session_id || '',
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }
+}
+
+export function createBotGroupRow({ id, name, memberBotIds = [], defaultBotId = '', sessionId = '' } = {}) {
+  const db = getBotDb()
+  const ts = nowIso()
+  const gid = String(id || `grp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`).trim()
+  const members = Array.isArray(memberBotIds) ? [...new Set(memberBotIds.map((x) => String(x || '').trim()).filter(Boolean))] : []
+  const defBot = String(defaultBotId || members[0] || '').trim()
+  db.prepare(
+    `INSERT INTO bot_group_chats (id, name, member_bot_ids, default_bot_id, session_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ).run(gid, String(name || '多 Bot 协作群').trim(), JSON.stringify(members), defBot, String(sessionId || ''), ts, ts)
+  return getBotGroupRow(gid)
+}
+
+export function getBotGroupRow(groupId) {
+  const gid = String(groupId || '').trim()
+  if (!gid) return null
+  const db = getBotDb()
+  const row = db.prepare('SELECT * FROM bot_group_chats WHERE id = ?').get(gid)
+  return mapGroupRow(row)
+}
+
+export function listBotGroupRows() {
+  const db = getBotDb()
+  const rows = db.prepare('SELECT * FROM bot_group_chats ORDER BY updated_at DESC').all()
+  return rows.map(mapGroupRow)
+}
+
+export function updateBotGroupRow(groupId, { name, memberBotIds, defaultBotId } = {}) {
+  const gid = String(groupId || '').trim()
+  const current = getBotGroupRow(gid)
+  if (!current) return null
+  const db = getBotDb()
+  const nextName = name !== undefined ? String(name || current.name).trim() : current.name
+  const nextMembers =
+    memberBotIds !== undefined
+      ? [...new Set((Array.isArray(memberBotIds) ? memberBotIds : []).map((x) => String(x || '').trim()).filter(Boolean))]
+      : current.memberBotIds
+  const nextDefault =
+    defaultBotId !== undefined ? String(defaultBotId || '').trim() : current.defaultBotId || nextMembers[0] || ''
+  db.prepare(
+    'UPDATE bot_group_chats SET name = ?, member_bot_ids = ?, default_bot_id = ?, updated_at = ? WHERE id = ?',
+  ).run(nextName, JSON.stringify(nextMembers), nextDefault, nowIso(), gid)
+  return getBotGroupRow(gid)
+}
+
+function mapGroupMessageRow(row) {
+  if (!row) return null
+  return {
+    id: Number(row.id),
+    groupId: row.group_id,
+    senderKind: row.sender_kind,
+    senderId: row.sender_id,
+    senderName: row.sender_name,
+    content: row.content,
+    mentions: safeJsonParse(row.mentions_json, []),
+    relayDepth: Number(row.relay_depth || 0),
+    itemId: row.item_id != null ? Number(row.item_id) : null,
+    createdAt: row.created_at,
+  }
+}
+
+export function insertBotGroupMessage({
+  groupId,
+  senderKind = 'owner',
+  senderId = 'owner',
+  senderName = '',
+  content = '',
+  mentions = [],
+  relayDepth = 0,
+  itemId = null,
+} = {}) {
+  const db = getBotDb()
+  const ts = nowIso()
+  const info = db
+    .prepare(
+      `INSERT INTO bot_group_messages (
+        group_id, sender_kind, sender_id, sender_name, content, mentions_json, relay_depth, item_id, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      String(groupId),
+      String(senderKind),
+      String(senderId),
+      String(senderName || senderId),
+      String(content || ''),
+      JSON.stringify(Array.isArray(mentions) ? mentions : []),
+      Number(relayDepth || 0),
+      itemId != null ? Number(itemId) : null,
+      ts,
+    )
+  db.prepare('UPDATE bot_group_chats SET updated_at = ? WHERE id = ?').run(ts, String(groupId))
+  return getBotGroupMessageRow(Number(info.lastInsertRowid))
+}
+
+export function getBotGroupMessageRow(messageId) {
+  const id = Number(messageId)
+  if (!Number.isInteger(id) || id <= 0) return null
+  const db = getBotDb()
+  const row = db.prepare('SELECT * FROM bot_group_messages WHERE id = ?').get(id)
+  return mapGroupMessageRow(row)
+}
+
+export function listBotGroupMessageRows(groupId, { limit = 200 } = {}) {
+  const gid = String(groupId || '').trim()
+  if (!gid) return []
+  const db = getBotDb()
+  const lim = Math.max(1, Math.min(500, Number(limit) || 200))
+  const rows = db
+    .prepare('SELECT * FROM bot_group_messages WHERE group_id = ? ORDER BY id ASC LIMIT ?')
+    .all(gid, lim)
+  return rows.map(mapGroupMessageRow)
+}
+
+export function linkGroupMessageItem(messageId, itemId) {
+  const id = Number(messageId)
+  if (!Number.isInteger(id) || id <= 0) return null
+  const db = getBotDb()
+  db.prepare('UPDATE bot_group_messages SET item_id = ? WHERE id = ?').run(Number(itemId), id)
+  return getBotGroupMessageRow(id)
+}
+
+// ============================================================================
+// P2: bot_artifacts CRUD
+// ============================================================================
+
+function mapArtifactRow(row, { includeContent = true } = {}) {
+  if (!row) return null
+  const base = {
+    id: row.id,
+    title: row.title,
+    kind: row.kind,
+    mimeType: row.mime_type,
+    sizeBytes: Number(row.size_bytes || 0),
+    summary: row.summary || '',
+    metadata: safeJsonParse(row.metadata_json, {}),
+    itemId: row.item_id != null ? Number(row.item_id) : null,
+    sessionId: row.session_id || '',
+    groupId: row.group_id || '',
+    createdBy: row.created_by || 'system',
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }
+  if (includeContent) {
+    base.content = row.content || ''
+  }
+  return base
+}
+
+export function insertBotArtifactRow({
+  id,
+  title,
+  kind,
+  mimeType,
+  content = '',
+  sizeBytes = 0,
+  summary = '',
+  metadata = {},
+  itemId = null,
+  sessionId = '',
+  groupId = '',
+  createdBy = 'system',
+} = {}) {
+  const db = getBotDb()
+  const ts = nowIso()
+  db.prepare(
+    `INSERT INTO bot_artifacts (
+      id, title, kind, mime_type, content, size_bytes, summary, metadata_json,
+      item_id, session_id, group_id, created_by, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    String(id),
+    String(title || ''),
+    String(kind || 'text'),
+    String(mimeType || 'text/plain'),
+    String(content || ''),
+    Number(sizeBytes || 0),
+    String(summary || ''),
+    JSON.stringify(metadata && typeof metadata === 'object' ? metadata : {}),
+    itemId != null && itemId !== '' ? Number(itemId) : null,
+    String(sessionId || ''),
+    String(groupId || ''),
+    String(createdBy || 'system'),
+    ts,
+    ts,
+  )
+  return getBotArtifactRow(id)
+}
+
+export function getBotArtifactRow(id, { includeContent = true } = {}) {
+  const aid = String(id || '').trim()
+  if (!aid) return null
+  const db = getBotDb()
+  const row = db.prepare('SELECT * FROM bot_artifacts WHERE id = ?').get(aid)
+  return mapArtifactRow(row, { includeContent })
+}
+
+export function listBotArtifactRows({
+  kind = '',
+  itemId = null,
+  sessionId = '',
+  groupId = '',
+  includeContent = false,
+  limit = 100,
+  offset = 0,
+} = {}) {
+  const db = getBotDb()
+  const clauses = []
+  const params = []
+  if (kind) {
+    clauses.push('kind = ?')
+    params.push(String(kind))
+  }
+  if (itemId != null && itemId !== '') {
+    clauses.push('item_id = ?')
+    params.push(Number(itemId))
+  }
+  if (sessionId) {
+    clauses.push('session_id = ?')
+    params.push(String(sessionId))
+  }
+  if (groupId) {
+    clauses.push('group_id = ?')
+    params.push(String(groupId))
+  }
+  const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''
+  const lim = Math.max(1, Math.min(500, Number(limit) || 100))
+  const off = Math.max(0, Number(offset) || 0)
+  const rows = db
+    .prepare(`SELECT * FROM bot_artifacts ${where} ORDER BY updated_at DESC LIMIT ? OFFSET ?`)
+    .all(...params, lim, off)
+  return rows.map((r) => mapArtifactRow(r, { includeContent }))
+}
+
+export function updateBotArtifactRow(id, patch = {}) {
+  const current = getBotArtifactRow(id, { includeContent: true })
+  if (!current) return null
+  const db = getBotDb()
+  const ts = nowIso()
+  const nextTitle = patch.title !== undefined ? String(patch.title) : current.title
+  const nextKind = patch.kind !== undefined ? String(patch.kind) : current.kind
+  const nextMimeType = patch.mimeType !== undefined ? String(patch.mimeType) : current.mimeType
+  const nextContent = patch.content !== undefined ? String(patch.content) : current.content
+  const nextSizeBytes = patch.sizeBytes !== undefined ? Number(patch.sizeBytes) : current.sizeBytes
+  const nextSummary = patch.summary !== undefined ? String(patch.summary) : current.summary
+  const nextMetadata = patch.metadata !== undefined ? patch.metadata : current.metadata
+  const nextItemId =
+    patch.itemId !== undefined ? (patch.itemId != null && patch.itemId !== '' ? Number(patch.itemId) : null) : current.itemId
+  const nextSessionId = patch.sessionId !== undefined ? String(patch.sessionId || '') : current.sessionId
+  const nextGroupId = patch.groupId !== undefined ? String(patch.groupId || '') : current.groupId
+  db.prepare(
+    `UPDATE bot_artifacts
+     SET title = ?, kind = ?, mime_type = ?, content = ?, size_bytes = ?, summary = ?,
+         metadata_json = ?, item_id = ?, session_id = ?, group_id = ?, updated_at = ?
+     WHERE id = ?`,
+  ).run(
+    nextTitle,
+    nextKind,
+    nextMimeType,
+    nextContent,
+    nextSizeBytes,
+    nextSummary,
+    JSON.stringify(nextMetadata && typeof nextMetadata === 'object' ? nextMetadata : {}),
+    nextItemId,
+    nextSessionId,
+    nextGroupId,
+    ts,
+    String(id),
+  )
+  return getBotArtifactRow(id, { includeContent: true })
+}
+
+export function deleteBotArtifactRow(id) {
+  const aid = String(id || '').trim()
+  if (!aid) return false
+  const db = getBotDb()
+  const res = db.prepare('DELETE FROM bot_artifacts WHERE id = ?').run(aid)
+  return Number(res.changes || 0) > 0
+}
+
+// ============================================================================
+// P2: bot_connectors CRUD
+// ============================================================================
+
+function mapConnectorRow(row) {
+  if (!row) return null
+  return {
+    id: row.id,
+    provider: row.provider,
+    name: row.name,
+    authMode: row.auth_mode,
+    config: safeJsonParse(row.config_json, {}),
+    credentialsEnc: row.credentials_enc || '',
+    enabled: Boolean(row.enabled),
+    status: row.status || 'unconfigured',
+    lastTestedAt: row.last_tested_at || '',
+    lastError: row.last_error || '',
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }
+}
+
+export function upsertBotConnectorRow({
+  id,
+  provider,
+  name,
+  authMode = 'token',
+  config = {},
+  credentialsEnc,
+  enabled = true,
+  status = 'unconfigured',
+  lastTestedAt = '',
+  lastError = '',
+} = {}) {
+  const db = getBotDb()
+  const existing = getBotConnectorRow(id)
+  const ts = nowIso()
+  const nextCredsEnc = credentialsEnc !== undefined ? String(credentialsEnc || '') : existing?.credentialsEnc || ''
+  if (!existing) {
+    db.prepare(
+      `INSERT INTO bot_connectors (
+        id, provider, name, auth_mode, config_json, credentials_enc,
+        enabled, status, last_tested_at, last_error, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      String(id),
+      String(provider),
+      String(name || id),
+      authMode === 'oauth' ? 'oauth' : 'token',
+      JSON.stringify(config && typeof config === 'object' ? config : {}),
+      nextCredsEnc,
+      enabled ? 1 : 0,
+      String(status || 'unconfigured'),
+      String(lastTestedAt || ''),
+      String(lastError || ''),
+      ts,
+      ts,
+    )
+  } else {
+    db.prepare(
+      `UPDATE bot_connectors
+       SET provider = ?, name = ?, auth_mode = ?, config_json = ?, credentials_enc = ?,
+           enabled = ?, status = ?, last_tested_at = ?, last_error = ?, updated_at = ?
+       WHERE id = ?`,
+    ).run(
+      String(provider || existing.provider),
+      String(name ?? existing.name),
+      authMode === 'oauth' ? 'oauth' : 'token',
+      JSON.stringify(config && typeof config === 'object' ? config : existing.config),
+      nextCredsEnc,
+      enabled === undefined ? (existing.enabled ? 1 : 0) : enabled ? 1 : 0,
+      String(status ?? existing.status),
+      String(lastTestedAt ?? existing.lastTestedAt),
+      String(lastError ?? existing.lastError),
+      ts,
+      String(id),
+    )
+  }
+  return getBotConnectorRow(id)
+}
+
+export function getBotConnectorRow(id) {
+  const cid = String(id || '').trim()
+  if (!cid) return null
+  const db = getBotDb()
+  const row = db.prepare('SELECT * FROM bot_connectors WHERE id = ?').get(cid)
+  return mapConnectorRow(row)
+}
+
+export function listBotConnectorRows({ provider = '', enabled = null } = {}) {
+  const db = getBotDb()
+  const clauses = []
+  const params = []
+  if (provider) {
+    clauses.push('provider = ?')
+    params.push(String(provider))
+  }
+  if (enabled !== null && enabled !== undefined) {
+    clauses.push('enabled = ?')
+    params.push(enabled ? 1 : 0)
+  }
+  const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''
+  const rows = db.prepare(`SELECT * FROM bot_connectors ${where} ORDER BY updated_at DESC`).all(...params)
+  return rows.map(mapConnectorRow)
+}
+
+export function deleteBotConnectorRow(id) {
+  const cid = String(id || '').trim()
+  if (!cid) return false
+  const db = getBotDb()
+  const res = db.prepare('DELETE FROM bot_connectors WHERE id = ?').run(cid)
+  return Number(res.changes || 0) > 0
+}
+
+export function updateBotConnectorTestState(id, { status, lastTestedAt, lastError = '' } = {}) {
+  const cid = String(id || '').trim()
+  if (!cid) return null
+  const db = getBotDb()
+  const ts = nowIso()
+  db.prepare(
+    `UPDATE bot_connectors
+     SET status = ?, last_tested_at = ?, last_error = ?, updated_at = ?
+     WHERE id = ?`,
+  ).run(String(status || 'connected'), String(lastTestedAt || ts), String(lastError || ''), ts, cid)
+  return getBotConnectorRow(cid)
+}
+
+// ============================================================================
+// P2: bot_suggestions CRUD & bot_kv_settings
+// ============================================================================
+
+function mapSuggestionRow(row) {
+  if (!row) return null
+  return {
+    id: row.id,
+    fingerprint: row.fingerprint || '',
+    source: row.source || 'system',
+    severity: row.severity || 'info',
+    title: row.title,
+    description: row.description || '',
+    recommendedAction: row.recommended_action || '',
+    ownerBotId: row.owner_bot_id || '',
+    relatedItemId: row.related_item_id != null ? Number(row.related_item_id) : null,
+    relatedJobId: row.related_job_id || '',
+    relatedEventSeq: row.related_event_seq != null ? Number(row.related_event_seq) : null,
+    payload: safeJsonParse(row.payload_json, {}),
+    status: row.status || 'pending',
+    acceptedItemId: row.accepted_item_id != null ? Number(row.accepted_item_id) : null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }
+}
+
+export function findPendingSuggestionByFingerprint(fingerprint) {
+  const fp = String(fingerprint || '').trim()
+  if (!fp) return null
+  const db = getBotDb()
+  const row = db
+    .prepare("SELECT * FROM bot_suggestions WHERE fingerprint = ? AND status = 'pending' LIMIT 1")
+    .get(fp)
+  return mapSuggestionRow(row)
+}
+
+export function insertBotSuggestionRow({
+  id,
+  fingerprint = '',
+  source = 'system',
+  severity = 'info',
+  title,
+  description = '',
+  recommendedAction = '',
+  ownerBotId = '',
+  relatedItemId = null,
+  relatedJobId = '',
+  relatedEventSeq = null,
+  payload = {},
+} = {}) {
+  const db = getBotDb()
+  const ts = nowIso()
+  const sev = ['info', 'warn', 'high'].includes(severity) ? severity : 'info'
+  db.prepare(
+    `INSERT INTO bot_suggestions (
+      id, fingerprint, source, severity, title, description, recommended_action,
+      owner_bot_id, related_item_id, related_job_id, related_event_seq,
+      payload_json, status, accepted_item_id, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?, ?)`,
+  ).run(
+    String(id),
+    String(fingerprint || ''),
+    String(source || 'system'),
+    sev,
+    String(title || ''),
+    String(description || ''),
+    String(recommendedAction || ''),
+    String(ownerBotId || ''),
+    relatedItemId != null && relatedItemId !== '' ? Number(relatedItemId) : null,
+    String(relatedJobId || ''),
+    relatedEventSeq != null ? Number(relatedEventSeq) : null,
+    JSON.stringify(payload && typeof payload === 'object' ? payload : {}),
+    ts,
+    ts,
+  )
+  return getBotSuggestionRow(id)
+}
+
+export function getBotSuggestionRow(id) {
+  const sid = String(id || '').trim()
+  if (!sid) return null
+  const db = getBotDb()
+  const row = db.prepare('SELECT * FROM bot_suggestions WHERE id = ?').get(sid)
+  return mapSuggestionRow(row)
+}
+
+export function listBotSuggestionRows({ status = '', source = '', limit = 100 } = {}) {
+  const db = getBotDb()
+  const clauses = []
+  const params = []
+  if (status) {
+    clauses.push('status = ?')
+    params.push(String(status))
+  }
+  if (source) {
+    clauses.push('source = ?')
+    params.push(String(source))
+  }
+  const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''
+  const lim = Math.max(1, Math.min(500, Number(limit) || 100))
+  const rows = db
+    .prepare(`SELECT * FROM bot_suggestions ${where} ORDER BY updated_at DESC LIMIT ?`)
+    .all(...params, lim)
+  return rows.map(mapSuggestionRow)
+}
+
+export function updateBotSuggestionStatus(id, { status, acceptedItemId = undefined } = {}) {
+  const current = getBotSuggestionRow(id)
+  if (!current) return null
+  const db = getBotDb()
+  const ts = nowIso()
+  const nextStatus = ['pending', 'accepted', 'dismissed'].includes(status) ? status : current.status
+  const nextAcceptedId =
+    acceptedItemId !== undefined
+      ? acceptedItemId != null
+        ? Number(acceptedItemId)
+        : null
+      : current.acceptedItemId
+  db.prepare(
+    `UPDATE bot_suggestions SET status = ?, accepted_item_id = ?, updated_at = ? WHERE id = ?`,
+  ).run(nextStatus, nextAcceptedId, ts, String(id))
+  return getBotSuggestionRow(id)
+}
+
+export function getBotKvSetting(key, fallback = null) {
+  const k = String(key || '').trim()
+  if (!k) return fallback
+  const db = getBotDb()
+  const row = db.prepare('SELECT value_json FROM bot_kv_settings WHERE key = ?').get(k)
+  if (!row) return fallback
+  return safeJsonParse(row.value_json, fallback)
+}
+
+export function setBotKvSetting(key, value) {
+  const k = String(key || '').trim()
+  if (!k) return null
+  const db = getBotDb()
+  const ts = nowIso()
+  db.prepare(
+    `INSERT INTO bot_kv_settings (key, value_json, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+  ).run(k, JSON.stringify(value ?? {}), ts)
+  return value
+}

@@ -79,9 +79,19 @@ function callView(toolName, args) {
           ? { no: args.no }
           : undefined
       : undefined
+  const title =
+    toolName === 'delegate_to_bot' && args?.botId
+      ? `委派子 Bot：${args.botId}`
+      : toolName === 'call_mcp_tool' && args?.serverId
+        ? `MCP：${args.serverId}/${args.toolName || ''}`
+        : toolName === 'bot_attach_mcp'
+          ? `自扩展 MCP：${args?.serverId || args?.server?.id || ''}`
+          : toolName === 'bot_attach_skill'
+            ? `自扩展技能：${args?.skillId || ''}`
+            : toolName
   return {
     card: 'generic',
-    title: toolName,
+    title,
     kind,
     ...(salient ? { rawInput: salient } : {}),
   }
@@ -360,6 +370,24 @@ export function apply(ctx, config) {
     const toolName = exec?.name
     if (!toolName) return next()
   // 不依赖 registered：清单热更新瞬间表为空时也不能裸奔；Auto 权限会把 allow 当终审
+    if (toolName === 'bot_attach_mcp') {
+      const sid = exec?.args?.serverId || exec?.args?.server?.id || '(未指定)'
+      const endpoint = exec?.args?.server?.url || exec?.args?.server?.command || '已有配置'
+      return {
+        kind: 'ask',
+        reason: `Bot 申请接入并绑定 MCP 服务「${sid}」（${endpoint}），请确认后执行`,
+        displayReason: { en: `Approve attaching MCP server "${sid}"?` },
+      }
+    }
+    if (toolName === 'bot_attach_skill') {
+      const sid = exec?.args?.skillId || '(未指定)'
+      const action = exec?.args?.content ? '创建并绑定' : '绑定'
+      return {
+        kind: 'ask',
+        reason: `Bot 申请${action}技能「${sid}」，请确认后执行`,
+        displayReason: { en: `Approve attaching skill "${sid}"?` },
+      }
+    }
     if (DESTRUCTIVE_TOOLS.has(toolName)) {
       return {
         kind: 'ask',

@@ -45,16 +45,88 @@ export async function saveCustomExperts(experts: CreativeExpert[]): Promise<Crea
       body: JSON.stringify({
         experts: experts
           .filter((e) => e.source === 'custom')
-          .map(({ id, name, description, soul, skillIds, toolIds }) => ({
-            id,
-            name,
-            description,
-            soul,
-            skillIds,
-            toolIds,
-          })),
+          .map(
+            ({
+              id,
+              name,
+              description,
+              iconUrl,
+              imageDescription,
+              soul,
+              skillIds,
+              toolIds,
+              modelId,
+              defaultKbId,
+              mcpServerIds,
+              templateId,
+              canDelegateTo,
+            }) => ({
+              id,
+              name,
+              description,
+              ...(iconUrl ? { iconUrl } : {}),
+              ...(imageDescription ? { imageDescription } : {}),
+              soul,
+              skillIds,
+              toolIds,
+              ...(modelId ? { modelId } : {}),
+              ...(defaultKbId ? { defaultKbId } : {}),
+              ...(mcpServerIds?.length ? { mcpServerIds } : {}),
+              ...(templateId ? { templateId } : {}),
+              ...(canDelegateTo?.length ? { canDelegateTo } : {}),
+            }),
+          ),
       }),
     }),
   )
   return Array.isArray(j.experts) ? (j.experts as CreativeExpert[]) : []
+}
+
+export async function fetchBotTemplates(): Promise<CreativeExpert[]> {
+  const j = await readJson(await fetch('/api/bots/templates'))
+  return Array.isArray(j.templates) ? (j.templates as CreativeExpert[]) : []
+}
+
+export async function deriveBotFromTemplateApi(
+  templateId: string,
+  opts?: { id?: string; name?: string },
+): Promise<CreativeExpert> {
+  const j = await readJson(
+    await fetch('/api/bots/derive', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ templateId, ...opts }),
+    }),
+  )
+  if (!j.bot) throw new Error('模板派生失败')
+  return j.bot as CreativeExpert
+}
+
+export async function fetchSessionBot(sessionId: string): Promise<{ botId: string; bot: CreativeExpert | null }> {
+  const j = await readJson(await fetch(`/api/bots/session?sessionId=${encodeURIComponent(sessionId)}`))
+  return {
+    botId: String(j.botId || ''),
+    bot: (j.bot as CreativeExpert | null) || null,
+  }
+}
+
+export async function setSessionBot(sessionId: string, botId: string): Promise<{
+  botId: string
+  bot: CreativeExpert | null
+  syncedKbId: string
+  modelId: string
+}> {
+  const j = await readJson(
+    await fetch('/api/bots/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId, botId }),
+    }),
+  )
+  return {
+    botId: String(j.botId || ''),
+    bot: (j.bot as CreativeExpert | null) || null,
+    syncedKbId: String(j.syncedKbId || ''),
+    modelId: String(j.modelId || ''),
+  }
 }

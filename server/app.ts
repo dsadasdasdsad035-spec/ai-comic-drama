@@ -317,13 +317,31 @@ import {
   listAdapters as listIngestAdapters,
 } from './ingest.mjs'
 // @ts-ignore 宿主 .mjs
-import {
-  getExpert,
-  listAllExperts,
-  mergeCustomExperts,
-  saveCustomExperts,
-  serveBuiltinExpertIcon,
-} from './experts.mjs'
+import { deriveBotFromTemplate, getExpert, listAllExperts, listBuiltinExperts, mergeCustomExperts, saveCustomExperts, serveBuiltinExpertIcon } from './experts.mjs'
+// @ts-ignore 宿主 .mjs
+import { getSessionBotId, setSessionBotId } from './bot-sessions.mjs'
+// @ts-ignore 宿主 .mjs
+import { deleteMcpServer, listMcpServers, saveMcpServers, testMcpServer, upsertMcpServer } from './mcp-hub.mjs'
+// @ts-ignore 宿主 .mjs
+import { appendBotJournal, appendBotMemory, clearBotMemory, forgetBotMemory, getBotMemoryOverview, readBotJournal, readBotMemory, readBotMemoryTopic, searchBotMemory, writeBotMemory, writeBotMemoryTopic } from './bot-memory.mjs'
+// @ts-ignore 宿主 .mjs
+import { deleteBotTrigger, getBotTrigger, listBotTriggerRuns, listBotTriggers, runBotTriggerNow, setBotTriggerEnabled, upsertBotTrigger } from './bot-triggers.mjs'
+// @ts-ignore 宿主 .mjs
+import { handleBotWebhook, startBotScheduler } from './bot-scheduler.mjs'
+// @ts-ignore 宿主 .mjs
+import { createBotGroup, getBotGroup, listBotGroupMessages, listBotGroups, promoteGroupMessageToItem, sendBotGroupMessage, updateBotGroupMembers } from './bot-group-chat.mjs'
+// @ts-ignore 宿主 .mjs
+import { cancelBotJob, getBotJob, initBotOrchestrator, listBotJobs, replyToDelegatedTask, retryBotJob, startBotJob } from './bot-orchestrator.mjs'
+// @ts-ignore 宿主 .mjs
+import { addBotItemComment, createBotItem, getBotItem, listBotDelegations, listBotItemComments, listBotItems, updateBotItem } from './bot-db.mjs'
+// @ts-ignore 宿主 .mjs
+import { formatSseFrame, publishBotEvent, replayBotEvents, subscribeBotEvents } from './bot-event-bus.mjs'
+// @ts-ignore 宿主 .mjs
+import { createBotArtifact, deleteBotArtifact, getBotArtifact, getBotArtifactPreview, listBotArtifacts, updateBotArtifact } from './bot-artifacts.mjs'
+// @ts-ignore 宿主 .mjs
+import { deleteBotConnector, getBotConnector, getConnectorOAuthUrl, handleBotConnectorEvent, listBotConnectors, listConnectorProviders, sendBotConnectorNotification, testBotConnectorConnection, upsertBotConnector } from './bot-connectors.mjs'
+// @ts-ignore 宿主 .mjs
+import { acceptLookAroundSuggestion, dismissLookAroundSuggestion, getLookAroundConfig, listLookAroundSuggestions, runLookAroundNow, startLookAroundScheduler, updateLookAroundConfig } from './bot-look-around.mjs'
 // @ts-ignore 宿主 .mjs
 import { expertToZipBuffer, expertsFromZipBuffer } from './expertZip.mjs'
 import {
@@ -4688,6 +4706,909 @@ export function createAppHandler({ root }: { root: string }) {
             // 导入同样是专家集合变化：不通知的话新导入的专家要等下一次重启才在会话里出现
             notifySettingsChanged('experts')
             res.end(JSON.stringify({ ok: true, experts: listAllExperts(), imported: rows.length }))
+          } catch (e: any) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+
+        if (url === '/api/bots/mcp/servers/test' && req.method === 'POST') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const body = await readJson(req)
+            const result = await testMcpServer(body?.id || body?.server || body)
+            res.end(JSON.stringify(result))
+          } catch (e: any) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+
+        if (url === '/api/bots/mcp/servers' || url.startsWith('/api/bots/mcp/servers/')) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const tail =
+              url === '/api/bots/mcp/servers'
+                ? ''
+                : decodeURIComponent(url.slice('/api/bots/mcp/servers/'.length).replace(/\/+$/, ''))
+            if (!tail && req.method === 'GET') {
+              res.end(JSON.stringify({ ok: true, servers: listMcpServers() }))
+              return
+            }
+            if (!tail && req.method === 'PUT') {
+              const body = await readJson(req)
+              const servers = saveMcpServers(body?.servers || [])
+              res.end(JSON.stringify({ ok: true, servers }))
+              return
+            }
+            if (!tail && req.method === 'POST') {
+              const body = await readJson(req)
+              const servers = upsertMcpServer(body?.server || body)
+              res.end(JSON.stringify({ ok: true, servers }))
+              return
+            }
+            if (tail && req.method === 'DELETE') {
+              const servers = deleteMcpServer(tail)
+              res.end(JSON.stringify({ ok: true, servers }))
+              return
+            }
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '支持 GET/POST/PUT /api/bots/mcp/servers 与 DELETE /api/bots/mcp/servers/<id>' }))
+          } catch (e: any) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+
+        if (url === '/api/bots/events/stream' && req.method === 'GET') {
+          const q = new URL(req.url || '', 'http://x').searchParams
+          const sessionId = String(q.get('sessionId') || '').trim()
+          const headerLastId = req.headers['last-event-id']
+          const rawLastId = Array.isArray(headerLastId) ? headerLastId[0] : headerLastId
+          const lastEventId = Number(q.get('lastEventId') ?? rawLastId ?? 0) || 0
+
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-cache, no-transform',
+            Connection: 'keep-alive',
+            'X-Accel-Buffering': 'no',
+          })
+          res.write(': connected\n\n')
+
+          // 断线补发
+          if (lastEventId > 0) {
+            const missed = replayBotEvents(lastEventId, { sessionId })
+            for (const frame of missed) {
+              res.write(formatSseFrame(frame))
+            }
+          }
+
+          const unsubscribe = subscribeBotEvents(
+            (frame: unknown) => {
+              if (!res.writableEnded) res.write(formatSseFrame(frame))
+            },
+            { sessionId },
+          )
+          const heartbeat = setInterval(() => {
+            if (!res.writableEnded) res.write(': ping\n\n')
+          }, 15_000)
+
+          req.on('close', () => {
+            clearInterval(heartbeat)
+            unsubscribe()
+          })
+          return
+        }
+
+        if (url === '/api/bots/items' || url.startsWith('/api/bots/items/')) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const q = new URL(req.url || '', 'http://x').searchParams
+            const tail =
+              url === '/api/bots/items'
+                ? ''
+                : decodeURIComponent(url.slice('/api/bots/items/'.length).replace(/\/+$/, ''))
+            if (!tail && req.method === 'GET') {
+              const result = listBotItems({
+                status: String(q.get('status') || '').trim(),
+                sessionId: String(q.get('sessionId') || '').trim(),
+                limit: Number(q.get('limit') || 50),
+                offset: Number(q.get('offset') || 0),
+              })
+              res.end(JSON.stringify({ ok: true, ...result }))
+              return
+            }
+            if (!tail && req.method === 'POST') {
+              const body = await readJson(req)
+              const item = createBotItem(body || {})
+              publishBotEvent({
+                eventType: 'item.updated',
+                itemId: item.id,
+                sessionId: item.sessionId,
+                payload: { action: 'created', item },
+              })
+              res.statusCode = 201
+              res.end(JSON.stringify({ ok: true, item }))
+              return
+            }
+            if (tail.endsWith('/comments')) {
+              const itemId = Number(tail.slice(0, -'/comments'.length))
+              if (req.method === 'GET') {
+                res.end(JSON.stringify({ ok: true, comments: listBotItemComments(itemId) }))
+                return
+              }
+              if (req.method === 'POST') {
+                const body = await readJson(req)
+                const item = getBotItem(itemId)
+                if (!item) {
+                  res.statusCode = 404
+                  res.end(JSON.stringify({ ok: false, code: 'NOT_FOUND', message: `Item 不存在：${itemId}` }))
+                  return
+                }
+                const comment = addBotItemComment({ ...(body || {}), itemId })
+                if (Array.isArray(comment.asks) && comment.asks.length > 0 && item.status !== 'needs_you') {
+                  updateBotItem(itemId, { status: 'needs_you' })
+                  publishBotEvent({
+                    eventType: 'item.needs_you',
+                    itemId,
+                    sessionId: item.sessionId,
+                    payload: { commentId: comment.id, asks: comment.asks },
+                  })
+                }
+                publishBotEvent({
+                  eventType: 'item.commented',
+                  itemId,
+                  sessionId: item.sessionId,
+                  payload: { comment },
+                })
+                res.statusCode = 201
+                res.end(JSON.stringify({ ok: true, comment }))
+                return
+              }
+            }
+            if (tail && !tail.includes('/')) {
+              const itemId = Number(tail)
+              if (req.method === 'GET') {
+                const item = getBotItem(itemId)
+                if (!item) {
+                  res.statusCode = 404
+                  res.end(JSON.stringify({ ok: false, code: 'NOT_FOUND', message: `Item 不存在：${tail}` }))
+                  return
+                }
+                res.end(
+                  JSON.stringify({
+                    ok: true,
+                    item,
+                    comments: listBotItemComments(itemId),
+                    jobs: listBotJobs({ itemId }).jobs,
+                    delegations: listBotDelegations({ itemId }),
+                  }),
+                )
+                return
+              }
+              if (req.method === 'PATCH') {
+                const body = (await readJson(req)) || {}
+                const expectedVersion = body.expectedVersion ?? body.version
+                const updated = updateBotItem(itemId, { ...body, expectedVersion })
+                if (!updated.ok) {
+                  res.statusCode = updated.status || 400
+                  res.end(JSON.stringify(updated))
+                  return
+                }
+                publishBotEvent({
+                  eventType: 'item.updated',
+                  itemId: updated.item.id,
+                  sessionId: updated.item.sessionId,
+                  payload: { action: 'updated', item: updated.item },
+                })
+                res.end(JSON.stringify(updated))
+                return
+              }
+            }
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '支持 GET/POST /api/bots/items, GET/PATCH /api/bots/items/<id>, GET/POST /api/bots/items/<id>/comments' }))
+          } catch (e: any) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+
+        if (url === '/api/bots/delegations' || url.startsWith('/api/bots/delegations/')) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const q = new URL(req.url || '', 'http://x').searchParams
+            const tail =
+              url === '/api/bots/delegations'
+                ? ''
+                : decodeURIComponent(url.slice('/api/bots/delegations/'.length).replace(/\/+$/, ''))
+            if (!tail && req.method === 'GET') {
+              const status = String(q.get('status') || '').trim()
+              const itemIdRaw = q.get('itemId')
+              const itemId = itemIdRaw != null && itemIdRaw !== '' ? Number(itemIdRaw) : null
+              res.end(JSON.stringify({ ok: true, delegations: listBotDelegations({ status, itemId }) }))
+              return
+            }
+            if (tail.endsWith('/reply') && req.method === 'POST') {
+              const taskId = tail.slice(0, -'/reply'.length)
+              const body = await readJson(req)
+              const result = await replyToDelegatedTask({
+                taskId,
+                reply: body?.reply ?? body?.answer ?? '',
+              })
+              if (!result.ok) res.statusCode = 400
+              res.end(JSON.stringify(result))
+              return
+            }
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '支持 GET /api/bots/delegations 与 POST /api/bots/delegations/<taskId>/reply' }))
+          } catch (e: any) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+
+        if (url === '/api/bots/jobs' || url.startsWith('/api/bots/jobs/')) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const q = new URL(req.url || '', 'http://x').searchParams
+            const tail =
+              url === '/api/bots/jobs'
+                ? ''
+                : decodeURIComponent(url.slice('/api/bots/jobs/'.length).replace(/\/+$/, ''))
+            if (!tail && req.method === 'GET') {
+              const itemIdRaw = q.get('itemId')
+              const itemId = itemIdRaw != null && itemIdRaw !== '' ? Number(itemIdRaw) : null
+              res.end(
+                JSON.stringify(
+                  listBotJobs({
+                    itemId,
+                    status: String(q.get('status') || '').trim(),
+                    sessionId: String(q.get('sessionId') || '').trim(),
+                  }),
+                ),
+              )
+              return
+            }
+            if (!tail && req.method === 'POST') {
+              const body = await readJson(req)
+              const started = startBotJob(body || {})
+              if (!started.ok) res.statusCode = 400
+              else res.statusCode = 202
+              res.end(JSON.stringify(started))
+              return
+            }
+            if (tail.endsWith('/cancel') && req.method === 'POST') {
+              const jobId = tail.slice(0, -'/cancel'.length)
+              res.end(JSON.stringify(cancelBotJob(jobId)))
+              return
+            }
+            if (tail.endsWith('/retry') && req.method === 'POST') {
+              const jobId = tail.slice(0, -'/retry'.length)
+              const retried = retryBotJob(jobId)
+              if (!retried.ok) res.statusCode = 400
+              else res.statusCode = 202
+              res.end(JSON.stringify(retried))
+              return
+            }
+            if (tail && req.method === 'GET') {
+              res.end(JSON.stringify(getBotJob(tail)))
+              return
+            }
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '支持 GET/POST /api/bots/jobs, GET /api/bots/jobs/<id>, POST /api/bots/jobs/<id>/cancel, POST /api/bots/jobs/<id>/retry' }))
+          } catch (e: any) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+
+        if (url === '/api/bots/memory' || url.startsWith('/api/bots/memory/')) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const q = new URL(req.url || '', 'http://x').searchParams
+            const sub =
+              url === '/api/bots/memory'
+                ? ''
+                : decodeURIComponent(url.slice('/api/bots/memory/'.length).replace(/\/+$/, ''))
+            if (sub === 'overview' && req.method === 'GET') {
+              const botId = String(q.get('botId') || '').trim()
+              res.end(JSON.stringify(getBotMemoryOverview(botId)))
+              return
+            }
+            if (sub === 'search' && req.method === 'GET') {
+              const botId = String(q.get('botId') || '').trim()
+              const query = String(q.get('q') || '').trim()
+              const tag = String(q.get('tag') || '').trim()
+              const limit = Number(q.get('limit') || 50)
+              res.end(JSON.stringify(searchBotMemory(botId, query, { tag, limit })))
+              return
+            }
+            if (sub === 'topic' && req.method === 'GET') {
+              const botId = String(q.get('botId') || '').trim()
+              const topic = String(q.get('topic') || '').trim()
+              res.end(JSON.stringify({ ok: true, botId, topic, content: readBotMemoryTopic(botId, topic) }))
+              return
+            }
+            if (sub === 'topic' && req.method === 'PUT') {
+              const body = await readJson(req)
+              res.end(JSON.stringify(writeBotMemoryTopic(body?.botId, body?.topic, body?.content)))
+              return
+            }
+            if (sub === 'journal' && req.method === 'GET') {
+              const botId = String(q.get('botId') || '').trim()
+              const month = String(q.get('month') || '').trim()
+              res.end(JSON.stringify({ ok: true, botId, month, content: readBotJournal(botId, month) }))
+              return
+            }
+            if (sub === 'journal' && req.method === 'POST') {
+              const body = await readJson(req)
+              res.end(JSON.stringify(appendBotJournal(body?.botId, body?.entry, { month: body?.month || '', tag: body?.tag || '' })))
+              return
+            }
+            if (sub === 'forget' && req.method === 'POST') {
+              const body = await readJson(req)
+              res.end(JSON.stringify(forgetBotMemory(body?.botId, body?.fact || body?.query || body?.factSubstring, { topic: body?.topic || '' })))
+              return
+            }
+            if (!sub && req.method === 'GET') {
+              const botId = String(q.get('botId') || '').trim()
+              res.end(JSON.stringify({ ok: true, botId, content: readBotMemory(botId) }))
+              return
+            }
+            if (!sub && req.method === 'PUT') {
+              const body = await readJson(req)
+              res.end(JSON.stringify(writeBotMemory(body?.botId, body?.content)))
+              return
+            }
+            if (!sub && req.method === 'POST') {
+              const body = await readJson(req)
+              res.end(JSON.stringify(appendBotMemory(body?.botId, body?.entry, { tag: body?.tag || '', topic: body?.topic || '' })))
+              return
+            }
+            if (!sub && req.method === 'DELETE') {
+              const botId = String(q.get('botId') || '').trim()
+              const includeTopics = q.get('includeTopics') === '1' || q.get('includeTopics') === 'true'
+              const includeJournals = q.get('includeJournals') === '1' || q.get('includeJournals') === 'true'
+              res.end(JSON.stringify(clearBotMemory(botId, { includeTopics, includeJournals })))
+              return
+            }
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '支持 GET/POST/PUT/DELETE /api/bots/memory 及 /overview /search /topic /journal /forget' }))
+          } catch (e: any) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+
+        if (url === '/api/bots/triggers/run' && req.method === 'POST') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const body = await readJson(req)
+            const result = await runBotTriggerNow(body?.id, { extraContext: body?.context || '' })
+            res.end(JSON.stringify(result))
+          } catch (e: any) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+
+        if (url === '/api/bots/triggers/runs' && req.method === 'GET') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const q = new URL(req.url || '', 'http://x').searchParams
+            const triggerId = String(q.get('triggerId') || '').trim()
+            const limit = Number(q.get('limit') || 50)
+            res.end(JSON.stringify({ ok: true, runs: listBotTriggerRuns(triggerId, { limit }) }))
+          } catch (e: any) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+
+        if (url === '/api/bots/triggers' || url.startsWith('/api/bots/triggers/')) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const q = new URL(req.url || '', 'http://x').searchParams
+            const tail =
+              url === '/api/bots/triggers'
+                ? ''
+                : decodeURIComponent(url.slice('/api/bots/triggers/'.length).replace(/\/+$/, ''))
+            const parts = tail ? tail.split('/').filter(Boolean) : []
+            if (parts.length === 0 && req.method === 'GET') {
+              const kind = String(q.get('kind') || '').trim()
+              const botId = String(q.get('botId') || '').trim()
+              res.end(JSON.stringify({ ok: true, triggers: listBotTriggers({ kind, botId }) }))
+              return
+            }
+            if (parts.length === 0 && req.method === 'POST') {
+              const body = await readJson(req)
+              res.end(JSON.stringify({ ok: true, triggers: upsertBotTrigger(body?.trigger || body) }))
+              return
+            }
+            if (parts.length === 1 && req.method === 'GET') {
+              const trigger = getBotTrigger(parts[0])
+              if (!trigger) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: `触发器不存在：${parts[0]}` }))
+                return
+              }
+              res.end(JSON.stringify({ ok: true, trigger }))
+              return
+            }
+            if (parts.length === 1 && req.method === 'PATCH') {
+              const body = await readJson(req)
+              const trigger = setBotTriggerEnabled(parts[0], body?.enabled)
+              res.end(JSON.stringify({ ok: true, trigger }))
+              return
+            }
+            if (parts.length === 1 && req.method === 'DELETE') {
+              res.end(JSON.stringify({ ok: true, triggers: deleteBotTrigger(parts[0]) }))
+              return
+            }
+            if (parts.length === 2 && parts[1] === 'toggle' && req.method === 'POST') {
+              const body = await readJson(req)
+              const current = getBotTrigger(parts[0])
+              const nextEnabled = body?.enabled !== undefined ? Boolean(body.enabled) : !(current?.enabled ?? true)
+              const trigger = setBotTriggerEnabled(parts[0], nextEnabled)
+              res.end(JSON.stringify({ ok: true, trigger }))
+              return
+            }
+            if (parts.length === 2 && parts[1] === 'run' && req.method === 'POST') {
+              const body = await readJson(req)
+              const result = await runBotTriggerNow(parts[0], { extraContext: body?.context || '' })
+              res.end(JSON.stringify(result))
+              return
+            }
+            if (parts.length === 2 && parts[1] === 'runs' && req.method === 'GET') {
+              const limit = Number(q.get('limit') || 50)
+              res.end(JSON.stringify({ ok: true, runs: listBotTriggerRuns(parts[0], { limit }) }))
+              return
+            }
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '支持 GET/POST/PATCH/DELETE /api/bots/triggers 及 /<id>/toggle /<id>/run /<id>/runs' }))
+          } catch (e: any) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+
+        if (url.startsWith('/api/bots/webhooks/') && req.method === 'POST') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const triggerId = decodeURIComponent(url.slice('/api/bots/webhooks/'.length).replace(/\/+$/, ''))
+            const rawBody = await readBody(req, 2 * 1024 * 1024)
+            const signature = String(
+              req.headers['x-dsh-signature-256'] || req.headers['x-hub-signature-256'] || '',
+            )
+            const result = handleBotWebhook({
+              triggerId,
+              rawBody,
+              signature,
+              headers: req.headers,
+            })
+            res.statusCode = result.statusCode || (result.ok ? 202 : 400)
+            res.end(JSON.stringify(result))
+          } catch (e: any) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+
+        if (url === '/api/bots/groups' || url.startsWith('/api/bots/groups/')) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const q = new URL(req.url || '', 'http://x').searchParams
+            const tail =
+              url === '/api/bots/groups'
+                ? ''
+                : decodeURIComponent(url.slice('/api/bots/groups/'.length).replace(/\/+$/, ''))
+            const parts = tail ? tail.split('/').filter(Boolean) : []
+            if (parts.length === 0 && req.method === 'GET') {
+              res.end(JSON.stringify({ ok: true, groups: listBotGroups() }))
+              return
+            }
+            if (parts.length === 0 && req.method === 'POST') {
+              const body = await readJson(req)
+              const group = createBotGroup({
+                id: body?.id,
+                name: body?.name,
+                memberBotIds: body?.memberBotIds || body?.members || [],
+                defaultBotId: body?.defaultBotId || '',
+                sessionId: body?.sessionId || '',
+              })
+              res.statusCode = 201
+              res.end(JSON.stringify({ ok: true, group }))
+              return
+            }
+            if (parts.length === 1 && req.method === 'GET') {
+              const group = getBotGroup(parts[0])
+              if (!group) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: `群聊不存在：${parts[0]}` }))
+                return
+              }
+              res.end(JSON.stringify({ ok: true, group }))
+              return
+            }
+            if (parts.length === 1 && req.method === 'PATCH') {
+              const body = await readJson(req)
+              const group = updateBotGroupMembers(parts[0], {
+                name: body?.name,
+                memberBotIds: body?.memberBotIds,
+                defaultBotId: body?.defaultBotId,
+              })
+              res.end(JSON.stringify({ ok: true, group }))
+              return
+            }
+            if (parts.length === 2 && parts[1] === 'messages' && req.method === 'GET') {
+              const limit = Number(q.get('limit') || 200)
+              res.end(JSON.stringify({ ok: true, messages: listBotGroupMessages(parts[0], { limit }) }))
+              return
+            }
+            if (parts.length === 2 && parts[1] === 'messages' && req.method === 'POST') {
+              const body = await readJson(req)
+              const result = await sendBotGroupMessage({
+                groupId: parts[0],
+                senderKind: body?.senderKind || 'owner',
+                senderId: body?.senderId || 'owner',
+                senderName: body?.senderName || '我',
+                content: body?.content || '',
+                maxRelayDepth: body?.maxRelayDepth ?? 2,
+              })
+              res.statusCode = result.ok ? 200 : 400
+              res.end(JSON.stringify(result))
+              return
+            }
+            if (parts.length === 4 && parts[1] === 'messages' && parts[3] === 'to-item' && req.method === 'POST') {
+              const body = await readJson(req)
+              const result = promoteGroupMessageToItem({
+                groupId: parts[0],
+                messageId: Number(parts[2]),
+                title: body?.title || '',
+                doneMeans: body?.doneMeans || '',
+                ownerBotId: body?.ownerBotId || '',
+              })
+              res.statusCode = result.ok ? 201 : 400
+              res.end(JSON.stringify(result))
+              return
+            }
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '支持 GET/POST /api/bots/groups, GET/PATCH /api/bots/groups/<id>, GET/POST /api/bots/groups/<id>/messages, POST /api/bots/groups/<id>/messages/<msgId>/to-item' }))
+          } catch (e: any) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+
+        // === P2: Artifacts 通用交付物存储与预览 ===
+        if (url === '/api/bots/artifacts' || url.startsWith('/api/bots/artifacts/')) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const subPath =
+              url === '/api/bots/artifacts'
+                ? ''
+                : decodeURIComponent(url.slice('/api/bots/artifacts/'.length).replace(/\/+$/, ''))
+            const parts = subPath ? subPath.split('/') : []
+
+            if (!subPath && req.method === 'GET') {
+              const q = new URL(req.url || '/', 'http://local').searchParams
+              const artifacts = listBotArtifacts({
+                kind: q.get('kind') || '',
+                itemId: q.get('itemId') ? Number(q.get('itemId')) : null,
+                sessionId: q.get('sessionId') || '',
+                groupId: q.get('groupId') || '',
+                includeContent: q.get('includeContent') === '1' || q.get('includeContent') === 'true',
+                limit: q.get('limit') ? Number(q.get('limit')) : 100,
+                offset: q.get('offset') ? Number(q.get('offset')) : 0,
+              })
+              res.end(JSON.stringify({ ok: true, artifacts }))
+              return
+            }
+            if (!subPath && req.method === 'POST') {
+              const body = await readJson(req)
+              const artifact = createBotArtifact(body || {})
+              res.statusCode = 201
+              res.end(JSON.stringify({ ok: true, artifact }))
+              return
+            }
+            if (parts.length === 1 && req.method === 'GET') {
+              const artifact = getBotArtifact(parts[0])
+              if (!artifact) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: 'Artifact 不存在' }))
+                return
+              }
+              res.end(JSON.stringify({ ok: true, artifact }))
+              return
+            }
+            if (parts.length === 1 && (req.method === 'PATCH' || req.method === 'PUT')) {
+              const body = await readJson(req)
+              const artifact = updateBotArtifact(parts[0], body || {})
+              if (!artifact) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: 'Artifact 不存在' }))
+                return
+              }
+              res.end(JSON.stringify({ ok: true, artifact }))
+              return
+            }
+            if (parts.length === 1 && req.method === 'DELETE') {
+              const deleted = deleteBotArtifact(parts[0])
+              if (!deleted) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: 'Artifact 不存在' }))
+                return
+              }
+              res.end(JSON.stringify({ ok: true }))
+              return
+            }
+            if (parts.length === 2 && parts[1] === 'preview' && req.method === 'GET') {
+              const preview = getBotArtifactPreview(parts[0])
+              if (!preview) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: 'Artifact 不存在' }))
+                return
+              }
+              res.end(JSON.stringify({ ok: true, preview }))
+              return
+            }
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '支持 GET/POST /api/bots/artifacts, GET/PATCH/DELETE /api/bots/artifacts/<id>, GET /api/bots/artifacts/<id>/preview' }))
+          } catch (e: any) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+
+        // === P2: Connectors 外部连接器框架与事件归一化 ===
+        if (url === '/api/bots/connectors' || url.startsWith('/api/bots/connectors/')) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const subPath =
+              url === '/api/bots/connectors'
+                ? ''
+                : decodeURIComponent(url.slice('/api/bots/connectors/'.length).replace(/\/+$/, ''))
+            const parts = subPath ? subPath.split('/') : []
+
+            if (subPath === 'providers' && req.method === 'GET') {
+              res.end(JSON.stringify({ ok: true, providers: listConnectorProviders() }))
+              return
+            }
+            if (!subPath && req.method === 'GET') {
+              const q = new URL(req.url || '/', 'http://local').searchParams
+              const enabledParam = q.get('enabled')
+              const connectors = listBotConnectors({
+                provider: q.get('provider') || '',
+                enabled: enabledParam === null ? null : enabledParam === '1' || enabledParam === 'true',
+              })
+              res.end(JSON.stringify({ ok: true, connectors }))
+              return
+            }
+            if (!subPath && req.method === 'POST') {
+              const body = await readJson(req)
+              const connector = upsertBotConnector(body || {})
+              res.statusCode = 201
+              res.end(JSON.stringify({ ok: true, connector }))
+              return
+            }
+            if (parts.length === 1 && req.method === 'GET') {
+              const connector = getBotConnector(parts[0])
+              if (!connector) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: '连接器不存在' }))
+                return
+              }
+              res.end(JSON.stringify({ ok: true, connector }))
+              return
+            }
+            if (parts.length === 1 && req.method === 'DELETE') {
+              const deleted = deleteBotConnector(parts[0])
+              if (!deleted) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: '连接器不存在' }))
+                return
+              }
+              res.end(JSON.stringify({ ok: true }))
+              return
+            }
+            if (parts.length === 2 && parts[1] === 'oauth-url' && req.method === 'GET') {
+              const q = new URL(req.url || '/', 'http://local').searchParams
+              const authUrl = getConnectorOAuthUrl(parts[0], { state: q.get('state') || '' })
+              res.end(JSON.stringify({ ok: true, url: authUrl }))
+              return
+            }
+            if (parts.length === 2 && parts[1] === 'test' && req.method === 'POST') {
+              const result = await testBotConnectorConnection(parts[0])
+              res.statusCode = result.statusCode || (result.ok ? 200 : 400)
+              res.end(JSON.stringify(result))
+              return
+            }
+            if (parts.length === 2 && parts[1] === 'notify' && req.method === 'POST') {
+              const body = await readJson(req)
+              const result = await sendBotConnectorNotification(parts[0], body || {})
+              res.statusCode = result.statusCode || (result.ok ? 200 : 400)
+              res.end(JSON.stringify(result))
+              return
+            }
+            if (parts.length === 2 && parts[1] === 'events' && req.method === 'POST') {
+              const chunks: Buffer[] = []
+              for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+              const rawBody = Buffer.concat(chunks).toString('utf8')
+              let payload: any = {}
+              try {
+                payload = rawBody ? JSON.parse(rawBody) : {}
+              } catch {
+                payload = { raw: rawBody }
+              }
+              const result = await handleBotConnectorEvent({
+                connectorId: parts[0],
+                eventName: String(req.headers['x-github-event'] || req.headers['x-connector-event'] || ''),
+                headers: req.headers,
+                rawBody,
+                payload,
+              })
+              res.statusCode = result.statusCode || (result.ok ? 200 : 400)
+              res.end(JSON.stringify(result))
+              return
+            }
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '支持 /api/bots/connectors CRUD, /providers, /<id>/test, /<id>/notify, /<id>/events, /<id>/oauth-url' }))
+          } catch (e: any) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+
+        // === P2: Look-around 主动只读巡检框架 ===
+        if (url === '/api/bots/look-around' || url.startsWith('/api/bots/look-around/')) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const subPath =
+              url === '/api/bots/look-around'
+                ? ''
+                : decodeURIComponent(url.slice('/api/bots/look-around/'.length).replace(/\/+$/, ''))
+            const parts = subPath ? subPath.split('/') : []
+
+            if ((subPath === 'config' || !subPath) && req.method === 'GET') {
+              res.end(JSON.stringify({ ok: true, config: getLookAroundConfig() }))
+              return
+            }
+            if ((subPath === 'config' || !subPath) && (req.method === 'PATCH' || req.method === 'PUT' || req.method === 'POST')) {
+              const body = await readJson(req)
+              const config = updateLookAroundConfig(body || {})
+              res.end(JSON.stringify({ ok: true, config }))
+              return
+            }
+            if (subPath === 'run' && req.method === 'POST') {
+              const result = runLookAroundNow()
+              res.end(JSON.stringify(result))
+              return
+            }
+            if (subPath === 'suggestions' && req.method === 'GET') {
+              const q = new URL(req.url || '/', 'http://local').searchParams
+              const suggestions = listLookAroundSuggestions({
+                status: q.get('status') || '',
+                source: q.get('source') || '',
+                limit: q.get('limit') ? Number(q.get('limit')) : 100,
+              })
+              res.end(JSON.stringify({ ok: true, suggestions }))
+              return
+            }
+            if (parts.length === 3 && parts[0] === 'suggestions' && parts[2] === 'accept' && req.method === 'POST') {
+              const body = await readJson(req).catch(() => ({}))
+              const result = acceptLookAroundSuggestion(parts[1], body || {})
+              res.statusCode = result.statusCode || (result.ok ? 201 : 400)
+              res.end(JSON.stringify(result))
+              return
+            }
+            if (parts.length === 3 && parts[0] === 'suggestions' && parts[2] === 'dismiss' && req.method === 'POST') {
+              const result = dismissLookAroundSuggestion(parts[1])
+              res.statusCode = result.statusCode || (result.ok ? 200 : 400)
+              res.end(JSON.stringify(result))
+              return
+            }
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '支持 GET/PATCH /api/bots/look-around/config, POST /api/bots/look-around/run, GET /api/bots/look-around/suggestions, POST /api/bots/look-around/suggestions/<id>/accept|dismiss' }))
+          } catch (e: any) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+
+        if (url === '/api/bots/templates' && req.method === 'GET') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            dbPath(resolveRoot(root))
+            res.end(JSON.stringify({ ok: true, templates: listBuiltinExperts() }))
+          } catch (e: any) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+
+        if (url === '/api/bots/derive' && req.method === 'POST') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            dbPath(resolveRoot(root))
+            const body = await readJson(req)
+            const templateId = String(body?.templateId || '').trim()
+            if (!templateId) throw new Error('缺少 templateId')
+            const draft = deriveBotFromTemplate(templateId, {
+              id: body?.id,
+              name: body?.name,
+            })
+            res.end(JSON.stringify({ ok: true, bot: draft }))
+          } catch (e: any) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+
+        if (url === '/api/bots/session') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const db = openDatabase(resolveRoot(root))
+            if (req.method === 'GET') {
+              const q = new URL(req.url || '', 'http://x').searchParams
+              const sessionId = String(q.get('sessionId') || '').trim()
+              const botId = getSessionBotId(sessionId)
+              let bot = null
+              if (botId) {
+                try {
+                  bot = getExpert(botId)
+                } catch {
+                  bot = null
+                }
+              }
+              res.end(JSON.stringify({ ok: true, sessionId, botId, bot }))
+              return
+            }
+            if (req.method === 'POST') {
+              const body = await readJson(req)
+              const sessionId = String(body?.sessionId || '').trim()
+              const botId = String(body?.botId || '').trim()
+              if (!sessionId) throw new Error('缺少 sessionId')
+              let bot: any = null
+              if (botId) {
+                bot = getExpert(botId)
+              }
+              setSessionBotId(sessionId, botId)
+              let syncedKbId = ''
+              if (bot?.defaultKbId && getKnowledgeBase(db, bot.defaultKbId)) {
+                setSessionKnowledgeBase(db, sessionId, bot.defaultKbId)
+                syncedKbId = bot.defaultKbId
+              }
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  sessionId,
+                  botId,
+                  bot,
+                  syncedKbId,
+                  modelId: bot?.modelId || '',
+                }),
+              )
+              return
+            }
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '支持 GET/POST /api/bots/session' }))
           } catch (e: any) {
             res.statusCode = 400
             res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
