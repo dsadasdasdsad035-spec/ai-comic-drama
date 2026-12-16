@@ -181,6 +181,7 @@ function initSchema(db) {
       relay_depth     INTEGER NOT NULL DEFAULT 0,
       item_id         INTEGER REFERENCES bot_items(id) ON DELETE SET NULL,
       artifact_id     TEXT NOT NULL DEFAULT '',
+      reply_to_message_id INTEGER DEFAULT NULL,
       metadata_json   TEXT NOT NULL DEFAULT '{}',
       created_at      TEXT NOT NULL
     );
@@ -288,6 +289,11 @@ function initSchema(db) {
   }
   try {
     db.exec("ALTER TABLE bot_group_messages ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}'")
+  } catch {
+    // 列已存在时忽略
+  }
+  try {
+    db.exec('ALTER TABLE bot_group_messages ADD COLUMN reply_to_message_id INTEGER DEFAULT NULL')
   } catch {
     // 列已存在时忽略
   }
@@ -1230,9 +1236,29 @@ export function deleteBotGroupMessagesByBot(groupId, botId) {
   return Number(info.changes || 0)
 }
 
-function mapGroupMessageRow(row) {
-  if (!row) return null
+function buildReplyToPreview(refRow) {
+  if (!refRow) return null
+  const snippet = String(refRow.content || '').replace(/\s+/g, ' ').trim().slice(0, 120)
   return {
+    id: Number(refRow.id),
+    senderName: String(refRow.sender_name || refRow.sender_id || ''),
+    snippet,
+  }
+}
+
+function normalizeReplyToMessageId(raw) {
+  if (raw == null || raw === '') return null
+  const num = Number(raw)
+  return Number.isInteger(num) && num > 0 ? num : null
+}
+
+function mapGroupMessageRow(row, replyToPreview = null) {
+  if (!row) return null
+  const metadata = safeJsonParse(row.metadata_json, {})
+  const replyToMessageId =
+    normalizeReplyToMessageId(row.reply_to_message_id) ??
+    normalizeReplyToMessageId(metadata?.replyToMessageId)
+  const mapped = {
     id: Number(row.id),
     groupId: row.group_id,
     senderKind: row.sender_kind,
@@ -1243,9 +1269,14 @@ function mapGroupMessageRow(row) {
     relayDepth: Number(row.relay_depth || 0),
     itemId: row.item_id != null ? Number(row.item_id) : null,
     artifactId: String(row.artifact_id || ''),
-    metadata: safeJsonParse(row.metadata_json, {}),
+    replyToMessageId,
+    metadata,
     createdAt: row.created_at,
   }
+  if (replyToPreview) {
+    mapped.replyToPreview = replyToPreview
+  }
+  return mapped
 }
 
 export function insertBotGroupMessage({
@@ -1258,6 +1289,7 @@ export function insertBotGroupMessage({
   relayDepth = 0,
   itemId = null,
   artifactId = '',
+  replyToMessageId = null,
   metadata = {},
 } = {}) {
   const db = getBotDb()
@@ -1273,11 +1305,17 @@ export function insertBotGroupMessage({
   const cleanSenderName =
     String(senderName || '').trim() ||
     (normalizedKind === 'owner' ? '我' : normalizedKind === 'system' ? '系统' : cleanSenderId)
+  const metaObj = metadata && typeof metadata === 'object' ? { ...metadata } : {}
+  const normalizedReplyToId =
+    normalizeReplyToMessageId(replyToMessageId) ?? normalizeReplyToMessageId(metaObj.replyToMessageId)
+  if (normalizedReplyToId != null) {
+    metaObj.replyToMessageId = normalizedReplyToId
+  }
   const info = db
     .prepare(
       `INSERT INTO bot_group_messages (
-        group_id, sender_kind, sender_id, sender_name, content, mentions_json, relay_depth, item_id, artifact_id, metadata_json, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        group_id, sender_kind, sender_id, sender_name, content, mentions_json, relay_depth, item_id, artifact_id, reply_to_message_id, metadata_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       String(groupId),
@@ -1289,7 +1327,8 @@ export function insertBotGroupMessage({
       Number(relayDepth || 0),
       itemId != null ? Number(itemId) : null,
       String(artifactId || ''),
-      JSON.stringify(metadata && typeof metadata === 'object' ? metadata : {}),
+      normalizedReplyToId,
+      JSON.stringify(metaObj),
       ts,
     )
   db.prepare('UPDATE bot_group_chats SET updated_at = ? WHERE id = ?').run(ts, String(groupId))
@@ -1301,7 +1340,19 @@ export function getBotGroupMessageRow(messageId) {
   if (!Number.isInteger(id) || id <= 0) return null
   const db = getBotDb()
   const row = db.prepare('SELECT * FROM bot_group_messages WHERE id = ?').get(id)
-  return mapGroupMessageRow(row)
+  if (!row) return null
+  const metadata = safeJsonParse(row.metadata_json, {})
+  const replyToId =
+    normalizeReplyToMessageId(row.reply_to_message_id) ??
+    normalizeReplyToMessageId(metadata?.replyToMessageId)
+  let preview = null
+  if (replyToId != null) {
+    const refRow = db
+      .prepare('SELECT id, sender_id, sender_name, content FROM bot_group_messages WHERE id = ?')
+      .get(replyToId)
+    preview = buildReplyToPreview(refRow)
+  }
+  return mapGroupMessageRow(row, preview)
 }
 
 export function listBotGroupMessageRows(groupId, { limit = 200 } = {}) {
@@ -1312,7 +1363,60 @@ export function listBotGroupMessageRows(groupId, { limit = 200 } = {}) {
   const rows = db
     .prepare('SELECT * FROM bot_group_messages WHERE group_id = ? ORDER BY id DESC LIMIT ?')
     .all(gid, lim)
-  return rows.reverse().map(mapGroupMessageRow)
+    .reverse()
+
+  const replyIds = new Set()
+  for (const row of rows) {
+    const metadata = safeJsonParse(row.metadata_json, {})
+    const rid =
+      normalizeReplyToMessageId(row.reply_to_message_id) ??
+      normalizeReplyToMessageId(metadata?.replyToMessageId)
+    if (rid != null) replyIds.add(rid)
+  }
+
+  const previewById = new Map()
+  if (replyIds.size > 0) {
+    const idList = [...replyIds]
+    const placeholders = idList.map(() => '?').join(', ')
+    const refRows = db
+      .prepare(`SELECT id, sender_id, sender_name, content FROM bot_group_messages WHERE id IN (${placeholders})`)
+      .all(...idList)
+    for (const refRow of refRows) {
+      previewById.set(Number(refRow.id), buildReplyToPreview(refRow))
+    }
+  }
+
+  return rows.map((row) => {
+    const metadata = safeJsonParse(row.metadata_json, {})
+    const rid =
+      normalizeReplyToMessageId(row.reply_to_message_id) ??
+      normalizeReplyToMessageId(metadata?.replyToMessageId)
+    const preview = rid != null ? previewById.get(rid) || null : null
+    return mapGroupMessageRow(row, preview)
+  })
+}
+
+export function updateBotGroupMessage(messageId, { content, mentions, metadata } = {}) {
+  const id = Number(messageId)
+  if (!Number.isInteger(id) || id <= 0) return null
+  const db = getBotDb()
+  const existing = db.prepare('SELECT * FROM bot_group_messages WHERE id = ?').get(id)
+  if (!existing) return null
+  const nextContent = content !== undefined ? String(content) : existing.content
+  const nextMentionsJson =
+    mentions !== undefined
+      ? JSON.stringify(Array.isArray(mentions) ? mentions : [])
+      : existing.mentions_json
+  const nextMetadataJson =
+    metadata !== undefined
+      ? JSON.stringify(metadata && typeof metadata === 'object' ? metadata : {})
+      : existing.metadata_json
+  const ts = nowIso()
+  db.prepare(
+    'UPDATE bot_group_messages SET content = ?, mentions_json = ?, metadata_json = ? WHERE id = ?',
+  ).run(nextContent, nextMentionsJson, nextMetadataJson, id)
+  db.prepare('UPDATE bot_group_chats SET updated_at = ? WHERE id = ?').run(ts, existing.group_id)
+  return getBotGroupMessageRow(id)
 }
 
 export function linkGroupMessageItem(messageId, itemId) {

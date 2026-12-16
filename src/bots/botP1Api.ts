@@ -1,6 +1,7 @@
 import type {
   BotGroup,
   BotGroupMessage,
+  BotGroupReplyPreview,
   BotKnowledgeBaseOption,
   BotMcpServerOption,
   BotMemoryOverview,
@@ -18,6 +19,7 @@ import type {
   GroupMessageAttachment,
   PromoteGroupMessageResult,
   ResetBotHomeChatResult,
+  RetryGroupMessageResult,
   SaveGroupMessageToArtifactResult,
   SendBotGroupMessageResult,
   SendBotHomeMessageResult,
@@ -270,11 +272,49 @@ export function normalizeBotGroupMessage(
   const artifactId = String(obj.artifactId ?? obj.artifact_id ?? '').trim()
   const createdAt = String(obj.createdAt ?? obj.created_at ?? '')
 
+  const rawReplyToId = obj.replyToMessageId ?? obj.reply_to_message_id
+  const replyToMessageId: number | string | null =
+    typeof rawReplyToId === 'number' && Number.isFinite(rawReplyToId)
+      ? rawReplyToId
+      : typeof rawReplyToId === 'string' && rawReplyToId.trim()
+        ? rawReplyToId.trim()
+        : null
+
+  const rawReplyPreview = obj.replyToPreview ?? obj.reply_to_preview
+  const parsedReplyPreviewObj =
+    rawReplyPreview && typeof rawReplyPreview === 'object' && !Array.isArray(rawReplyPreview)
+      ? (rawReplyPreview as Record<string, unknown>)
+      : safeParseJson<Record<string, unknown> | null>(rawReplyPreview, null)
+  let replyToPreview: BotGroupReplyPreview | null = null
+  if (parsedReplyPreviewObj) {
+    const previewId = parsedReplyPreviewObj.id ?? replyToMessageId
+    if (
+      (typeof previewId === 'number' && Number.isFinite(previewId)) ||
+      (typeof previewId === 'string' && previewId.trim())
+    ) {
+      const previewSender = String(
+        parsedReplyPreviewObj.senderName ?? parsedReplyPreviewObj.sender_name ?? '',
+      ).trim()
+      const previewSnippet = String(
+        parsedReplyPreviewObj.snippet ?? parsedReplyPreviewObj.content ?? '',
+      ).trim()
+      replyToPreview = {
+        id: previewId,
+        ...(previewSender ? { senderName: previewSender } : {}),
+        ...(previewSnippet ? { snippet: previewSnippet } : {}),
+      }
+    }
+  }
+
   const rawMeta = obj.metadata ?? obj.metadata_json
-  const metadata =
+  const parsedMeta =
     rawMeta && typeof rawMeta === 'object' && !Array.isArray(rawMeta)
-      ? (rawMeta as BotGroupMessage['metadata'])
+      ? ({ ...(rawMeta as Record<string, unknown>) } as BotGroupMessage['metadata'])
       : safeParseJson<BotGroupMessage['metadata']>(rawMeta, undefined)
+  const metadata =
+    typeof obj.failed === 'boolean'
+      ? { ...(parsedMeta || {}), failed: parsedMeta?.failed ?? obj.failed }
+      : parsedMeta
 
   const msg: BotGroupMessage = {
     id: numId,
@@ -287,6 +327,8 @@ export function normalizeBotGroupMessage(
     relayDepth,
     ...(linkedItemId !== null ? { linkedItemId } : {}),
     ...(artifactId ? { artifactId } : {}),
+    ...(replyToMessageId !== null ? { replyToMessageId } : {}),
+    ...(replyToPreview ? { replyToPreview } : {}),
     createdAt,
     ...(metadata && Object.keys(metadata).length > 0 ? { metadata } : {}),
   }
@@ -327,13 +369,27 @@ export function compareBotGroupMessages(a: BotGroupMessage, b: BotGroupMessage):
 }
 
 function mergeSingleMessage(existing: BotGroupMessage, incoming: BotGroupMessage): BotGroupMessage {
+  let mergedMetadata = incoming.metadata !== undefined ? incoming.metadata : existing.metadata
+  if (
+    incoming.metadata === undefined &&
+    existing.metadata?.failed === true &&
+    !incoming.content.startsWith('执行失败：')
+  ) {
+    const rest = { ...existing.metadata }
+    delete rest.failed
+    mergedMetadata = Object.keys(rest).length > 0 ? rest : undefined
+  }
   return {
     ...existing,
     ...incoming,
     senderName: incoming.senderName || existing.senderName,
     linkedItemId: incoming.linkedItemId ?? existing.linkedItemId,
     artifactId: incoming.artifactId || existing.artifactId,
-    metadata: incoming.metadata || existing.metadata,
+    replyToMessageId:
+      incoming.replyToMessageId !== undefined ? incoming.replyToMessageId : existing.replyToMessageId,
+    replyToPreview:
+      incoming.replyToPreview !== undefined ? incoming.replyToPreview : existing.replyToPreview,
+    metadata: mergedMetadata,
     relayWarning: incoming.relayWarning || existing.relayWarning,
     linkedItemTitle: incoming.linkedItemTitle || existing.linkedItemTitle,
     relayFromName: incoming.relayFromName || existing.relayFromName,
@@ -407,14 +463,18 @@ export async function sendBotGroupMessageApi(
     maxRelayDepth?: number
     attachments?: GroupMessageAttachment[]
     modelOverride?: string
+    replyToMessageId?: number | string | null
   },
   signal?: AbortSignal,
 ): Promise<SendBotGroupMessageResult> {
-  const { modelOverride, ...restPayload } = payload
+  const { modelOverride, replyToMessageId, ...restPayload } = payload
   const trimmedModelOverride = typeof modelOverride === 'string' ? modelOverride.trim() : ''
+  const hasReplyTo =
+    replyToMessageId !== undefined && replyToMessageId !== null && String(replyToMessageId).trim() !== ''
   const requestBody = {
     ...restPayload,
     ...(trimmedModelOverride ? { modelOverride: trimmedModelOverride } : {}),
+    ...(hasReplyTo ? { replyToMessageId } : {}),
   }
   const j = await readJson(
     await fetch(`/api/bots/groups/${encodeURIComponent(groupId)}/messages`, {
@@ -451,6 +511,32 @@ export async function sendBotGroupMessageApi(
 }
 
 export const sendGroupMessageApi = sendBotGroupMessageApi
+
+export async function retryGroupMessageApi(
+  groupId: string,
+  messageId: number | string,
+): Promise<RetryGroupMessageResult> {
+  const j = await readJson(
+    await fetch(
+      `/api/bots/groups/${encodeURIComponent(groupId)}/messages/${encodeURIComponent(String(messageId))}/retry`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      },
+    ),
+  )
+  const resolvedGroupId = String(j.groupId || groupId)
+  const normalizedMsg =
+    j.message && typeof j.message === 'object'
+      ? normalizeBotGroupMessage(j.message, resolvedGroupId) || undefined
+      : undefined
+  return {
+    ok: true,
+    groupId: resolvedGroupId,
+    ...(normalizedMsg ? { message: normalizedMsg } : {}),
+  }
+}
 
 export async function stopGroupChatApi(
   groupId: string,

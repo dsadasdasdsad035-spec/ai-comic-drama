@@ -15,6 +15,8 @@ import {
   MessageSquarePlus,
   Paperclip,
   Plus,
+  Reply,
+  RotateCw,
   Send,
   Square,
   Trash2,
@@ -38,6 +40,7 @@ import {
   normalizeBotGroupMessage,
   normalizeGroupSenderKind,
   promoteGroupMessageToItemApi,
+  retryGroupMessageApi,
   saveGroupMessageToArtifactApi,
   sendBotGroupMessageApi,
   stopGroupChatApi,
@@ -48,6 +51,7 @@ import type {
   BotGroup,
   BotGroupMember,
   BotGroupMessage,
+  BotGroupReplyPreview,
   BotGroupRelayWarningEvent,
   BotModelOption,
   BotProfile,
@@ -137,6 +141,17 @@ function avatarChar(name?: string, id?: string): string {
   return s ? s.slice(0, 1).toUpperCase() : '?'
 }
 
+function isFailedBotMessage(msg: BotGroupMessage): boolean {
+  if (msg.metadata?.failed === true) return true
+  return normalizeGroupSenderKind(msg.senderKind) === 'bot' && msg.content.startsWith('执行失败：')
+}
+
+function buildReplySnippet(content: string, maxLen = 80): string {
+  const compact = String(content || '').replace(/\s+/g, ' ').trim()
+  if (!compact) return '（空消息）'
+  return compact.length > maxLen ? `${compact.slice(0, maxLen)}…` : compact
+}
+
 export interface BotGroupChatProps {
   experts: CreativeExpert[]
   onOpenItem?: (itemId: number) => void
@@ -202,6 +217,12 @@ export default function BotGroupChat({
   const [copiedMsgId, setCopiedMsgId] = useState<number | null>(null)
   // 存为交付物防重态
   const [savingArtifactMsgId, setSavingArtifactMsgId] = useState<number | null>(null)
+  // 失败消息重试防重态
+  const [retryingMsgIds, setRetryingMsgIds] = useState<Record<number, boolean>>({})
+  // 引用回复目标与跳转高亮态
+  const [replyingTo, setReplyingTo] = useState<BotGroupMessage | null>(null)
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null)
+  const msgHighlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   // 图片灯箱预览
   const [lightboxImage, setLightboxImage] = useState<PreviewImagePayload | null>(null)
 
@@ -275,6 +296,21 @@ export default function BotGroupChat({
       highlightTimerRef.current = setTimeout(() => {
         highlightTimerRef.current = null
         setHighlightedStreamingBotId(null)
+      }, 1800)
+    }
+  }, [])
+
+  const scrollToMessage = useCallback((messageId: number | string) => {
+    const targetId = String(messageId)
+    const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(targetId) : targetId
+    const el = document.querySelector(`[data-group-message-id="${escaped}"]`) as HTMLElement | null
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      setHighlightedMsgId(targetId)
+      if (msgHighlightTimerRef.current) clearTimeout(msgHighlightTimerRef.current)
+      msgHighlightTimerRef.current = setTimeout(() => {
+        msgHighlightTimerRef.current = null
+        setHighlightedMsgId(null)
       }, 1800)
     }
   }, [])
@@ -406,6 +442,8 @@ export default function BotGroupChat({
     activeGroupIdRef.current = activeGroupId
     setRelayWarningBanner('')
     setBusyBotIds([])
+    setReplyingTo(null)
+    setRetryingMsgIds({})
     setPendingAttachments((prev) => {
       prev.forEach((p) => {
         if (p.previewUrl) URL.revokeObjectURL(p.previewUrl)
@@ -495,6 +533,7 @@ export default function BotGroupChat({
           setRelayWarningBanner('')
           setRelayWarningsByMsgId({})
           setInterruptBanner('')
+          setReplyingTo(null)
           scheduleRefreshMemberSessionsRef.current()
         }
         return
@@ -667,6 +706,31 @@ export default function BotGroupChat({
         return
       }
 
+      if (eventType === 'group.bot_silent') {
+        const botId = String(payload.botId || '').trim()
+        if (!evGroupId || !botId) return
+        const turnId = String(payload.turnId || '').trim()
+        setStreamingDrafts((prev) => {
+          const next = { ...prev }
+          let changed = false
+          for (const [k, d] of Object.entries(next)) {
+            if (
+              d.groupId === evGroupId &&
+              d.botId === botId &&
+              (!turnId || d.turnId === turnId || d.turnId === 'default')
+            ) {
+              delete next[k]
+              changed = true
+            }
+          }
+          return changed ? next : prev
+        })
+        if (evGroupId === activeGroupIdRef.current) {
+          setBusyBotIds((prev) => prev.filter((id) => id !== botId))
+        }
+        return
+      }
+
       if (eventType === 'group.message' || eventType === 'group.message_updated') {
         const rawPayloadMsg =
           payload.message && typeof payload.message === 'object' ? payload.message : payload
@@ -681,7 +745,7 @@ export default function BotGroupChat({
         )
         const msgTurnId = String(payload.turnId || normalizedMsg.metadata?.turnId || '')
 
-        if (eventType === 'group.message' && msgBotId) {
+        if ((eventType === 'group.message' || eventType === 'group.message_updated') && msgBotId) {
           setStreamingDrafts((prev) => {
             const next = { ...prev }
             let changed = false
@@ -1142,12 +1206,67 @@ export default function BotGroupChat({
     }
   }
 
+  const handleStartReply = useCallback(
+    (msg: BotGroupMessage) => {
+      setReplyingTo(msg)
+      if (normalizeGroupSenderKind(msg.senderKind) === 'bot') {
+        const botName =
+          msg.senderName?.trim() ||
+          activeGroup?.members.find((m) => m.id === msg.senderId)?.name?.trim() ||
+          ''
+        if (botName) {
+          const mentionToken = `@${botName}`
+          setDraft((prev) => {
+            if (prev.includes(mentionToken)) return prev
+            const trimmedLead = prev.replace(/^\s+/, '')
+            return trimmedLead ? `${mentionToken} ${trimmedLead}` : `${mentionToken} `
+          })
+        }
+      }
+      window.requestAnimationFrame(() => {
+        const el = inputRef.current
+        if (!el) return
+        el.focus()
+        const len = el.value.length
+        el.setSelectionRange(len, len)
+      })
+    },
+    [activeGroup],
+  )
+
+  const handleRetryMessage = useCallback(
+    async (msg: BotGroupMessage) => {
+      if (!activeGroup || msg.id <= 0 || retryingMsgIds[msg.id]) return
+      const targetGroupId = activeGroup.id
+      setRetryingMsgIds((prev) => ({ ...prev, [msg.id]: true }))
+      setError('')
+      try {
+        const res = await retryGroupMessageApi(targetGroupId, msg.id)
+        if (res.message && activeGroupIdRef.current === targetGroupId) {
+          setMessages((prev) => mergeBotGroupMessages(prev, [res.message!]))
+        }
+      } catch (e: unknown) {
+        if (activeGroupIdRef.current === targetGroupId) {
+          setError(e instanceof Error ? e.message : String(e))
+        }
+      } finally {
+        setRetryingMsgIds((prev) => {
+          const next = { ...prev }
+          delete next[msg.id]
+          return next
+        })
+      }
+    },
+    [activeGroup, retryingMsgIds],
+  )
+
   const handleSend = async () => {
     if (!activeGroup || hasUploadingAttachments) return
     const text = draft.trim()
     const attachmentsToSend = readyAttachments
     if (!text && attachmentsToSend.length === 0) return
 
+    const replyTarget = replyingTo
     const wasBusy = isGenerating
     if (wasBusy) {
       setInterruptBanner('已插话，当前轮次将按最新指令调整')
@@ -1155,6 +1274,7 @@ export default function BotGroupChat({
     }
 
     setDraft('')
+    setReplyingTo(null)
     setPendingAttachments((prev) => {
       prev.forEach((p) => {
         if (p.previewUrl) URL.revokeObjectURL(p.previewUrl)
@@ -1167,6 +1287,15 @@ export default function BotGroupChat({
     // 乐观插入用户消息
     const targetGroupId = activeGroup.id
     const tempId = -Date.now()
+    const optimisticReplyPreview: BotGroupReplyPreview | undefined = replyTarget
+      ? {
+          id: replyTarget.id,
+          senderName:
+            replyTarget.senderName ||
+            (isOwnerSenderKind(replyTarget.senderKind) ? '我' : 'Bot'),
+          snippet: buildReplySnippet(replyTarget.content),
+        }
+      : undefined
     const optimistic: BotGroupMessage = {
       id: tempId,
       groupId: targetGroupId,
@@ -1176,6 +1305,7 @@ export default function BotGroupChat({
       content: text || (attachmentsToSend.length > 0 ? `[上传了 ${attachmentsToSend.length} 个附件]` : ''),
       mentions: [],
       relayDepth: 0,
+      ...(replyTarget ? { replyToMessageId: replyTarget.id, replyToPreview: optimisticReplyPreview } : {}),
       createdAt: new Date().toISOString(),
       ...(attachmentsToSend.length > 0 ? { metadata: { attachments: attachmentsToSend } } : {}),
     }
@@ -1207,6 +1337,7 @@ export default function BotGroupChat({
           maxRelayDepth: MAX_RELAY_DEPTH,
           ...(attachmentsToSend.length > 0 ? { attachments: attachmentsToSend } : {}),
           ...(trimmedModelOverride ? { modelOverride: trimmedModelOverride } : {}),
+          ...(replyTarget && replyTarget.id > 0 ? { replyToMessageId: replyTarget.id } : {}),
         },
         ctrl.signal,
       )
@@ -2050,6 +2181,8 @@ export default function BotGroupChat({
                   }
 
                   const isOwner = isOwnerSenderKind(normalizedKind)
+                  const isFailed = !isOwner && isFailedBotMessage(msg)
+                  const isRetrying = Boolean(retryingMsgIds[msg.id])
                   const isHubBot =
                     !isOwner &&
                     Boolean(msg.senderId) &&
@@ -2058,10 +2191,31 @@ export default function BotGroupChat({
                     msg.linkedItemTitle ||
                     (msg.linkedItemId ? linkedItemTitles[msg.linkedItemId] : '') ||
                     (msg.linkedItemId ? `#${msg.linkedItemId}` : '')
+                  const resolvedReplyPreview: BotGroupReplyPreview | null = (() => {
+                    if (msg.replyToPreview) return msg.replyToPreview
+                    if (msg.replyToMessageId !== undefined && msg.replyToMessageId !== null) {
+                      const target = messages.find((m) => String(m.id) === String(msg.replyToMessageId))
+                      if (target) {
+                        return {
+                          id: target.id,
+                          senderName:
+                            target.senderName ||
+                            (isOwnerSenderKind(target.senderKind) ? '我' : 'Bot'),
+                          snippet: buildReplySnippet(target.content),
+                        }
+                      }
+                    }
+                    return null
+                  })()
+                  const isJumpHighlighted =
+                    highlightedMsgId !== null && String(highlightedMsgId) === String(msg.id)
                   return (
                     <article
                       key={msg.id}
-                      className={`bot-gc-msg ${isOwner ? 'is-owner' : 'is-bot'}`}
+                      data-group-message-id={String(msg.id)}
+                      className={`bot-gc-msg ${isOwner ? 'is-owner' : 'is-bot'}${
+                        isFailed ? ' is-failed' : ''
+                      }${isJumpHighlighted ? ' is-jump-highlight' : ''}`}
                     >
                       <div className="bot-gc-msg-avatar" aria-hidden="true">
                         {avatarChar(msg.senderName, msg.senderId)}
@@ -2087,6 +2241,23 @@ export default function BotGroupChat({
                           <span className="bot-gc-msg-time">{formatShortTime(msg.createdAt)}</span>
                         </div>
 
+                        {resolvedReplyPreview && (
+                          <button
+                            type="button"
+                            className="bot-gc-reply-quote"
+                            onClick={() => scrollToMessage(resolvedReplyPreview.id)}
+                            title="点击定位到原消息"
+                          >
+                            <Reply size={12} className="bot-gc-reply-quote-icon" />
+                            <span className="bot-gc-reply-quote-sender">
+                              {resolvedReplyPreview.senderName || '消息'}
+                            </span>
+                            <span className="bot-gc-reply-quote-snippet">
+                              {resolvedReplyPreview.snippet || '查看原消息'}
+                            </span>
+                          </button>
+                        )}
+
                         {!isOwner && (msg.metadata?.reasoning || (msg.metadata?.toolCalls && msg.metadata.toolCalls.length > 0)) && (
                           <BotTrajectoryBlock
                             reasoning={msg.metadata?.reasoning}
@@ -2105,6 +2276,25 @@ export default function BotGroupChat({
                             onPreviewImage={setLightboxImage}
                           />
                         </div>
+
+                        {isFailed && msg.id > 0 && (
+                          <div className="bot-gc-retry-bar">
+                            <button
+                              type="button"
+                              className="bot-gc-retry-btn"
+                              disabled={isRetrying}
+                              onClick={() => void handleRetryMessage(msg)}
+                              title="重新执行该 Bot 回复"
+                            >
+                              {isRetrying ? (
+                                <Loader2 size={12} className="bp2-spin" />
+                              ) : (
+                                <RotateCw size={12} />
+                              )}
+                              <span>{isRetrying ? '重试中…' : '重试'}</span>
+                            </button>
+                          </div>
+                        )}
 
                       {msg.relayWarning && (
                         <div className="bot-gc-relay-warn" role="status">
@@ -2142,6 +2332,15 @@ export default function BotGroupChat({
 
                       {/* 悬浮操作条 */}
                       <div className="bot-gc-hover-bar" role="toolbar" aria-label="消息操作">
+                        <button
+                          type="button"
+                          className="bot-gc-hover-btn"
+                          onClick={() => handleStartReply(msg)}
+                          title="引用回复此消息"
+                        >
+                          <Reply size={13} />
+                          <span>回复</span>
+                        </button>
                         <button
                           type="button"
                           className="bot-gc-hover-btn"
@@ -2275,6 +2474,27 @@ export default function BotGroupChat({
                   </span>
                 </button>
               ))}
+            </div>
+          )}
+
+          {replyingTo && (
+            <div className="bot-gc-reply-bar" role="status" aria-label="引用回复预览">
+              <Reply size={13} className="bot-gc-reply-bar-icon" />
+              <span className="bot-gc-reply-bar-sender">
+                回复 {replyingTo.senderName || (isOwnerSenderKind(replyingTo.senderKind) ? '我' : 'Bot')}：
+              </span>
+              <span className="bot-gc-reply-bar-snippet" title={replyingTo.content}>
+                {buildReplySnippet(replyingTo.content, 100)}
+              </span>
+              <button
+                type="button"
+                className="bot-gc-reply-bar-close"
+                onClick={() => setReplyingTo(null)}
+                aria-label="取消引用回复"
+                title="取消引用"
+              >
+                <X size={13} />
+              </button>
             </div>
           )}
 

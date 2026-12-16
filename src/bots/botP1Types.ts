@@ -146,7 +146,14 @@ export interface BotGroupMessageMetadata {
   botId?: string
   botName?: string
   sessionId?: string
+  failed?: boolean
   [key: string]: unknown
+}
+
+export interface BotGroupReplyPreview {
+  id: number | string
+  senderName?: string
+  snippet?: string
 }
 
 export interface BotGroupMessage {
@@ -160,6 +167,8 @@ export interface BotGroupMessage {
   relayDepth: number
   linkedItemId?: number | null
   artifactId?: string
+  replyToMessageId?: number | string | null
+  replyToPreview?: BotGroupReplyPreview | null
   createdAt: string
   metadata?: BotGroupMessageMetadata
   /** 前端展示态：若本条消息触发了深度/循环拦截提示 */
@@ -168,6 +177,13 @@ export interface BotGroupMessage {
   linkedItemTitle?: string
   /** 前端展示态：接力来源 Bot 名称 */
   relayFromName?: string
+}
+
+export interface RetryGroupMessageResult {
+  ok: boolean
+  groupId?: string
+  message?: BotGroupMessage
+  error?: string
 }
 
 export type BotTriggerKind = 'cron' | 'webhook' | 'wait'

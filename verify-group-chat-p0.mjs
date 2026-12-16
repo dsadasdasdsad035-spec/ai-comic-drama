@@ -15,7 +15,7 @@ process.env.SB_STATE_ROOT = tmpState
 process.env.SB_BOTS_DB_PATH = path.join(tmpState, 'bots.sqlite')
 
 const { subscribeBotEvents } = await import('./server/bot-event-bus.mjs')
-const { createBotGroup, listBotGroupMessages, sendBotGroupMessage, stopBotGroup } = await import('./server/bot-group-chat.mjs')
+const { createBotGroup, listBotGroupMessages, retryBotGroupMessage, sendBotGroupMessage, stopBotGroup } = await import('./server/bot-group-chat.mjs')
 const { insertBotGroupMessage } = await import('./server/bot-db.mjs')
 const { listBotSessionMessages } = await import('./server/bot-direct-chat.mjs')
 const { delegateToBot, runBotDag } = await import('./server/bot-orchestrator.mjs')
@@ -431,6 +431,187 @@ async function run() {
   assert.equal(subDispatch.senderId, 'system')
   assert.equal(subDispatch.metadata.fromBotId, botA)
   console.log('  [PASS] 5. 分页最新截取、senderKind 规范化、callerSessionId 派活来源与子会话一致性通过')
+
+  // --------------------------------------------------------------------------
+  // 6. NO_REPLY 静默协议：不落库 + 不触发后续接力 + 推送 group.bot_silent
+  // --------------------------------------------------------------------------
+  const g6 = createBotGroup({
+    name: 'NO_REPLY 静默测试群',
+    memberBotIds: [botA, botB],
+    defaultBotId: botA,
+    sessionId: 'sess-p0-silent',
+  })
+  busEvents.length = 0
+  let silentPromptContext = ''
+  const silentRes = await sendBotGroupMessage({
+    groupId: g6.id,
+    content: '好的收到，先这样吧',
+    runTurn: async ({ context }) => {
+      silentPromptContext = context
+      return { output: '  NO_REPLY \n' }
+    },
+  })
+  assert.equal(silentRes.ok, true)
+  assert.equal(silentRes.replies.length, 0, 'NO_REPLY 不应计入 replies')
+  assert.ok(silentPromptContext.includes('NO_REPLY'), '系统提示词应包含 NO_REPLY 静默说明')
+  const g6Msgs = listBotGroupMessages(g6.id, { limit: 20 })
+  assert.equal(g6Msgs.length, 1, '仅应落库用户消息，不应落库 NO_REPLY 气泡')
+  assert.equal(g6Msgs[0].senderKind, 'owner')
+  const silentEv = busEvents.find((e) => e.eventType === 'group.bot_silent' && e.payload?.groupId === g6.id)
+  assert.ok(silentEv, '应推送 group.bot_silent SSE 事件')
+  assert.equal(silentEv.payload.botId, botA)
+  assert.ok(silentEv.payload.turnId, 'group.bot_silent 应包含 turnId')
+  console.log('  [PASS] 6. NO_REPLY 静默协议：不落库 + 推送 group.bot_silent 通过')
+
+  // --------------------------------------------------------------------------
+  // 7. 失败消息一键原地重试（retryBotGroupMessage + HTTP POST .../retry 校验）
+  // --------------------------------------------------------------------------
+  const g7 = createBotGroup({
+    name: '失败消息原地重试测试群',
+    memberBotIds: [botA, botB],
+    defaultBotId: botA,
+    sessionId: 'sess-p0-retry',
+  })
+  busEvents.length = 0
+  const failSendRes = await sendBotGroupMessage({
+    groupId: g7.id,
+    content: '请执行可能失败的任务',
+    modelOverride: 'test-model-v1',
+    runTurn: async () => {
+      throw new Error('模拟上游 503 超时')
+    },
+  })
+  assert.equal(failSendRes.ok, true)
+  assert.equal(failSendRes.replies.length, 1)
+  const failedMsg = failSendRes.replies[0]
+  assert.equal(failedMsg.metadata?.failed, true, '失败消息应标记 failed: true')
+  assert.equal(failedMsg.metadata?.retryTargetBotId, botA)
+  assert.equal(failedMsg.metadata?.retryPrompt, '请执行可能失败的任务')
+  assert.equal(failedMsg.metadata?.triggerMessageId, failSendRes.message.id)
+  assert.equal(failedMsg.metadata?.modelOverride, 'test-model-v1')
+
+  // 7a. HTTP 404 / 400 校验
+  const retry404Group = await fetch(`${appBaseUrl}/api/bots/groups/nonexistent-group/messages/${failedMsg.id}/retry`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  })
+  assert.equal(retry404Group.status, 404)
+  const retry404Msg = await fetch(`${appBaseUrl}/api/bots/groups/${encodeURIComponent(g7.id)}/messages/999999/retry`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  })
+  assert.equal(retry404Msg.status, 404)
+  const retry400Owner = await fetch(`${appBaseUrl}/api/bots/groups/${encodeURIComponent(g7.id)}/messages/${failSendRes.message.id}/retry`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  })
+  assert.equal(retry400Owner.status, 400)
+
+  // 7b. 再次失败：原地更新错误信息并保持 failed: true + 推送 group.message_updated
+  busEvents.length = 0
+  const retryFailAgain = await retryBotGroupMessage({
+    groupId: g7.id,
+    messageId: failedMsg.id,
+    runTurn: async () => {
+      throw new Error('第二次仍超时')
+    },
+  })
+  assert.equal(retryFailAgain.ok, false)
+  assert.equal(retryFailAgain.message.id, failedMsg.id, '再次失败应原地更新同一 messageId')
+  assert.equal(retryFailAgain.message.metadata?.failed, true)
+  assert.ok(retryFailAgain.message.content.includes('第二次仍超时'))
+  assert.ok(
+    busEvents.some((e) => e.eventType === 'group.message_updated' && e.payload?.message?.id === failedMsg.id),
+    '再次失败应推送 group.message_updated',
+  )
+
+  // 7c. 重试成功：原地更新 content、清除 failed、写入 reasoning/toolCalls/retriedAt + 推送 group.message_updated
+  busEvents.length = 0
+  const retrySuccess = await retryBotGroupMessage({
+    groupId: g7.id,
+    messageId: failedMsg.id,
+    modelOverride: 'test-model-v2',
+    dshBaseUrl,
+  })
+  assert.equal(retrySuccess.ok, true, '原地重试应成功')
+  assert.equal(retrySuccess.message.id, failedMsg.id, '应原地更新同一 messageId')
+  assert.equal(retrySuccess.message.content, '流式回复完成。')
+  assert.equal(retrySuccess.message.metadata?.failed, undefined, '成功后应清除 failed')
+  assert.ok(retrySuccess.message.metadata?.retriedAt, '应记录 retriedAt')
+  assert.equal(retrySuccess.message.metadata?.reasoning, '先分析需求，再调用检索工具。')
+  assert.equal(retrySuccess.message.metadata?.toolCalls?.length, 1)
+  assert.equal(retrySuccess.message.metadata?.modelOverride, 'test-model-v2')
+  const g7MsgsAfterRetry = listBotGroupMessages(g7.id, { limit: 20 })
+  assert.equal(g7MsgsAfterRetry.length, 2, '原地重试不应新增消息行')
+  assert.equal(g7MsgsAfterRetry[1].content, '流式回复完成。')
+  assert.ok(
+    busEvents.some(
+      (e) =>
+        e.eventType === 'group.message_updated' &&
+        e.payload?.groupId === g7.id &&
+        e.payload?.message?.id === failedMsg.id &&
+        e.payload?.message?.content === '流式回复完成。',
+    ),
+    '重试成功应推送 group.message_updated',
+  )
+  console.log('  [PASS] 7. 失败消息一键原地重试（404/400 校验 + 再次失败 + 原地成功更新 + SSE）通过')
+
+  // --------------------------------------------------------------------------
+  // 8. 引用回复（replyToMessageId 持久化 + replyToPreview + LLM 上下文注入）
+  // --------------------------------------------------------------------------
+  const g8 = createBotGroup({
+    name: '引用回复测试群',
+    memberBotIds: [botA, botB],
+    defaultBotId: botA,
+    sessionId: 'sess-p0-reply',
+  })
+  const origLongText = '这是被引用的原始消息内容，用于验证超过一百二十字时的截断逻辑。'.repeat(5)
+  const origMsg = insertBotGroupMessage({
+    groupId: g8.id,
+    senderKind: 'bot',
+    senderId: botB,
+    senderName: experts[1].name,
+    content: origLongText,
+  })
+  busEvents.length = 0
+  let replyContextCaptured = ''
+  const replySendRes = await sendBotGroupMessage({
+    groupId: g8.id,
+    content: '针对上面这条，请补充具体步骤',
+    replyToMessageId: origMsg.id,
+    runTurn: async ({ context }) => {
+      replyContextCaptured = context
+      return { output: '已按引用内容补充步骤。' }
+    },
+  })
+  assert.equal(replySendRes.ok, true)
+  assert.equal(replySendRes.message.replyToMessageId, origMsg.id, '发消息返回应含 replyToMessageId')
+  assert.ok(replySendRes.message.replyToPreview, '发消息返回应含 replyToPreview')
+  assert.equal(replySendRes.message.replyToPreview.id, origMsg.id)
+  assert.equal(replySendRes.message.replyToPreview.senderName, experts[1].name)
+  assert.equal(replySendRes.message.replyToPreview.snippet.length, 120, 'snippet 应截取前 120 字')
+  assert.ok(
+    busEvents.some(
+      (e) =>
+        e.eventType === 'group.message' &&
+        e.payload?.message?.id === replySendRes.message.id &&
+        e.payload?.message?.replyToPreview?.id === origMsg.id,
+    ),
+    'SSE group.message 应附带 replyToPreview',
+  )
+  const g8Msgs = listBotGroupMessages(g8.id, { limit: 20 })
+  const listedReplyMsg = g8Msgs.find((m) => m.id === replySendRes.message.id)
+  assert.equal(listedReplyMsg?.replyToMessageId, origMsg.id)
+  assert.equal(listedReplyMsg?.replyToPreview?.id, origMsg.id)
+  assert.equal(listedReplyMsg?.replyToPreview?.senderName, experts[1].name)
+  assert.ok(
+    replyContextCaptured.includes(`[引用 ${experts[1].name} 的消息 #${origMsg.id}: `),
+    'LLM 上下文应注入引用格式 [引用 <senderName> 的消息 #<id>: <原句>]',
+  )
+  console.log('  [PASS] 8. 引用回复（replyToMessageId 持久化 + replyToPreview + LLM 上下文注入）通过')
 
   unsub()
   mockDshServer.close()

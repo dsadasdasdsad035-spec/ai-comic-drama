@@ -337,7 +337,7 @@ import { deleteBotTrigger, getBotTrigger, listBotTriggerRuns, listBotTriggers, r
 // @ts-ignore 宿主 .mjs
 import { handleBotWebhook, startBotScheduler } from './bot-scheduler.mjs'
 // @ts-ignore 宿主 .mjs
-import { clearBotGroupMessages, createBotGroup, deleteBotGroup, getBotGroup, listBotGroupMessages, listBotGroups, promoteGroupMessageToArtifact, promoteGroupMessageToItem, resolveBotGroupAttachmentFile, saveBotGroupAttachment, sendBotGroupMessage, stopBotGroup, updateBotGroupMembers } from './bot-group-chat.mjs'
+import { clearBotGroupMessages, createBotGroup, deleteBotGroup, getBotGroup, listBotGroupMessages, listBotGroups, promoteGroupMessageToArtifact, promoteGroupMessageToItem, resolveBotGroupAttachmentFile, retryBotGroupMessage, saveBotGroupAttachment, sendBotGroupMessage, stopBotGroup, updateBotGroupMembers } from './bot-group-chat.mjs'
 // @ts-ignore 宿主 .mjs
 import { clearAllBotSessions, deleteBotSession, listBotSessionMessages, listBotSessions, sendBotHomeMessage, startNewBotHomeChat } from './bot-direct-chat.mjs'
 // @ts-ignore 宿主 .mjs
@@ -5415,11 +5415,35 @@ export function createAppHandler({ root }: { root: string }) {
                 senderName: body?.senderName || '我',
                 content: body?.content || '',
                 attachments: Array.isArray(body?.attachments) ? body.attachments : [],
+                replyToMessageId: body?.replyToMessageId ?? null,
                 maxRelayDepth: body?.maxRelayDepth ?? 2,
                 ...(modelOverride ? { modelOverride } : {}),
               })
               res.statusCode = result.ok ? 200 : 400
               res.end(JSON.stringify(result))
+              return
+            }
+            if (parts.length === 4 && parts[1] === 'messages' && parts[3] === 'retry' && req.method === 'POST') {
+              const body = await readJson(req).catch(() => ({}))
+              const modelOverride = typeof body?.modelOverride === 'string' ? body.modelOverride.trim() : ''
+              const result = await retryBotGroupMessage({
+                groupId: parts[0],
+                messageId: Number(parts[2]),
+                ...(modelOverride ? { modelOverride } : {}),
+              })
+              if (!result.ok) {
+                res.statusCode = result.statusCode || 400
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    message: result.message || result.error,
+                    error: result.error,
+                  }),
+                )
+                return
+              }
+              res.statusCode = 200
+              res.end(JSON.stringify({ ok: true, message: result.message }))
               return
             }
             if (parts.length === 4 && parts[1] === 'messages' && parts[3] === 'to-item' && req.method === 'POST') {

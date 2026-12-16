@@ -25,6 +25,7 @@ import {
   linkGroupMessageItem,
   listBotGroupMessageRows,
   listBotGroupRows,
+  updateBotGroupMessage,
   updateBotGroupRow,
 } from './bot-db.mjs'
 import {
@@ -876,6 +877,7 @@ export async function sendBotGroupMessage({
   senderName = '我',
   content = '',
   attachments = [],
+  replyToMessageId = null,
   maxRelayDepth = 2,
   modelOverride = '',
   dshBaseUrl,
@@ -900,6 +902,7 @@ export async function sendBotGroupMessage({
     content: text,
     mentions,
     relayDepth: 0,
+    replyToMessageId,
     metadata: normalizedAttachments.length > 0 ? { attachments: normalizedAttachments } : {},
   })
 
@@ -908,6 +911,19 @@ export async function sendBotGroupMessage({
     sessionId: group.sessionId,
     payload: { groupId: group.id, message: userMessage },
   })
+
+  let replyToContextLine = ''
+  if (userMessage.replyToMessageId) {
+    const refMsg = getBotGroupMessageRow(userMessage.replyToMessageId)
+    if (refMsg) {
+      const refSender = refMsg.senderName || refMsg.senderId || '成员'
+      const refContent = String(refMsg.content || '').trim()
+      replyToContextLine = `[引用 ${refSender} 的消息 #${refMsg.id}: ${refContent}]`
+    } else if (userMessage.replyToPreview) {
+      const p = userMessage.replyToPreview
+      replyToContextLine = `[引用 ${p.senderName || '成员'} 的消息 #${p.id}: ${p.snippet || ''}]`
+    }
+  }
 
   // 1. 明确群主机器人（Hub）：作为本群唯一调度中心
   const hubBotId = group.defaultBotId || group.memberBotIds[0] || ''
@@ -943,6 +959,8 @@ export async function sendBotGroupMessage({
     botId,
     depth: 0,
     triggerText: text,
+    triggerMessageId: userMessage.id,
+    replyToContextLine,
     fromName: senderName,
     dispatchedByHub: false,
   }))
@@ -1003,8 +1021,12 @@ export async function sendBotGroupMessage({
             '1. 请严格遵循你的角色设定，直接用中文给出完整、清晰的最终回复。',
             ...roleRules,
             `${isHub ? 6 : 4}. 除非当前任务明确要求查询本地文件或调用特定工具，否则不要调用无关的本地仓库探索/命令工具，也不要输出英文思考过程。`,
+            `${isHub ? 7 : 5}. 如果不需要发言或只是无意义客套，请仅输出 NO_REPLY 保持静默。`,
             `最近聊天记录：\n${history}`,
           ]
+          if (current.replyToContextLine) {
+            groupContextParts.push(current.replyToContextLine)
+          }
           if (attachmentsPromptBlock) {
             groupContextParts.push(attachmentsPromptBlock)
           }
@@ -1154,8 +1176,24 @@ export async function sendBotGroupMessage({
             return null
           }
 
+          const rawOutput = res.ok ? String(res.card?.output || res.summary || '').trim() : ''
+          if (res.ok && rawOutput === 'NO_REPLY') {
+            publishBotEvent({
+              eventType: 'group.bot_silent',
+              sessionId: group.sessionId,
+              persist: false,
+              payload: {
+                groupId: group.id,
+                botId: current.botId,
+                botName,
+                turnId,
+              },
+            })
+            return null
+          }
+
           const replyText = res.ok
-            ? String(res.card?.output || res.summary || '').trim() || '（无输出）'
+            ? rawOutput || '（无输出）'
             : `执行失败：${res.error || '未知错误'}`
           // 仅群主发言中的 @其他Bot 用于派活；非群主（干活机器人）不解析/转发平级 @
           const nextMentions = isHub
@@ -1181,6 +1219,14 @@ export async function sendBotGroupMessage({
           if (finalReasoning) botMetadata.reasoning = finalReasoning
           if (finalToolCalls.length > 0) botMetadata.toolCalls = finalToolCalls
           if (finalAttachments.length > 0) botMetadata.attachments = finalAttachments
+          if (!res.ok) {
+            botMetadata.failed = true
+            botMetadata.error = String(res.error || '未知错误')
+            botMetadata.retryTargetBotId = current.botId
+            botMetadata.retryPrompt = current.triggerText
+            botMetadata.triggerMessageId = current.triggerMessageId ?? userMessage.id
+            if (normalizedModelOverride) botMetadata.modelOverride = normalizedModelOverride
+          }
 
           // 每个 Bot 完成后立即落库；仅当回复/附件/工具结果包含真实存在的本地交付文件时才登记为 Artifact
           let botMsg = insertBotGroupMessage({
@@ -1283,6 +1329,8 @@ export async function sendBotGroupMessage({
                 botId: targetBotId,
                 depth: current.depth + 1,
                 triggerText: replyText,
+                triggerMessageId: outcome.value.botMsg.id,
+                replyToContextLine: '',
                 fromName: expert?.name || current.botId,
                 dispatchedByHub: true,
               })
@@ -1325,6 +1373,8 @@ export async function sendBotGroupMessage({
           botId: hubBotId,
           depth: maxWorkerDepth + 1,
           triggerText: summaryTrigger,
+          triggerMessageId: userMessage.id,
+          replyToContextLine: '',
           fromName: '系统汇总通知',
           dispatchedByHub: false,
         })
@@ -1347,6 +1397,410 @@ export async function sendBotGroupMessage({
     message: userMessage,
     replies,
   }
+}
+
+/**
+ * 原地重试一条失败的 Bot 群聊消息。
+ */
+export async function retryBotGroupMessage({
+  groupId,
+  messageId,
+  modelOverride = '',
+  dshBaseUrl,
+  internalToken,
+  fetchImpl,
+  runTurn,
+} = {}) {
+  const group = getBotGroup(groupId)
+  if (!group) return { ok: false, statusCode: 404, error: `群聊不存在：${groupId}` }
+
+  const msg = getBotGroupMessageRow(messageId)
+  if (!msg || msg.groupId !== group.id) {
+    return { ok: false, statusCode: 404, error: `群消息不存在：${messageId}` }
+  }
+
+  const isFailedBotMsg =
+    msg.senderKind === 'bot' &&
+    (msg.metadata?.failed === true || String(msg.content || '').startsWith('执行失败：'))
+  if (!isFailedBotMsg) {
+    return { ok: false, statusCode: 400, error: '仅支持重试失败的 Bot 消息' }
+  }
+
+  const targetBotId = String(msg.metadata?.retryTargetBotId || msg.senderId || '').trim()
+  if (!targetBotId) {
+    return { ok: false, statusCode: 400, error: '无法确定重试目标 Bot' }
+  }
+
+  const triggerMessageId = msg.metadata?.triggerMessageId ?? null
+  const triggerMsg = triggerMessageId ? getBotGroupMessageRow(triggerMessageId) : null
+  const recentRows = listBotGroupMessageRows(group.id, { limit: 50 })
+
+  let retryPrompt = String(msg.metadata?.retryPrompt || '').trim()
+  if (!retryPrompt && triggerMsg?.content) {
+    retryPrompt = String(triggerMsg.content).trim()
+  }
+  if (!retryPrompt) {
+    for (let i = recentRows.length - 1; i >= 0; i -= 1) {
+      const r = recentRows[i]
+      if (r.id < msg.id && r.senderKind !== 'system') {
+        retryPrompt = String(r.content || '').trim()
+        break
+      }
+    }
+  }
+  if (!retryPrompt) {
+    return { ok: false, statusCode: 400, error: '缺少重试所需的触发提示词' }
+  }
+
+  const effectiveModelOverride = String(modelOverride || msg.metadata?.modelOverride || '').trim()
+  const expert = group.members.find((m) => m.id === targetBotId)
+  const botName = expert?.name || msg.senderName || targetBotId
+  const hubBotId = group.defaultBotId || group.memberBotIds[0] || ''
+  const hubExpert = group.members.find((m) => m.id === hubBotId)
+  const hubLabel = hubExpert?.name ? `${hubExpert.name}（@${hubBotId}）` : `@${hubBotId}`
+  const isHub = targetBotId === hubBotId
+
+  const historyRows = recentRows
+    .filter((row) => row.id !== msg.id && !isGroupActivityEventMessage(row))
+    .slice(-20)
+  const history = historyRows
+    .map((m) => {
+      const baseLine = `${m.senderName || m.senderId}: ${m.content}`
+      const msgAtts = Array.isArray(m.metadata?.attachments) ? m.metadata.attachments : []
+      if (msgAtts.length === 0) return baseLine
+      const attSummary = msgAtts.map((a) => `${a.filename || a.id}(${a.mimeType || 'file'})`).join(', ')
+      return `${baseLine}\n  [附件: ${attSummary}]`
+    })
+    .join('\n')
+
+  let replyToContextLine = ''
+  if (triggerMsg?.replyToMessageId) {
+    const refMsg = getBotGroupMessageRow(triggerMsg.replyToMessageId)
+    if (refMsg) {
+      const refSender = refMsg.senderName || refMsg.senderId || '成员'
+      replyToContextLine = `[引用 ${refSender} 的消息 #${refMsg.id}: ${String(refMsg.content || '').trim()}]`
+    }
+  }
+  const triggerAttachments = Array.isArray(triggerMsg?.metadata?.attachments)
+    ? triggerMsg.metadata.attachments
+    : []
+  const attachmentsPromptBlock = formatAttachmentsPromptBlock(triggerAttachments)
+
+  const roleRules = isHub
+    ? [
+        '2. 你是本群的群主（唯一调度中心），负责在确实需要多角色协作时拆解任务、通过 `@成员ID` 或 `@成员名` 精准派活给对应干活机器人，并在成员回报后做统一汇总。',
+        '3. 【克制派活规则 1 — 不需要谁干活，绝对不要 @ 谁】：在回复中写出 `@成员名` 或 `@成员ID` 会立即唤醒对方并触发工具/模型执行；只是提到、介绍或汇总某位成员时绝对不要加 `@`，不需要干活的成员千万不要 `@`。',
+        '4. 【克制派活规则 2 — 简单问题/闲聊/状态确认由群主直接回答】：普通问答、打招呼、概念解释、简单查询或状态确认必须由你直接回答，不要派单、不要唤醒任何群成员，也不要滥用 `delegate_to_bot` / `run_bot_dag`。',
+        '5. 【克制派活规则 3 — 按需精准最小派单】：只有在任务确实需要不同专业角色分工执行时，才只 `@` 真正需要的 1–2 个对应角色，严禁把无关成员拉进来或全员广播式派活。',
+      ]
+    : [
+        `2. 你是本群的执行成员，请只专注完成自己负责的交付并直接向群主（${hubLabel}）汇报结果，不要互相 @ 其他平级机器人，也不要转派任务。`,
+        '3. 完成交付后系统会自动通知群主进行统一汇总，无需在回复中手动 @ 其他成员。',
+      ]
+  const groupContextParts = [
+    `【多 Bot 群聊：${group.name}】`,
+    `你的身份：${botName}（@${targetBotId}）${isHub ? '【群主/调度中心】' : '【执行成员】'}`,
+    `本群群主：${hubLabel}`,
+    `群成员：${group.members.map((m) => `@${m.id}(${m.name})`).join('、')}`,
+    '群聊协作要求：',
+    '1. 请严格遵循你的角色设定，直接用中文给出完整、清晰的最终回复。',
+    ...roleRules,
+    `${isHub ? 6 : 4}. 除非当前任务明确要求查询本地文件或调用特定工具，否则不要调用无关的本地仓库探索/命令工具，也不要输出英文思考过程。`,
+    `${isHub ? 7 : 5}. 如果不需要发言或只是无意义客套，请仅输出 NO_REPLY 保持静默。`,
+    `最近聊天记录：\n${history}`,
+  ]
+  if (replyToContextLine) groupContextParts.push(replyToContextLine)
+  if (attachmentsPromptBlock) groupContextParts.push(attachmentsPromptBlock)
+  const groupContext = groupContextParts.join('\n')
+
+  const botSessionId = makeGroupBotSessionId(group, targetBotId)
+  const turnId = `retry_${msg.id}_${Date.now().toString(36)}`
+  const jobId = `gretry_${group.id}_${targetBotId}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+
+  const groupAbortController = new AbortController()
+  let controllerSet = activeGroupControllers.get(group.id)
+  if (!controllerSet) {
+    controllerSet = new Set()
+    activeGroupControllers.set(group.id, controllerSet)
+  }
+  controllerSet.add(groupAbortController)
+
+  let collectedReasoning = ''
+  const collectedToolCalls = []
+  const collectedToolCallById = new Map()
+
+  let res
+  try {
+    res = await delegateToBot({
+      botId: targetBotId,
+      task: retryPrompt,
+      context: groupContext,
+      jobId,
+      sessionId: botSessionId,
+      recordDelegation: false,
+      signal: groupAbortController.signal,
+      ...(effectiveModelOverride ? { modelOverride: effectiveModelOverride } : {}),
+      ...(dshBaseUrl ? { dshBaseUrl } : {}),
+      ...(internalToken ? { internalToken } : {}),
+      ...(fetchImpl ? { fetchImpl } : {}),
+      ...(runTurn ? { runTurn } : {}),
+      onDelta: (delta) => {
+        if (!delta) return
+        publishBotEvent({
+          eventType: 'group.bot_delta',
+          sessionId: group.sessionId,
+          persist: false,
+          payload: {
+            groupId: group.id,
+            botId: targetBotId,
+            botName,
+            turnId,
+            messageId: msg.id,
+            delta,
+          },
+        })
+      },
+      onReasoning: (delta) => {
+        if (!delta) return
+        collectedReasoning += delta
+        publishBotEvent({
+          eventType: 'group.bot_reasoning',
+          sessionId: group.sessionId,
+          persist: false,
+          payload: {
+            groupId: group.id,
+            botId: targetBotId,
+            botName,
+            turnId,
+            messageId: msg.id,
+            delta,
+          },
+        })
+      },
+      onToolCall: (frame) => {
+        const callId = String(frame?.callId || frame?.toolCallId || frame?.id || `tc_${collectedToolCalls.length + 1}`)
+        const toolName = String(frame?.toolName || frame?.name || '')
+        const args = frame?.args ?? frame?.input ?? {}
+        const entry = {
+          callId,
+          toolName,
+          args,
+          result: undefined,
+          ok: null,
+          durationMs: null,
+          status: 'running',
+          _startedAt: Date.now(),
+        }
+        collectedToolCalls.push(entry)
+        collectedToolCallById.set(callId, entry)
+        publishBotEvent({
+          eventType: 'group.bot_tool_call',
+          sessionId: group.sessionId,
+          persist: false,
+          payload: {
+            groupId: group.id,
+            botId: targetBotId,
+            botName,
+            turnId,
+            messageId: msg.id,
+            callId,
+            toolName,
+            args,
+          },
+        })
+      },
+      onToolResult: (frame) => {
+        const callId = String(frame?.callId || frame?.toolCallId || frame?.id || '')
+        const toolName = String(frame?.toolName || frame?.name || '')
+        const ok = frame?.ok === false || frame?.failed === true ? false : true
+        const status = frame?.status ? String(frame.status) : ok ? 'done' : 'error'
+        const result = frame?.result ?? frame?.output ?? frame?.summary
+        const error = frame?.error ? String(frame.error) : undefined
+        let entry = callId ? collectedToolCallById.get(callId) : null
+        if (!entry) {
+          entry = {
+            callId: callId || `tc_${collectedToolCalls.length + 1}`,
+            toolName,
+            args: {},
+            result,
+            ok,
+            durationMs: null,
+            status,
+            _startedAt: Date.now(),
+          }
+          collectedToolCalls.push(entry)
+          if (callId) collectedToolCallById.set(callId, entry)
+        }
+        if (toolName && !entry.toolName) entry.toolName = toolName
+        entry.ok = ok
+        entry.status = status
+        entry.result = result
+        if (error) entry.error = error
+        const durationMs = Number.isFinite(Number(frame?.durationMs))
+          ? Number(frame.durationMs)
+          : Math.max(0, Date.now() - (entry._startedAt || Date.now()))
+        entry.durationMs = durationMs
+
+        publishBotEvent({
+          eventType: 'group.bot_tool_result',
+          sessionId: group.sessionId,
+          persist: false,
+          payload: {
+            groupId: group.id,
+            botId: targetBotId,
+            botName,
+            turnId,
+            messageId: msg.id,
+            callId: entry.callId,
+            toolName: entry.toolName,
+            ok,
+            result,
+            ...(error ? { error } : {}),
+            durationMs,
+          },
+        })
+      },
+    })
+  } catch (err) {
+    const baseMsg = err?.message || String(err)
+    const cause = err?.cause
+    const code = cause && typeof cause === 'object' && cause.code ? ` [${cause.code}]` : ''
+    res = { ok: false, error: `${baseMsg}${code}` }
+  } finally {
+    const set = activeGroupControllers.get(group.id)
+    if (set) {
+      set.delete(groupAbortController)
+      if (set.size === 0) activeGroupControllers.delete(group.id)
+    }
+  }
+
+  const finalReasoning = String(collectedReasoning || res?.reasoning || res?.card?.reasoning || '')
+  const finalToolCalls =
+    collectedToolCalls.length > 0
+      ? collectedToolCalls.map(({ _startedAt, ...rest }) => rest)
+      : Array.isArray(res?.toolCalls) && res.toolCalls.length > 0
+        ? res.toolCalls
+        : Array.isArray(res?.card?.toolCalls) && res.card.toolCalls.length > 0
+          ? res.card.toolCalls
+          : []
+  const finalAttachments =
+    Array.isArray(res?.attachments) && res.attachments.length > 0
+      ? res.attachments
+      : Array.isArray(res?.card?.attachments) && res.card.attachments.length > 0
+        ? res.card.attachments
+        : []
+
+  const retriedAt = new Date().toISOString()
+  const baseMeta = msg.metadata && typeof msg.metadata === 'object' ? { ...msg.metadata } : {}
+
+  if (res.ok) {
+    const replyText = String(res.card?.output || res.summary || '').trim() || '（无输出）'
+    const nextMentions = isHub
+      ? extractGroupMentions(replyText, group.members).filter((id) => id !== targetBotId)
+      : []
+
+    delete baseMeta.failed
+    delete baseMeta.error
+    baseMeta.retriedAt = retriedAt
+    if (finalReasoning) {
+      baseMeta.reasoning = finalReasoning
+    } else {
+      delete baseMeta.reasoning
+    }
+    if (finalToolCalls.length > 0) {
+      baseMeta.toolCalls = finalToolCalls
+    } else {
+      delete baseMeta.toolCalls
+    }
+    if (finalAttachments.length > 0) {
+      baseMeta.attachments = finalAttachments
+    }
+    if (effectiveModelOverride) {
+      baseMeta.modelOverride = effectiveModelOverride
+    }
+
+    let updatedMsg = updateBotGroupMessage(msg.id, {
+      content: replyText,
+      mentions: nextMentions,
+      metadata: baseMeta,
+    })
+
+    try {
+      const fileDeliverables = extractLocalFileDeliverables({
+        content: replyText,
+        metadata: baseMeta,
+      })
+      let primaryArtifactId = ''
+      for (const item of fileDeliverables) {
+        const existing = findBotArtifactByFilePath({
+          groupId: group.id,
+          filePath: item.filePath,
+        })
+        const artifact =
+          existing ||
+          createBotArtifact({
+            title: item.filename,
+            kind: item.kind,
+            content: '',
+            summary: `${botName} 交付文件：${item.filename}`,
+            metadata: {
+              source: 'group_chat_file',
+              filePath: item.filePath,
+              filename: item.filename,
+              groupId: group.id,
+              groupName: group.name,
+              messageId: updatedMsg.id,
+              senderId: targetBotId,
+              senderName: botName,
+            },
+            sessionId: group.sessionId,
+            groupId: group.id,
+            createdBy: targetBotId,
+          })
+        if (!primaryArtifactId && artifact?.id) {
+          primaryArtifactId = artifact.id
+        }
+      }
+      if (primaryArtifactId) {
+        const linked = linkGroupMessageArtifact(updatedMsg.id, primaryArtifactId)
+        if (linked) updatedMsg = linked
+      }
+    } catch {
+      // 自动登记本地文件产物失败不阻断重试结果返回
+    }
+
+    publishBotEvent({
+      eventType: 'group.message_updated',
+      sessionId: group.sessionId,
+      payload: { groupId: group.id, message: updatedMsg },
+    })
+
+    return { ok: true, message: updatedMsg }
+  }
+
+  const errMsg = String(res.error || '未知错误')
+  baseMeta.failed = true
+  baseMeta.error = errMsg
+  baseMeta.retriedAt = retriedAt
+  baseMeta.retryTargetBotId = targetBotId
+  baseMeta.retryPrompt = retryPrompt
+  if (triggerMessageId != null) baseMeta.triggerMessageId = triggerMessageId
+  if (effectiveModelOverride) baseMeta.modelOverride = effectiveModelOverride
+  if (finalReasoning) baseMeta.reasoning = finalReasoning
+  if (finalToolCalls.length > 0) baseMeta.toolCalls = finalToolCalls
+
+  const updatedMsg = updateBotGroupMessage(msg.id, {
+    content: `执行失败：${errMsg}`,
+    metadata: baseMeta,
+  })
+
+  publishBotEvent({
+    eventType: 'group.message_updated',
+    sessionId: group.sessionId,
+    payload: { groupId: group.id, message: updatedMsg },
+  })
+
+  return { ok: false, statusCode: 200, error: errMsg, message: updatedMsg }
 }
 
 /**
