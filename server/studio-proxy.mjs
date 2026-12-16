@@ -202,6 +202,234 @@ document.getElementById('retry').addEventListener('click', async (e) => {
 </main></body></html>`
 }
 
+/** 注入到 dsh HTML 的 ChatGPT 双主题样式与 postMessage 桥接脚本 */
+export function buildStudioThemeInjection(initialTheme = '') {
+  const safeInitial = initialTheme === 'light' || initialTheme === 'day' ? 'light' : initialTheme === 'dark' || initialTheme === 'night' ? 'dark' : ''
+  return `<style id="studio-chatgpt-theme">
+:root,
+html[data-theme="dark"],
+html.dark,
+html[data-theme="dark"] body,
+body[data-ds-dark-theme] {
+  color-scheme: dark;
+  --dsw-alias-bg-base: #212121;
+  --dsw-alias-bg-layer-1: #2a2a2a;
+  --dsw-alias-bg-layer-2: #2f2f2f;
+  --dsw-alias-bg-layer-3: #171717;
+  --dsw-alias-bg-layer-4: #2f2f2f;
+  --dsw-alias-bg-overlay: #2a2a2a;
+  --dsw-alias-border-l1: #303030;
+  --dsw-alias-border-l2: #303030;
+  --dsw-alias-border-l3: #424242;
+  --dsw-alias-border-l4: #424242;
+  --dsw-alias-label-primary: #ececec;
+  --dsw-alias-label-secondary: #b4b4b4;
+  --dsw-alias-label-tertiary: #b4b4b4;
+  --dsw-alias-label-caption: #b4b4b4;
+  --dsw-alias-brand-primary: #10a37f;
+  --dsw-alias-interactive-bg-hover: #2f2f2f;
+  --dsw-alias-interactive-bg-active: #2a2a2a;
+  --dsw-alias-state-business-primary: #10a37f;
+  --dsw-alias-state-error-primary: #f87171;
+  --dsw-alias-state-warn-primary: #fbbf24;
+  --dsw-alias-state-success-primary: #10a37f;
+  --dsw-specific-sidebar-fill: #171717;
+  --dsw-specific-sidebar-nav-item-active: #2f2f2f;
+  --dsw-specific-bubble: #2a2a2a;
+  --dsw-specific-tip: #2a2a2a;
+  --dsw-alias-scrollbar-bg-l2: #303030;
+  --dsw-alias-scrollbar-hover-l2: #424242;
+}
+html[data-theme="light"],
+html.light,
+html[data-theme="light"] body {
+  color-scheme: light;
+  --dsw-alias-bg-base: #ffffff;
+  --dsw-alias-bg-layer-1: #f4f4f4;
+  --dsw-alias-bg-layer-2: #f4f4f4;
+  --dsw-alias-bg-layer-3: #ececec;
+  --dsw-alias-bg-layer-4: #ececec;
+  --dsw-alias-bg-overlay: #ffffff;
+  --dsw-alias-border-l1: #e5e5e5;
+  --dsw-alias-border-l2: #e5e5e5;
+  --dsw-alias-border-l3: #d1d5db;
+  --dsw-alias-border-l4: #d1d5db;
+  --dsw-alias-label-primary: #0d0d0d;
+  --dsw-alias-label-secondary: #5d5d5d;
+  --dsw-alias-label-tertiary: #5d5d5d;
+  --dsw-alias-label-caption: #5d5d5d;
+  --dsw-alias-brand-primary: #10a37f;
+  --dsw-alias-interactive-bg-hover: #ececec;
+  --dsw-alias-interactive-bg-active: #f4f4f4;
+  --dsw-alias-state-business-primary: #10a37f;
+  --dsw-alias-state-error-primary: #dc2626;
+  --dsw-alias-state-warn-primary: #b45309;
+  --dsw-alias-state-success-primary: #10a37f;
+  --dsw-specific-sidebar-fill: #f9f9f9;
+  --dsw-specific-sidebar-nav-item-active: #ececec;
+  --dsw-specific-bubble: #f4f4f4;
+  --dsw-specific-tip: #f4f4f4;
+  --dsw-alias-scrollbar-bg-l2: #d1d5db;
+  --dsw-alias-scrollbar-hover-l2: #b4b4b4;
+}
+html, body {
+  background-color: var(--dsw-alias-bg-base) !important;
+  color: var(--dsw-alias-label-primary) !important;
+}
+[class*="_sidebarCol"], [class*="_sidebar"] {
+  background-color: var(--dsw-specific-sidebar-fill);
+  border-color: var(--dsw-alias-border-l1);
+}
+textarea, input[type="text"], input[type="search"], [contenteditable="true"] {
+  color: var(--dsw-alias-label-primary);
+}
+[role="dialog"], [class*="modal"], [class*="Modal"], [class*="drawer"], [class*="Drawer"] {
+  background-color: var(--dsw-alias-bg-overlay);
+  color: var(--dsw-alias-label-primary);
+  border-color: var(--dsw-alias-border-l2);
+}
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--dsw-alias-scrollbar-bg-l2);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--dsw-alias-scrollbar-hover-l2);
+}
+</style>
+<script id="studio-theme-bridge-script">
+(function () {
+  var DARK_VARS = {
+    '--dsw-alias-bg-base': '#212121',
+    '--dsw-alias-bg-layer-1': '#2a2a2a',
+    '--dsw-alias-bg-layer-2': '#2f2f2f',
+    '--dsw-alias-bg-layer-3': '#171717',
+    '--dsw-alias-bg-layer-4': '#2f2f2f',
+    '--dsw-alias-bg-overlay': '#2a2a2a',
+    '--dsw-alias-border-l1': '#303030',
+    '--dsw-alias-border-l2': '#303030',
+    '--dsw-alias-border-l3': '#424242',
+    '--dsw-alias-border-l4': '#424242',
+    '--dsw-alias-label-primary': '#ececec',
+    '--dsw-alias-label-secondary': '#b4b4b4',
+    '--dsw-alias-label-tertiary': '#b4b4b4',
+    '--dsw-alias-label-caption': '#b4b4b4',
+    '--dsw-alias-brand-primary': '#10a37f',
+    '--dsw-alias-interactive-bg-hover': '#2f2f2f',
+    '--dsw-alias-interactive-bg-active': '#2a2a2a',
+    '--dsw-alias-state-business-primary': '#10a37f',
+    '--dsw-alias-state-error-primary': '#f87171',
+    '--dsw-alias-state-warn-primary': '#fbbf24',
+    '--dsw-alias-state-success-primary': '#10a37f',
+    '--dsw-specific-sidebar-fill': '#171717',
+    '--dsw-specific-sidebar-nav-item-active': '#2f2f2f',
+    '--dsw-specific-bubble': '#2a2a2a',
+    '--dsw-specific-tip': '#2a2a2a',
+    '--dsw-alias-scrollbar-bg-l2': '#303030',
+    '--dsw-alias-scrollbar-hover-l2': '#424242'
+  };
+  var LIGHT_VARS = {
+    '--dsw-alias-bg-base': '#ffffff',
+    '--dsw-alias-bg-layer-1': '#f4f4f4',
+    '--dsw-alias-bg-layer-2': '#f4f4f4',
+    '--dsw-alias-bg-layer-3': '#ececec',
+    '--dsw-alias-bg-layer-4': '#ececec',
+    '--dsw-alias-bg-overlay': '#ffffff',
+    '--dsw-alias-border-l1': '#e5e5e5',
+    '--dsw-alias-border-l2': '#e5e5e5',
+    '--dsw-alias-border-l3': '#d1d5db',
+    '--dsw-alias-border-l4': '#d1d5db',
+    '--dsw-alias-label-primary': '#0d0d0d',
+    '--dsw-alias-label-secondary': '#5d5d5d',
+    '--dsw-alias-label-tertiary': '#5d5d5d',
+    '--dsw-alias-label-caption': '#5d5d5d',
+    '--dsw-alias-brand-primary': '#10a37f',
+    '--dsw-alias-interactive-bg-hover': '#ececec',
+    '--dsw-alias-interactive-bg-active': '#f4f4f4',
+    '--dsw-alias-state-business-primary': '#10a37f',
+    '--dsw-alias-state-error-primary': '#dc2626',
+    '--dsw-alias-state-warn-primary': '#b45309',
+    '--dsw-alias-state-success-primary': '#10a37f',
+    '--dsw-specific-sidebar-fill': '#f9f9f9',
+    '--dsw-specific-sidebar-nav-item-active': '#ececec',
+    '--dsw-specific-bubble': '#f4f4f4',
+    '--dsw-specific-tip': '#f4f4f4',
+    '--dsw-alias-scrollbar-bg-l2': '#d1d5db',
+    '--dsw-alias-scrollbar-hover-l2': '#b4b4b4'
+  };
+  function normalize(v) {
+    if (v === 'light' || v === 'day') return 'light';
+    if (v === 'dark' || v === 'night') return 'dark';
+    return '';
+  }
+  function detectInitial() {
+    var fromServer = normalize('${safeInitial}');
+    if (fromServer) return fromServer;
+    try {
+      var q = new URLSearchParams(window.location.search).get('theme');
+      var fromQuery = normalize(q);
+      if (fromQuery) return fromQuery;
+    } catch (e) {}
+    try {
+      var stored = localStorage.getItem('storyboard-theme');
+      if (stored === 'day') return 'light';
+      if (stored === 'night') return 'dark';
+      if (stored === 'system') {
+        return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      }
+    } catch (e) {}
+    return 'dark';
+  }
+  var current = detectInitial();
+  function apply(theme) {
+    var next = normalize(theme) || current;
+    current = next;
+    var isDark = next === 'dark';
+    var root = document.documentElement;
+    if (root) {
+      if (root.getAttribute('data-theme') !== next) root.setAttribute('data-theme', next);
+      root.classList.toggle('dark', isDark);
+      root.classList.toggle('light', !isDark);
+      if (root.style.colorScheme !== next) root.style.colorScheme = next;
+    }
+    var body = document.body;
+    if (body) {
+      var vars = isDark ? DARK_VARS : LIGHT_VARS;
+      for (var k in vars) {
+        if (body.style.getPropertyValue(k) !== vars[k]) body.style.setProperty(k, vars[k]);
+      }
+      if (body.style.colorScheme !== next) body.style.colorScheme = next;
+      var hasDarkAttr = body.hasAttribute('data-ds-dark-theme');
+      if (isDark && !hasDarkAttr) body.setAttribute('data-ds-dark-theme', '');
+      else if (!isDark && hasDarkAttr) body.removeAttribute('data-ds-dark-theme');
+    }
+  }
+  apply(current);
+  document.addEventListener('DOMContentLoaded', function () { apply(current); });
+  window.addEventListener('message', function (ev) {
+    if (ev.origin !== window.location.origin) return;
+    var data = ev.data;
+    if (!data || data.type !== 'studio-theme-change') return;
+    var next = normalize(data.theme);
+    if (next) apply(next);
+  });
+})();
+</script>`
+}
+
+/** 将主题样式与桥接脚本注入 HTML 文档的 </head> 前 */
+export function injectStudioThemeHtml(html, initialTheme = '') {
+  const snippet = buildStudioThemeInjection(initialTheme)
+  if (/<\/head>/i.test(html)) {
+    return html.replace(/<\/head>/i, `${snippet}\n</head>`)
+  }
+  if (/<\/body>/i.test(html)) {
+    return html.replace(/<\/body>/i, `${snippet}\n</body>`)
+  }
+  return `${html}\n${snippet}`
+}
+
 function hostUnavailable(res, status, message, wantsHtml) {
   if (res.writableEnded || res.destroyed) return
   if (!wantsHtml) {
@@ -229,7 +457,7 @@ export function createStudioProxy({ host, authorize, ensureStarted, log = () => 
     return null
   }
 
-  function buildUpstreamHeaders(req, up, { forUpgrade = false } = {}) {
+  function buildUpstreamHeaders(req, up, { forUpgrade = false, wantsHtml = false } = {}) {
     const headers = {}
     for (const [k, v] of Object.entries(req.headers || {})) {
       if (v === undefined) continue
@@ -238,6 +466,7 @@ export function createStudioProxy({ host, authorize, ensureStarted, log = () => 
       if (!forUpgrade && HOP_BY_HOP.has(key)) continue
       headers[key] = v
     }
+    if (wantsHtml) headers['accept-encoding'] = 'identity'
     // Host 必须是上游 authority：宿主的浏览器信任围栏按它判定来源
     headers.host = upstreamAuthority(up)
     // Origin 围栏要求 Origin 与 Host 是同一个 authority。浏览器带的是对外地址（同一台机器的另一个端口），
@@ -286,6 +515,12 @@ export function createStudioProxy({ host, authorize, ensureStarted, log = () => 
     const upstreamPath = withBootstrapToken(stripStudioPrefix(rawUrl), up.token, req.headers.cookie, upstreamAuthority(up))
     const stale = staleHostCookies(req.headers.cookie, upstreamAuthority(up))
     const publicBase = decision.publicBase || ''
+    let queryTheme = ''
+    try {
+      queryTheme = new URL(rawUrl, 'http://placeholder.invalid').searchParams.get('theme') || ''
+    } catch {
+      queryTheme = ''
+    }
 
     await new Promise((resolve) => {
       const upstreamReq = http.request(
@@ -295,11 +530,19 @@ export function createStudioProxy({ host, authorize, ensureStarted, log = () => 
           port: Number(new URL(up.origin).port),
           method: req.method,
           path: upstreamPath,
-          headers: buildUpstreamHeaders(req, up),
+          headers: buildUpstreamHeaders(req, up, { wantsHtml }),
         },
         (upstreamRes) => {
           res.statusCode = upstreamRes.statusCode || 502
+          const contentType = String(upstreamRes.headers['content-type'] || '')
+          const contentEncoding = String(upstreamRes.headers['content-encoding'] || '').trim().toLowerCase()
+          const shouldInjectHtml =
+            res.statusCode === 200 &&
+            contentType.includes('text/html') &&
+            (!contentEncoding || contentEncoding === 'identity')
+
           for (const [k, v] of Object.entries(filterResponseHeaders(upstreamRes))) {
+            if (shouldInjectHtml && k === 'content-length') continue
             res.setHeader(k, v)
           }
           const location = upstreamRes.headers.location
@@ -314,6 +557,23 @@ export function createStudioProxy({ host, authorize, ensureStarted, log = () => 
           }
           // 让前置 nginx 也不要缓冲：会话通道是流式的，缓冲会表现成「界面一直转圈」
           res.setHeader('X-Accel-Buffering', 'no')
+          if (shouldInjectHtml) {
+            const chunks = []
+            upstreamRes.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)))
+            upstreamRes.on('end', () => {
+              const html = Buffer.concat(chunks).toString('utf8')
+              const injected = injectStudioThemeHtml(html, queryTheme)
+              const buf = Buffer.from(injected, 'utf8')
+              res.setHeader('Content-Length', String(buf.length))
+              res.end(buf)
+              resolve()
+            })
+            upstreamRes.on('error', () => {
+              if (!res.writableEnded) res.end()
+              resolve()
+            })
+            return
+          }
           res.flushHeaders?.()
           upstreamRes.pipe(res)
           upstreamRes.on('end', resolve)

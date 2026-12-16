@@ -81,77 +81,77 @@ export const APP_TITLE = '分镜画布 · Storyboard Canvas'
  * 的来源，改它等于污染宿主的面板定义。
  */
 export const LIGHT_TOKENS: Record<string, string> = {
-  // 表面
-  '--dsw-alias-bg-base': '#f4f1ea',
-  '--dsw-alias-bg-layer-1': '#fffdf8',
-  '--dsw-alias-bg-layer-2': '#f8f4ec',
-  '--dsw-alias-bg-layer-3': '#ece7dd',
-  '--dsw-alias-bg-layer-4': '#fffefb',
-  '--dsw-alias-bg-overlay': '#fffdf8',
+  // 表面（ChatGPT 亮色主题）
+  '--dsw-alias-bg-base': '#ffffff',
+  '--dsw-alias-bg-layer-1': '#f4f4f4',
+  '--dsw-alias-bg-layer-2': '#f4f4f4',
+  '--dsw-alias-bg-layer-3': '#ececec',
+  '--dsw-alias-bg-layer-4': '#ececec',
+  '--dsw-alias-bg-overlay': '#ffffff',
   // 描边
-  '--dsw-alias-border-l1': '#d8d0c3',
-  '--dsw-alias-border-l2': '#ded5c7',
-  '--dsw-alias-border-l3': '#c3b8a8',
-  '--dsw-alias-border-l4': '#c3b8a8',
+  '--dsw-alias-border-l1': '#e5e5e5',
+  '--dsw-alias-border-l2': '#e5e5e5',
+  '--dsw-alias-border-l3': '#d1d5db',
+  '--dsw-alias-border-l4': '#d1d5db',
   // 文字三层：宿主这三层合计一千多处引用，漏掉就等于没接上文字
-  '--dsw-alias-label-primary': '#1d2733',
-  '--dsw-alias-label-secondary': '#465666',
-  '--dsw-alias-label-tertiary': '#586673',
-  '--dsw-alias-label-caption': '#586673',
+  '--dsw-alias-label-primary': '#0d0d0d',
+  '--dsw-alias-label-secondary': '#5d5d5d',
+  '--dsw-alias-label-tertiary': '#5d5d5d',
+  '--dsw-alias-label-caption': '#5d5d5d',
   // 主色与交互态
-  '--dsw-alias-brand-primary': '#0e7490',
-  '--dsw-alias-interactive-bg-hover': '#ece7dd',
-  '--dsw-alias-interactive-bg-active': '#f8f4ec',
+  '--dsw-alias-brand-primary': '#10a37f',
+  '--dsw-alias-interactive-bg-hover': '#ececec',
+  '--dsw-alias-interactive-bg-active': '#f4f4f4',
   // 状态色
-  '--dsw-alias-state-business-primary': '#0e7490',
-  '--dsw-alias-state-error-primary': '#b91c1c',
+  '--dsw-alias-state-business-primary': '#10a37f',
+  '--dsw-alias-state-error-primary': '#dc2626',
   '--dsw-alias-state-warn-primary': '#b45309',
-  '--dsw-alias-state-success-primary': '#15803d',
+  '--dsw-alias-state-success-primary': '#10a37f',
   // 区域专用
-  '--dsw-specific-sidebar-fill': '#ece7dd',
-  '--dsw-specific-sidebar-nav-item-active': '#fffdf8',
-  '--dsw-specific-bubble': '#fffdf8',
-  '--dsw-specific-tip': '#f8f4ec',
+  '--dsw-specific-sidebar-fill': '#f9f9f9',
+  '--dsw-specific-sidebar-nav-item-active': '#ececec',
+  '--dsw-specific-bubble': '#f4f4f4',
+  '--dsw-specific-tip': '#f4f4f4',
   // 滚动条
-  '--dsw-alias-scrollbar-bg-l2': '#d8d0c3',
-  '--dsw-alias-scrollbar-hover-l2': '#c3b8a8',
+  '--dsw-alias-scrollbar-bg-l2': '#d1d5db',
+  '--dsw-alias-scrollbar-hover-l2': '#b4b4b4',
 }
 
 export const DARK_TOKENS: Record<string, string> = {
-  // 表面
-  '--dsw-alias-bg-base': '#070b11',
-  '--dsw-alias-bg-layer-1': '#0e1620',
-  '--dsw-alias-bg-layer-2': '#111c28',
-  '--dsw-alias-bg-layer-3': '#0c131c',
-  '--dsw-alias-bg-layer-4': '#101b27',
-  '--dsw-alias-bg-overlay': '#0e1620',
+  // 表面（ChatGPT 暗色主题）
+  '--dsw-alias-bg-base': '#212121',
+  '--dsw-alias-bg-layer-1': '#2a2a2a',
+  '--dsw-alias-bg-layer-2': '#2f2f2f',
+  '--dsw-alias-bg-layer-3': '#171717',
+  '--dsw-alias-bg-layer-4': '#2f2f2f',
+  '--dsw-alias-bg-overlay': '#2a2a2a',
   // 描边
-  '--dsw-alias-border-l1': '#1d2b3a',
-  '--dsw-alias-border-l2': '#22334a',
-  '--dsw-alias-border-l3': '#2a3d52',
-  '--dsw-alias-border-l4': '#2a3d52',
+  '--dsw-alias-border-l1': '#303030',
+  '--dsw-alias-border-l2': '#303030',
+  '--dsw-alias-border-l3': '#424242',
+  '--dsw-alias-border-l4': '#424242',
   // 文字三层
-  '--dsw-alias-label-primary': '#dbe7f3',
-  '--dsw-alias-label-secondary': '#b6c8da',
-  '--dsw-alias-label-tertiary': '#7d93ab',
-  '--dsw-alias-label-caption': '#7d93ab',
+  '--dsw-alias-label-primary': '#ececec',
+  '--dsw-alias-label-secondary': '#b4b4b4',
+  '--dsw-alias-label-tertiary': '#b4b4b4',
+  '--dsw-alias-label-caption': '#b4b4b4',
   // 主色与交互态
-  '--dsw-alias-brand-primary': '#38bdf8',
-  '--dsw-alias-interactive-bg-hover': '#111c28',
-  '--dsw-alias-interactive-bg-active': '#0e1620',
+  '--dsw-alias-brand-primary': '#10a37f',
+  '--dsw-alias-interactive-bg-hover': '#2f2f2f',
+  '--dsw-alias-interactive-bg-active': '#2a2a2a',
   // 状态色
-  '--dsw-alias-state-business-primary': '#38bdf8',
+  '--dsw-alias-state-business-primary': '#10a37f',
   '--dsw-alias-state-error-primary': '#f87171',
   '--dsw-alias-state-warn-primary': '#fbbf24',
-  '--dsw-alias-state-success-primary': '#4ade80',
+  '--dsw-alias-state-success-primary': '#10a37f',
   // 区域专用
-  '--dsw-specific-sidebar-fill': '#0b1220',
-  '--dsw-specific-sidebar-nav-item-active': '#111c28',
-  '--dsw-specific-bubble': '#0e1620',
-  '--dsw-specific-tip': '#111c28',
+  '--dsw-specific-sidebar-fill': '#171717',
+  '--dsw-specific-sidebar-nav-item-active': '#2f2f2f',
+  '--dsw-specific-bubble': '#2a2a2a',
+  '--dsw-specific-tip': '#2a2a2a',
   // 滚动条
-  '--dsw-alias-scrollbar-bg-l2': '#1d2b3a',
-  '--dsw-alias-scrollbar-hover-l2': '#2a3d52',
+  '--dsw-alias-scrollbar-bg-l2': '#303030',
+  '--dsw-alias-scrollbar-hover-l2': '#424242',
 }
 
 /** 宿主圆角轴 → 应用的 5/7/10 体系；与主题无关，两套主题同一取值 */
@@ -346,12 +346,15 @@ export function applyStudioTheme(doc: Document, mode: 'day' | 'night') {
 
   const scheme = mode === 'day' ? 'light' : 'dark'
   if (body.style.colorScheme !== scheme) body.style.colorScheme = scheme
-  // 原生控件（滚动条、表单）跟 HTML 根节点走，所以根节点只设 color-scheme，
-  // 不设任何 `--dsw-*` 变量
-  const root = doc.documentElement
-  if (root?.style && root.style.colorScheme !== scheme) root.style.colorScheme = scheme
-
   const dark = mode === 'night'
+  const root = doc.documentElement
+  if (root) {
+    if (root.style && root.style.colorScheme !== scheme) root.style.colorScheme = scheme
+    if (root.getAttribute?.('data-theme') !== scheme) root.setAttribute?.('data-theme', scheme)
+    root.classList?.toggle('dark', dark)
+    root.classList?.toggle('light', !dark)
+  }
+
   const has = body.hasAttribute('data-ds-dark-theme')
   if (dark && !has) body.setAttribute('data-ds-dark-theme', '')
   else if (!dark && has) body.removeAttribute('data-ds-dark-theme')
@@ -426,6 +429,8 @@ export default function StudioFrame({ onRetry, projectName, active = true }: Stu
    * 就会永远拿着旧值，把我们自己刚写入的新主题再翻回去。引用让回调总能读到最新值。
    */
   const modeRef = useRef<ThemeMode>(mode)
+  /** 仅用于 iframe 首次加载 URL 兜底，不随主题切换改变 src 以免重载会话 */
+  const initialThemeRef = useRef<'dark' | 'light'>(mode === 'day' ? 'light' : 'dark')
   const [state, setState] = useState<HostState>('loading')
   const [message, setMessage] = useState('')
   /** 失败摘要：宿主自己的日志尾部，错误页里折叠展示，不额外暴露内部细节 */
@@ -434,9 +439,19 @@ export default function StudioFrame({ onRetry, projectName, active = true }: Stu
   /** 宿主阶段：只用来选加载文案，不参与渲染分支（分支仍看 `state`） */
   const [hostPhase, setHostPhase] = useState<HostPhase>('unknown')
 
-  /** 首帧与后续主题变化都走这里：iframe 同源，直接改它的文档 */
+  /** 首帧与后续主题变化都走这里：同源直接写文档 + postMessage 通知代理层桥接脚本 */
   const syncTheme = useCallback(() => {
-    const doc = frameRef.current?.contentDocument
+    const frame = frameRef.current
+    const resolvedTheme = modeRef.current === 'day' ? 'light' : 'dark'
+    try {
+      frame?.contentWindow?.postMessage(
+        { type: 'studio-theme-change', theme: resolvedTheme },
+        window.location.origin,
+      )
+    } catch {
+      // 忽略尚未就绪的 contentWindow
+    }
+    const doc = frame?.contentDocument
     if (!doc) return
     try {
       applyStudioTheme(doc, modeRef.current)
@@ -701,7 +716,7 @@ export default function StudioFrame({ onRetry, projectName, active = true }: Stu
         key={nonce}
         ref={frameRef}
         title="创意会话"
-        src="/studio/"
+        src={`/studio/?theme=${initialThemeRef.current}`}
         className="studio-frame-iframe"
         onLoad={() => {
           // 桥必须在揭开遮罩之前跑完，否则会先按宿主默认主题绘出一帧
