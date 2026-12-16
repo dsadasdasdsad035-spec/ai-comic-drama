@@ -66,6 +66,7 @@ function snippet(text, maxLen = 80) {
 function normalizeMetadata(raw) {
   const src = raw && typeof raw === 'object' ? raw : {}
   return {
+    ...src,
     reasoning: typeof src.reasoning === 'string' ? src.reasoning : '',
     toolCalls: Array.isArray(src.toolCalls) ? src.toolCalls : [],
     attachments: Array.isArray(src.attachments) ? src.attachments : [],
@@ -559,14 +560,29 @@ export function listBotSessionMessages(botId, sessionId, { limit = 200 } = {}) {
       sessionId: sid,
       kind: 'group',
       groupId: matchedGroup.id,
-      messages: rows.map((m) => ({
-        id: m.id,
-        role: m.senderKind === 'owner' ? 'user' : m.senderKind === 'bot' ? 'assistant' : 'system',
-        senderName: m.senderName || m.senderId || (m.senderKind === 'owner' ? '我' : '系统'),
-        content: m.content,
-        metadata: normalizeMetadata(m.metadata),
-        createdAt: m.createdAt,
-      })),
+      messages: rows.map((m) => {
+        let resolvedSenderName = String(m.senderName || '').trim()
+        if (m.senderKind === 'bot' && (!resolvedSenderName || resolvedSenderName === m.senderId)) {
+          resolvedSenderName = resolveBotInfo(m.senderId).name || m.senderId
+        }
+        if (!resolvedSenderName) {
+          resolvedSenderName = m.senderKind === 'owner' ? '我' : m.senderKind === 'system' ? '系统' : m.senderId
+        }
+        return {
+          id: m.id,
+          role: m.senderKind === 'owner' ? 'user' : m.senderKind === 'bot' ? 'assistant' : 'system',
+          senderKind: m.senderKind,
+          senderId: m.senderId,
+          senderName: resolvedSenderName,
+          content: m.content,
+          mentions: Array.isArray(m.mentions) ? m.mentions : [],
+          relayDepth: Number(m.relayDepth || 0),
+          itemId: m.itemId ?? null,
+          artifactId: m.artifactId || '',
+          metadata: normalizeMetadata(m.metadata),
+          createdAt: m.createdAt,
+        }
+      }),
     }
   }
 

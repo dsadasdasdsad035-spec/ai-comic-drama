@@ -384,7 +384,13 @@ try {
   assert.equal(chatRes.relayWarning, undefined, 'Hub-and-Spoke 模式下不应触发循环接力告警')
 
   const msgs = listBotGroupMessages(group.id)
-  assert.equal(msgs.length, 4)
+  const dispatchMsgs = msgs.filter((m) => m.senderKind === 'system' && m.metadata?.eventKind === 'dispatch')
+  assert.equal(dispatchMsgs.length, 1, '应落库 1 条 dispatch 活动条')
+  assert.equal(msgs.length, 5, '应包含 1 条用户消息 + 3 条 Bot 回复 + 1 条 dispatch 活动条')
+  assert.ok(
+    chatRes.replies[0].id < dispatchMsgs[0].id && dispatchMsgs[0].id < chatRes.replies[1].id,
+    'dispatch 活动条应严格落库在群主派活之后、干活 Bot 回复之前',
+  )
 
   const promoted = promoteGroupMessageToItem({
     groupId: group.id,

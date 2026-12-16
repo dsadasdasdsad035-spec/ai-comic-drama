@@ -65,6 +65,13 @@ export function parseGroupIdFromSessionId(sessionId) {
   return m?.[1] ? String(m[1]).trim() : ''
 }
 
+export function parseBotIdFromSessionId(sessionId) {
+  const raw = String(sessionId || '').trim()
+  if (!raw) return ''
+  const m = raw.match(/(?:^|:)group:[^:]+:bot:([^:]+)$/)
+  return m?.[1] ? String(m[1]).trim() : ''
+}
+
 export function emitGroupDispatchActivity({
   groupId,
   fromBotId = '',
@@ -218,7 +225,8 @@ export async function delegateToBot({
 
   const resolvedFromBotId =
     String(fromBotId || '').trim() ||
-    (Array.isArray(callChain) && callChain.length > 0 ? String(callChain[callChain.length - 1] || '').trim() : '')
+    (Array.isArray(callChain) && callChain.length > 0 ? String(callChain[callChain.length - 1] || '').trim() : '') ||
+    parseBotIdFromSessionId(callerSessionId)
   const normalizedKind = jobKind === 'dag_node' ? 'dag_node' : 'single'
   const sidStr = String(sessionId || '').trim()
   const isDirectOrGroup = sidStr.startsWith('home:') || sidStr.startsWith('group:')
@@ -767,7 +775,8 @@ export async function runBotDag({
   const semaphore = createSemaphore(maxConcurrency)
   const resolvedGroupId = String(groupId || '').trim() || parseGroupIdFromSessionId(callerSessionId)
   const dagFromBotId =
-    Array.isArray(callChain) && callChain.length > 0 ? String(callChain[callChain.length - 1] || '').trim() : ''
+    (Array.isArray(callChain) && callChain.length > 0 ? String(callChain[callChain.length - 1] || '').trim() : '') ||
+    parseBotIdFromSessionId(callerSessionId)
 
   if (resolvedGroupId) {
     try {

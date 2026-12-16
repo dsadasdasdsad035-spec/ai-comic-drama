@@ -28,8 +28,12 @@ import {
   createBotApi,
   createBotGroupApi,
   deleteBotGroupApi,
+  isOwnerSenderKind,
   listBotGroupMessagesApi,
   listBotGroupsApi,
+  mergeBotGroupMessages,
+  normalizeBotGroupMessage,
+  normalizeGroupSenderKind,
   promoteGroupMessageToItemApi,
   saveGroupMessageToArtifactApi,
   sendBotGroupMessageApi,
@@ -138,6 +142,7 @@ export default function BotGroupChat({
   const streamEndRef = useRef<HTMLDivElement | null>(null)
   const activeGroupIdRef = useRef<string>('')
   const groupsRef = useRef<BotGroup[]>([])
+  const expertsRef = useRef<CreativeExpert[]>(experts)
   const dragDepthRef = useRef(0)
 
   // 附件上传与拖拽状态
@@ -276,11 +281,18 @@ export default function BotGroupChat({
     setLoadingMessages(true)
     try {
       const list = await listBotGroupMessagesApi(groupId, 200)
-      setMessages(list)
+      if (activeGroupIdRef.current !== groupId) return
+      setMessages((prev) => {
+        const pendingOptimistic = prev.filter((m) => m.groupId === groupId && m.id < 0)
+        return mergeBotGroupMessages(pendingOptimistic, list)
+      })
     } catch (e: unknown) {
+      if (activeGroupIdRef.current !== groupId) return
       setError(e instanceof Error ? e.message : String(e))
     } finally {
-      setLoadingMessages(false)
+      if (activeGroupIdRef.current === groupId) {
+        setLoadingMessages(false)
+      }
     }
   }, [])
 
@@ -293,8 +305,13 @@ export default function BotGroupChat({
   }, [groups])
 
   useEffect(() => {
+    expertsRef.current = experts
+  }, [experts])
+
+  useEffect(() => {
     activeGroupIdRef.current = activeGroupId
     setRelayWarningBanner('')
+    setBusyBotIds([])
     setPendingAttachments((prev) => {
       prev.forEach((p) => {
         if (p.previewUrl) URL.revokeObjectURL(p.previewUrl)
@@ -302,6 +319,7 @@ export default function BotGroupChat({
       return []
     })
     if (activeGroupId) {
+      setMessages([])
       void loadMessages(activeGroupId)
     } else {
       setMessages([])
@@ -311,10 +329,14 @@ export default function BotGroupChat({
   // 订阅 SSE：接收流式增量、思考过程、工具调用、消息落库、停止、接力告警与群删除
   useEffect(() => {
     const resolveBotName = (groupId: string, botId: string, fallback?: string): string => {
-      if (fallback && fallback.trim()) return fallback.trim()
+      const cleanFallback = String(fallback || '').trim()
+      if (cleanFallback && cleanFallback !== botId && cleanFallback !== '未知') return cleanFallback
       const grp = groupsRef.current.find((g) => g.id === groupId)
       const member = grp?.members.find((m) => m.id === botId)
-      return member?.name || botId
+      if (member?.name && member.name.trim()) return member.name.trim()
+      const expert = expertsRef.current.find((e) => e.id === botId)
+      if (expert?.name && expert.name.trim()) return expert.name.trim()
+      return cleanFallback || botId || 'Bot'
     }
 
     const draftKeyFor = (groupId: string, botId: string, turnId?: string) =>
@@ -426,8 +448,8 @@ export default function BotGroupChat({
         const botId = String(payload.botId || '')
         if (!evGroupId || !botId) return
         const turnId = String(payload.turnId || 'default')
-        const toolCallId = String(payload.toolCallId || payload.id || `tc-${Date.now()}`)
-        const name = String(payload.name || 'tool')
+        const toolCallId = String(payload.callId || payload.toolCallId || payload.id || `tc-${Date.now()}`)
+        const name = String(payload.toolName || payload.name || 'tool')
         const botName = resolveBotName(evGroupId, botId, typeof payload.botName === 'string' ? payload.botName : undefined)
         const key = draftKeyFor(evGroupId, botId, turnId)
         const record: GroupToolCallRecord = {
@@ -473,12 +495,12 @@ export default function BotGroupChat({
         const botId = String(payload.botId || '')
         if (!evGroupId || !botId) return
         const turnId = String(payload.turnId || 'default')
-        const toolCallId = String(payload.toolCallId || payload.id || '')
-        const name = String(payload.name || 'tool')
+        const toolCallId = String(payload.callId || payload.toolCallId || payload.id || '')
+        const name = String(payload.toolName || payload.name || 'tool')
         const errStr = typeof payload.error === 'string' && payload.error ? payload.error : undefined
         const rawStatus = typeof payload.status === 'string' ? payload.status : ''
         const status: 'running' | 'success' | 'error' =
-          errStr || rawStatus === 'error' || rawStatus === 'failed' ? 'error' : 'success'
+          errStr || payload.ok === false || rawStatus === 'error' || rawStatus === 'failed' ? 'error' : 'success'
         const durationMs = typeof payload.durationMs === 'number' ? payload.durationMs : undefined
         const key = draftKeyFor(evGroupId, botId, turnId)
         setStreamingDrafts((prev) => {
@@ -522,21 +544,30 @@ export default function BotGroupChat({
         return
       }
 
-      if (eventType === 'group.message') {
-        const rawMsg = (payload.message && typeof payload.message === 'object'
-          ? payload.message
-          : payload) as Partial<BotGroupMessage>
-        const msgGroupId = rawMsg.groupId || evGroupId
+      if (eventType === 'group.message' || eventType === 'group.message_updated') {
+        const rawPayloadMsg =
+          payload.message && typeof payload.message === 'object' ? payload.message : payload
+        const normalizedMsg = normalizeBotGroupMessage(rawPayloadMsg, evGroupId)
+        if (!normalizedMsg) return
+        const msgGroupId = normalizedMsg.groupId || evGroupId
         if (!msgGroupId) return
-        const msgBotId = String(payload.botId || (rawMsg.senderKind === 'bot' ? rawMsg.senderId : '') || '')
-        const msgTurnId = String(payload.turnId || rawMsg.metadata?.turnId || '')
+        const msgBotId = String(
+          payload.botId ||
+            (normalizeGroupSenderKind(normalizedMsg.senderKind) === 'bot' ? normalizedMsg.senderId : '') ||
+            '',
+        )
+        const msgTurnId = String(payload.turnId || normalizedMsg.metadata?.turnId || '')
 
-        if (msgBotId) {
+        if (eventType === 'group.message' && msgBotId) {
           setStreamingDrafts((prev) => {
             const next = { ...prev }
             let changed = false
             for (const [k, d] of Object.entries(next)) {
-              if (d.groupId === msgGroupId && d.botId === msgBotId && (!msgTurnId || d.turnId === msgTurnId || d.turnId === 'default')) {
+              if (
+                d.groupId === msgGroupId &&
+                d.botId === msgBotId &&
+                (!msgTurnId || d.turnId === msgTurnId || d.turnId === 'default')
+              ) {
                 delete next[k]
                 changed = true
               }
@@ -548,12 +579,8 @@ export default function BotGroupChat({
           }
         }
 
-        if (msgGroupId === activeGroupIdRef.current && typeof rawMsg.id === 'number' && rawMsg.id > 0) {
-          const fullMsg = rawMsg as BotGroupMessage
-          setMessages((prev) => {
-            if (prev.some((m) => m.id === fullMsg.id)) return prev
-            return [...prev, fullMsg]
-          })
+        if (msgGroupId === activeGroupIdRef.current && normalizedMsg.id > 0) {
+          setMessages((prev) => mergeBotGroupMessages(prev, [normalizedMsg]))
         }
         return
       }
@@ -888,20 +915,21 @@ export default function BotGroupChat({
     setError('')
 
     // 乐观插入用户消息
+    const targetGroupId = activeGroup.id
     const tempId = -Date.now()
     const optimistic: BotGroupMessage = {
       id: tempId,
-      groupId: activeGroup.id,
+      groupId: targetGroupId,
       senderKind: 'owner',
       senderId: 'owner',
       senderName: '我',
-      content: text,
+      content: text || (attachmentsToSend.length > 0 ? `[上传了 ${attachmentsToSend.length} 个附件]` : ''),
       mentions: [],
       relayDepth: 0,
       createdAt: new Date().toISOString(),
       ...(attachmentsToSend.length > 0 ? { metadata: { attachments: attachmentsToSend } } : {}),
     }
-    setMessages((prev) => [...prev, optimistic])
+    setMessages((prev) => mergeBotGroupMessages(prev, [optimistic]))
 
     // 推断即将忙碌的 Bot
     const mentionedIds = activeGroup.members
@@ -921,7 +949,7 @@ export default function BotGroupChat({
 
     try {
       const res = await sendBotGroupMessageApi(
-        activeGroup.id,
+        targetGroupId,
         {
           content: text,
           senderName: '我',
@@ -930,28 +958,24 @@ export default function BotGroupChat({
         },
         ctrl.signal,
       )
-      if (res.relayWarning) {
+      if (res.relayWarning && activeGroupIdRef.current === targetGroupId) {
         setRelayWarningBanner(res.relayWarning)
       }
-      setMessages((prev) => {
-        const withoutTemp = prev.filter((m) => m.id !== tempId)
-        const existingIds = new Set(withoutTemp.map((m) => m.id))
-        const toAdd: BotGroupMessage[] = []
-        if (res.message && !existingIds.has(res.message.id)) toAdd.push(res.message)
+      if (activeGroupIdRef.current === targetGroupId) {
         const replies = res.replies || []
         const hasMsgLevelWarn = replies.some((r) => Boolean(r.relayWarning))
+        const incoming: BotGroupMessage[] = []
+        if (res.message) incoming.push(res.message)
         for (let i = 0; i < replies.length; i += 1) {
           const r = replies[i]
-          if (!existingIds.has(r.id)) {
-            const attachedWarn =
-              !r.relayWarning && !hasMsgLevelWarn && res.relayWarning && i === replies.length - 1
-                ? res.relayWarning
-                : r.relayWarning
-            toAdd.push(attachedWarn ? { ...r, relayWarning: attachedWarn } : r)
-          }
+          const attachedWarn =
+            !r.relayWarning && !hasMsgLevelWarn && res.relayWarning && i === replies.length - 1
+              ? res.relayWarning
+              : r.relayWarning
+          incoming.push(attachedWarn ? { ...r, relayWarning: attachedWarn } : r)
         }
-        return [...withoutTemp, ...toAdd]
-      })
+        setMessages((prev) => mergeBotGroupMessages(prev, incoming, { replaceTempId: tempId }))
+      }
       // 响应完成后清理本群残留的已落库流式草稿
       if (res.replies && res.replies.length > 0) {
         const repliedBotIds = new Set(res.replies.map((r) => r.senderId))
@@ -959,7 +983,7 @@ export default function BotGroupChat({
           const next = { ...prev }
           let changed = false
           for (const [k, d] of Object.entries(next)) {
-            if (d.groupId === activeGroup.id && repliedBotIds.has(d.botId)) {
+            if (d.groupId === targetGroupId && repliedBotIds.has(d.botId)) {
               delete next[k]
               changed = true
             }
@@ -969,11 +993,16 @@ export default function BotGroupChat({
       }
     } catch (e: unknown) {
       if ((e as { name?: string })?.name !== 'AbortError') {
-        setError(e instanceof Error ? e.message : String(e))
+        if (activeGroupIdRef.current === targetGroupId) {
+          setMessages((prev) => prev.filter((m) => m.id !== tempId))
+          setError(e instanceof Error ? e.message : String(e))
+        }
       }
     } finally {
       setInFlightCount((c) => Math.max(0, c - 1))
-      setBusyBotIds((prev) => prev.filter((id) => !targetIds.includes(id)))
+      if (activeGroupIdRef.current === targetGroupId) {
+        setBusyBotIds((prev) => prev.filter((id) => !targetIds.includes(id)))
+      }
       if (abortRef.current === ctrl) abortRef.current = null
     }
   }
@@ -1200,20 +1229,65 @@ export default function BotGroupChat({
     }
   }
 
+  const resolveMemberDisplayName = useCallback(
+    (botId?: string, rawName?: string): string => {
+      const cleanName = String(rawName || '').trim()
+      const cleanId = String(botId || '').trim()
+      if (cleanName && cleanName !== cleanId && cleanName !== '未知') return cleanName
+      if (cleanId) {
+        const fromActive = activeGroup?.members.find((m) => m.id === cleanId)
+        if (fromActive?.name && fromActive.name.trim()) return fromActive.name.trim()
+        for (const grp of groups) {
+          const fromAny = grp.members.find((m) => m.id === cleanId)
+          if (fromAny?.name && fromAny.name.trim()) return fromAny.name.trim()
+        }
+        const fromExperts = experts.find((e) => e.id === cleanId)
+        if (fromExperts?.name && fromExperts.name.trim()) return fromExperts.name.trim()
+      }
+      return cleanName || cleanId || 'Bot'
+    },
+    [activeGroup, groups, experts],
+  )
+
+  const resolveMessageSenderName = useCallback(
+    (msg: BotGroupMessage): string => {
+      const kind = normalizeGroupSenderKind(msg.senderKind)
+      const cleanName = String(msg.senderName || '').trim()
+      if (kind === 'owner') {
+        if (cleanName && cleanName.toLowerCase() !== 'owner' && cleanName.toLowerCase() !== 'user') {
+          return cleanName
+        }
+        return '我'
+      }
+      if (kind === 'system') {
+        if (cleanName && cleanName.toLowerCase() !== 'system') return cleanName
+        return '系统'
+      }
+      return resolveMemberDisplayName(msg.senderId, cleanName)
+    },
+    [resolveMemberDisplayName],
+  )
+
   // 计算每条 Bot 消息的接力来源与是否触发超深/循环警告
   const enrichedMessages = useMemo(() => {
     return messages.map((msg, idx) => {
+      const senderKind = normalizeGroupSenderKind(msg.senderKind)
+      const displayName = resolveMessageSenderName(msg)
       let relayFromName = msg.relayFromName || ''
       let relayWarning = msg.relayWarning || relayWarningsByMsgId[msg.id] || ''
-      if (msg.senderKind === 'bot' && msg.relayDepth > 0 && !relayFromName) {
+      if (senderKind === 'bot' && msg.relayDepth > 0 && !relayFromName) {
         for (let j = idx - 1; j >= 0; j -= 1) {
-          if (messages[j].senderKind === 'bot' && messages[j].relayDepth === msg.relayDepth - 1) {
-            relayFromName = messages[j].senderName || messages[j].senderId
+          const prevMsg = messages[j]
+          if (
+            normalizeGroupSenderKind(prevMsg.senderKind) === 'bot' &&
+            prevMsg.relayDepth === msg.relayDepth - 1
+          ) {
+            relayFromName = resolveMessageSenderName(prevMsg)
             break
           }
         }
       }
-      if (msg.senderKind === 'bot' && !relayWarning) {
+      if (senderKind === 'bot' && !relayWarning) {
         const hasMentions = Array.isArray(msg.mentions) && msg.mentions.length > 0
         if (hasMentions && msg.relayDepth >= MAX_RELAY_DEPTH) {
           relayWarning = '⊘ 已停止继续接力（达到最大深度 / 循环委派）'
@@ -1221,9 +1295,9 @@ export default function BotGroupChat({
           relayWarning = '⊘ 已停止继续接力（达到最大深度 / 循环委派）'
         }
       }
-      return { ...msg, relayFromName, relayWarning }
+      return { ...msg, senderKind, senderName: displayName, relayFromName, relayWarning }
     })
-  }, [messages, relayWarningsByMsgId])
+  }, [messages, relayWarningsByMsgId, resolveMessageSenderName])
 
   return (
     <div className="bot-group-chat">
@@ -1496,10 +1570,14 @@ export default function BotGroupChat({
               <>
                 {enrichedMessages.map((msg) => {
                   const eventKind = msg.metadata?.eventKind
-                  if (eventKind === 'dispatch' || eventKind === 'followup') {
+                  const normalizedKind = normalizeGroupSenderKind(msg.senderKind)
+                  if (eventKind === 'dispatch' || eventKind === 'followup' || normalizedKind === 'system') {
                     if (eventKind === 'dispatch') {
                       const targets = Array.isArray(msg.metadata?.targets) ? msg.metadata.targets : []
-                      const fromBotName = msg.metadata?.fromBotName || msg.senderName || 'Bot'
+                      const fromBotName = resolveMemberDisplayName(
+                        msg.metadata?.fromBotId || msg.senderId,
+                        msg.metadata?.fromBotName || msg.senderName,
+                      )
                       return (
                         <div key={msg.id} className="bot-gc-activity-row" role="status">
                           <div className="bot-gc-activity-pill is-dispatch">
@@ -1510,23 +1588,26 @@ export default function BotGroupChat({
                                   <strong>{fromBotName}</strong> 派活给
                                 </span>
                                 <span className="bot-gc-activity-targets">
-                                  {targets.map((t, idx) => (
-                                    <button
-                                      key={`${t.botId}-${t.sessionId || idx}`}
-                                      type="button"
-                                      className="bot-gc-activity-target-btn"
-                                      onClick={() =>
-                                        handleOpenActivitySession(t.botId, t.botName, t.sessionId)
-                                      }
-                                      title={
-                                        t.sessionId
-                                          ? `查看 ${t.botName || t.botId} 的委派会话 (${t.sessionId})`
-                                          : `查看 ${t.botName || t.botId} 的会话`
-                                      }
-                                    >
-                                      {t.botName || t.botId}
-                                    </button>
-                                  ))}
+                                  {targets.map((t, idx) => {
+                                    const targetLabel = resolveMemberDisplayName(t.botId, t.botName)
+                                    return (
+                                      <button
+                                        key={`${t.botId}-${t.sessionId || idx}`}
+                                        type="button"
+                                        className="bot-gc-activity-target-btn"
+                                        onClick={() =>
+                                          handleOpenActivitySession(t.botId, targetLabel, t.sessionId)
+                                        }
+                                        title={
+                                          t.sessionId
+                                            ? `查看 ${targetLabel} 的委派会话 (${t.sessionId})`
+                                            : `查看 ${targetLabel} 的会话`
+                                        }
+                                      >
+                                        {targetLabel}
+                                      </button>
+                                    )
+                                  })}
                                 </span>
                               </>
                             ) : (
@@ -1542,43 +1623,60 @@ export default function BotGroupChat({
                       )
                     }
 
-                    const followupBotId = msg.metadata?.botId
-                    const followupBotName = msg.metadata?.botName
-                    const followupSessionId = msg.metadata?.sessionId
+                    if (eventKind === 'followup') {
+                      const followupBotId = msg.metadata?.botId
+                      const followupBotName = followupBotId
+                        ? resolveMemberDisplayName(followupBotId, msg.metadata?.botName)
+                        : msg.metadata?.botName
+                      const followupSessionId = msg.metadata?.sessionId
+                      return (
+                        <div key={msg.id} className="bot-gc-activity-row" role="status">
+                          <div className="bot-gc-activity-pill is-followup">
+                            <span className="bot-gc-activity-icon is-ok" aria-hidden="true">✓</span>
+                            <span className="bot-gc-activity-text">
+                              {followupBotName ? (
+                                <>
+                                  <strong>{followupBotName}</strong> 已完成交付
+                                </>
+                              ) : (
+                                msg.content
+                              )}
+                            </span>
+                            {followupBotId && (
+                              <button
+                                type="button"
+                                className="bot-gc-activity-link-btn"
+                                onClick={() =>
+                                  handleOpenActivitySession(
+                                    followupBotId,
+                                    followupBotName,
+                                    followupSessionId,
+                                  )
+                                }
+                                title={
+                                  followupSessionId
+                                    ? `查看交付会话 (${followupSessionId})`
+                                    : '查看交付会话'
+                                }
+                              >
+                                <span>查看会话</span>
+                                <ArrowUpRight size={11} />
+                              </button>
+                            )}
+                            {msg.createdAt && (
+                              <span className="bot-gc-activity-time bp2-mono">
+                                {formatShortTime(msg.createdAt)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    }
+
                     return (
                       <div key={msg.id} className="bot-gc-activity-row" role="status">
-                        <div className="bot-gc-activity-pill is-followup">
-                          <span className="bot-gc-activity-icon is-ok" aria-hidden="true">✓</span>
-                          <span className="bot-gc-activity-text">
-                            {followupBotName ? (
-                              <>
-                                <strong>{followupBotName}</strong> 已完成交付
-                              </>
-                            ) : (
-                              msg.content
-                            )}
-                          </span>
-                          {followupBotId && (
-                            <button
-                              type="button"
-                              className="bot-gc-activity-link-btn"
-                              onClick={() =>
-                                handleOpenActivitySession(
-                                  followupBotId,
-                                  followupBotName,
-                                  followupSessionId,
-                                )
-                              }
-                              title={
-                                followupSessionId
-                                  ? `查看交付会话 (${followupSessionId})`
-                                  : '查看交付会话'
-                              }
-                            >
-                              <span>查看会话</span>
-                              <ArrowUpRight size={11} />
-                            </button>
-                          )}
+                        <div className="bot-gc-activity-pill is-system">
+                          <span className="bot-gc-activity-text">{msg.content}</span>
                           {msg.createdAt && (
                             <span className="bot-gc-activity-time bp2-mono">
                               {formatShortTime(msg.createdAt)}
@@ -1589,7 +1687,11 @@ export default function BotGroupChat({
                     )
                   }
 
-                  const isOwner = msg.senderKind === 'owner'
+                  const isOwner = isOwnerSenderKind(normalizedKind)
+                  const isHubBot =
+                    !isOwner &&
+                    Boolean(msg.senderId) &&
+                    msg.senderId === (activeGroup.defaultBotId || activeGroup.memberBotIds[0])
                   const linkedTitle =
                     msg.linkedItemTitle ||
                     (msg.linkedItemId ? linkedItemTitles[msg.linkedItemId] : '') ||
@@ -1604,7 +1706,14 @@ export default function BotGroupChat({
                       </div>
                       <div className="bot-gc-msg-body">
                         <div className="bot-gc-msg-head">
-                          <span className="bot-gc-msg-name">{msg.senderName || msg.senderId}</span>
+                          <span className="bot-gc-msg-name">{msg.senderName}</span>
+                          {isOwner ? (
+                            <span className="bot-gc-role-badge is-owner">发送人</span>
+                          ) : (
+                            <span className={`bot-gc-role-badge ${isHubBot ? 'is-hub' : 'is-bot'}`}>
+                              {isHubBot ? '群主' : 'Bot'}
+                            </span>
+                          )}
                           {!isOwner && msg.relayDepth > 0 && (
                             <span className="bot-gc-relay-pill">
                               ↳ 接力自 @{msg.relayFromName || 'Bot'} · 深度{' '}

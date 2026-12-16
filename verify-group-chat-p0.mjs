@@ -16,6 +16,8 @@ process.env.SB_BOTS_DB_PATH = path.join(tmpState, 'bots.sqlite')
 
 const { subscribeBotEvents } = await import('./server/bot-event-bus.mjs')
 const { createBotGroup, listBotGroupMessages, sendBotGroupMessage, stopBotGroup } = await import('./server/bot-group-chat.mjs')
+const { insertBotGroupMessage } = await import('./server/bot-db.mjs')
+const { listBotSessionMessages } = await import('./server/bot-direct-chat.mjs')
 const { delegateToBot, runBotDag } = await import('./server/bot-orchestrator.mjs')
 const { listAllExperts } = await import('./server/experts.mjs')
 const { createAppHandler } = await import('./server-build/app.mjs')
@@ -367,6 +369,68 @@ async function run() {
     '后续轮次上下文不应包含 followup 活动条',
   )
   console.log('  [PASS] 4. dispatch / followup 活动条落库、SSE 推送与 LLM 上下文过滤通过')
+
+  // --------------------------------------------------------------------------
+  // 5. 回归：分页截取取最新 N 条正序返回、senderKind/senderName 规范化、callerSessionId 派活来源与子会话一致性
+  // --------------------------------------------------------------------------
+  const g5 = createBotGroup({
+    name: '分页与发送人回归群',
+    memberBotIds: [botA, botB],
+    defaultBotId: botA,
+    sessionId: 'sess-p0-g5',
+  })
+
+  // 5a. 写入 12 条消息，以 limit=5 读取，应返回最新 5 条且按 id 升序
+  const insertedIds = []
+  for (let i = 1; i <= 12; i += 1) {
+    const m = insertBotGroupMessage({
+      groupId: g5.id,
+      senderKind: i % 2 === 1 ? 'user' : 'bot',
+      senderId: i % 2 === 1 ? 'owner' : botA,
+      senderName: i % 2 === 1 ? '' : experts[0].name,
+      content: `分页测试消息 #${i}`,
+    })
+    insertedIds.push(m.id)
+    if (i % 2 === 1) {
+      assert.equal(m.senderKind, 'owner', 'senderKind="user" 应规范化为 "owner"')
+      assert.equal(m.senderName, '我', 'owner 空 senderName 应兜底为 "我"')
+    }
+  }
+  const paged5 = listBotGroupMessages(g5.id, { limit: 5 })
+  assert.equal(paged5.length, 5, 'limit=5 应返回 5 条')
+  assert.deepEqual(
+    paged5.map((m) => m.id),
+    insertedIds.slice(-5),
+    '超过 limit 时应取最新 5 条并按 id 升序返回（不得截断最新消息）',
+  )
+  assert.equal(paged5[0].content, '分页测试消息 #8')
+  assert.equal(paged5[4].content, '分页测试消息 #12')
+
+  // 5b. delegateToBot 仅传 callerSessionId（不传 fromBotId / callChain）时，dispatch 活动条应解析出真实发起 Bot 名称
+  const g5DispatchRes = await delegateToBot({
+    botId: botB,
+    task: '回归验证 callerSessionId 派活来源',
+    callerSessionId: `group:${g5.id}:bot:${botA}`,
+    runTurn: async () => ({ output: '已完成 callerSessionId 派活回归' }),
+  })
+  assert.equal(g5DispatchRes.ok, true)
+  const g5All = listBotGroupMessages(g5.id, { limit: 50 })
+  const g5Dispatch = g5All.find((m) => m.metadata?.eventKind === 'dispatch')
+  assert.ok(g5Dispatch, '应落库 dispatch 活动条')
+  assert.equal(g5Dispatch.metadata?.fromBotId, botA, '应从 callerSessionId 解析出 fromBotId')
+  assert.equal(g5Dispatch.metadata?.fromBotName, experts[0].name, '应解析出群主 displayName 而非「系统」')
+  assert.ok(g5Dispatch.content.startsWith(`${experts[0].name} 派活给`), 'dispatch 文案应以群主名开头')
+
+  // 5c. 群聊子会话 listBotSessionMessages 应保留 senderKind/senderId 及活动条 metadata（eventKind 等）
+  const subSession = listBotSessionMessages(botA, `group:${g5.id}:bot:${botA}`, { limit: 5 })
+  assert.equal(subSession.kind, 'group')
+  assert.equal(subSession.messages.length, 5)
+  const subDispatch = subSession.messages.find((m) => m.metadata?.eventKind === 'dispatch')
+  assert.ok(subDispatch, '群聊子会话应保留 dispatch 活动条的 metadata.eventKind')
+  assert.equal(subDispatch.senderKind, 'system')
+  assert.equal(subDispatch.senderId, 'system')
+  assert.equal(subDispatch.metadata.fromBotId, botA)
+  console.log('  [PASS] 5. 分页最新截取、senderKind 规范化、callerSessionId 派活来源与子会话一致性通过')
 
   unsub()
   mockDshServer.close()

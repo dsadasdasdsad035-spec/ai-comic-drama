@@ -176,11 +176,211 @@ export async function deleteBotGroupApi(
   }
 }
 
+function safeParseJson<T>(raw: unknown, fallback: T): T {
+  if (typeof raw !== 'string') return fallback
+  const trimmed = raw.trim()
+  if (!trimmed) return fallback
+  try {
+    return JSON.parse(trimmed) as T
+  } catch {
+    return fallback
+  }
+}
+
+export function normalizeGroupSenderKind(raw: unknown): 'owner' | 'bot' | 'system' {
+  const s = String(raw || '').trim().toLowerCase()
+  if (s === 'owner' || s === 'user' || s === 'human' || s === 'me') return 'owner'
+  if (s === 'system' || s === 'sys' || s === 'activity') return 'system'
+  if (s === 'bot' || s === 'assistant' || s === 'agent' || s === 'expert') return 'bot'
+  return 'bot'
+}
+
+export function isOwnerSenderKind(raw: unknown): boolean {
+  return normalizeGroupSenderKind(raw) === 'owner'
+}
+
+export function normalizeBotGroupMessage(
+  raw: unknown,
+  fallbackGroupId = '',
+): BotGroupMessage | null {
+  if (!raw || typeof raw !== 'object') return null
+  const obj = raw as Record<string, unknown>
+
+  const rawId = obj.id ?? obj.messageId ?? obj.message_id
+  const numId = typeof rawId === 'number' ? rawId : Number(rawId)
+  if (!Number.isFinite(numId) || numId === 0) return null
+
+  const groupId = String(obj.groupId ?? obj.group_id ?? fallbackGroupId ?? '').trim()
+  const rawSenderKind = obj.senderKind ?? obj.sender_kind ?? obj.senderType ?? obj.sender_type ?? obj.role
+  const senderKind = normalizeGroupSenderKind(rawSenderKind)
+
+  const senderId = String(
+    obj.senderId ??
+      obj.sender_id ??
+      obj.botId ??
+      obj.bot_id ??
+      (senderKind === 'owner' ? 'owner' : senderKind === 'system' ? 'system' : ''),
+  ).trim()
+
+  const senderName = String(
+    obj.senderName ??
+      obj.sender_name ??
+      obj.botName ??
+      obj.bot_name ??
+      '',
+  ).trim()
+
+  const content = String(obj.content ?? obj.text ?? obj.body ?? '')
+
+  const rawMentions = obj.mentions ?? obj.mentions_json
+  const parsedMentions = Array.isArray(rawMentions)
+    ? rawMentions
+    : safeParseJson<unknown[]>(rawMentions, [])
+  const mentions = parsedMentions.map((x) => String(x || '').trim()).filter(Boolean)
+
+  const rawRelayDepth = obj.relayDepth ?? obj.relay_depth ?? 0
+  const relayDepth = Number.isFinite(Number(rawRelayDepth)) ? Number(rawRelayDepth) : 0
+
+  const rawLinkedItemId = obj.linkedItemId ?? obj.linked_item_id ?? obj.itemId ?? obj.item_id
+  const parsedLinkedItemId =
+    rawLinkedItemId !== undefined && rawLinkedItemId !== null && rawLinkedItemId !== ''
+      ? Number(rawLinkedItemId)
+      : null
+  const linkedItemId =
+    parsedLinkedItemId !== null && Number.isFinite(parsedLinkedItemId) && parsedLinkedItemId > 0
+      ? parsedLinkedItemId
+      : null
+
+  const artifactId = String(obj.artifactId ?? obj.artifact_id ?? '').trim()
+  const createdAt = String(obj.createdAt ?? obj.created_at ?? '')
+
+  const rawMeta = obj.metadata ?? obj.metadata_json
+  const metadata =
+    rawMeta && typeof rawMeta === 'object' && !Array.isArray(rawMeta)
+      ? (rawMeta as BotGroupMessage['metadata'])
+      : safeParseJson<BotGroupMessage['metadata']>(rawMeta, undefined)
+
+  const msg: BotGroupMessage = {
+    id: numId,
+    groupId,
+    senderKind,
+    senderId,
+    senderName,
+    content,
+    mentions,
+    relayDepth,
+    ...(linkedItemId !== null ? { linkedItemId } : {}),
+    ...(artifactId ? { artifactId } : {}),
+    createdAt,
+    ...(metadata && Object.keys(metadata).length > 0 ? { metadata } : {}),
+  }
+
+  if (typeof obj.relayWarning === 'string' && obj.relayWarning.trim()) {
+    msg.relayWarning = obj.relayWarning.trim()
+  }
+  if (typeof obj.linkedItemTitle === 'string' && obj.linkedItemTitle.trim()) {
+    msg.linkedItemTitle = obj.linkedItemTitle.trim()
+  }
+  if (typeof obj.relayFromName === 'string' && obj.relayFromName.trim()) {
+    msg.relayFromName = obj.relayFromName.trim()
+  }
+  return msg
+}
+
+function isPersistedMessageId(id: number): boolean {
+  return Number.isInteger(id) && id > 0
+}
+
+export function compareBotGroupMessages(a: BotGroupMessage, b: BotGroupMessage): number {
+  const aPersisted = isPersistedMessageId(a.id)
+  const bPersisted = isPersistedMessageId(b.id)
+  if (aPersisted && bPersisted) {
+    return Number(a.id) - Number(b.id)
+  }
+  if (aPersisted !== bPersisted) {
+    // 已落库消息始终排在临时乐观消息之前
+    return aPersisted ? -1 : 1
+  }
+  // 两者均为临时乐观消息：按创建时间升序，再按负 id 绝对值升序（越早发送越靠前）
+  const aTs = a.createdAt ? Date.parse(a.createdAt) : Number.NaN
+  const bTs = b.createdAt ? Date.parse(b.createdAt) : Number.NaN
+  if (Number.isFinite(aTs) && Number.isFinite(bTs) && aTs !== bTs) {
+    return aTs - bTs
+  }
+  return Math.abs(Number(a.id)) - Math.abs(Number(b.id))
+}
+
+function mergeSingleMessage(existing: BotGroupMessage, incoming: BotGroupMessage): BotGroupMessage {
+  return {
+    ...existing,
+    ...incoming,
+    senderName: incoming.senderName || existing.senderName,
+    linkedItemId: incoming.linkedItemId ?? existing.linkedItemId,
+    artifactId: incoming.artifactId || existing.artifactId,
+    metadata: incoming.metadata || existing.metadata,
+    relayWarning: incoming.relayWarning || existing.relayWarning,
+    linkedItemTitle: incoming.linkedItemTitle || existing.linkedItemTitle,
+    relayFromName: incoming.relayFromName || existing.relayFromName,
+  }
+}
+
+export function mergeBotGroupMessages(
+  prev: BotGroupMessage[],
+  incoming: BotGroupMessage[],
+  options?: { replaceTempId?: number },
+): BotGroupMessage[] {
+  const byId = new Map<number, BotGroupMessage>()
+  const replaceTempId = options?.replaceTempId
+
+  for (const m of prev) {
+    if (!m || !Number.isFinite(m.id)) continue
+    if (replaceTempId !== undefined && m.id === replaceTempId) continue
+    byId.set(m.id, m)
+  }
+
+  for (const rawItem of incoming) {
+    if (!rawItem || !Number.isFinite(rawItem.id)) continue
+    const item = normalizeBotGroupMessage(rawItem, rawItem.groupId) || rawItem
+
+    // 当服务端正式用户消息到达时，精准移除对应的临时乐观用户消息，避免重复气泡
+    if (isPersistedMessageId(item.id) && isOwnerSenderKind(item.senderKind)) {
+      const normalizedContent = item.content.trim()
+      let matchedTempId: number | null = null
+      for (const [id, existing] of byId.entries()) {
+        if (isPersistedMessageId(id)) continue
+        if (!isOwnerSenderKind(existing.senderKind)) continue
+        if (item.groupId && existing.groupId && item.groupId !== existing.groupId) continue
+        const existingContent = existing.content.trim()
+        const sameContent =
+          existingContent === normalizedContent ||
+          (!existingContent && normalizedContent.startsWith('[上传了'))
+        if (sameContent) {
+          if (matchedTempId === null || Math.abs(id) < Math.abs(matchedTempId)) {
+            matchedTempId = id
+          }
+        }
+      }
+      if (matchedTempId !== null) {
+        byId.delete(matchedTempId)
+      }
+    }
+
+    const existing = byId.get(item.id)
+    byId.set(item.id, existing ? mergeSingleMessage(existing, item) : item)
+  }
+
+  return Array.from(byId.values()).sort(compareBotGroupMessages)
+}
+
 export async function listBotGroupMessagesApi(groupId: string, limit = 200): Promise<BotGroupMessage[]> {
   const j = await readJson(
     await fetch(`/api/bots/groups/${encodeURIComponent(groupId)}/messages?limit=${encodeURIComponent(String(limit))}`),
   )
-  return Array.isArray(j.messages) ? (j.messages as BotGroupMessage[]) : []
+  const rawList = Array.isArray(j.messages) ? j.messages : []
+  const normalized = rawList
+    .map((item) => normalizeBotGroupMessage(item, groupId))
+    .filter((item): item is BotGroupMessage => item !== null)
+  return normalized.sort(compareBotGroupMessages)
 }
 
 export async function sendBotGroupMessageApi(
@@ -201,6 +401,7 @@ export async function sendBotGroupMessageApi(
       signal,
     }),
   )
+  const resolvedGroupId = String(j.groupId || groupId)
   const relayWarnings = Array.isArray(j.relayWarnings)
     ? j.relayWarnings.map((w) => String(w)).filter(Boolean)
     : undefined
@@ -210,11 +411,17 @@ export async function sendBotGroupMessageApi(
       : relayWarnings && relayWarnings.length > 0
         ? relayWarnings.join('；')
         : undefined
+  const normalizedMessage =
+    normalizeBotGroupMessage(j.message, resolvedGroupId) || (j.message as BotGroupMessage)
+  const normalizedReplies = (Array.isArray(j.replies) ? j.replies : [])
+    .map((r) => normalizeBotGroupMessage(r, resolvedGroupId))
+    .filter((r): r is BotGroupMessage => r !== null)
+    .sort(compareBotGroupMessages)
   return {
     ok: true,
-    groupId: String(j.groupId || groupId),
-    message: j.message as BotGroupMessage,
-    replies: Array.isArray(j.replies) ? (j.replies as BotGroupMessage[]) : [],
+    groupId: resolvedGroupId,
+    message: normalizedMessage,
+    replies: normalizedReplies,
     ...(relayWarning ? { relayWarning } : {}),
     ...(relayWarnings && relayWarnings.length > 0 ? { relayWarnings } : {}),
   }
@@ -274,7 +481,14 @@ export async function promoteGroupMessageToItemApi(
       body: JSON.stringify(payload),
     }),
   )
-  return j as unknown as PromoteGroupMessageResult
+  const normalizedMsg =
+    j.message && typeof j.message === 'object'
+      ? normalizeBotGroupMessage(j.message, groupId) || undefined
+      : undefined
+  return {
+    ...(j as unknown as PromoteGroupMessageResult),
+    ...(normalizedMsg ? { message: normalizedMsg } : {}),
+  }
 }
 
 export async function saveGroupMessageToArtifactApi(
@@ -294,7 +508,9 @@ export async function saveGroupMessageToArtifactApi(
   const artifact =
     j.artifact && typeof j.artifact === 'object' ? (j.artifact as BotArtifact) : undefined
   const rawMessage =
-    j.message && typeof j.message === 'object' ? (j.message as BotGroupMessage) : undefined
+    j.message && typeof j.message === 'object'
+      ? normalizeBotGroupMessage(j.message, groupId) || undefined
+      : undefined
   const artifactId =
     (typeof artifact?.id === 'string' && artifact.id.trim()) ||
     (typeof j.artifactId === 'string' && j.artifactId.trim()) ||

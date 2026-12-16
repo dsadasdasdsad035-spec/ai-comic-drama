@@ -1231,6 +1231,17 @@ export function insertBotGroupMessage({
 } = {}) {
   const db = getBotDb()
   const ts = nowIso()
+  const rawKind = String(senderKind || 'owner').trim().toLowerCase()
+  const normalizedKind =
+    rawKind === 'user' || rawKind === 'owner'
+      ? 'owner'
+      : rawKind === 'bot' || rawKind === 'system'
+        ? rawKind
+        : 'owner'
+  const cleanSenderId = String(senderId || (normalizedKind === 'system' ? 'system' : 'owner')).trim() || 'owner'
+  const cleanSenderName =
+    String(senderName || '').trim() ||
+    (normalizedKind === 'owner' ? '我' : normalizedKind === 'system' ? '系统' : cleanSenderId)
   const info = db
     .prepare(
       `INSERT INTO bot_group_messages (
@@ -1239,9 +1250,9 @@ export function insertBotGroupMessage({
     )
     .run(
       String(groupId),
-      String(senderKind),
-      String(senderId),
-      String(senderName || senderId),
+      normalizedKind,
+      cleanSenderId,
+      cleanSenderName,
       String(content || ''),
       JSON.stringify(Array.isArray(mentions) ? mentions : []),
       Number(relayDepth || 0),
@@ -1268,9 +1279,9 @@ export function listBotGroupMessageRows(groupId, { limit = 200 } = {}) {
   const db = getBotDb()
   const lim = Math.max(1, Math.min(500, Number(limit) || 200))
   const rows = db
-    .prepare('SELECT * FROM bot_group_messages WHERE group_id = ? ORDER BY id ASC LIMIT ?')
+    .prepare('SELECT * FROM bot_group_messages WHERE group_id = ? ORDER BY id DESC LIMIT ?')
     .all(gid, lim)
-  return rows.map(mapGroupMessageRow)
+  return rows.reverse().map(mapGroupMessageRow)
 }
 
 export function linkGroupMessageItem(messageId, itemId) {
@@ -1863,7 +1874,7 @@ export function listBotDirectMessages(sessionId, { limit = 200 } = {}) {
   const db = getBotDb()
   const lim = Math.max(1, Math.min(1000, Number(limit) || 200))
   const rows = db
-    .prepare('SELECT * FROM bot_direct_messages WHERE session_id = ? ORDER BY id ASC LIMIT ?')
+    .prepare('SELECT * FROM bot_direct_messages WHERE session_id = ? ORDER BY id DESC LIMIT ?')
     .all(sid, lim)
-  return rows.map(mapDirectMessageRow)
+  return rows.reverse().map(mapDirectMessageRow)
 }

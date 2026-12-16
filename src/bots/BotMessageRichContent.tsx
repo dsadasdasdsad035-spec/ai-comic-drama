@@ -66,7 +66,13 @@ const DOC_EXTS = new Set(['doc', 'docx', 'rtf', 'odt'])
 const SHEET_EXTS = new Set(['xls', 'xlsx', 'csv', 'tsv', 'ods'])
 const SLIDE_EXTS = new Set(['ppt', 'pptx', 'odp', 'key'])
 const MD_EXTS = new Set(['md', 'markdown'])
-const FILE_EXTS = new Set([...DOC_EXTS, ...SHEET_EXTS, ...SLIDE_EXTS, ...MD_EXTS])
+const FILE_EXTS = new Set([...DOC_EXTS, ...SHEET_EXTS, ...SLIDE_EXTS])
+
+function isMarkdownMedia(ext?: string, mimeType?: string): boolean {
+  if (ext && MD_EXTS.has(ext.toLowerCase())) return true
+  const mime = String(mimeType || '').trim().toLowerCase()
+  return mime === 'text/markdown' || mime === 'text/x-markdown' || mime.startsWith('text/markdown;')
+}
 
 const artifactCache = new Map<string, BotArtifact>()
 const artifactPending = new Map<string, Promise<BotArtifact | null>>()
@@ -217,7 +223,7 @@ function extractAttachmentsFromContent(content: string): {
   }
 
   // 3. 站内相对路径或本地绝对路径（带已知扩展名）
-  const pathRe = /(?:^|[\s(`"'（【])((?:\/[\w.@%+\-\u4e00-\u9fa5]+)+\.(?:mp4|webm|mov|m4v|mp3|wav|ogg|m4a|png|jpe?g|webp|gif|svg|pdf|docx?|xlsx?|pptx?|csv|tsv|md|markdown)(?:\?[^\s<>()[\]"'`]*)?)/gi
+  const pathRe = /(?:^|[\s(`"'（【])((?:\/[\w.@%+\-\u4e00-\u9fa5]+)+\.(?:mp4|webm|mov|m4v|mp3|wav|ogg|m4a|png|jpe?g|webp|gif|svg|pdf|docx?|xlsx?|pptx?|csv|tsv)(?:\?[^\s<>()[\]"'`]*)?)/gi
   while ((m = pathRe.exec(withoutFences)) !== null) {
     pushCandidate(m[1])
   }
@@ -577,6 +583,13 @@ const LinkedArtifactInlinePreview: React.FC<{
   const resolved = useMemo(() => (artifact ? resolveArtifactMeta(artifact) : null), [artifact])
 
   if (!artifact || !resolved) return null
+  if (
+    artifact.type === 'markdown' ||
+    resolved.previewKind === 'markdown' ||
+    isMarkdownMedia(resolved.ext, resolved.mimeType)
+  ) {
+    return null
+  }
 
   const autoInlineMedia =
     resolved.previewKind === 'video' ||
@@ -706,6 +719,7 @@ function classifyAttachmentFromMeta(att: GroupMessageAttachment): ExtractedAttac
   if (!url) return null
   const ext = extractExtFromUrl(att.filename || url)
   const mime = String(att.mimeType || '').toLowerCase()
+  if (isMarkdownMedia(ext, mime)) return null
   let kind: MediaAttachmentKind = 'file'
   if (mime.startsWith('image/') || IMAGE_EXTS.has(ext)) kind = 'image'
   else if (mime.startsWith('video/') || VIDEO_EXTS.has(ext)) kind = 'video'

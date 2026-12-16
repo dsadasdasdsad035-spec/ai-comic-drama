@@ -5065,3 +5065,77 @@
   font-size: 10.5px;
   color: var(--muted);
 }
+
+.bot-gc-activity-pill.is-system {
+  background: var(--panel);
+  border-color: var(--line);
+  color: var(--text-2);
+}
+
+/* ============================================================================
+ * 群聊消息左右对齐与发送人/群成员角色徽标
+ * ============================================================================ */
+
+.bot-gc-msg.is-bot {
+  margin-right: auto;
+  max-width: min(82%, 760px);
+}
+
+.bot-gc-msg.is-owner {
+  margin-left: auto;
+  flex-direction: row-reverse;
+  max-width: min(82%, 720px);
+  background: rgba(56, 189, 248, 0.08);
+  border-color: rgba(56, 189, 248, 0.28);
+}
+
+.bot-gc-msg.is-owner .bot-gc-msg-avatar {
+  background: var(--accent-dim);
+  border-color: rgba(56, 189, 248, 0.4);
+  color: var(--accent);
+}
+
+.bot-gc-msg.is-owner .bot-gc-msg-head {
+  justify-content: flex-end;
+}
+
+.bot-gc-msg.is-owner .bot-gc-msg-footer {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bot-gc-msg.is-owner .bot-gc-hover-bar {
+  right: auto;
+  left: 10px;
+}
+
+.bot-gc-role-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+}
+
+.bot-gc-role-badge.is-owner {
+  background: rgba(56, 189, 248, 0.14);
+  color: var(--accent);
+}
+
+.bot-gc-role-badge.is-hub {
+  background: rgba(250, 204, 21, 0.14);
+  color: var(--warn);
+}
+
+.bot-gc-role-badge.is-bot {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+}
