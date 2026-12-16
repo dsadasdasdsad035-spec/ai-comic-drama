@@ -54,6 +54,276 @@ function resolveConfiguredModel(botConfig = {}) {
   return ''
 }
 
+/**
+ * 零依赖解析 $DSH_HOME/profiles/web/cordis.patch.yml 中 llm-pi-ai.config.providers 下的模型列表。
+ * 返回 Array<{ provider: string, model: string }>
+ */
+function parseCordisPatchModels(yamlText) {
+  const results = []
+  if (!yamlText || typeof yamlText !== 'string') return results
+  const lines = yamlText.split(/\r?\n/)
+  let inLlmPiAi = false
+  let llmIndent = -1
+  let inProviders = false
+  let providersIndent = -1
+  let currentProvider = ''
+  let providerIndent = -1
+  let inModels = false
+  let modelsIndent = -1
+
+  for (const rawLine of lines) {
+    if (!rawLine.trim() || rawLine.trim().startsWith('#')) continue
+    const indent = rawLine.length - rawLine.trimStart().length
+    const trimmed = rawLine.trim()
+
+    if (/^-\s+id:\s*llm-pi-ai\b/.test(trimmed)) {
+      inLlmPiAi = true
+      llmIndent = indent
+      inProviders = false
+      currentProvider = ''
+      inModels = false
+      continue
+    }
+    if (inLlmPiAi && indent <= llmIndent && trimmed.startsWith('- ')) {
+      inLlmPiAi = false
+      inProviders = false
+      currentProvider = ''
+      inModels = false
+      continue
+    }
+    if (!inLlmPiAi) continue
+
+    if (!inProviders) {
+      if (/^providers\s*:/.test(trimmed)) {
+        inProviders = true
+        providersIndent = indent
+      }
+      continue
+    }
+    if (indent <= providersIndent) {
+      inProviders = false
+      currentProvider = ''
+      inModels = false
+      continue
+    }
+
+    if (currentProvider && indent <= providerIndent) {
+      currentProvider = ''
+      inModels = false
+    }
+
+    if (!currentProvider) {
+      const m = trimmed.match(/^([A-Za-z0-9_.-]+)\s*:\s*$/)
+      if (m) {
+        currentProvider = m[1]
+        providerIndent = indent
+        inModels = false
+      }
+      continue
+    }
+
+    if (!inModels) {
+      if (/^models\s*:/.test(trimmed)) {
+        inModels = true
+        modelsIndent = indent
+      }
+      continue
+    }
+
+    if (indent <= modelsIndent) {
+      inModels = false
+      continue
+    }
+
+    const idMatch = trimmed.match(/^(?:-\s+)?id\s*:\s*["']?([^"'\s#]+)["']?/)
+    if (idMatch && idMatch[1]) {
+      results.push({ provider: currentProvider, model: idMatch[1] })
+    }
+  }
+  return results
+}
+
+/** 从 dsh 宿主服务或 cordis.patch.yml 收集已注册的 { provider, model } 列表 */
+function collectRegisteredModels(ctx, defaultSelection = null) {
+  const list = []
+  const seen = new Set()
+  const add = (provider, model) => {
+    const p = String(provider || '').trim()
+    const m = String(model || '').trim()
+    if (!p || !m) return
+    const key = `${p}\0${m}`
+    if (seen.has(key)) return
+    seen.add(key)
+    list.push({ provider: p, model: m })
+  }
+
+  // 1. 尝试从 ctx 上的模型/LLM 服务读取（Cordis ctx 访问未 inject 属性会抛错，需逐个 try/catch）
+  for (const key of ['models', 'llm', 'llmPiAi', 'agentDefaultModel']) {
+    let src = null
+    try {
+      src = ctx?.[key]
+    } catch {
+      continue
+    }
+    if (!src || typeof src !== 'object') continue
+    try {
+      const rawList =
+        typeof src.listModels === 'function'
+          ? src.listModels()
+          : typeof src.getModels === 'function'
+            ? src.getModels()
+            : typeof src.list === 'function'
+              ? src.list()
+              : Array.isArray(src.models)
+                ? src.models
+                : null
+      if (Array.isArray(rawList)) {
+        for (const item of rawList) {
+          if (!item || typeof item !== 'object') continue
+          const p = item.provider || item.providerId || item.routeId
+          const m = item.model || item.id || item.modelId
+          if (p && m) add(p, m)
+        }
+      }
+      if (src.providers && typeof src.providers === 'object') {
+        const entries =
+          src.providers instanceof Map ? [...src.providers.entries()] : Object.entries(src.providers)
+        for (const [provId, provVal] of entries) {
+          const models = Array.isArray(provVal?.models) ? provVal.models : []
+          for (const item of models) {
+            const m = typeof item === 'string' ? item : item?.id || item?.model
+            if (m) add(provId, m)
+          }
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  // 2. 尝试从 $DSH_HOME/profiles/web/cordis.patch.yml 读取
+  const dshHome = String(process.env.DSH_HOME || '').trim()
+  if (dshHome) {
+    try {
+      const patchFile = path.join(dshHome, 'profiles', 'web', 'cordis.patch.yml')
+      const yamlText = fs.readFileSync(patchFile, 'utf8')
+      for (const item of parseCordisPatchModels(yamlText)) {
+        add(item.provider, item.model)
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  // 3. 补入 defaultSelection 作为兜底候选
+  if (defaultSelection?.provider && defaultSelection?.model) {
+    add(defaultSelection.provider, defaultSelection.model)
+  }
+
+  return list
+}
+
+/**
+ * 将 botConfig 中的 provider / model / modelOverride 解析为 dsh（pi-ai）实际注册的 { provider, model }。
+ * 支持格式：
+ * - "minimax-text" -> { provider: "sb-minimax", model: "sb/minimax-text" }
+ * - "sb/minimax-text" -> { provider: "sb-minimax", model: "sb/minimax-text" }
+ * - "sb-minimax/minimax-text" -> { provider: "sb-minimax", model: "sb/minimax-text" }
+ * - "sb-minimax/sb/minimax-text" -> { provider: "sb-minimax", model: "sb/minimax-text" }
+ * - "apimart-text-gpt-5-1" -> { provider: "sb-apimart", model: "sb/apimart-text-gpt-5-1" }
+ */
+export function resolveBotModelSelection(ctx, botConfig = {}, defaultSelection = null) {
+  const def = defaultSelection ?? resolveDefaultModelSelection(ctx)
+  const rawConfigured = resolveConfiguredModel(botConfig)
+  let explicitProvider = String(botConfig?.provider || '').trim()
+  let rawModel = rawConfigured
+
+  // 支持 "<provider>/<model>" 格式（例如 "sb-minimax/minimax-text" 或 "sb-minimax/sb/minimax-text"），
+  // 但不要把 "sb/minimax-text" 误判为 provider="sb"
+  if (rawModel && rawModel.includes('/') && !rawModel.startsWith('sb/')) {
+    const slashIdx = rawModel.indexOf('/')
+    const head = rawModel.slice(0, slashIdx).trim()
+    const tail = rawModel.slice(slashIdx + 1).trim()
+    if (head && tail) {
+      if (!explicitProvider) explicitProvider = head
+      rawModel = tail
+    }
+  }
+
+  if (!rawModel) {
+    if (explicitProvider && def?.model) {
+      return {
+        provider: explicitProvider,
+        model: def.model,
+        ...(def.reasoningEffort ? { reasoningEffort: def.reasoningEffort } : {}),
+      }
+    }
+    return def ? { ...def } : null
+  }
+
+  const normalizedKey = rawModel.startsWith('sb/') ? rawModel.slice(3) : rawModel
+  const candidateModels = rawModel.startsWith('sb/')
+    ? [rawModel, normalizedKey]
+    : [rawModel, `sb/${rawModel}`]
+
+  const registered = collectRegisteredModels(ctx, def)
+  const matchIn = (pool) => {
+    for (const cand of candidateModels) {
+      const hit = pool.find((entry) => entry.model === cand)
+      if (hit) return hit
+    }
+    return null
+  }
+
+  if (registered.length > 0) {
+    // 1. 若指定了 provider，优先在该 provider 下匹配
+    if (explicitProvider) {
+      const hit = matchIn(registered.filter((e) => e.provider === explicitProvider))
+      if (hit) {
+        return {
+          provider: hit.provider,
+          model: hit.model,
+          ...(def?.reasoningEffort ? { reasoningEffort: def.reasoningEffort } : {}),
+        }
+      }
+    }
+    // 2. 优先在默认 provider 下匹配
+    if (def?.provider) {
+      const hit = matchIn(registered.filter((e) => e.provider === def.provider))
+      if (hit) {
+        return {
+          provider: hit.provider,
+          model: hit.model,
+          ...(def.reasoningEffort ? { reasoningEffort: def.reasoningEffort } : {}),
+        }
+      }
+    }
+    // 3. 在全部已注册模型中全局匹配（自动推导正确 provider）
+    const globalHit = matchIn(registered)
+    if (globalHit) {
+      return {
+        provider: globalHit.provider,
+        model: globalHit.model,
+        ...(def?.reasoningEffort ? { reasoningEffort: def.reasoningEffort } : {}),
+      }
+    }
+  }
+
+  // 兜底：若目标 provider 属于 studio 路由（sb-* / storyboard），且模型未带 sb/ 前缀，自动补齐
+  const finalProvider = explicitProvider || def?.provider || ''
+  const isStudioRoute = finalProvider.startsWith('sb-') || finalProvider === 'storyboard'
+  const finalModel =
+    isStudioRoute && !rawModel.startsWith('sb/') && !rawModel.includes('/')
+      ? `sb/${rawModel}`
+      : rawModel
+
+  return {
+    ...(finalProvider ? { provider: finalProvider } : {}),
+    model: finalModel,
+    ...(def?.reasoningEffort ? { reasoningEffort: def.reasoningEffort } : {}),
+  }
+}
+
 function resolveConfiguredKnowledgeBaseIds(botConfig = {}) {
   const list = normalizeConfigList(botConfig?.knowledgeBaseIds)
   const defaultKb = String(botConfig?.defaultKbId || '').trim()
@@ -453,13 +723,10 @@ export class DshBotRunner {
         const sessionState = { systemSectionText }
         const agentOptions = {}
         const defaultSelection = resolveDefaultModelSelection(this.ctx)
-        if (defaultSelection?.provider) agentOptions.provider = defaultSelection.provider
-        if (defaultSelection?.model) agentOptions.model = defaultSelection.model
-        if (defaultSelection?.reasoningEffort) agentOptions.reasoningEffort = defaultSelection.reasoningEffort
-
-        if (botConfig.provider) agentOptions.provider = String(botConfig.provider)
-        const configuredModel = resolveConfiguredModel(botConfig)
-        if (configuredModel) agentOptions.model = configuredModel
+        const resolvedModel = resolveBotModelSelection(this.ctx, botConfig, defaultSelection)
+        if (resolvedModel?.provider) agentOptions.provider = resolvedModel.provider
+        if (resolvedModel?.model) agentOptions.model = resolvedModel.model
+        if (resolvedModel?.reasoningEffort) agentOptions.reasoningEffort = resolvedModel.reasoningEffort
         if (Number.isFinite(Number(botConfig.maxTokens)) && Number(botConfig.maxTokens) > 0) {
           agentOptions.maxTokens = Number(botConfig.maxTokens)
         }

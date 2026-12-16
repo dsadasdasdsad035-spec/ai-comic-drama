@@ -41,7 +41,7 @@ const { createBotGroup, sendBotGroupMessage } = await import('./server/bot-group
 const { subscribeBotEvents } = await import('./server/bot-event-bus.mjs')
 const { listAllExperts, createCustomExpert, updateCustomExpert, deleteCustomExpert } = await import('./server/experts.mjs')
 const { writeBotMemory } = await import('./server/bot-memory.mjs')
-const { DshBotRunner } = await import('./server/dsh-plugins/bots-runtime/dsh-runner.mjs')
+const { DshBotRunner, resolveBotModelSelection } = await import('./server/dsh-plugins/bots-runtime/dsh-runner.mjs')
 const { registerInternalBotRoutes } = await import('./server/dsh-plugins/bots-runtime/internal-routes.mjs')
 
 const TEST_BOT_ID = listAllExperts()[0]?.id || 'expert-omni'
@@ -257,6 +257,73 @@ try {
   assert.equal(notReadyErr.code, 'DSH_NOT_READY')
   assert.equal(notReadyErr.statusCode, 503)
   ok('降级保护：dsh 宿主未就绪时明确返回 503 DSH_NOT_READY，无静默回退')
+
+  // 2b. 模型解析回归：minimax-text / sb/minimax-text / sb-minimax/minimax-text / apimart-text-* 前缀补齐与 provider 推导
+  {
+    const mockModelCtx = {
+      agentDefaultModel: {
+        currentSelection: () => ({ provider: 'sb-minimax', model: 'sb/minimax-text' }),
+      },
+      models: {
+        listModels: () => [
+          { provider: 'sb-minimax', id: 'sb/minimax-text' },
+          { provider: 'sb-apimart', id: 'sb/apimart-text-gpt-5-1' },
+          { provider: 'sb-ark', id: 'sb/ark-text-pro' },
+        ],
+      },
+    }
+    const m1 = resolveBotModelSelection(mockModelCtx, { modelOverride: 'minimax-text' })
+    assert.deepEqual(m1, { provider: 'sb-minimax', model: 'sb/minimax-text' })
+
+    const m2 = resolveBotModelSelection(mockModelCtx, { modelOverride: 'sb/minimax-text' })
+    assert.deepEqual(m2, { provider: 'sb-minimax', model: 'sb/minimax-text' })
+
+    const m3 = resolveBotModelSelection(mockModelCtx, { modelOverride: 'sb-minimax/minimax-text' })
+    assert.deepEqual(m3, { provider: 'sb-minimax', model: 'sb/minimax-text' })
+
+    const m4 = resolveBotModelSelection(mockModelCtx, { modelOverride: 'sb-minimax/sb/minimax-text' })
+    assert.deepEqual(m4, { provider: 'sb-minimax', model: 'sb/minimax-text' })
+
+    // 跨 provider 自动推导：默认是 sb-minimax，但 modelOverride 为 apimart-text-gpt-5-1
+    const m5 = resolveBotModelSelection(mockModelCtx, { modelOverride: 'apimart-text-gpt-5-1' })
+    assert.deepEqual(m5, { provider: 'sb-apimart', model: 'sb/apimart-text-gpt-5-1' })
+
+    const m6 = resolveBotModelSelection(mockModelCtx, { model: 'sb/apimart-text-gpt-5-1' })
+    assert.deepEqual(m6, { provider: 'sb-apimart', model: 'sb/apimart-text-gpt-5-1' })
+
+    // 无注册表兜底：provider 为 sb-* 时自动补齐 sb/ 前缀
+    const fallbackCtx = {
+      agentDefaultModel: {
+        currentSelection: () => ({ provider: 'sb-minimax', model: 'sb/minimax-text' }),
+      },
+    }
+    const m7 = resolveBotModelSelection(fallbackCtx, { modelOverride: 'minimax-text' })
+    assert.deepEqual(m7, { provider: 'sb-minimax', model: 'sb/minimax-text' })
+
+    const m8 = resolveBotModelSelection(fallbackCtx, { modelOverride: 'custom-unregistered-key' })
+    assert.deepEqual(m8, { provider: 'sb-minimax', model: 'sb/custom-unregistered-key' })
+
+    // Cordis Proxy 模拟：访问未 inject 的 models/llm/llmPiAi 属性直接抛错，应安全跳过并走兜底
+    const cordisProxyCtx = new Proxy(
+      {
+        agentDefaultModel: {
+          currentSelection: () => ({ provider: 'sb-minimax', model: 'sb/minimax-text' }),
+        },
+      },
+      {
+        get(target, prop) {
+          if (prop === 'models' || prop === 'llm' || prop === 'llmPiAi') {
+            throw new Error(`cannot get property "${String(prop)}" without inject`)
+          }
+          return target[prop]
+        },
+      },
+    )
+    const m9 = resolveBotModelSelection(cordisProxyCtx, { modelOverride: 'minimax-text' })
+    assert.deepEqual(m9, { provider: 'sb-minimax', model: 'sb/minimax-text' })
+
+    ok('模型解析回归：minimax-text / sb/* / <provider>/<model> / 跨 provider 推导与 sb/ 自动补齐全部通过')
+  }
 
   // 3. 启动 mock dsh-plugin-bots-runtime 验证完整契约与流式链路
   const mock = await startMockDshRuntime()
