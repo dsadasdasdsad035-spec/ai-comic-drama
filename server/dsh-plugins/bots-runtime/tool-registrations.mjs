@@ -212,10 +212,23 @@ export function registerOrchestrationTools(ctx, runner, options = {}) {
       kind: 'execute',
     }),
     execute: async (args, exec) => {
-      const steps = Array.isArray(args?.steps) ? args.steps : []
+      const steps = Array.isArray(args?.steps) ? args.steps : Array.isArray(args?.tasks) ? args.tasks : []
       if (steps.length === 0) {
         const empty = { ok: false, message: 'steps 不能为空' }
         return { summary: empty, details: empty, failed: true }
+      }
+
+      if (baseUrl && internalToken) {
+        try {
+          const payload = await forwardToApp(baseUrl, internalToken, 'run_bot_dag', { tasks: steps }, exec)
+          return {
+            summary: payload?.summary ?? payload,
+            details: payload,
+            failed: payload?.ok === false,
+          }
+        } catch (err) {
+          ctx?.logger?.warn?.(`[bots-runtime] run_bot_dag 转发主应用失败，回退本地 runner：${err?.message || err}`)
+        }
       }
 
       const results = {}

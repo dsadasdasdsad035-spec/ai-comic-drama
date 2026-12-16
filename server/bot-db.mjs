@@ -253,6 +253,28 @@ function initSchema(db) {
       value_json      TEXT NOT NULL DEFAULT '{}',
       updated_at      TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS bot_direct_sessions (
+      session_id      TEXT PRIMARY KEY,
+      bot_id          TEXT NOT NULL,
+      title           TEXT NOT NULL DEFAULT '',
+      active          INTEGER NOT NULL DEFAULT 1,
+      created_at      TEXT NOT NULL,
+      updated_at      TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_bot_direct_sessions_bot ON bot_direct_sessions(bot_id, active DESC, updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS bot_direct_messages (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id      TEXT NOT NULL REFERENCES bot_direct_sessions(session_id) ON DELETE CASCADE,
+      bot_id          TEXT NOT NULL,
+      role            TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'system')),
+      sender_name     TEXT NOT NULL DEFAULT '',
+      content         TEXT NOT NULL,
+      metadata_json   TEXT NOT NULL DEFAULT '{}',
+      created_at      TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_bot_direct_messages_session ON bot_direct_messages(session_id, id ASC);
   `)
   try {
     db.exec("ALTER TABLE bot_triggers ADD COLUMN timezone TEXT NOT NULL DEFAULT ''")
@@ -664,7 +686,7 @@ export function getBotJobRow(jobId) {
   return mapJobRow(row)
 }
 
-export function listBotJobRows({ itemId = null, status = '', sessionId = '', limit = 100 } = {}) {
+export function listBotJobRows({ itemId = null, status = '', sessionId = '', botId = '', limit = 100 } = {}) {
   const db = getBotDb()
   const clauses = []
   const params = []
@@ -679,6 +701,10 @@ export function listBotJobRows({ itemId = null, status = '', sessionId = '', lim
   if (sessionId) {
     clauses.push('session_id = ?')
     params.push(String(sessionId))
+  }
+  if (botId) {
+    clauses.push('bot_id = ?')
+    params.push(String(botId))
   }
   const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''
   const lim = Math.max(1, Math.min(500, Number(limit) || 100))
@@ -793,7 +819,7 @@ export function getBotDelegation(taskId) {
   return mapDelegationRow(row)
 }
 
-export function listBotDelegations({ status = '', itemId = null, limit = 100 } = {}) {
+export function listBotDelegations({ status = '', itemId = null, botId = '', limit = 100 } = {}) {
   const db = getBotDb()
   const clauses = []
   const params = []
@@ -804,6 +830,10 @@ export function listBotDelegations({ status = '', itemId = null, limit = 100 } =
   if (itemId != null && Number.isInteger(Number(itemId))) {
     clauses.push('item_id = ?')
     params.push(Number(itemId))
+  }
+  if (botId) {
+    clauses.push('bot_id = ?')
+    params.push(String(botId))
   }
   const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''
   const lim = Math.max(1, Math.min(500, Number(limit) || 100))
@@ -1687,4 +1717,153 @@ export function setBotKvSetting(key, value) {
      ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
   ).run(k, JSON.stringify(value ?? {}), ts)
   return value
+}
+
+// ---------- Bot 1v1 Direct (Home Chat) Sessions & Messages ----------
+
+function mapDirectSessionRow(row) {
+  if (!row) return null
+  return {
+    sessionId: row.session_id,
+    botId: row.bot_id,
+    title: row.title || '',
+    active: Boolean(row.active),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }
+}
+
+function mapDirectMessageRow(row) {
+  if (!row) return null
+  const meta = safeJsonParse(row.metadata_json, {})
+  return {
+    id: Number(row.id),
+    sessionId: row.session_id,
+    botId: row.bot_id,
+    role: row.role,
+    senderName: row.sender_name || '',
+    content: row.content,
+    metadata: meta && typeof meta === 'object' ? meta : {},
+    createdAt: row.created_at,
+  }
+}
+
+export function createBotDirectSession({ sessionId, botId, title = '', active = true } = {}) {
+  const sid = String(sessionId || '').trim()
+  const bid = String(botId || '').trim()
+  if (!sid) throw new Error('缺少 sessionId')
+  if (!bid) throw new Error('缺少 botId')
+  const db = getBotDb()
+  const ts = nowIso()
+  db.prepare(
+    `INSERT INTO bot_direct_sessions (session_id, bot_id, title, active, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  ).run(sid, bid, String(title || '').trim(), active ? 1 : 0, ts, ts)
+  return getBotDirectSession(sid)
+}
+
+export function getBotDirectSession(sessionId) {
+  const sid = String(sessionId || '').trim()
+  if (!sid) return null
+  const db = getBotDb()
+  const row = db.prepare('SELECT * FROM bot_direct_sessions WHERE session_id = ?').get(sid)
+  return mapDirectSessionRow(row)
+}
+
+export function getActiveBotDirectSession(botId) {
+  const bid = String(botId || '').trim()
+  if (!bid) return null
+  const db = getBotDb()
+  const row = db
+    .prepare(
+      'SELECT * FROM bot_direct_sessions WHERE bot_id = ? AND active = 1 ORDER BY updated_at DESC LIMIT 1',
+    )
+    .get(bid)
+  return mapDirectSessionRow(row)
+}
+
+export function listBotDirectSessions(botId, { limit = 100 } = {}) {
+  const bid = String(botId || '').trim()
+  if (!bid) return []
+  const db = getBotDb()
+  const lim = Math.max(1, Math.min(500, Number(limit) || 100))
+  const rows = db
+    .prepare(
+      'SELECT * FROM bot_direct_sessions WHERE bot_id = ? ORDER BY active DESC, updated_at DESC LIMIT ?',
+    )
+    .all(bid, lim)
+  return rows.map(mapDirectSessionRow)
+}
+
+export function archiveBotDirectSession(sessionId) {
+  const sid = String(sessionId || '').trim()
+  if (!sid) return null
+  const db = getBotDb()
+  const ts = nowIso()
+  db.prepare('UPDATE bot_direct_sessions SET active = 0, updated_at = ? WHERE session_id = ?').run(ts, sid)
+  return getBotDirectSession(sid)
+}
+
+export function updateBotDirectSessionMeta(sessionId, { title, updatedAt } = {}) {
+  const sid = String(sessionId || '').trim()
+  if (!sid) return null
+  const current = getBotDirectSession(sid)
+  if (!current) return null
+  const db = getBotDb()
+  const nextTitle = typeof title === 'string' ? title.trim() : current.title
+  const nextUpdatedAt = updatedAt || nowIso()
+  db.prepare('UPDATE bot_direct_sessions SET title = ?, updated_at = ? WHERE session_id = ?').run(
+    nextTitle,
+    nextUpdatedAt,
+    sid,
+  )
+  return getBotDirectSession(sid)
+}
+
+export function insertBotDirectMessage({
+  sessionId,
+  botId,
+  role = 'user',
+  senderName = '',
+  content = '',
+  metadata = {},
+} = {}) {
+  const sid = String(sessionId || '').trim()
+  const bid = String(botId || '').trim()
+  if (!sid) throw new Error('缺少 sessionId')
+  if (!bid) throw new Error('缺少 botId')
+  const normalizedRole = ['user', 'assistant', 'system'].includes(role) ? role : 'user'
+  const db = getBotDb()
+  const ts = nowIso()
+  const cleanMeta = metadata && typeof metadata === 'object' ? metadata : {}
+  const info = db
+    .prepare(
+      `INSERT INTO bot_direct_messages (session_id, bot_id, role, sender_name, content, metadata_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      sid,
+      bid,
+      normalizedRole,
+      String(senderName || '').trim(),
+      String(content ?? ''),
+      JSON.stringify(cleanMeta),
+      ts,
+    )
+  db.prepare('UPDATE bot_direct_sessions SET updated_at = ? WHERE session_id = ?').run(ts, sid)
+  const row = db
+    .prepare('SELECT * FROM bot_direct_messages WHERE id = ?')
+    .get(Number(info.lastInsertRowid))
+  return mapDirectMessageRow(row)
+}
+
+export function listBotDirectMessages(sessionId, { limit = 200 } = {}) {
+  const sid = String(sessionId || '').trim()
+  if (!sid) return []
+  const db = getBotDb()
+  const lim = Math.max(1, Math.min(1000, Number(limit) || 200))
+  const rows = db
+    .prepare('SELECT * FROM bot_direct_messages WHERE session_id = ? ORDER BY id ASC LIMIT ?')
+    .all(sid, lim)
+  return rows.map(mapDirectMessageRow)
 }

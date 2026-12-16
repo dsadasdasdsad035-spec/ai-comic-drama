@@ -338,6 +338,7 @@ import { deleteBotTrigger, getBotTrigger, listBotTriggerRuns, listBotTriggers, r
 import { handleBotWebhook, startBotScheduler } from './bot-scheduler.mjs'
 // @ts-ignore 宿主 .mjs
 import { createBotGroup, deleteBotGroup, getBotGroup, listBotGroupMessages, listBotGroups, promoteGroupMessageToArtifact, promoteGroupMessageToItem, resolveBotGroupAttachmentFile, saveBotGroupAttachment, sendBotGroupMessage, stopBotGroup, updateBotGroupMembers } from './bot-group-chat.mjs'
+import { listBotSessionMessages, listBotSessions, sendBotHomeMessage, startNewBotHomeChat } from './bot-direct-chat.mjs'
 // @ts-ignore 宿主 .mjs
 import { cancelBotJob, getBotJob, initBotOrchestrator, listBotJobs, replyToDelegatedTask, retryBotJob, startBotJob } from './bot-orchestrator.mjs'
 // @ts-ignore 宿主 .mjs
@@ -5950,9 +5951,11 @@ export function createAppHandler({ root }: { root: string }) {
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           try {
             dbPath(resolveRoot(root))
-            const tail =
-              url === '/api/bots' ? '' : decodeURIComponent(url.slice('/api/bots/'.length).replace(/\/+$/, ''))
-            const parts = tail ? tail.split('/').filter(Boolean) : []
+            const rawTail =
+              url === '/api/bots' ? '' : url.slice('/api/bots/'.length).replace(/\/+$/, '')
+            const parts = rawTail
+              ? rawTail.split('/').filter(Boolean).map((seg: string) => decodeURIComponent(seg))
+              : []
             if (parts.length === 0 && req.method === 'GET') {
               res.end(JSON.stringify({ ok: true, bots: listAllExperts() }))
               return
@@ -5966,6 +5969,36 @@ export function createAppHandler({ root }: { root: string }) {
               notifySettingsChanged('experts')
               res.statusCode = 201
               res.end(JSON.stringify({ ok: true, bot }))
+              return
+            }
+            if (parts.length === 2 && parts[1] === 'sessions' && req.method === 'GET') {
+              const sessions = listBotSessions(parts[0])
+              res.end(JSON.stringify({ ok: true, botId: parts[0], sessions }))
+              return
+            }
+            if (parts.length === 4 && parts[1] === 'sessions' && parts[3] === 'messages' && req.method === 'GET') {
+              const reqUrl = new URL(req.url || '/', 'http://localhost')
+              const lim = Number(reqUrl.searchParams.get('limit') || 200)
+              const result = listBotSessionMessages(parts[0], parts[2], { limit: lim })
+              res.end(JSON.stringify({ ok: true, botId: parts[0], ...result }))
+              return
+            }
+            if (parts.length === 3 && parts[1] === 'home' && parts[2] === 'messages' && req.method === 'POST') {
+              const body = await readJson(req)
+              const result = await sendBotHomeMessage(parts[0], {
+                content: String(body?.content || ''),
+                attachments: Array.isArray(body?.attachments) ? body.attachments : [],
+                sessionId: typeof body?.sessionId === 'string' ? body.sessionId : '',
+                senderName: typeof body?.senderName === 'string' ? body.senderName : '我',
+              })
+              res.statusCode = 201
+              res.end(JSON.stringify(result))
+              return
+            }
+            if (parts.length === 3 && parts[1] === 'home' && parts[2] === 'new-chat' && req.method === 'POST') {
+              const result = startNewBotHomeChat(parts[0])
+              res.statusCode = 201
+              res.end(JSON.stringify(result))
               return
             }
             if (parts.length === 1 && req.method === 'GET') {

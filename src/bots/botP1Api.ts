@@ -8,6 +8,8 @@ import type {
   BotModelOption,
   BotOptionsResponse,
   BotProfile,
+  BotSessionMessage,
+  BotSessionSummary,
   BotSkillOption,
   BotTrigger,
   BotTriggerRun,
@@ -15,8 +17,10 @@ import type {
   BotWorkspaceModeOption,
   GroupMessageAttachment,
   PromoteGroupMessageResult,
+  ResetBotHomeChatResult,
   SaveGroupMessageToArtifactResult,
   SendBotGroupMessageResult,
+  SendBotHomeMessageResult,
 } from './botP1Types'
 import type { BotArtifact } from './botP2Types'
 
@@ -451,4 +455,175 @@ export async function clearBotMemoryApi(botId: string, includeTopics = true, inc
   })
   const j = await readJson(await fetch(`/api/bots/memory?${qs.toString()}`, { method: 'DELETE' }))
   return j as unknown as { ok: boolean }
+}
+
+// ============================================================================
+// Bot 专属会话与 1v1 私聊（Home Chat + Sessions）
+// ============================================================================
+
+function normalizeSessionSummary(raw: unknown): BotSessionSummary | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  const sessionId = String(r.sessionId || r.session_id || r.id || '').trim()
+  if (!sessionId) return null
+  const kindRaw = String(r.kind || r.type || 'home').trim()
+  const title = String(r.title || r.name || (kindRaw === 'home' ? '1v1 私聊' : sessionId)).trim()
+  const messageCount =
+    typeof r.messageCount === 'number'
+      ? r.messageCount
+      : typeof r.message_count === 'number'
+        ? r.message_count
+        : 0
+  return {
+    sessionId,
+    kind: kindRaw,
+    title,
+    ...(typeof r.lastAsk === 'string'
+      ? { lastAsk: r.lastAsk }
+      : typeof r.last_ask === 'string'
+        ? { lastAsk: r.last_ask }
+        : {}),
+    ...(typeof r.lastReply === 'string'
+      ? { lastReply: r.lastReply }
+      : typeof r.last_reply === 'string'
+        ? { lastReply: r.last_reply }
+        : {}),
+    messageCount,
+    updatedAt: String(r.updatedAt || r.updated_at || r.createdAt || r.created_at || ''),
+    ...(typeof r.active === 'boolean' ? { active: r.active } : {}),
+  }
+}
+
+function normalizeSessionMessage(raw: unknown, fallbackIndex = 0): BotSessionMessage | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  const meta =
+    r.metadata && typeof r.metadata === 'object'
+      ? (r.metadata as BotSessionMessage['metadata'])
+      : undefined
+  const roleRaw = String(r.role || r.senderKind || 'assistant').toLowerCase()
+  const role =
+    roleRaw === 'owner' || roleRaw === 'user'
+      ? 'user'
+      : roleRaw === 'system'
+        ? 'system'
+        : 'assistant'
+  const reasoning =
+    typeof r.reasoning === 'string'
+      ? r.reasoning
+      : typeof meta?.reasoning === 'string'
+        ? meta.reasoning
+        : undefined
+  const toolCalls = Array.isArray(r.toolCalls)
+    ? (r.toolCalls as BotSessionMessage['toolCalls'])
+    : Array.isArray(meta?.toolCalls)
+      ? meta.toolCalls
+      : undefined
+  const attachments = Array.isArray(r.attachments)
+    ? (r.attachments as BotSessionMessage['attachments'])
+    : Array.isArray(meta?.attachments)
+      ? meta.attachments
+      : undefined
+
+  return {
+    id: (r.id as string | number) ?? `msg-${fallbackIndex}`,
+    role,
+    content: String(r.content ?? r.text ?? ''),
+    createdAt: String(r.createdAt || r.created_at || ''),
+    ...(reasoning ? { reasoning } : {}),
+    ...(toolCalls && toolCalls.length > 0 ? { toolCalls } : {}),
+    ...(attachments && attachments.length > 0 ? { attachments } : {}),
+    ...(meta ? { metadata: meta } : {}),
+  }
+}
+
+export async function fetchBotSessionsApi(botId: string): Promise<BotSessionSummary[]> {
+  const res = await fetch(`/api/bots/${encodeURIComponent(botId)}/sessions`)
+  const data = (await res.json().catch(() => null)) as unknown
+  if (!res.ok || (data && typeof data === 'object' && !Array.isArray(data) && (data as Record<string, unknown>).ok === false)) {
+    const rec = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>
+    throw new Error(String(rec.message || rec.error || `HTTP ${res.status}`))
+  }
+  const rawList = Array.isArray(data)
+    ? data
+    : data && typeof data === 'object' && Array.isArray((data as Record<string, unknown>).sessions)
+      ? ((data as Record<string, unknown>).sessions as unknown[])
+      : []
+  return rawList
+    .map(normalizeSessionSummary)
+    .filter((item): item is BotSessionSummary => item !== null)
+}
+
+export async function fetchBotSessionMessagesApi(
+  botId: string,
+  sessionId: string,
+): Promise<BotSessionMessage[]> {
+  const res = await fetch(
+    `/api/bots/${encodeURIComponent(botId)}/sessions/${encodeURIComponent(sessionId)}/messages`,
+  )
+  const data = (await res.json().catch(() => null)) as unknown
+  if (!res.ok || (data && typeof data === 'object' && !Array.isArray(data) && (data as Record<string, unknown>).ok === false)) {
+    const rec = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>
+    throw new Error(String(rec.message || rec.error || `HTTP ${res.status}`))
+  }
+  const rawList = Array.isArray(data)
+    ? data
+    : data && typeof data === 'object' && Array.isArray((data as Record<string, unknown>).messages)
+      ? ((data as Record<string, unknown>).messages as unknown[])
+      : []
+  return rawList
+    .map((item, idx) => normalizeSessionMessage(item, idx))
+    .filter((item): item is BotSessionMessage => item !== null)
+}
+
+export async function sendBotHomeMessageApi(
+  botId: string,
+  text: string,
+  signal?: AbortSignal,
+): Promise<SendBotHomeMessageResult> {
+  const j = await readJson(
+    await fetch(`/api/bots/${encodeURIComponent(botId)}/home/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, content: text }),
+      signal,
+    }),
+  )
+  const sessionId =
+    typeof j.sessionId === 'string'
+      ? j.sessionId
+      : typeof j.session_id === 'string'
+        ? j.session_id
+        : undefined
+  const message = normalizeSessionMessage(j.message) || undefined
+  const reply = normalizeSessionMessage(j.reply) || undefined
+  return {
+    ok: true,
+    ...(sessionId ? { sessionId } : {}),
+    ...(message ? { message } : {}),
+    ...(reply ? { reply } : {}),
+    raw: j,
+  }
+}
+
+export async function resetBotHomeChatApi(botId: string): Promise<ResetBotHomeChatResult> {
+  const j = await readJson(
+    await fetch(`/api/bots/${encodeURIComponent(botId)}/home/new-chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    }),
+  )
+  const session = normalizeSessionSummary(j.session) || undefined
+  const sessionId =
+    (typeof j.sessionId === 'string' && j.sessionId) ||
+    (typeof j.session_id === 'string' && j.session_id) ||
+    session?.sessionId ||
+    undefined
+  return {
+    ok: true,
+    ...(sessionId ? { sessionId } : {}),
+    ...(session ? { session } : {}),
+    raw: j,
+  }
 }

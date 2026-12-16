@@ -1,0 +1,669 @@
+/**
+ * Bot 1v1 Home Chat 与统一会话聚合服务（对标 Orca Bot Home Chat + bot chats 会话隔离模型）。
+ *
+ * 能力覆盖：
+ * - 每个 Bot 拥有当前活跃的 1v1 Home Chat（home:<botId>:<chatId>）及历史归档会话，与群聊严格隔离；
+ * - sendBotHomeMessage：落库用户消息 -> 调用 delegateToBot 真实执行 -> 实时推送 bot.home_* SSE 事件 -> 落库回复与 metadata；
+ * - startNewBotHomeChat：归档当前活跃 Home Chat，开启全新 1v1 Home Chat；
+ * - listBotSessions：聚合 home / group / delegation 三类会话，按 active 优先 + updatedAt 倒序返回；
+ * - listBotSessionMessages：按 sessionId 类型读取完整消息列表（含 metadata: { reasoning, toolCalls, attachments }）。
+ */
+import crypto from 'node:crypto'
+import { listAllExperts } from './experts.mjs'
+import {
+  archiveBotDirectSession,
+  createBotDirectSession,
+  getActiveBotDirectSession,
+  getBotDelegation,
+  getBotDirectSession,
+  getBotJobRow,
+  insertBotDirectMessage,
+  listBotDelegations,
+  listBotDirectMessages,
+  listBotDirectSessions,
+  listBotGroupMessageRows,
+  listBotGroupRows,
+  listBotJobRows,
+  updateBotDirectSessionMeta,
+} from './bot-db.mjs'
+import { publishBotEvent } from './bot-event-bus.mjs'
+import { delegateToBot } from './bot-orchestrator.mjs'
+
+function makeHomeSessionId(botId) {
+  const rand = crypto.randomBytes(4).toString('hex')
+  return `home:${botId}:${Date.now().toString(36)}-${rand}`
+}
+
+function makeGroupBotSessionId(groupId, botId) {
+  return `group:${groupId}:bot:${botId}`
+}
+
+function extractGroupIdFromSessionId(sid) {
+  const clean = String(sid || '').trim()
+  if (!clean) return ''
+  // 兼容 group:<groupId>:bot:<botId> 以及存量 <prefix>:group:<groupId>:bot:<botId>
+  const withBot = clean.match(/(?:^|:)group:([^:]+):bot:[^:]+$/)
+  if (withBot?.[1]) return withBot[1]
+  // 兼容 group:<groupId>
+  const plainGroup = clean.match(/^group:([^:]+)$/)
+  if (plainGroup?.[1]) return plainGroup[1]
+  return ''
+}
+
+function resolveBotInfo(botId) {
+  const bid = String(botId || '').trim()
+  const all = listAllExperts()
+  const found = all.find((e) => e.id === bid)
+  return found || { id: bid, name: bid, description: '' }
+}
+
+function snippet(text, maxLen = 80) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim()
+  if (!clean) return ''
+  return clean.length > maxLen ? `${clean.slice(0, maxLen)}…` : clean
+}
+
+function normalizeMetadata(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {}
+  return {
+    reasoning: typeof src.reasoning === 'string' ? src.reasoning : '',
+    toolCalls: Array.isArray(src.toolCalls) ? src.toolCalls : [],
+    attachments: Array.isArray(src.attachments) ? src.attachments : [],
+  }
+}
+
+function sanitizeToolCallsForStorage(toolCalls) {
+  if (!Array.isArray(toolCalls)) return []
+  return toolCalls.map((tc) => ({
+    callId: String(tc.callId || ''),
+    toolName: String(tc.toolName || ''),
+    args: tc.args ?? {},
+    result: tc.result,
+    ok: tc.ok ?? null,
+    status: String(tc.status || (tc.ok === false ? 'error' : 'done')),
+    ...(tc.error ? { error: String(tc.error) } : {}),
+    durationMs: Number.isFinite(Number(tc.durationMs)) ? Number(tc.durationMs) : null,
+  }))
+}
+
+/**
+ * 确保指定 Bot 存在一个活跃的 Home Chat 会话；若不存在则自动创建。
+ */
+export function ensureActiveHomeSession(botId) {
+  const bid = String(botId || '').trim()
+  if (!bid) throw new Error('缺少 botId')
+  const existing = getActiveBotDirectSession(bid)
+  if (existing) return existing
+  const bot = resolveBotInfo(bid)
+  return createBotDirectSession({
+    sessionId: makeHomeSessionId(bid),
+    botId: bid,
+    title: `${bot.name || bid} Home Chat`,
+    active: true,
+  })
+}
+
+/**
+ * 对标 Orca `bot new-chat`：归档当前活跃 Home Chat，开启全新 1v1 Home Chat。
+ */
+export function startNewBotHomeChat(botId) {
+  const bid = String(botId || '').trim()
+  if (!bid) throw new Error('缺少 botId')
+  const current = getActiveBotDirectSession(bid)
+  let archivedSessionId = ''
+  if (current) {
+    archiveBotDirectSession(current.sessionId)
+    archivedSessionId = current.sessionId
+  }
+  const bot = resolveBotInfo(bid)
+  const created = createBotDirectSession({
+    sessionId: makeHomeSessionId(bid),
+    botId: bid,
+    title: `${bot.name || bid} Home Chat`,
+    active: true,
+  })
+  return {
+    ok: true,
+    sessionId: created.sessionId,
+    archivedSessionId,
+    session: created,
+  }
+}
+
+/**
+ * 在 Bot 1v1 Home Chat 中发送用户消息并触发真实执行 + SSE 流式推送。
+ */
+export async function sendBotHomeMessage(
+  botId,
+  {
+    content = '',
+    attachments = [],
+    sessionId = '',
+    senderName = '我',
+    dshBaseUrl = '',
+    internalToken = '',
+    fetchImpl = null,
+    runTurn = null,
+    signal = null,
+  } = {},
+) {
+  const bid = String(botId || '').trim()
+  if (!bid) throw new Error('缺少 botId')
+  const cleanContent = String(content || '').trim()
+  const cleanAttachments = Array.isArray(attachments) ? attachments : []
+  if (!cleanContent && cleanAttachments.length === 0) {
+    throw new Error('消息内容不能为空')
+  }
+
+  const bot = resolveBotInfo(bid)
+  const botName = bot.name || bid
+
+  // 定位或创建 Home Chat 会话
+  let session = sessionId ? getBotDirectSession(sessionId) : null
+  if (session && session.botId !== bid) {
+    throw new Error(`会话 ${sessionId} 不属于 Bot ${bid}`)
+  }
+  if (!session) {
+    session = ensureActiveHomeSession(bid)
+  }
+  const activeSessionId = session.sessionId
+
+  // 读取历史消息（仅当前 Home Chat，与群聊及归档会话严格隔离）
+  const priorMessages = listBotDirectMessages(activeSessionId, { limit: 40 })
+
+  // 1. 落库用户消息
+  const userMessage = insertBotDirectMessage({
+    sessionId: activeSessionId,
+    botId: bid,
+    role: 'user',
+    senderName: String(senderName || '我').trim() || '我',
+    content: cleanContent,
+    metadata: normalizeMetadata({ attachments: cleanAttachments }),
+  })
+
+  // 首条用户消息自动更新会话标题
+  if (priorMessages.length === 0 && cleanContent) {
+    updateBotDirectSessionMeta(activeSessionId, { title: snippet(cleanContent, 36) })
+  }
+
+  publishBotEvent({
+    eventType: 'bot.home_message',
+    sessionId: activeSessionId,
+    persist: true,
+    payload: {
+      botId: bid,
+      botName,
+      sessionId: activeSessionId,
+      message: userMessage,
+    },
+  })
+
+  // 2. 拼装近期 1v1 Home Chat 历史上下文
+  const recentHistoryLines = priorMessages
+    .slice(-16)
+    .map((m) => `${m.role === 'user' ? '用户' : botName}：${m.content}`)
+  const contextParts = [
+    `当前场景：你正在与用户进行 1v1 私聊（Home Chat，会话 ${activeSessionId}）。`,
+    `你的身份：${botName}（@${bid}）。`,
+    '请直接、清晰地用中文回复用户；严格基于当前 1v1 会话上下文作答。',
+  ]
+  if (recentHistoryLines.length > 0) {
+    contextParts.push(`近期对话记录：\n${recentHistoryLines.join('\n')}`)
+  }
+  if (cleanAttachments.length > 0) {
+    const attDesc = cleanAttachments
+      .map((a, idx) => `${idx + 1}. ${a?.name || a?.path || a?.url || JSON.stringify(a)}`)
+      .join('\n')
+    contextParts.push(`用户本次附带了以下附件：\n${attDesc}`)
+  }
+  const homeContext = contextParts.join('\n\n')
+
+  const turnId = `home_turn_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`
+  let collectedReasoning = ''
+  const collectedToolCalls = []
+  const collectedToolCallById = new Map()
+
+  // 3. 调用 delegateToBot 真实执行，并实时转发 SSE 事件
+  let res
+  try {
+    res = await delegateToBot({
+      botId: bid,
+      task: cleanContent || '请查看附件并回复。',
+      context: homeContext,
+      sessionId: activeSessionId,
+      recordDelegation: false,
+      ...(signal ? { signal } : {}),
+      ...(dshBaseUrl ? { dshBaseUrl } : {}),
+      ...(internalToken ? { internalToken } : {}),
+      ...(fetchImpl ? { fetchImpl } : {}),
+      ...(runTurn ? { runTurn } : {}),
+      onDelta: (delta) => {
+        if (!delta) return
+        publishBotEvent({
+          eventType: 'bot.home_delta',
+          sessionId: activeSessionId,
+          persist: false,
+          payload: {
+            botId: bid,
+            botName,
+            sessionId: activeSessionId,
+            turnId,
+            delta,
+          },
+        })
+      },
+      onReasoning: (delta) => {
+        if (!delta) return
+        collectedReasoning += delta
+        publishBotEvent({
+          eventType: 'bot.home_reasoning',
+          sessionId: activeSessionId,
+          persist: false,
+          payload: {
+            botId: bid,
+            botName,
+            sessionId: activeSessionId,
+            turnId,
+            delta,
+          },
+        })
+      },
+      onToolCall: (frame) => {
+        const callId = String(frame?.callId || frame?.toolCallId || frame?.id || `tc_${collectedToolCalls.length + 1}`)
+        const toolName = String(frame?.toolName || frame?.name || '')
+        const args = frame?.args ?? frame?.input ?? {}
+        const entry = {
+          callId,
+          toolName,
+          args,
+          result: undefined,
+          ok: null,
+          durationMs: null,
+          status: 'running',
+          _startedAt: Date.now(),
+        }
+        collectedToolCalls.push(entry)
+        collectedToolCallById.set(callId, entry)
+        publishBotEvent({
+          eventType: 'bot.home_tool_call',
+          sessionId: activeSessionId,
+          persist: false,
+          payload: {
+            botId: bid,
+            botName,
+            sessionId: activeSessionId,
+            turnId,
+            callId,
+            toolName,
+            args,
+          },
+        })
+      },
+      onToolResult: (frame) => {
+        const callId = String(frame?.callId || frame?.toolCallId || frame?.id || '')
+        const toolName = String(frame?.toolName || frame?.name || '')
+        const ok = frame?.ok === false || frame?.failed === true ? false : true
+        const status = frame?.status ? String(frame.status) : ok ? 'done' : 'error'
+        const result = frame?.result ?? frame?.output ?? frame?.summary
+        const error = frame?.error ? String(frame.error) : undefined
+        let entry = callId ? collectedToolCallById.get(callId) : null
+        if (!entry) {
+          entry = {
+            callId: callId || `tc_${collectedToolCalls.length + 1}`,
+            toolName,
+            args: {},
+            result,
+            ok,
+            durationMs: null,
+            status,
+            _startedAt: Date.now(),
+          }
+          collectedToolCalls.push(entry)
+          if (callId) collectedToolCallById.set(callId, entry)
+        }
+        if (toolName && !entry.toolName) entry.toolName = toolName
+        entry.ok = ok
+        entry.status = status
+        entry.result = result
+        if (error) entry.error = error
+        const durationMs = Number.isFinite(Number(frame?.durationMs))
+          ? Number(frame.durationMs)
+          : Math.max(0, Date.now() - (entry._startedAt || Date.now()))
+        entry.durationMs = durationMs
+
+        publishBotEvent({
+          eventType: 'bot.home_tool_result',
+          sessionId: activeSessionId,
+          persist: false,
+          payload: {
+            botId: bid,
+            botName,
+            sessionId: activeSessionId,
+            turnId,
+            callId: entry.callId,
+            toolName: entry.toolName,
+            ok,
+            result,
+            ...(error ? { error } : {}),
+            durationMs,
+          },
+        })
+      },
+    })
+  } catch (err) {
+    const baseMsg = err?.message || String(err)
+    res = { ok: false, error: baseMsg }
+  }
+
+  const replyText = res?.ok
+    ? String(res.card?.output || res.summary || '').trim() || '（无输出）'
+    : `执行失败：${res?.error || '未知错误'}`
+
+  const finalReasoning = collectedReasoning || String(res?.reasoning || '')
+  const finalToolCalls = sanitizeToolCallsForStorage(
+    collectedToolCalls.length > 0 ? collectedToolCalls : res?.toolCalls || [],
+  )
+
+  // 4. 落库 Bot 回复及 metadata
+  const assistantMessage = insertBotDirectMessage({
+    sessionId: activeSessionId,
+    botId: bid,
+    role: 'assistant',
+    senderName: botName,
+    content: replyText,
+    metadata: normalizeMetadata({
+      reasoning: finalReasoning,
+      toolCalls: finalToolCalls,
+      attachments: [],
+    }),
+  })
+
+  publishBotEvent({
+    eventType: 'bot.home_message',
+    sessionId: activeSessionId,
+    persist: true,
+    payload: {
+      botId: bid,
+      botName,
+      sessionId: activeSessionId,
+      turnId,
+      message: assistantMessage,
+    },
+  })
+
+  return {
+    ok: true,
+    sessionId: activeSessionId,
+    userMessage,
+    assistantMessage,
+  }
+}
+
+/**
+ * 聚合返回指定 Bot 的全部会话：
+ * 1) 1v1 Home Chat（活跃 + 历史归档，kind="home"）
+ * 2) 参与的群聊子会话（kind="group"）
+ * 3) 后台委派 / DAG 会话（kind="delegation"）
+ *
+ * 按 active 优先 + updatedAt 倒序排列。
+ */
+export function listBotSessions(botId) {
+  const bid = String(botId || '').trim()
+  if (!bid) throw new Error('缺少 botId')
+  const bot = resolveBotInfo(bid)
+  const sessions = []
+
+  // 1) 1v1 Home Chat（活跃 + 归档）
+  const directRows = listBotDirectSessions(bid, { limit: 200 })
+  for (const row of directRows) {
+    const msgs = listBotDirectMessages(row.sessionId, { limit: 500 })
+    const lastUser = [...msgs].reverse().find((m) => m.role === 'user')
+    const lastAssistant = [...msgs].reverse().find((m) => m.role === 'assistant')
+    const lastMsg = msgs[msgs.length - 1]
+    sessions.push({
+      sessionId: row.sessionId,
+      kind: 'home',
+      title: row.title || `${bot.name || bid} Home Chat`,
+      lastAsk: snippet(lastUser?.content || '', 120),
+      lastReply: snippet(lastAssistant?.content || '', 120),
+      messageCount: msgs.length,
+      updatedAt: lastMsg?.createdAt || row.updatedAt || row.createdAt,
+      active: Boolean(row.active),
+    })
+  }
+
+  // 2) 参与的群聊子会话
+  const groups = listBotGroupRows()
+  for (const g of groups) {
+    const members = Array.isArray(g.memberBotIds) ? g.memberBotIds : []
+    if (!members.includes(bid)) continue
+    const msgs = listBotGroupMessageRows(g.id, { limit: 500 })
+    const lastOwner = [...msgs].reverse().find((m) => m.senderKind === 'owner')
+    const lastBotReply = [...msgs].reverse().find((m) => m.senderKind === 'bot' && m.senderId === bid)
+    const lastAnyReply = lastBotReply || [...msgs].reverse().find((m) => m.senderKind === 'bot')
+    const lastMsg = msgs[msgs.length - 1]
+    sessions.push({
+      sessionId: makeGroupBotSessionId(g.id, bid),
+      kind: 'group',
+      title: g.name || `群聊 ${g.id}`,
+      lastAsk: snippet(lastOwner?.content || '', 120),
+      lastReply: snippet(lastAnyReply?.content || '', 120),
+      messageCount: msgs.length,
+      updatedAt: lastMsg?.createdAt || g.updatedAt || g.createdAt,
+      active: false,
+      groupId: g.id,
+    })
+  }
+
+  // 3) 后台委派 / DAG 会话（bot_jobs + bot_delegations）
+  const jobs = listBotJobRows({ botId: bid, limit: 200 })
+  const seenJobIds = new Set()
+  for (const job of jobs) {
+    seenJobIds.add(job.jobId)
+    const sid = job.sessionId && !job.sessionId.startsWith('home:') && !job.sessionId.startsWith('group:')
+      ? job.sessionId
+      : `delegation:job:${job.jobId}`
+    const resultText =
+      typeof job.result === 'string'
+        ? job.result
+        : job.result?.card?.output || job.result?.output || job.result?.summary || job.error || ''
+    const isActive = job.status === 'running' || job.status === 'queued' || job.status === 'needs_input'
+    const msgCount = (job.task ? 1 : 0) + (resultText ? 1 : 0)
+    sessions.push({
+      sessionId: sid,
+      kind: 'delegation',
+      title: snippet(job.task || `任务 ${job.jobId}`, 40),
+      lastAsk: snippet(job.task || '', 120),
+      lastReply: snippet(resultText, 120),
+      messageCount: msgCount,
+      updatedAt: job.updatedAt || job.finishedAt || job.startedAt,
+      active: isActive,
+      jobId: job.jobId,
+    })
+  }
+
+  const delegations = listBotDelegations({ botId: bid, limit: 200 })
+  for (const del of delegations) {
+    if (del.jobId && seenJobIds.has(del.jobId)) continue
+    const msgs = Array.isArray(del.messages) ? del.messages : []
+    const lastReply = del.answer || del.question || ''
+    const msgCount = msgs.length > 0 ? msgs.length : 1 + (del.question ? 1 : 0) + (del.answer ? 1 : 0)
+    sessions.push({
+      sessionId: `delegation:task:${del.taskId}`,
+      kind: 'delegation',
+      title: snippet(del.task || `委派 ${del.taskId}`, 40),
+      lastAsk: snippet(del.task || '', 120),
+      lastReply: snippet(lastReply, 120),
+      messageCount: msgCount,
+      updatedAt: del.answeredAt || del.createdAt,
+      active: del.status === 'pending',
+      ...(del.jobId ? { jobId: del.jobId } : {}),
+    })
+  }
+
+  // 按 active 优先 + updatedAt 倒序排列
+  sessions.sort((a, b) => {
+    if (a.active !== b.active) return a.active ? -1 : 1
+    return String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))
+  })
+
+  return sessions
+}
+
+/**
+ * 按 sessionId 类型读取完整消息列表。
+ */
+export function listBotSessionMessages(botId, sessionId, { limit = 200 } = {}) {
+  const bid = String(botId || '').trim()
+  const sid = String(sessionId || '').trim()
+  if (!bid) throw new Error('缺少 botId')
+  if (!sid) throw new Error('缺少 sessionId')
+
+  const bot = resolveBotInfo(bid)
+  const botName = bot.name || bid
+
+  // 1) Home Chat 会话
+  const directSession = getBotDirectSession(sid)
+  if (directSession) {
+    if (directSession.botId !== bid) {
+      throw new Error(`会话 ${sid} 不属于 Bot ${bid}`)
+    }
+    const rows = listBotDirectMessages(sid, { limit })
+    return {
+      sessionId: sid,
+      kind: 'home',
+      messages: rows.map((m) => ({
+        id: m.id,
+        role: m.role,
+        senderName: m.senderName || (m.role === 'user' ? '我' : botName),
+        content: m.content,
+        metadata: normalizeMetadata(m.metadata),
+        createdAt: m.createdAt,
+      })),
+    }
+  }
+
+  // 2) 群聊子会话（兼容 group:<groupId>:bot:<botId>、group:<groupId>、存量带前缀格式与 group.sessionId）
+  const groups = listBotGroupRows()
+  const parsedGroupId = extractGroupIdFromSessionId(sid)
+  const matchedGroup = groups.find(
+    (g) =>
+      (parsedGroupId && g.id === parsedGroupId) ||
+      g.sessionId === sid ||
+      `group:${g.id}` === sid ||
+      g.id === sid,
+  )
+  if (matchedGroup) {
+    const rows = listBotGroupMessageRows(matchedGroup.id, { limit })
+    return {
+      sessionId: sid,
+      kind: 'group',
+      groupId: matchedGroup.id,
+      messages: rows.map((m) => ({
+        id: m.id,
+        role: m.senderKind === 'owner' ? 'user' : m.senderKind === 'bot' ? 'assistant' : 'system',
+        senderName: m.senderName || m.senderId || (m.senderKind === 'owner' ? '我' : '系统'),
+        content: m.content,
+        metadata: normalizeMetadata(m.metadata),
+        createdAt: m.createdAt,
+      })),
+    }
+  }
+
+  // 3) 后台委派 / Job 会话
+  let job = null
+  if (sid.startsWith('delegation:job:')) {
+    job = getBotJobRow(sid.slice('delegation:job:'.length))
+  } else if (!sid.startsWith('delegation:task:')) {
+    const bySession = listBotJobRows({ botId: bid, sessionId: sid, limit: 1 })
+    job = bySession[0] || getBotJobRow(sid)
+  }
+
+  if (job) {
+    const messages = []
+    const fromBotId = typeof job.result === 'object' ? String(job.result?.fromBotId || '').trim() : ''
+    const askSenderName = fromBotId ? resolveBotInfo(fromBotId).name || fromBotId : '调度器'
+    if (job.task) {
+      messages.push({
+        id: `${job.jobId}:ask`,
+        role: 'user',
+        senderName: askSenderName,
+        content: job.task,
+        metadata: normalizeMetadata({}),
+        createdAt: job.startedAt,
+      })
+    }
+    const resultText =
+      typeof job.result === 'string'
+        ? job.result
+        : job.result?.card?.output || job.result?.output || job.result?.summary || ''
+    if (resultText || job.error) {
+      messages.push({
+        id: `${job.jobId}:reply`,
+        role: 'assistant',
+        senderName: botName,
+        content: resultText || `执行失败：${job.error}`,
+        metadata: normalizeMetadata({
+          reasoning: job.result?.reasoning || job.result?.card?.reasoning || '',
+          toolCalls: job.result?.toolCalls || job.result?.card?.toolCalls || [],
+          attachments: [],
+        }),
+        createdAt: job.finishedAt || job.updatedAt || job.startedAt,
+      })
+    }
+    return {
+      sessionId: sid,
+      kind: 'delegation',
+      jobId: job.jobId,
+      messages,
+    }
+  }
+
+  const taskId = sid.startsWith('delegation:task:') ? sid.slice('delegation:task:'.length) : sid
+  const del = getBotDelegation(taskId)
+  if (del) {
+    const messages = []
+    if (del.task) {
+      messages.push({
+        id: `${del.taskId}:task`,
+        role: 'user',
+        senderName: '调度器',
+        content: del.task,
+        metadata: normalizeMetadata({}),
+        createdAt: del.createdAt,
+      })
+    }
+    if (del.question) {
+      messages.push({
+        id: `${del.taskId}:question`,
+        role: 'assistant',
+        senderName: botName,
+        content: del.question,
+        metadata: normalizeMetadata({}),
+        createdAt: del.createdAt,
+      })
+    }
+    if (del.answer) {
+      messages.push({
+        id: `${del.taskId}:answer`,
+        role: 'user',
+        senderName: '我',
+        content: del.answer,
+        metadata: normalizeMetadata({}),
+        createdAt: del.answeredAt || del.createdAt,
+      })
+    }
+    return {
+      sessionId: sid,
+      kind: 'delegation',
+      ...(del.jobId ? { jobId: del.jobId } : {}),
+      messages,
+    }
+  }
+
+  return {
+    sessionId: sid,
+    kind: 'home',
+    messages: [],
+  }
+}

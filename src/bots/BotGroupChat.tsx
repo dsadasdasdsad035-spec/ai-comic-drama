@@ -11,6 +11,7 @@ import {
   FolderOpen,
   ListPlus,
   Loader2,
+  MessageSquare,
   MessageSquarePlus,
   Paperclip,
   Plus,
@@ -41,6 +42,7 @@ import type {
   BotGroupMember,
   BotGroupMessage,
   BotGroupRelayWarningEvent,
+  BotProfile,
   GroupMessageAttachment,
   GroupToolCallRecord,
 } from './botP1Types'
@@ -98,6 +100,7 @@ export interface BotGroupChatProps {
   onArtifactCreated?: (artifactId: string) => void
   onBotsChanged?: () => void | Promise<void>
   onOpenRoster?: () => void
+  onOpenBotSession?: (bot: BotProfile, sessionId?: string) => void
 }
 
 export default function BotGroupChat({
@@ -107,6 +110,7 @@ export default function BotGroupChat({
   onArtifactCreated,
   onBotsChanged,
   onOpenRoster,
+  onOpenBotSession,
 }: BotGroupChatProps) {
   const [groups, setGroups] = useState<BotGroup[]>([])
   const [loadingGroups, setLoadingGroups] = useState(true)
@@ -217,6 +221,38 @@ export default function BotGroupChat({
   const activeGroup = useMemo(
     () => groups.find((g) => g.id === activeGroupId) || null,
     [groups, activeGroupId],
+  )
+
+  const handleOpenActivitySession = useCallback(
+    (botId: string, botName?: string, sessionId?: string) => {
+      if (!onOpenBotSession || !botId) return
+      const fromExperts = experts.find((e) => e.id === botId)
+      if (fromExperts) {
+        onOpenBotSession(fromExperts, sessionId)
+        return
+      }
+      const fromMembers = activeGroup?.members.find((m) => m.id === botId)
+      if (fromMembers) {
+        onOpenBotSession(
+          {
+            id: fromMembers.id,
+            name: fromMembers.name,
+            description: fromMembers.description || '',
+            iconUrl: fromMembers.iconUrl,
+          } as BotProfile,
+          sessionId,
+        )
+        return
+      }
+      onOpenBotSession(
+        {
+          id: botId,
+          name: botName || botId,
+        } as BotProfile,
+        sessionId,
+      )
+    },
+    [activeGroup, experts, onOpenBotSession],
   )
 
   const loadGroups = useCallback(async () => {
@@ -1459,6 +1495,100 @@ export default function BotGroupChat({
             ) : (
               <>
                 {enrichedMessages.map((msg) => {
+                  const eventKind = msg.metadata?.eventKind
+                  if (eventKind === 'dispatch' || eventKind === 'followup') {
+                    if (eventKind === 'dispatch') {
+                      const targets = Array.isArray(msg.metadata?.targets) ? msg.metadata.targets : []
+                      const fromBotName = msg.metadata?.fromBotName || msg.senderName || 'Bot'
+                      return (
+                        <div key={msg.id} className="bot-gc-activity-row" role="status">
+                          <div className="bot-gc-activity-pill is-dispatch">
+                            <span className="bot-gc-activity-icon" aria-hidden="true">⚡</span>
+                            {targets.length > 0 ? (
+                              <>
+                                <span className="bot-gc-activity-text">
+                                  <strong>{fromBotName}</strong> 派活给
+                                </span>
+                                <span className="bot-gc-activity-targets">
+                                  {targets.map((t, idx) => (
+                                    <button
+                                      key={`${t.botId}-${t.sessionId || idx}`}
+                                      type="button"
+                                      className="bot-gc-activity-target-btn"
+                                      onClick={() =>
+                                        handleOpenActivitySession(t.botId, t.botName, t.sessionId)
+                                      }
+                                      title={
+                                        t.sessionId
+                                          ? `查看 ${t.botName || t.botId} 的委派会话 (${t.sessionId})`
+                                          : `查看 ${t.botName || t.botId} 的会话`
+                                      }
+                                    >
+                                      {t.botName || t.botId}
+                                    </button>
+                                  ))}
+                                </span>
+                              </>
+                            ) : (
+                              <span className="bot-gc-activity-text">{msg.content}</span>
+                            )}
+                            {msg.createdAt && (
+                              <span className="bot-gc-activity-time bp2-mono">
+                                {formatShortTime(msg.createdAt)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    }
+
+                    const followupBotId = msg.metadata?.botId
+                    const followupBotName = msg.metadata?.botName
+                    const followupSessionId = msg.metadata?.sessionId
+                    return (
+                      <div key={msg.id} className="bot-gc-activity-row" role="status">
+                        <div className="bot-gc-activity-pill is-followup">
+                          <span className="bot-gc-activity-icon is-ok" aria-hidden="true">✓</span>
+                          <span className="bot-gc-activity-text">
+                            {followupBotName ? (
+                              <>
+                                <strong>{followupBotName}</strong> 已完成交付
+                              </>
+                            ) : (
+                              msg.content
+                            )}
+                          </span>
+                          {followupBotId && (
+                            <button
+                              type="button"
+                              className="bot-gc-activity-link-btn"
+                              onClick={() =>
+                                handleOpenActivitySession(
+                                  followupBotId,
+                                  followupBotName,
+                                  followupSessionId,
+                                )
+                              }
+                              title={
+                                followupSessionId
+                                  ? `查看交付会话 (${followupSessionId})`
+                                  : '查看交付会话'
+                              }
+                            >
+                              <span>查看会话</span>
+                              <ArrowUpRight size={11} />
+                            </button>
+                          )}
+                          {msg.createdAt && (
+                            <span className="bot-gc-activity-time bp2-mono">
+                              {formatShortTime(msg.createdAt)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  }
+
                   const isOwner = msg.senderKind === 'owner'
                   const linkedTitle =
                     msg.linkedItemTitle ||
@@ -1868,6 +1998,33 @@ export default function BotGroupChat({
                     <div className="bot-gc-member-top">
                       <span className="bot-gc-member-name">{m.name}</span>
                       {isDefault && <span className="bot-gc-default-tag">主</span>}
+                      {onOpenBotSession && (
+                        <button
+                          type="button"
+                          className="bot-gc-member-session-btn"
+                          title={`打开「${m.name}」的 1v1 私聊与全部会话`}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            const matched = experts.find((ex) => ex.id === m.id)
+                            const targetBot: BotProfile = matched
+                              ? (matched as BotProfile)
+                              : {
+                                  id: m.id,
+                                  name: m.name,
+                                  description: m.description || '',
+                                  soul: '',
+                                  skillIds: [],
+                                  toolIds: [],
+                                  source: 'custom',
+                                  iconUrl: m.iconUrl,
+                                }
+                            onOpenBotSession(targetBot)
+                          }}
+                        >
+                          <MessageSquare size={11} />
+                          <span>会话 / 私聊</span>
+                        </button>
+                      )}
                       {canDrill && (
                         <ArrowUpRight
                           size={12}

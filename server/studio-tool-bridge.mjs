@@ -415,8 +415,9 @@ export class StudioToolBridge {
     }
     if (resolvedName === "run_bot_dag") {
       return runBotDag({
-        tasks: args?.tasks,
+        tasks: args?.tasks || args?.steps,
         callChain: dynamicSessionBotId ? [dynamicSessionBotId] : [],
+        callerSessionId: String(sessionId || "").trim(),
       })
     }
     if (resolvedName === "bot_attach_mcp") {
@@ -458,7 +459,9 @@ export class StudioToolBridge {
         botId: args?.botId,
         task: args?.task,
         context: args?.context || "",
+        fromBotId: dynamicSessionBotId || "",
         callChain: dynamicSessionBotId ? [dynamicSessionBotId] : [],
+        callerSessionId: String(sessionId || "").trim(),
       })
     }
     let tool = tools.get(resolvedName)

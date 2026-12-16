@@ -16,6 +16,7 @@ process.env.SB_BOTS_DB_PATH = path.join(tmpState, 'bots.sqlite')
 
 const { subscribeBotEvents } = await import('./server/bot-event-bus.mjs')
 const { createBotGroup, listBotGroupMessages, sendBotGroupMessage, stopBotGroup } = await import('./server/bot-group-chat.mjs')
+const { delegateToBot, runBotDag } = await import('./server/bot-orchestrator.mjs')
 const { listAllExperts } = await import('./server/experts.mjs')
 const { createAppHandler } = await import('./server-build/app.mjs')
 
@@ -252,6 +253,120 @@ async function run() {
   assert.ok(capturedContext.includes('notes.md'), 'Bot 上下文应包含附件文件名')
   assert.ok(capturedContext.includes('主角林渊'), 'Bot 上下文应包含文本附件 textPreview')
   console.log('  [PASS] 3. 附件上传（JSON + multipart）、raw（200 + Range 206）、metadata 持久化与上下文注入通过')
+
+  // ---------------------------------------------------------------------------
+  // 4. 派活（dispatch）与交付（followup）轻量活动条 + SSE 推送 + LLM 上下文过滤
+  // ---------------------------------------------------------------------------
+  const g4 = createBotGroup({
+    name: '派活与交付活动条自测群',
+    memberBotIds: [botA, botB],
+    defaultBotId: botA,
+  })
+  busEvents.length = 0
+  const capturedContexts = []
+  let hubTurnCount = 0
+  const relayRes = await sendBotGroupMessage({
+    groupId: g4.id,
+    content: '请安排协作任务',
+    runTurn: async ({ bot, context }) => {
+      capturedContexts.push({ botId: bot.id, context })
+      if (bot.id === botA) {
+        hubTurnCount += 1
+        if (hubTurnCount === 1) {
+          return { output: `好的，请 @${botB} 负责细化分镜。` }
+        }
+        return { output: '收到，已完成最终汇总。' }
+      }
+      return { output: '分镜细化已完成，请群主汇总。' }
+    },
+  })
+  assert.equal(relayRes.ok, true)
+
+  const g4MsgsAfterRelay = listBotGroupMessages(g4.id, { limit: 50 })
+  const relayDispatchMsg = g4MsgsAfterRelay.find(
+    (m) => m.senderKind === 'system' && m.metadata?.eventKind === 'dispatch',
+  )
+  assert.ok(relayDispatchMsg, '群主 @Bot 接力派活应落库 dispatch 系统活动条')
+  assert.ok(relayDispatchMsg.content.includes('派活给'), 'dispatch 文案应包含「派活给」')
+  assert.equal(relayDispatchMsg.metadata.fromBotId, botA)
+  assert.equal(relayDispatchMsg.metadata.targets?.[0]?.botId, botB)
+  assert.ok(
+    busEvents.some(
+      (e) =>
+        e.eventType === 'group.message' &&
+        e.payload?.groupId === g4.id &&
+        e.payload?.message?.metadata?.eventKind === 'dispatch',
+    ),
+    'dispatch 活动条应推送 SSE group.message 事件',
+  )
+  assert.ok(
+    capturedContexts.every((c) => !c.context.includes(relayDispatchMsg.content)),
+    'LLM 历史上下文应过滤 dispatch 活动条',
+  )
+
+  // 4b. 工具委派（delegateToBot & runBotDag）自动落库 dispatch + followup 活动条
+  busEvents.length = 0
+  const callerSid = `group:${g4.id}:bot:${botA}`
+  const delRes = await delegateToBot({
+    botId: botB,
+    task: '工具委派子任务',
+    fromBotId: botA,
+    callerSessionId: callerSid,
+    runTurn: async () => ({ output: '工具委派已完成' }),
+  })
+  assert.equal(delRes.ok, true)
+
+  const dagRes = await runBotDag({
+    tasks: [{ id: 'n1', botId: botB, task: 'DAG 节点任务' }],
+    callChain: [botA],
+    callerSessionId: callerSid,
+    runTurn: async () => ({ output: 'DAG 节点已完成' }),
+  })
+  assert.equal(dagRes.ok, true)
+
+  const g4MsgsAfterTools = listBotGroupMessages(g4.id, { limit: 50 })
+  const toolDispatchMsgs = g4MsgsAfterTools.filter(
+    (m) => m.senderKind === 'system' && m.metadata?.eventKind === 'dispatch',
+  )
+  const toolFollowupMsgs = g4MsgsAfterTools.filter(
+    (m) => m.senderKind === 'system' && m.metadata?.eventKind === 'followup',
+  )
+  assert.ok(toolDispatchMsgs.length >= 3, '应包含接力 + delegateToBot + runBotDag 的 dispatch 活动条')
+  assert.ok(toolFollowupMsgs.length >= 2, '应包含 delegateToBot + runBotDag 的 followup 活动条')
+  assert.ok(toolFollowupMsgs.every((m) => m.content.includes('已完成交付')), 'followup 文案应包含「已完成交付」')
+  assert.ok(
+    toolFollowupMsgs.every((m) => m.metadata?.botId === botB && m.metadata?.ok === true && Boolean(m.metadata?.sessionId)),
+    'followup metadata 应包含 botId / sessionId / ok',
+  )
+  assert.ok(
+    busEvents.some(
+      (e) =>
+        e.eventType === 'group.message' &&
+        e.payload?.groupId === g4.id &&
+        e.payload?.message?.metadata?.eventKind === 'followup',
+    ),
+    'followup 活动条应推送 SSE group.message 事件',
+  )
+
+  let postActivityContext = ''
+  const afterActivityRes = await sendBotGroupMessage({
+    groupId: g4.id,
+    content: '请确认后续历史上下文干净',
+    runTurn: async ({ context }) => {
+      postActivityContext = context
+      return { output: '上下文干净' }
+    },
+  })
+  assert.equal(afterActivityRes.ok, true)
+  assert.ok(
+    toolDispatchMsgs.every((m) => !postActivityContext.includes(m.content)),
+    '后续轮次上下文不应包含 dispatch 活动条',
+  )
+  assert.ok(
+    toolFollowupMsgs.every((m) => !postActivityContext.includes(m.content)),
+    '后续轮次上下文不应包含 followup 活动条',
+  )
+  console.log('  [PASS] 4. dispatch / followup 活动条落库、SSE 推送与 LLM 上下文过滤通过')
 
   unsub()
   mockDshServer.close()

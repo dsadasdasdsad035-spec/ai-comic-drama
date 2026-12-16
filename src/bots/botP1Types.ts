@@ -128,11 +128,24 @@ export interface GroupToolCallRecord {
   finishedAt?: string
 }
 
+export interface BotGroupDispatchTarget {
+  botId: string
+  botName?: string
+  sessionId?: string
+}
+
 export interface BotGroupMessageMetadata {
   reasoning?: string
   toolCalls?: GroupToolCallRecord[]
   attachments?: GroupMessageAttachment[]
   turnId?: string
+  eventKind?: 'dispatch' | 'followup' | string
+  fromBotId?: string
+  fromBotName?: string
+  targets?: BotGroupDispatchTarget[]
+  botId?: string
+  botName?: string
+  sessionId?: string
   [key: string]: unknown
 }
 
@@ -221,4 +234,47 @@ export interface SaveGroupMessageToArtifactResult {
   message?: BotGroupMessage
   artifactId?: string
   error?: string
+}
+
+// ============================================================================
+// Bot 专属会话与 1v1 私聊（Home Chat + Sessions）
+// ============================================================================
+
+export type BotSessionKind = 'home' | 'group' | 'delegation' | string
+
+export interface BotSessionSummary {
+  sessionId: string
+  kind: BotSessionKind
+  title: string
+  lastAsk?: string
+  lastReply?: string
+  messageCount: number
+  updatedAt: string
+  active?: boolean
+}
+
+export interface BotSessionMessage {
+  id: string | number
+  role: 'user' | 'assistant' | 'system' | string
+  content: string
+  createdAt: string
+  reasoning?: string
+  toolCalls?: GroupToolCallRecord[]
+  attachments?: GroupMessageAttachment[]
+  metadata?: BotGroupMessageMetadata
+}
+
+export interface SendBotHomeMessageResult {
+  ok: boolean
+  sessionId?: string
+  message?: BotSessionMessage
+  reply?: BotSessionMessage
+  raw?: Record<string, unknown>
+}
+
+export interface ResetBotHomeChatResult {
+  ok: boolean
+  sessionId?: string
+  session?: BotSessionSummary
+  raw?: Record<string, unknown>
 }

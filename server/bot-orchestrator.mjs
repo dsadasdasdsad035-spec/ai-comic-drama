@@ -19,6 +19,8 @@ import {
   markBotDelegationAnswered,
   updateBotItem,
   addBotItemComment,
+  getBotGroupRow,
+  insertBotGroupMessage,
 } from './bot-db.mjs'
 import { runBotAgentLoop } from './bot-agent-loop.mjs'
 import { cancelDshBot } from './dsh-bots-client.mjs'
@@ -44,6 +46,112 @@ async function defaultRunTurn(params) {
   return runBotAgentLoop(params)
 }
 
+function resolveBotDisplayName(botId, fallback = '') {
+  const explicit = String(fallback || '').trim()
+  if (explicit) return explicit
+  const id = String(botId || '').trim()
+  if (!id) return ''
+  try {
+    return getExpert(id)?.name || id
+  } catch {
+    return id
+  }
+}
+
+export function parseGroupIdFromSessionId(sessionId) {
+  const raw = String(sessionId || '').trim()
+  if (!raw) return ''
+  const m = raw.match(/(?:^|:)group:([^:]+):bot:/)
+  return m?.[1] ? String(m[1]).trim() : ''
+}
+
+export function emitGroupDispatchActivity({
+  groupId,
+  fromBotId = '',
+  fromBotName = '',
+  targets = [],
+} = {}) {
+  const gid = String(groupId || '').trim()
+  if (!gid) return null
+  const group = getBotGroupRow(gid)
+  if (!group) return null
+  const normalizedTargets = (Array.isArray(targets) ? targets : [])
+    .map((t) => {
+      const bid = String(t?.botId || '').trim()
+      if (!bid) return null
+      const bname = resolveBotDisplayName(bid, t?.botName)
+      const sid = String(t?.sessionId || '').trim()
+      return {
+        botId: bid,
+        botName: bname,
+        ...(sid ? { sessionId: sid } : {}),
+      }
+    })
+    .filter(Boolean)
+  if (normalizedTargets.length === 0) return null
+  const resolvedFromId = String(fromBotId || '').trim()
+  const resolvedFromName = resolveBotDisplayName(resolvedFromId, fromBotName) || '系统'
+  const targetNames = normalizedTargets.map((t) => t.botName || t.botId).join('、')
+  const message = insertBotGroupMessage({
+    groupId: group.id,
+    senderKind: 'system',
+    senderId: 'system',
+    senderName: '系统',
+    content: `${resolvedFromName} 派活给 ${targetNames}`,
+    metadata: {
+      eventKind: 'dispatch',
+      fromBotId: resolvedFromId,
+      fromBotName: resolvedFromName,
+      targets: normalizedTargets,
+    },
+  })
+  publishBotEvent({
+    eventType: 'group.message',
+    sessionId: group.sessionId || '',
+    payload: { groupId: group.id, message },
+  })
+  return message
+}
+
+export function emitGroupFollowupActivity({
+  groupId,
+  botId,
+  botName = '',
+  sessionId = '',
+  fromBotId = '',
+  ok,
+} = {}) {
+  const gid = String(groupId || '').trim()
+  const resolvedBotId = String(botId || '').trim()
+  if (!gid || !resolvedBotId) return null
+  const group = getBotGroupRow(gid)
+  if (!group) return null
+  const resolvedBotName = resolveBotDisplayName(resolvedBotId, botName)
+  const resolvedSessionId = String(sessionId || '').trim()
+  const resolvedFromId = String(fromBotId || '').trim()
+  const message = insertBotGroupMessage({
+    groupId: group.id,
+    senderKind: 'system',
+    senderId: 'system',
+    senderName: '系统',
+    content: `${resolvedBotName} 已完成交付`,
+    metadata: {
+      eventKind: 'followup',
+      botId: resolvedBotId,
+      botName: resolvedBotName,
+      sessionId: resolvedSessionId,
+      ...(resolvedFromId ? { fromBotId: resolvedFromId } : {}),
+      ...(ok !== undefined ? { ok: Boolean(ok) } : {}),
+    },
+  })
+  publishBotEvent({
+    eventType: 'group.message',
+    sessionId: group.sessionId || '',
+    payload: { groupId: group.id, message },
+  })
+  return message
+}
+
 export async function delegateToBot({
   botId,
   task,
@@ -54,7 +162,14 @@ export async function delegateToBot({
   maxDepth = DEFAULT_MAX_DELEGATION_DEPTH,
   itemId = null,
   jobId = '',
+  parentJobId = '',
   sessionId = '',
+  callerSessionId = '',
+  groupId = '',
+  fromBotId = '',
+  jobKind = 'single',
+  dagNodeId = '',
+  recordDelegation = true,
   dshBaseUrl,
   gatewayUrl,
   internalToken,
@@ -101,6 +216,48 @@ export async function delegateToBot({
     }
   }
 
+  const resolvedFromBotId =
+    String(fromBotId || '').trim() ||
+    (Array.isArray(callChain) && callChain.length > 0 ? String(callChain[callChain.length - 1] || '').trim() : '')
+  const normalizedKind = jobKind === 'dag_node' ? 'dag_node' : 'single'
+  const sidStr = String(sessionId || '').trim()
+  const isDirectOrGroup = sidStr.startsWith('home:') || sidStr.startsWith('group:')
+  const shouldRecordJob =
+    recordDelegation !== false &&
+    !isDirectOrGroup &&
+    (normalizedKind === 'dag_node' || !String(jobId || '').trim())
+
+  let recordedJobId = ''
+  if (shouldRecordJob) {
+    const prefix = normalizedKind === 'dag_node' ? 'bjob_node' : 'bjob_del'
+    recordedJobId = `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+    insertBotJob({
+      jobId: recordedJobId,
+      itemId,
+      parentJobId: String(parentJobId || (normalizedKind === 'dag_node' ? jobId : '') || ''),
+      sessionId: `delegation:job:${recordedJobId}`,
+      kind: normalizedKind,
+      botId: bot.id,
+      task: taskText,
+      status: 'running',
+    })
+  }
+  const effectiveJobId = recordedJobId || String(jobId || '')
+  const resolvedGroupId = String(groupId || '').trim() || parseGroupIdFromSessionId(callerSessionId)
+  const childSessionId = recordedJobId ? `delegation:job:${recordedJobId}` : String(sessionId || '').trim()
+
+  if (resolvedGroupId && recordDelegation !== false && normalizedKind !== 'dag_node') {
+    try {
+      emitGroupDispatchActivity({
+        groupId: resolvedGroupId,
+        fromBotId: resolvedFromBotId,
+        targets: [{ botId: bot.id, botName: bot.name, sessionId: childSessionId }],
+      })
+    } catch {
+      // 活动条落库失败不阻断委派执行
+    }
+  }
+
   try {
     const res = await runTurn({
       bot,
@@ -110,7 +267,7 @@ export async function delegateToBot({
       depth: depth + 1,
       callChain: [...callChain, targetId],
       itemId,
-      jobId,
+      jobId: effectiveJobId,
       sessionId,
       dshBaseUrl,
       gatewayUrl,
@@ -135,7 +292,7 @@ export async function delegateToBot({
 
       createBotDelegation({
         taskId,
-        jobId,
+        jobId: effectiveJobId,
         itemId,
         botId: bot.id,
         task: taskText,
@@ -212,12 +369,14 @@ export async function delegateToBot({
         },
       })
 
-      return {
+      const needsInputResult = {
         ok: true,
         status: 'needs_input',
         taskId,
         botId: bot.id,
         botName: bot.name,
+        ...(resolvedFromBotId ? { fromBotId: resolvedFromBotId } : {}),
+        ...(dagNodeId ? { dagNodeId } : {}),
         question: String(res.question),
         options,
         recommendedIndex: recommendedIdx,
@@ -236,17 +395,28 @@ export async function delegateToBot({
           depth: depth + 1,
         },
       }
+      if (recordedJobId) {
+        updateBotJob(recordedJobId, {
+          status: 'needs_input',
+          result: needsInputResult,
+          finishedAt: new Date().toISOString(),
+        })
+      }
+      return needsInputResult
     }
 
     const output = String(res?.output || '').trim()
     const reasoning = String(res?.reasoning || '')
     const toolCalls = Array.isArray(res?.toolCalls) ? res.toolCalls : []
     const summary = output.length > 600 ? `${output.slice(0, 600)}…` : output
-    return {
+    const doneResult = {
       ok: true,
       botId: bot.id,
       botName: bot.name,
+      ...(resolvedFromBotId ? { fromBotId: resolvedFromBotId } : {}),
+      ...(dagNodeId ? { dagNodeId } : {}),
       modelUsed: res?.modelUsed || bot.modelId || 'default',
+      output,
       reasoning,
       toolCalls,
       summary: `【子 Bot：${bot.name}】\n${summary}`,
@@ -267,6 +437,27 @@ export async function delegateToBot({
         depth: depth + 1,
       },
     }
+    if (recordedJobId) {
+      updateBotJob(recordedJobId, {
+        status: 'done',
+        result: doneResult,
+        error: '',
+        finishedAt: new Date().toISOString(),
+      })
+    }
+    if (resolvedGroupId && recordDelegation !== false) {
+      try {
+        emitGroupFollowupActivity({
+          groupId: resolvedGroupId,
+          botId: bot.id,
+          botName: bot.name,
+          sessionId: childSessionId,
+          fromBotId: resolvedFromBotId,
+          ok: true,
+        })
+      } catch {}
+    }
+    return doneResult
   } catch (e) {
     const rawMsg = e?.message || String(e)
     const cause = e?.cause
@@ -277,10 +468,12 @@ export async function delegateToBot({
       const extras = [code, cMsg].filter((v) => v && !rawMsg.includes(v))
       if (extras.length > 0) msg = `${rawMsg} [${extras.join(': ')}]`
     }
-    return {
+    const failedResult = {
       ok: false,
       botId: bot.id,
       botName: bot.name,
+      ...(resolvedFromBotId ? { fromBotId: resolvedFromBotId } : {}),
+      ...(dagNodeId ? { dagNodeId } : {}),
       ...(e?.code ? { code: String(e.code) } : {}),
       ...(e?.statusCode ? { statusCode: Number(e.statusCode) } : {}),
       error: `子 Bot「${bot.name}」执行失败：${msg}`,
@@ -298,6 +491,27 @@ export async function delegateToBot({
         depth: depth + 1,
       },
     }
+    if (recordedJobId) {
+      updateBotJob(recordedJobId, {
+        status: 'failed',
+        result: failedResult,
+        error: msg,
+        finishedAt: new Date().toISOString(),
+      })
+    }
+    if (resolvedGroupId && recordDelegation !== false) {
+      try {
+        emitGroupFollowupActivity({
+          groupId: resolvedGroupId,
+          botId: bot.id,
+          botName: bot.name,
+          sessionId: childSessionId,
+          fromBotId: resolvedFromBotId,
+          ok: false,
+        })
+      } catch {}
+    }
+    return failedResult
   }
 }
 
@@ -482,6 +696,8 @@ export async function runBotDag({
   itemId = null,
   jobId = '',
   sessionId = '',
+  callerSessionId = '',
+  groupId = '',
   maxConcurrency = 3,
   nodeTimeoutMs = 120_000,
   dshBaseUrl,
@@ -549,6 +765,28 @@ export async function runBotDag({
   const remaining = new Set(byId.keys())
   const inFlight = new Set()
   const semaphore = createSemaphore(maxConcurrency)
+  const resolvedGroupId = String(groupId || '').trim() || parseGroupIdFromSessionId(callerSessionId)
+  const dagFromBotId =
+    Array.isArray(callChain) && callChain.length > 0 ? String(callChain[callChain.length - 1] || '').trim() : ''
+
+  if (resolvedGroupId) {
+    try {
+      const seenBotIds = new Set()
+      const dagTargets = []
+      for (const node of byId.values()) {
+        if (!node.botId || seenBotIds.has(node.botId)) continue
+        seenBotIds.add(node.botId)
+        dagTargets.push({ botId: node.botId })
+      }
+      if (dagTargets.length > 0) {
+        emitGroupDispatchActivity({
+          groupId: resolvedGroupId,
+          fromBotId: dagFromBotId,
+          targets: dagTargets,
+        })
+      }
+    } catch {}
+  }
 
   async function runSingleNode(node) {
     const failedDep = node.dependsOn.find((dep) => !results.get(dep)?.ok)
@@ -588,7 +826,13 @@ export async function runBotDag({
         callChain,
         itemId,
         jobId,
-        sessionId,
+        parentJobId: jobId,
+        jobKind: 'dag_node',
+        dagNodeId: node.id,
+        fromBotId: Array.isArray(callChain) && callChain.length > 0 ? String(callChain[callChain.length - 1] || '') : '',
+        recordDelegation: true,
+        sessionId: '',
+        ...(resolvedGroupId ? { groupId: resolvedGroupId } : {}),
         dshBaseUrl,
         internalToken,
         fetchImpl,

@@ -26,7 +26,7 @@ import {
 } from './bot-db.mjs'
 import { createBotArtifact, getBotArtifact, MIME_BY_EXT } from './bot-artifacts.mjs'
 import { publishBotEvent } from './bot-event-bus.mjs'
-import { delegateToBot } from './bot-orchestrator.mjs'
+import { delegateToBot, emitGroupDispatchActivity } from './bot-orchestrator.mjs'
 import { resolveStateRoot } from './paths.mjs'
 
 function stripInlineMarkdown(line) {
@@ -177,6 +177,10 @@ function buildArtifactSpecFromMessage(msg, { title = '', kind = '' } = {}) {
     content: String(msg.content || ''),
     summary: extractSummarySnippet(msg.content, 120) || snippet,
   }
+}
+
+function makeGroupBotSessionId(groupId, botId) {
+  return `group:${groupId}:bot:${botId}`
 }
 
 function resolveMemberExperts(memberBotIds) {
@@ -587,14 +591,21 @@ export function extractGroupMentions(content, memberExperts) {
  * - 首次发言返回完整近期上下文（最多 20 条）；
  * - 后续发言仅返回上次发言之后的增量消息（若增量为空则保留最后一条触发消息）。
  */
+function isGroupActivityEventMessage(row) {
+  const kind = row?.metadata?.eventKind
+  return kind === 'dispatch' || kind === 'followup'
+}
+
 function selectIncrementalGroupHistory(groupId, botId, recentRows) {
   if (!Array.isArray(recentRows) || recentRows.length === 0) return []
+  const filteredRows = recentRows.filter((row) => !isGroupActivityEventMessage(row))
+  if (filteredRows.length === 0) return []
   const key = historyCursorKey(groupId, botId)
   let cursorId = groupBotHistoryCursor.get(key)
 
   if (cursorId === undefined || cursorId === null) {
-    for (let i = recentRows.length - 1; i >= 0; i -= 1) {
-      const row = recentRows[i]
+    for (let i = filteredRows.length - 1; i >= 0; i -= 1) {
+      const row = filteredRows[i]
       if (row.senderKind === 'bot' && row.senderId === botId) {
         cursorId = row.id
         break
@@ -603,22 +614,22 @@ function selectIncrementalGroupHistory(groupId, botId, recentRows) {
   }
 
   if (cursorId === undefined || cursorId === null) {
-    return recentRows.slice(-20)
+    return filteredRows.slice(-20)
   }
 
-  const cursorIdx = recentRows.findIndex((r) => r.id === cursorId)
+  const cursorIdx = filteredRows.findIndex((r) => r.id === cursorId)
   let delta
   if (cursorIdx >= 0) {
-    delta = recentRows.slice(cursorIdx + 1)
+    delta = filteredRows.slice(cursorIdx + 1)
   } else {
     const numericCursor = Number(cursorId)
     delta = Number.isFinite(numericCursor)
-      ? recentRows.filter((r) => Number(r.id) > numericCursor)
-      : recentRows.slice(-20)
+      ? filteredRows.filter((r) => Number(r.id) > numericCursor)
+      : filteredRows.slice(-20)
   }
 
   if (delta.length === 0) {
-    return recentRows.slice(-1)
+    return filteredRows.slice(-1)
   }
   return delta.slice(-20)
 }
@@ -780,9 +791,7 @@ export async function sendBotGroupMessage({
             })
             .join('\n')
 
-          const botSessionId = group.sessionId
-            ? `${group.sessionId}:group:${group.id}:bot:${current.botId}`
-            : `group:${group.id}:bot:${current.botId}`
+          const botSessionId = makeGroupBotSessionId(group.id, current.botId)
           const turnId = `turn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
           const jobId = `gjob_${group.id}_${current.botId}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
 
@@ -823,6 +832,7 @@ export async function sendBotGroupMessage({
               context: groupContext,
               jobId,
               sessionId: botSessionId,
+              recordDelegation: false,
               signal: groupAbortController.signal,
               ...(dshBaseUrl ? { dshBaseUrl } : {}),
               ...(internalToken ? { internalToken } : {}),
@@ -1046,8 +1056,16 @@ export async function sendBotGroupMessage({
 
         if (isHub) {
           if (res.ok && nextMentions.length > 0 && current.depth < resolvedMaxRelayDepth) {
+            const dispatchedTargets = []
             for (const targetBotId of nextMentions) {
               if (targetBotId === hubBotId) continue
+              const targetExpert = group.members.find((m) => m.id === targetBotId)
+              const targetSessionId = makeGroupBotSessionId(group.id, targetBotId)
+              dispatchedTargets.push({
+                botId: targetBotId,
+                botName: targetExpert?.name || targetBotId,
+                sessionId: targetSessionId,
+              })
               nextLayer.push({
                 botId: targetBotId,
                 depth: current.depth + 1,
@@ -1055,6 +1073,16 @@ export async function sendBotGroupMessage({
                 fromName: expert?.name || current.botId,
                 dispatchedByHub: true,
               })
+            }
+            if (dispatchedTargets.length > 0) {
+              try {
+                emitGroupDispatchActivity({
+                  groupId: group.id,
+                  fromBotId: current.botId,
+                  fromBotName: expert?.name || current.botId,
+                  targets: dispatchedTargets,
+                })
+              } catch {}
             }
           }
         } else if (current.dispatchedByHub && res.ok) {

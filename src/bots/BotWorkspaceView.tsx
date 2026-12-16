@@ -7,6 +7,7 @@ import { subscribeBotEventFrames, useBotTaskStore } from './botTaskApi'
 import ArtifactDrawer from './ArtifactDrawer'
 import BotGroupChat from './BotGroupChat'
 import BotRosterPanel from './BotRosterPanel'
+import BotSessionDrawer from './BotSessionDrawer'
 import ConnectorManagerPanel from './ConnectorManagerPanel'
 import ItemDetailDrawer from './ItemDetailDrawer'
 import LookAroundPanel from './LookAroundPanel'
@@ -24,6 +25,8 @@ export default function BotWorkspaceView() {
   const [artifactDrawerOpen, setArtifactDrawerOpen] = useState(false)
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null)
   const [artifactCount, setArtifactCount] = useState<number>(0)
+  const [sessionDrawerBot, setSessionDrawerBot] = useState<BotProfile | null>(null)
+  const [sessionDrawerInitialSessionId, setSessionDrawerInitialSessionId] = useState<string | null>(null)
   const botStore = useBotTaskStore()
 
   const refreshBots = useCallback(async () => {
@@ -66,6 +69,11 @@ export default function BotWorkspaceView() {
   const handleOpenMemory = useCallback((botId: string) => {
     setMemoryTargetBotId(botId)
     setActiveTab('memory')
+  }, [])
+
+  const handleOpenBotSession = useCallback((bot: BotProfile, sessionId?: string) => {
+    setSessionDrawerBot(bot)
+    setSessionDrawerInitialSessionId(sessionId?.trim() || null)
   }, [])
 
   return (
@@ -162,6 +170,7 @@ export default function BotWorkspaceView() {
             onArtifactCreated={() => refreshArtifactCount()}
             onBotsChanged={refreshBots}
             onOpenRoster={() => setActiveTab('roster')}
+            onOpenBotSession={handleOpenBotSession}
           />
         )}
         {activeTab === 'roster' && (
@@ -169,6 +178,7 @@ export default function BotWorkspaceView() {
             bots={experts}
             onBotsChanged={refreshBots}
             onOpenMemory={handleOpenMemory}
+            onOpenBotSession={handleOpenBotSession}
           />
         )}
         {activeTab === 'triggers' && <TriggerManagerPanel experts={experts} />}
@@ -200,6 +210,16 @@ export default function BotWorkspaceView() {
           setSelectedArtifactId(null)
           refreshArtifactCount()
         }}
+      />
+
+      <BotSessionDrawer
+        bot={sessionDrawerBot}
+        initialSessionId={sessionDrawerInitialSessionId}
+        onClose={() => {
+          setSessionDrawerBot(null)
+          setSessionDrawerInitialSessionId(null)
+        }}
+        onOpenArtifact={handleOpenArtifact}
       />
     </div>
   )
