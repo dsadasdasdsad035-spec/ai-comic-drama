@@ -258,6 +258,9 @@ export interface BotSessionMessage {
   role: 'user' | 'assistant' | 'system' | string
   content: string
   createdAt: string
+  senderName?: string
+  senderId?: string
+  senderKind?: string
   reasoning?: string
   toolCalls?: GroupToolCallRecord[]
   attachments?: GroupMessageAttachment[]
@@ -269,6 +272,8 @@ export interface SendBotHomeMessageResult {
   sessionId?: string
   message?: BotSessionMessage
   reply?: BotSessionMessage
+  userMessage?: BotSessionMessage
+  assistantMessage?: BotSessionMessage
   raw?: Record<string, unknown>
 }
 

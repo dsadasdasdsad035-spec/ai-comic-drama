@@ -733,11 +733,20 @@ function normalizeSessionMessage(raw: unknown, fallbackIndex = 0): BotSessionMes
     r.metadata && typeof r.metadata === 'object'
       ? (r.metadata as BotSessionMessage['metadata'])
       : undefined
-  const roleRaw = String(r.role || r.senderKind || 'assistant').toLowerCase()
+  const senderKindRaw = String(
+    r.senderKind ?? r.sender_kind ?? r.senderType ?? r.sender_type ?? '',
+  ).trim()
+  const senderIdRaw = String(
+    r.senderId ?? r.sender_id ?? r.botId ?? r.bot_id ?? '',
+  ).trim()
+  const senderNameRaw = String(
+    r.senderName ?? r.sender_name ?? r.botName ?? r.bot_name ?? '',
+  ).trim()
+  const roleRaw = String(r.role || senderKindRaw || 'assistant').toLowerCase()
   const role =
-    roleRaw === 'owner' || roleRaw === 'user'
+    roleRaw === 'owner' || roleRaw === 'user' || roleRaw === 'human' || roleRaw === 'me'
       ? 'user'
-      : roleRaw === 'system'
+      : roleRaw === 'system' || roleRaw === 'sys' || roleRaw === 'activity'
         ? 'system'
         : 'assistant'
   const reasoning =
@@ -762,6 +771,9 @@ function normalizeSessionMessage(raw: unknown, fallbackIndex = 0): BotSessionMes
     role,
     content: String(r.content ?? r.text ?? ''),
     createdAt: String(r.createdAt || r.created_at || ''),
+    ...(senderNameRaw ? { senderName: senderNameRaw } : {}),
+    ...(senderIdRaw ? { senderId: senderIdRaw } : {}),
+    ...(senderKindRaw ? { senderKind: senderKindRaw } : {}),
     ...(reasoning ? { reasoning } : {}),
     ...(toolCalls && toolCalls.length > 0 ? { toolCalls } : {}),
     ...(attachments && attachments.length > 0 ? { attachments } : {}),
@@ -827,13 +839,13 @@ export async function sendBotHomeMessageApi(
       : typeof j.session_id === 'string'
         ? j.session_id
         : undefined
-  const message = normalizeSessionMessage(j.message) || undefined
-  const reply = normalizeSessionMessage(j.reply) || undefined
+  const userMessage = normalizeSessionMessage(j.userMessage ?? j.message) || undefined
+  const assistantMessage = normalizeSessionMessage(j.assistantMessage ?? j.reply) || undefined
   return {
     ok: true,
     ...(sessionId ? { sessionId } : {}),
-    ...(message ? { message } : {}),
-    ...(reply ? { reply } : {}),
+    ...(userMessage ? { message: userMessage, userMessage } : {}),
+    ...(assistantMessage ? { reply: assistantMessage, assistantMessage } : {}),
     raw: j,
   }
 }

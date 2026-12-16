@@ -211,6 +211,123 @@ try {
   assert.equal(delMsgRes.messages[0].content, '确认配乐风格')
   assert.equal(delMsgRes.messages[1].content, '偏向史诗还是轻快？')
 
+  // 5b. 严格断言：多 Bot 同群发言后的按 botId 精准过滤与口径一致
+  const botA = botId
+  const botB = allExperts[1]?.id || 'writer'
+  const botC = allExperts[2]?.id || 'art-director'
+  const multiGroup = createBotGroupRow({
+    id: 'grp_multi_bot_filter',
+    name: '多Bot协作群',
+    memberBotIds: [botA, botB, botC],
+    defaultBotId: botA,
+    sessionId: 'group:grp_multi_bot_filter',
+  })
+  // 1) Owner 提问
+  insertBotGroupMessage({
+    groupId: multiGroup.id,
+    senderKind: 'owner',
+    senderId: 'owner',
+    senderName: '制片人',
+    content: '大家同步一下第一集进度',
+  })
+  // 2) Bot B 无关发言（未 @ Bot A）
+  insertBotGroupMessage({
+    groupId: multiGroup.id,
+    senderKind: 'bot',
+    senderId: botB,
+    senderName: '编剧小王',
+    content: '剧本初稿已定，无关噪音。',
+  })
+  // 3) 涉及 Bot B 的系统事件（与 Bot A 无关）
+  insertBotGroupMessage({
+    groupId: multiGroup.id,
+    senderKind: 'system',
+    senderId: 'system',
+    senderName: '系统',
+    content: `已派活给 @${botB}`,
+    metadata: { targetBotId: botB },
+  })
+  // 此时 Bot A 尚未发言：查 Bot A 的 session，lastReply 必须为空，不能 fallback 到 Bot B
+  const botASessionBeforeReply = listBotSessions(botA).find((s) => s.groupId === multiGroup.id)
+  assert.ok(botASessionBeforeReply, '应能查到 Bot A 的多Bot群聊子会话')
+  assert.equal(botASessionBeforeReply.lastReply, '', 'Bot A 未发言时 lastReply 必须为空，不能 fallback 到其他 Bot')
+  const botAMsgsBeforeReply = listBotSessionMessages(botA, botASessionBeforeReply.sessionId)
+  assert.equal(botASessionBeforeReply.messageCount, botAMsgsBeforeReply.messages.length, '群聊 messageCount 必须与详情条数 100% 一致')
+  assert.equal(botAMsgsBeforeReply.messages.length, 1, '仅应包含 owner 提问，不应混入 Bot B 发言和 Bot B 系统事件')
+
+  // 4) Bot A 发言
+  insertBotGroupMessage({
+    groupId: multiGroup.id,
+    senderKind: 'bot',
+    senderId: botA,
+    senderName: '总导演',
+    content: '分镜 A 段已确认。',
+  })
+  // 5) Bot C 在 Bot A 之后发无关言论
+  insertBotGroupMessage({
+    groupId: multiGroup.id,
+    senderKind: 'bot',
+    senderId: botC,
+    senderName: '美术总监',
+    content: '美术色板已更新（无关噪音）。',
+  })
+  // 6) Bot B @ Bot A 协作接力
+  insertBotGroupMessage({
+    groupId: multiGroup.id,
+    senderKind: 'bot',
+    senderId: botB,
+    senderName: '编剧小王',
+    content: `@${botA} 请复核第三场对白`,
+    mentions: [botA],
+  })
+  // 7) 涉及 Bot A 的派活系统事件
+  insertBotGroupMessage({
+    groupId: multiGroup.id,
+    senderKind: 'system',
+    senderId: 'system',
+    senderName: '系统',
+    content: '派活通知：请完成分镜审核',
+    metadata: { targetBotId: botA },
+  })
+
+  const botASessionAfter = listBotSessions(botA).find((s) => s.groupId === multiGroup.id)
+  const botAMsgsAfter = listBotSessionMessages(botA, botASessionAfter.sessionId)
+  assert.equal(botASessionAfter.lastReply, '分镜 A 段已确认。', 'lastReply 必须只取 Bot A 自己的回复')
+  assert.equal(
+    botASessionAfter.messageCount,
+    botAMsgsAfter.messages.length,
+    '多 Bot 群聊 listBotSessions messageCount 必须 === listBotSessionMessages 返回长度',
+  )
+  // 应保留：1) owner 提问、4) Bot A 发言、6) Bot B @ Bot A、7) 涉及 Bot A 的系统事件；共 4 条
+  assert.equal(botAMsgsAfter.messages.length, 4, '应精准保留 4 条与 Bot A 直接相关的消息')
+  assert.ok(
+    !botAMsgsAfter.messages.some((m) => m.content.includes('无关噪音')),
+    '详情中不得包含其他无关 Bot 的发言噪音',
+  )
+  // 校验真实 senderKind / senderId / senderName 完整保留
+  assert.equal(botAMsgsAfter.messages[0].senderKind, 'owner')
+  assert.equal(botAMsgsAfter.messages[0].senderId, 'owner')
+  assert.equal(botAMsgsAfter.messages[0].senderName, '制片人')
+  assert.equal(botAMsgsAfter.messages[1].senderKind, 'bot')
+  assert.equal(botAMsgsAfter.messages[1].senderId, botA)
+  assert.equal(botAMsgsAfter.messages[1].senderName, '总导演')
+  assert.equal(botAMsgsAfter.messages[2].senderKind, 'bot')
+  assert.equal(botAMsgsAfter.messages[2].senderId, botB)
+  assert.equal(botAMsgsAfter.messages[2].senderName, '编剧小王')
+  assert.equal(botAMsgsAfter.messages[3].senderKind, 'system')
+  assert.equal(botAMsgsAfter.messages[3].senderId, 'system')
+  assert.equal(botAMsgsAfter.messages[3].senderName, '系统')
+
+  // 5c. 严格断言：delegation 会话（job 与 task delegation）messageCount === listBotSessionMessages 返回长度
+  for (const s of listBotSessions(botA).filter((item) => item.kind === 'delegation')) {
+    const detail = listBotSessionMessages(botA, s.sessionId)
+    assert.equal(
+      s.messageCount,
+      detail.messages.length,
+      `delegation 会话 ${s.sessionId} 的 messageCount (${s.messageCount}) 必须 === 详情条数 (${detail.messages.length})`,
+    )
+  }
+
   // 6. 回归：直接调用 delegateToBot 与 runBotDag 同步完成后，立即可在目标 Bot 的 sessions / messages 中查到
   const targetBotId = allExperts[1]?.id || botId
   const pmBotId = allExperts[0].id

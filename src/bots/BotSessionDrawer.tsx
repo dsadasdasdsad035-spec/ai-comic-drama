@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Activity,
   ArrowLeft,
   Bot,
-  Clock,
   GitBranch,
   History,
   Loader2,
+  Lock,
   MessageSquare,
   MessageSquarePlus,
+  PanelLeft,
   RefreshCw,
   Send,
   Trash2,
@@ -51,6 +53,7 @@ export interface BotSessionViewProps {
 }
 
 type DrawerTabKey = 'home' | 'sessions'
+type SessionFilterKind = 'all' | 'home' | 'group' | 'delegation'
 
 interface HomeStreamingDraft {
   sessionId?: string
@@ -60,20 +63,25 @@ interface HomeStreamingDraft {
   startedAt: string
 }
 
+const FILTER_OPTIONS: Array<{ key: SessionFilterKind; label: string }> = [
+  { key: 'all', label: '全部' },
+  { key: 'home', label: '私聊' },
+  { key: 'group', label: '群聊' },
+  { key: 'delegation', label: '委派' },
+]
+
 function avatarChar(name?: string, id?: string): string {
   const s = String(name || id || '?').trim()
   return s ? s.slice(0, 1).toUpperCase() : '?'
 }
 
-function formatTime(iso?: string): string {
-  if (!iso) return ''
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  const mm = String(d.getMonth() + 1).padStart(2, '0')
-  const dd = String(d.getDate()).padStart(2, '0')
-  const hh = String(d.getHours()).padStart(2, '0')
-  const mi = String(d.getMinutes()).padStart(2, '0')
-  return `${mm}-${dd} ${hh}:${mi}`
+function hashToneClass(seed?: string): string {
+  const str = String(seed || 'bot')
+  let hash = 0
+  for (let i = 0; i < str.length; i += 1) {
+    hash = (hash * 31 + str.charCodeAt(i)) >>> 0
+  }
+  return `is-tone-${hash % 6}`
 }
 
 function formatShortTime(iso?: string): string {
@@ -85,19 +93,37 @@ function formatShortTime(iso?: string): string {
   return `${hh}:${mi}`
 }
 
+function formatRelativeTime(iso?: string): string {
+  if (!iso) return '—'
+  const ts = Date.parse(iso)
+  if (!Number.isFinite(ts)) return '—'
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000))
+  if (diffSec < 60) return '刚刚'
+  const diffMin = Math.floor(diffSec / 60)
+  if (diffMin < 60) return `${diffMin}m前`
+  const diffHour = Math.floor(diffMin / 60)
+  if (diffHour < 24) return `${diffHour}h前`
+  const diffDay = Math.floor(diffHour / 24)
+  if (diffDay < 7) return `${diffDay}d前`
+  const d = new Date(ts)
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  return `${mm}-${dd}`
+}
+
 function sessionKindMeta(kind: string): {
   label: string
   cls: string
   icon: React.ReactNode
 } {
   if (kind === 'home') {
-    return { label: '1v1 私聊', cls: 'is-home', icon: <MessageSquare size={11} /> }
+    return { label: '私聊', cls: 'is-home', icon: <MessageSquare size={11} /> }
   }
   if (kind === 'group') {
-    return { label: '群聊子会话', cls: 'is-group', icon: <Users size={11} /> }
+    return { label: '群聊', cls: 'is-group', icon: <Users size={11} /> }
   }
   if (kind === 'delegation') {
-    return { label: '后台委派', cls: 'is-delegation', icon: <GitBranch size={11} /> }
+    return { label: '委派', cls: 'is-delegation', icon: <GitBranch size={11} /> }
   }
   return { label: kind || '会话', cls: 'is-other', icon: <History size={11} /> }
 }
@@ -112,6 +138,88 @@ function pickActiveHomeSession(list: BotSessionSummary[]): BotSessionSummary | n
   )[0]
 }
 
+function sortSessionsForCatalog(
+  list: BotSessionSummary[],
+  activeHomeId: string,
+): BotSessionSummary[] {
+  return [...list].sort((a, b) => {
+    const aIsActiveHome =
+      a.kind === 'home' && (Boolean(a.active) || (Boolean(activeHomeId) && a.sessionId === activeHomeId))
+    const bIsActiveHome =
+      b.kind === 'home' && (Boolean(b.active) || (Boolean(activeHomeId) && b.sessionId === activeHomeId))
+    if (aIsActiveHome !== bIsActiveHome) return aIsActiveHome ? -1 : 1
+    const aTs = a.updatedAt ? Date.parse(a.updatedAt) : 0
+    const bTs = b.updatedAt ? Date.parse(b.updatedAt) : 0
+    const safeA = Number.isFinite(aTs) ? aTs : 0
+    const safeB = Number.isFinite(bTs) ? bTs : 0
+    if (safeB !== safeA) return safeB - safeA
+    return a.sessionId.localeCompare(b.sessionId)
+  })
+}
+
+function isSystemActivityMessage(msg: BotSessionMessage): boolean {
+  const kind = String(msg.senderKind || '').toLowerCase()
+  const eventKind = String(msg.metadata?.eventKind || '').toLowerCase()
+  return (
+    msg.role === 'system' ||
+    kind === 'system' ||
+    eventKind === 'dispatch' ||
+    eventKind === 'followup'
+  )
+}
+
+function sanitizeSessionMessages(list: BotSessionMessage[]): BotSessionMessage[] {
+  const deduped = new Map<string, BotSessionMessage>()
+  for (const msg of list) {
+    if (!msg) continue
+    const isSys = isSystemActivityMessage(msg)
+    const hasContent = Boolean(String(msg.content || '').trim())
+    const hasReasoning = Boolean(String(msg.reasoning || msg.metadata?.reasoning || '').trim())
+    const hasTools = Boolean(
+      (msg.toolCalls && msg.toolCalls.length > 0) ||
+        (msg.metadata?.toolCalls && msg.metadata.toolCalls.length > 0),
+    )
+    const hasAttachments = Boolean(
+      (msg.attachments && msg.attachments.length > 0) ||
+        (msg.metadata?.attachments && msg.metadata.attachments.length > 0),
+    )
+    if (!isSys && !hasContent && !hasReasoning && !hasTools && !hasAttachments) {
+      continue
+    }
+    deduped.set(String(msg.id), msg)
+  }
+  return Array.from(deduped.values())
+}
+
+const MessageSkeleton: React.FC = () => (
+  <div className="bp2-sd-skeleton" aria-label="正在加载消息">
+    <div className="bp2-sd-skel-row is-right">
+      <div className="bp2-sd-skel-bubble is-short" />
+    </div>
+    <div className="bp2-sd-skel-row is-left">
+      <div className="bp2-sd-skel-bubble is-long" />
+    </div>
+    <div className="bp2-sd-skel-row is-right">
+      <div className="bp2-sd-skel-bubble is-mid" />
+    </div>
+    <div className="bp2-sd-skel-row is-left">
+      <div className="bp2-sd-skel-bubble is-long" />
+    </div>
+  </div>
+)
+
+const CatalogSkeleton: React.FC = () => (
+  <div className="bp2-sd-catalog-skeleton" aria-label="正在加载会话目录">
+    {[0, 1, 2, 3].map((idx) => (
+      <div key={idx} className="bp2-sd-catalog-skel-item">
+        <div className="bp2-sd-skel-line is-w60" />
+        <div className="bp2-sd-skel-line is-w90" />
+        <div className="bp2-sd-skel-line is-w40" />
+      </div>
+    ))}
+  </div>
+)
+
 export const BotSessionView: React.FC<BotSessionViewProps> = ({
   bot,
   initialSessionId,
@@ -120,31 +228,40 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
   onOpenArtifact,
   onToggleSidebar,
 }) => {
+  const isInline = mode === 'inline'
+
+  // 抽屉模式 Tab
   const [activeTab, setActiveTab] = useState<DrawerTabKey>('home')
+  // 内联模式类型筛选与窄屏目录开关
+  const [filterKind, setFilterKind] = useState<SessionFilterKind>('all')
+  const [catalogOpen, setCatalogOpen] = useState(false)
+
+  // 会话列表态
   const [sessions, setSessions] = useState<BotSessionSummary[]>([])
-  const [loadingSessions, setLoadingSessions] = useState(false)
+  const [loadingSessions, setLoadingSessions] = useState(true)
   const [sessionsError, setSessionsError] = useState('')
 
-  // Home 1v1 私聊状态
+  // 当前活跃 1v1 私聊态
   const [homeSessionId, setHomeSessionId] = useState<string>('')
   const [homeMessages, setHomeMessages] = useState<BotSessionMessage[]>([])
-  const [loadingHome, setLoadingHome] = useState(false)
+  const [loadingHome, setLoadingHome] = useState(true)
   const [homeError, setHomeError] = useState('')
   const [inputText, setInputText] = useState('')
   const [sending, setSending] = useState(false)
   const [resetting, setResetting] = useState(false)
   const [streamingDraft, setStreamingDraft] = useState<HomeStreamingDraft | null>(null)
 
-  // 全部会话只读详情状态
-  const [inspectSession, setInspectSession] = useState<BotSessionSummary | null>(null)
-  const [inspectMessages, setInspectMessages] = useState<BotSessionMessage[]>([])
-  const [loadingInspect, setLoadingInspect] = useState(false)
-  const [inspectError, setInspectError] = useState('')
+  // 选中的子会话（内联模式主从联动 & 抽屉模式全部会话详情）
+  const [selectedSessionId, setSelectedSessionId] = useState<string>('')
+  const [selectedSessionMessages, setSelectedSessionMessages] = useState<BotSessionMessage[]>([])
+  const [loadingSelected, setLoadingSelected] = useState(false)
+  const [selectedError, setSelectedError] = useState('')
+  const [inspectSessionFallback, setInspectSessionFallback] = useState<BotSessionSummary | null>(null)
 
   // 图片灯箱预览
   const [lightboxImage, setLightboxImage] = useState<PreviewImagePayload | null>(null)
 
-  // 清空全部会话 / 删除单条会话二次确认弹窗（禁止 window.confirm）
+  // 站内暗色二次确认弹窗（禁止 window.confirm）
   const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false)
   const [clearingAllSessions, setClearingAllSessions] = useState(false)
   const [clearAllError, setClearAllError] = useState('')
@@ -152,14 +269,20 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
   const [deletingSession, setDeletingSession] = useState(false)
   const [deleteSessionError, setDeleteSessionError] = useState('')
 
-  const homeEndRef = useRef<HTMLDivElement | null>(null)
-  const homeSessionIdRef = useRef<string>('')
+  // Refs & 竞态序列号
+  const messageEndRef = useRef<HTMLDivElement | null>(null)
+  const botIdRef = useRef<string>(bot.id)
+  botIdRef.current = bot.id
+  const homeSessionIdRef = useRef<string>(homeSessionId)
   homeSessionIdRef.current = homeSessionId
-  const botIdRef = useRef<string>('')
-  botIdRef.current = bot?.id || ''
+  const selectedSessionIdRef = useRef<string>(selectedSessionId)
+  selectedSessionIdRef.current = selectedSessionId
+
+  const sessionsReqSeqRef = useRef(0)
+  const homeMsgReqSeqRef = useRef(0)
+  const selectedMsgReqSeqRef = useRef(0)
 
   const membersForRich = useMemo<BotGroupMember[]>(() => {
-    if (!bot) return []
     return [
       {
         id: bot.id,
@@ -171,22 +294,61 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
   }, [bot])
 
   const soulSummary = useMemo(() => {
-    const raw = (bot?.soul || bot?.description || '').trim()
-    if (!raw) return '暂无 SOUL 人格摘要'
+    const raw = (bot.description || bot.soul || '').trim()
+    if (!raw) return '暂无角色简介'
     const singleLine = raw.replace(/\s+/g, ' ')
-    return singleLine.length > 96 ? `${singleLine.slice(0, 96)}…` : singleLine
+    return singleLine.length > 84 ? `${singleLine.slice(0, 84)}…` : singleLine
   }, [bot])
 
-  const scrollToHomeBottom = useCallback(() => {
+  const botToneClass = useMemo(() => hashToneClass(bot.id || bot.name), [bot.id, bot.name])
+
+  const sortedSessions = useMemo(
+    () => sortSessionsForCatalog(sessions, homeSessionId),
+    [sessions, homeSessionId],
+  )
+
+  const filteredSessions = useMemo(() => {
+    if (filterKind === 'all') return sortedSessions
+    return sortedSessions.filter((s) => s.kind === filterKind)
+  }, [sortedSessions, filterKind])
+
+  const activeHomeSession = useMemo(
+    () =>
+      sessions.find((s) => s.sessionId === homeSessionId) || pickActiveHomeSession(sessions),
+    [sessions, homeSessionId],
+  )
+
+  const selectedSession = useMemo(() => {
+    if (!selectedSessionId) return null
+    const matched = sessions.find((s) => s.sessionId === selectedSessionId)
+    if (matched) return matched
+    if (inspectSessionFallback && inspectSessionFallback.sessionId === selectedSessionId) {
+      return inspectSessionFallback
+    }
+    return null
+  }, [sessions, selectedSessionId, inspectSessionFallback])
+
+  const isSelectedActiveHome = useMemo(() => {
+    if (!selectedSessionId) return true
+    if (homeSessionId && selectedSessionId === homeSessionId) return true
+    if (selectedSession && selectedSession.kind === 'home' && selectedSession.active) return true
+    return false
+  }, [selectedSessionId, homeSessionId, selectedSession])
+
+  const scrollToBottom = useCallback(() => {
     window.requestAnimationFrame(() => {
-      homeEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+      messageEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
     })
   }, [])
 
   const loadHomeMessages = useCallback(
     async (targetBotId: string, targetSessionId: string, silent = false) => {
+      const reqSeq = ++homeMsgReqSeqRef.current
       if (!targetBotId || !targetSessionId) {
-        setHomeMessages([])
+        if (botIdRef.current === targetBotId && homeMsgReqSeqRef.current === reqSeq) {
+          setHomeMessages([])
+          if (!silent) setLoadingHome(false)
+        }
         return
       }
       if (!silent) {
@@ -195,26 +357,72 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
       }
       try {
         const list = await fetchBotSessionMessagesApi(targetBotId, targetSessionId)
-        if (botIdRef.current !== targetBotId) return
-        setHomeMessages(list)
-        scrollToHomeBottom()
+        if (botIdRef.current !== targetBotId || homeMsgReqSeqRef.current !== reqSeq) return
+        setHomeMessages(sanitizeSessionMessages(list))
+        scrollToBottom()
       } catch (err) {
-        if (botIdRef.current !== targetBotId) return
+        if (botIdRef.current !== targetBotId || homeMsgReqSeqRef.current !== reqSeq) return
         if (!silent) {
           setHomeError(err instanceof Error ? err.message : '加载私聊记录失败')
         }
       } finally {
-        if (!silent && botIdRef.current === targetBotId) {
+        if (!silent && botIdRef.current === targetBotId && homeMsgReqSeqRef.current === reqSeq) {
           setLoadingHome(false)
         }
       }
     },
-    [scrollToHomeBottom],
+    [scrollToBottom],
+  )
+
+  const loadSelectedMessages = useCallback(
+    async (targetBotId: string, targetSessionId: string) => {
+      const reqSeq = ++selectedMsgReqSeqRef.current
+      if (!targetBotId || !targetSessionId) {
+        if (botIdRef.current === targetBotId && selectedMsgReqSeqRef.current === reqSeq) {
+          setSelectedSessionMessages([])
+          setLoadingSelected(false)
+        }
+        return
+      }
+      setLoadingSelected(true)
+      setSelectedError('')
+      setSelectedSessionMessages([])
+      try {
+        const list = await fetchBotSessionMessagesApi(targetBotId, targetSessionId)
+        if (
+          botIdRef.current !== targetBotId ||
+          selectedMsgReqSeqRef.current !== reqSeq
+        ) {
+          return
+        }
+        setSelectedSessionMessages(sanitizeSessionMessages(list))
+      } catch (err) {
+        if (
+          botIdRef.current !== targetBotId ||
+          selectedMsgReqSeqRef.current !== reqSeq
+        ) {
+          return
+        }
+        setSelectedError(err instanceof Error ? err.message : '加载会话消息失败')
+      } finally {
+        if (
+          botIdRef.current === targetBotId &&
+          selectedMsgReqSeqRef.current === reqSeq
+        ) {
+          setLoadingSelected(false)
+        }
+      }
+    },
+    [],
   )
 
   const loadSessions = useCallback(
-    async (targetBotId: string, opts?: { silent?: boolean; reloadHome?: boolean }) => {
+    async (
+      targetBotId: string,
+      opts?: { silent?: boolean; reloadHome?: boolean; preferredSessionId?: string },
+    ) => {
       if (!targetBotId) return
+      const reqSeq = ++sessionsReqSeqRef.current
       const silent = Boolean(opts?.silent)
       if (!silent) {
         setLoadingSessions(true)
@@ -222,87 +430,108 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
       }
       try {
         const list = await fetchBotSessionsApi(targetBotId)
-        if (botIdRef.current !== targetBotId) return
+        if (botIdRef.current !== targetBotId || sessionsReqSeqRef.current !== reqSeq) return
         setSessions(list)
-        setInspectSession((prev) => {
-          if (!prev) return prev
-          const matched = list.find((s) => s.sessionId === prev.sessionId)
-          return matched || prev
-        })
+
         const activeHome = pickActiveHomeSession(list)
         const nextHomeId = activeHome?.sessionId || ''
         setHomeSessionId(nextHomeId)
+
+        const preferred = (opts?.preferredSessionId || '').trim()
+        if (preferred) {
+          setSelectedSessionId(preferred)
+        } else if (isInline) {
+          const currentSel = selectedSessionIdRef.current
+          const stillExists = currentSel && list.some((s) => s.sessionId === currentSel)
+          if (!stillExists) {
+            setSelectedSessionId(nextHomeId || list[0]?.sessionId || '')
+          }
+        }
+
         if (opts?.reloadHome !== false) {
           if (nextHomeId) {
             await loadHomeMessages(targetBotId, nextHomeId, silent)
-          } else {
+          } else if (botIdRef.current === targetBotId && sessionsReqSeqRef.current === reqSeq) {
             setHomeMessages([])
+            setLoadingHome(false)
           }
         }
       } catch (err) {
-        if (botIdRef.current !== targetBotId) return
+        if (botIdRef.current !== targetBotId || sessionsReqSeqRef.current !== reqSeq) return
         if (!silent) {
           setSessionsError(err instanceof Error ? err.message : '加载会话列表失败')
+          setLoadingHome(false)
         }
       } finally {
-        if (!silent && botIdRef.current === targetBotId) {
+        if (!silent && botIdRef.current === targetBotId && sessionsReqSeqRef.current === reqSeq) {
           setLoadingSessions(false)
         }
       }
     },
-    [loadHomeMessages],
+    [isInline, loadHomeMessages],
   )
 
-  // 打开抽屉或切换 Bot / initialSessionId 时重置并拉取数据
+  // 切换 Bot 或 initialSessionId 时立即清空旧状态并展示暗色骨架屏（防串台根因修复）
   useEffect(() => {
-    if (!bot) return
+    let cancelled = false
+    const targetBotId = bot.id
     const targetSid = (initialSessionId || '').trim()
+
+    // 递增所有请求序号，丢弃切换前残留的在途响应
+    sessionsReqSeqRef.current += 1
+    homeMsgReqSeqRef.current += 1
+    selectedMsgReqSeqRef.current += 1
+
+    setSessions([])
+    setHomeSessionId('')
+    setHomeMessages([])
+    setSelectedSessionId(targetSid)
+    setSelectedSessionMessages([])
+    setInspectSessionFallback(null)
     setStreamingDraft(null)
     setSending(false)
     setResetting(false)
     setInputText('')
     setHomeError('')
     setSessionsError('')
+    setSelectedError('')
+    setFilterKind('all')
+    setCatalogOpen(false)
+    setLoadingSessions(true)
+    setLoadingHome(!targetSid)
 
     if (targetSid) {
       setActiveTab('sessions')
-      setInspectSession({
+      setInspectSessionFallback({
         sessionId: targetSid,
         kind: 'delegation',
         title: `会话 ${targetSid}`,
         messageCount: 0,
         updatedAt: '',
       })
-      setInspectMessages([])
-      setInspectError('')
-      setLoadingInspect(true)
-      void loadSessions(bot.id, { silent: false, reloadHome: false })
-      void fetchBotSessionMessagesApi(bot.id, targetSid)
-        .then((list) => {
-          if (botIdRef.current !== bot.id) return
-          setInspectMessages(list)
-        })
-        .catch((err) => {
-          if (botIdRef.current !== bot.id) return
-          setInspectError(err instanceof Error ? err.message : '加载会话消息失败')
-        })
-        .finally(() => {
-          if (botIdRef.current === bot.id) {
-            setLoadingInspect(false)
-          }
-        })
+      void (async () => {
+        if (cancelled) return
+        await Promise.all([
+          loadSessions(targetBotId, {
+            silent: false,
+            reloadHome: false,
+            preferredSessionId: targetSid,
+          }),
+          loadSelectedMessages(targetBotId, targetSid),
+        ])
+      })()
     } else {
       setActiveTab('home')
-      setInspectSession(null)
-      setInspectMessages([])
-      setInspectError('')
-      void loadSessions(bot.id)
+      void loadSessions(targetBotId, { silent: false, reloadHome: true })
     }
-  }, [bot, initialSessionId, loadSessions])
+
+    return () => {
+      cancelled = true
+    }
+  }, [bot.id, initialSessionId, loadSelectedMessages, loadSessions])
 
   // Esc 关闭确认弹窗 / 灯箱 / 抽屉
   useEffect(() => {
-    if (!bot) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (deleteSessionTarget) {
@@ -325,7 +554,6 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [
-    bot,
     clearingAllSessions,
     confirmClearAllOpen,
     deleteSessionTarget,
@@ -337,7 +565,6 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
 
   // 订阅 SSE bot.home_* 流式事件
   useEffect(() => {
-    if (!bot) return
     const targetBotId = bot.id
     return subscribeBotEventFrames((frame) => {
       const et = frame.eventType
@@ -372,7 +599,7 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
           toolCalls: prev?.toolCalls || [],
           startedAt: prev?.startedAt || new Date().toISOString(),
         }))
-        scrollToHomeBottom()
+        scrollToBottom()
         return
       }
 
@@ -386,7 +613,7 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
           toolCalls: prev?.toolCalls || [],
           startedAt: prev?.startedAt || new Date().toISOString(),
         }))
-        scrollToHomeBottom()
+        scrollToBottom()
         return
       }
 
@@ -423,7 +650,7 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
             startedAt: prev?.startedAt || new Date().toISOString(),
           }
         })
-        scrollToHomeBottom()
+        scrollToBottom()
         return
       }
 
@@ -482,7 +709,7 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
             startedAt: prev?.startedAt || new Date().toISOString(),
           }
         })
-        scrollToHomeBottom()
+        scrollToBottom()
         return
       }
 
@@ -496,33 +723,43 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
         void loadSessions(targetBotId, { silent: true, reloadHome: !sid })
       }
     })
-  }, [bot, loadHomeMessages, loadSessions, scrollToHomeBottom])
+  }, [bot.id, loadHomeMessages, loadSessions, scrollToBottom])
 
-  const handleOpenInspectSession = useCallback(
+  const handleSelectSession = useCallback(
     async (session: BotSessionSummary) => {
-      if (!bot) return
-      setInspectSession(session)
-      setInspectMessages([])
-      setInspectError('')
-      setLoadingInspect(true)
-      try {
-        const list = await fetchBotSessionMessagesApi(bot.id, session.sessionId)
-        if (botIdRef.current !== bot.id) return
-        setInspectMessages(list)
-      } catch (err) {
-        if (botIdRef.current !== bot.id) return
-        setInspectError(err instanceof Error ? err.message : '加载会话消息失败')
-      } finally {
-        if (botIdRef.current === bot.id) {
-          setLoadingInspect(false)
+      setSelectedSessionId(session.sessionId)
+      setInspectSessionFallback(session)
+      setCatalogOpen(false)
+      const isHomeActive =
+        session.kind === 'home' &&
+        (Boolean(session.active) || session.sessionId === homeSessionIdRef.current)
+      if (isHomeActive) {
+        setHomeSessionId(session.sessionId)
+        if (!isInline) {
+          setActiveTab('home')
         }
+        void loadHomeMessages(bot.id, session.sessionId, false)
+      } else {
+        await loadSelectedMessages(bot.id, session.sessionId)
       }
     },
-    [bot],
+    [bot.id, isInline, loadHomeMessages, loadSelectedMessages],
   )
 
+  const handleReturnToActiveHome = useCallback(() => {
+    const targetHomeId = homeSessionIdRef.current || activeHomeSession?.sessionId || ''
+    setSelectedSessionId(targetHomeId)
+    setInspectSessionFallback(null)
+    if (!isInline) {
+      setActiveTab('home')
+    }
+    if (targetHomeId) {
+      void loadHomeMessages(bot.id, targetHomeId, false)
+    }
+  }, [activeHomeSession, bot.id, isInline, loadHomeMessages])
+
   const handleResetHomeChat = useCallback(async () => {
-    if (!bot || resetting || sending) return
+    if (resetting || sending) return
     setResetting(true)
     setHomeError('')
     try {
@@ -530,12 +767,19 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
       if (botIdRef.current !== bot.id) return
       setStreamingDraft(null)
       setHomeMessages([])
-      if (res.sessionId) {
-        setHomeSessionId(res.sessionId)
+      const nextSid = res.sessionId || ''
+      if (nextSid) {
+        setHomeSessionId(nextSid)
+        setSelectedSessionId(nextSid)
       }
+      setInspectSessionFallback(null)
       setActiveTab('home')
-      setInspectSession(null)
-      await loadSessions(bot.id, { silent: true, reloadHome: true })
+      setFilterKind('all')
+      await loadSessions(bot.id, {
+        silent: true,
+        reloadHome: true,
+        preferredSessionId: nextSid || undefined,
+      })
     } catch (err) {
       if (botIdRef.current !== bot.id) return
       setHomeError(err instanceof Error ? err.message : '新建私聊失败')
@@ -544,10 +788,10 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
         setResetting(false)
       }
     }
-  }, [bot, loadSessions, resetting, sending])
+  }, [bot.id, loadSessions, resetting, sending])
 
   const handleConfirmClearAllSessions = useCallback(async () => {
-    if (!bot || clearingAllSessions) return
+    if (clearingAllSessions) return
     setClearingAllSessions(true)
     setClearAllError('')
     try {
@@ -555,12 +799,18 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
       if (botIdRef.current !== bot.id) return
       setStreamingDraft(null)
       setHomeMessages([])
-      setInspectSession(null)
-      setInspectMessages([])
-      setInspectError('')
-      setHomeSessionId(res.sessionId || '')
+      setSelectedSessionMessages([])
+      setSelectedError('')
+      setInspectSessionFallback(null)
+      const nextSid = res.sessionId || ''
+      setHomeSessionId(nextSid)
+      setSelectedSessionId(nextSid)
       setConfirmClearAllOpen(false)
-      await loadSessions(bot.id, { silent: false, reloadHome: true })
+      await loadSessions(bot.id, {
+        silent: false,
+        reloadHome: true,
+        preferredSessionId: nextSid || undefined,
+      })
     } catch (err) {
       if (botIdRef.current !== bot.id) return
       setClearAllError(err instanceof Error ? err.message : '清空全部会话失败')
@@ -569,22 +819,23 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
         setClearingAllSessions(false)
       }
     }
-  }, [bot, clearingAllSessions, loadSessions])
+  }, [bot.id, clearingAllSessions, loadSessions])
 
   const handleConfirmDeleteSession = useCallback(async () => {
-    if (!bot || !deleteSessionTarget || deletingSession) return
+    if (!deleteSessionTarget || deletingSession) return
     setDeletingSession(true)
     setDeleteSessionError('')
     try {
       const targetId = deleteSessionTarget.sessionId
       await deleteBotSessionApi(bot.id, targetId)
       if (botIdRef.current !== bot.id) return
-      const deletedIsInspect = inspectSession?.sessionId === targetId
+      const deletedIsSelected = selectedSessionIdRef.current === targetId
       const deletedIsHome = homeSessionIdRef.current === targetId
-      if (deletedIsInspect) {
-        setInspectSession(null)
-        setInspectMessages([])
-        setInspectError('')
+      if (deletedIsSelected) {
+        setSelectedSessionId('')
+        setSelectedSessionMessages([])
+        setSelectedError('')
+        setInspectSessionFallback(null)
       }
       if (deletedIsHome) {
         setStreamingDraft(null)
@@ -601,10 +852,10 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
         setDeletingSession(false)
       }
     }
-  }, [bot, deleteSessionTarget, deletingSession, inspectSession, loadSessions])
+  }, [bot.id, deleteSessionTarget, deletingSession, loadSessions])
 
   const handleSendHomeMessage = useCallback(async () => {
-    if (!bot || sending) return
+    if (sending) return
     const text = inputText.trim()
     if (!text) return
 
@@ -616,11 +867,12 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
     const optimisticMsg: BotSessionMessage = {
       id: optimisticId,
       role: 'user',
+      senderName: '我',
       content: text,
       createdAt: new Date().toISOString(),
     }
     setHomeMessages((prev) => [...prev, optimisticMsg])
-    scrollToHomeBottom()
+    scrollToBottom()
 
     try {
       const res = await sendBotHomeMessageApi(bot.id, text)
@@ -628,9 +880,11 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
       const nextSid = res.sessionId || homeSessionIdRef.current
       if (nextSid && nextSid !== homeSessionIdRef.current) {
         setHomeSessionId(nextSid)
+        if (isInline && isSelectedActiveHome) {
+          setSelectedSessionId(nextSid)
+        }
       }
-      // 若服务端同步返回了完整 reply 且未走流式推送，清理草稿并刷新落盘
-      if (res.reply) {
+      if (res.assistantMessage || res.reply) {
         setStreamingDraft(null)
       }
       if (nextSid) {
@@ -646,7 +900,16 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
         setSending(false)
       }
     }
-  }, [bot, inputText, loadHomeMessages, loadSessions, scrollToHomeBottom, sending])
+  }, [
+    bot.id,
+    inputText,
+    isInline,
+    isSelectedActiveHome,
+    loadHomeMessages,
+    loadSessions,
+    scrollToBottom,
+    sending,
+  ])
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -655,414 +918,235 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
     }
   }
 
-  const isInline = mode === 'inline'
+  // 统一消息项渲染（支持真实 senderName 与紧凑居中系统事件条）
+  const renderMessageItem = (msg: BotSessionMessage) => {
+    if (isSystemActivityMessage(msg)) {
+      const eventKind = String(msg.metadata?.eventKind || '').toLowerCase()
+      return (
+        <div key={String(msg.id)} className="bp2-sd-system-row">
+          <div
+            className={`bp2-sd-system-pill ${
+              eventKind === 'followup' ? 'is-followup' : eventKind === 'dispatch' ? 'is-dispatch' : ''
+            }`}
+          >
+            <Activity size={11} className="bp2-sd-system-icon" />
+            <span className="bp2-sd-system-text">
+              {msg.content || (eventKind === 'dispatch' ? '已派发后台任务' : '系统事件')}
+            </span>
+            {msg.createdAt && (
+              <span className="bp2-sd-system-time bp2-mono">
+                {formatShortTime(msg.createdAt)}
+              </span>
+            )}
+          </div>
+        </div>
+      )
+    }
 
-  const innerContent = (
-    <>
-      {/* 顶栏：Bot 名称 + SOUL 摘要 + 新建私聊 + 清空全部会话 + 刷新 (+ 关闭) */}
-      <header className={`bp2-drawer-head bp2-sd-head ${isInline ? 'is-inline' : ''}`}>
-        <div className="bp2-sd-head-main">
-          {isInline && onToggleSidebar && (
-            <button
-              type="button"
-              className="bot-gc-mobile-toggle"
-              onClick={onToggleSidebar}
-              aria-label="切换会话列表"
-            >
-              会话列表
-            </button>
+    const isUser = msg.role === 'user'
+    const senderLabel = isUser
+      ? msg.senderName || '我'
+      : msg.senderName || bot.name
+    const senderTone = hashToneClass(msg.senderId || senderLabel)
+    const reasoning = msg.reasoning || msg.metadata?.reasoning
+    const toolCalls = msg.toolCalls || msg.metadata?.toolCalls
+    const attachments = msg.attachments || msg.metadata?.attachments
+
+    return (
+      <div
+        key={String(msg.id)}
+        className={`bp2-sd-msg ${isUser ? 'is-user' : 'is-assistant'}`}
+      >
+        <div className="bp2-sd-msg-meta">
+          {!isUser && (
+            <span className={`bp2-sd-msg-avatar ${senderTone}`} aria-hidden="true">
+              {(!msg.senderId || msg.senderId === bot.id) && bot.iconUrl ? (
+                <img src={bot.iconUrl} alt={senderLabel} />
+              ) : (
+                avatarChar(senderLabel, msg.senderId)
+              )}
+            </span>
           )}
-          <span className="bp2-sd-avatar" aria-hidden="true">
+          <span className="bp2-sd-msg-sender">{senderLabel}</span>
+          {msg.createdAt && (
+            <span className="bp2-sd-msg-time bp2-mono">
+              {formatShortTime(msg.createdAt)}
+            </span>
+          )}
+        </div>
+        <div className="bp2-sd-msg-bubble">
+          {!isUser && (reasoning || (toolCalls && toolCalls.length > 0)) && (
+            <BotTrajectoryBlock
+              reasoning={reasoning}
+              toolCalls={toolCalls}
+              isStreaming={false}
+            />
+          )}
+          <BotMessageRichContent
+            content={msg.content}
+            members={membersForRich}
+            attachments={attachments}
+            onOpenArtifact={onOpenArtifact}
+            onPreviewImage={(img) => setLightboxImage(img)}
+          />
+        </div>
+      </div>
+    )
+  }
+
+  // 统一会话目录卡片渲染（三行紧凑结构）
+  const renderSessionCard = (s: BotSessionSummary, isSelected: boolean) => {
+    const meta = sessionKindMeta(s.kind)
+    const isActiveHome =
+      s.kind === 'home' && (Boolean(s.active) || s.sessionId === homeSessionId)
+    const summaryText = (s.lastReply || s.lastAsk || '').replace(/\s+/g, ' ').trim()
+
+    return (
+      <div
+        key={s.sessionId}
+        role="button"
+        tabIndex={0}
+        aria-current={isSelected ? 'true' : undefined}
+        className={`bp2-sd-cat-item ${isSelected ? 'is-selected' : ''} ${
+          isActiveHome ? 'is-active-home' : ''
+        }`}
+        onClick={() => void handleSelectSession(s)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            void handleSelectSession(s)
+          }
+        }}
+      >
+        <div className="bp2-sd-cat-row1">
+          <span className={`bp2-sd-kind-badge ${meta.cls}`}>
+            {meta.icon}
+            <span>{meta.label}</span>
+          </span>
+          {isActiveHome && <span className="bp2-sd-live-dot" title="当前活跃 1v1 私聊" />}
+          <span className="bp2-sd-cat-title" title={s.title}>
+            {s.title}
+          </span>
+          <button
+            type="button"
+            className="bp2-sd-cat-del"
+            title="删除该会话"
+            aria-label={`删除会话 ${s.title}`}
+            onClick={(e) => {
+              e.stopPropagation()
+              setDeleteSessionError('')
+              setDeleteSessionTarget(s)
+            }}
+          >
+            <Trash2 size={12} />
+          </button>
+        </div>
+
+        <div className={`bp2-sd-cat-summary ${summaryText ? '' : 'is-empty'}`}>
+          {summaryText || '暂无消息'}
+        </div>
+
+        <div className="bp2-sd-cat-meta bp2-mono">
+          <span>{s.messageCount} 条</span>
+          <span>{formatRelativeTime(s.updatedAt)}</span>
+        </div>
+      </div>
+    )
+  }
+
+  // 只读引导条
+  const renderReadonlyFooter = () => (
+    <div className="bp2-sd-readonly-bar">
+      <div className="bp2-sd-readonly-hint">
+        <Lock size={13} />
+        <span>该会话为历史只读记录，无法继续输入</span>
+      </div>
+      <button
+        type="button"
+        className="bp2-btn bp2-btn-sm bp2-btn-primary"
+        onClick={handleReturnToActiveHome}
+      >
+        <MessageSquare size={12} />
+        <span>回到当前 1v1 私聊</span>
+      </button>
+    </div>
+  )
+
+  // 流式输入框
+  const renderComposer = () => (
+    <div className="bp2-sd-composer">
+      <div className="bp2-sd-composer-inner">
+        <textarea
+          className="bp2-sd-textarea"
+          rows={2}
+          value={inputText}
+          onChange={(e) => setInputText(e.target.value)}
+          onKeyDown={handleInputKeyDown}
+          placeholder={`向 ${bot.name} 发送 1v1 私聊消息…（Enter 发送，Shift+Enter 换行）`}
+          disabled={sending}
+        />
+        <button
+          type="button"
+          className="bp2-btn bp2-btn-primary bp2-sd-send-btn"
+          onClick={() => void handleSendHomeMessage()}
+          disabled={sending || !inputText.trim()}
+          title="发送 (Enter)"
+        >
+          {sending ? <Loader2 size={14} className="bp2-spin" /> : <Send size={14} />}
+          <span>发送</span>
+        </button>
+      </div>
+    </div>
+  )
+
+  // 流式草稿气泡
+  const renderStreamingBubble = () => {
+    if (!streamingDraft) return null
+    return (
+      <div className="bp2-sd-msg is-assistant is-streaming">
+        <div className="bp2-sd-msg-meta">
+          <span className={`bp2-sd-msg-avatar ${botToneClass}`} aria-hidden="true">
             {bot.iconUrl ? (
               <img src={bot.iconUrl} alt={bot.name} />
             ) : (
               avatarChar(bot.name, bot.id)
             )}
           </span>
-          <div className="bp2-sd-head-info">
-            <div className="bp2-sd-title-row">
-              <h2 className="bp2-drawer-title">{bot.name}</h2>
-              <span className="bp2-sd-bot-id bp2-mono">{bot.id}</span>
-            </div>
-            <p className="bp2-sd-soul" title={bot.soul || bot.description || ''}>
-              {soulSummary}
-            </p>
-          </div>
+          <span className="bp2-sd-msg-sender">{bot.name}</span>
+          <span className="bp2-sd-streaming-tag">
+            <Loader2 size={11} className="bp2-spin" />
+            <span>回复中…</span>
+          </span>
         </div>
-
-        <div className="bp2-sd-head-actions">
-          <button
-            type="button"
-            className="bp2-btn bp2-btn-sm bp2-btn-primary"
-            onClick={() => void handleResetHomeChat()}
-            disabled={resetting || sending || clearingAllSessions}
-            title="归档当前 1v1 私聊并开启全新对话"
-          >
-            {resetting ? <Loader2 size={13} className="bp2-spin" /> : <MessageSquarePlus size={13} />}
-            <span>+ 新建私聊</span>
-          </button>
-          <button
-            type="button"
-            className="bp2-btn bp2-btn-sm bp2-btn-danger"
-            onClick={() => {
-              setClearAllError('')
-              setConfirmClearAllOpen(true)
-            }}
-            disabled={clearingAllSessions || sending || resetting}
-            title="清空该 Bot 全部历史会话并重置 1v1 私聊"
-          >
-            <Trash2 size={13} />
-            <span>清空全部会话</span>
-          </button>
-          <button
-            type="button"
-            className="bp2-btn bp2-btn-sm bp2-btn-ghost"
-            onClick={() => void loadSessions(bot.id)}
-            disabled={loadingSessions}
-            title="刷新会话与消息"
-            aria-label="刷新会话"
-          >
-            <RefreshCw size={13} className={loadingSessions ? 'bp2-spin' : ''} />
-          </button>
-          {!isInline && onClose && (
-            <button
-              type="button"
-              className="bp2-btn bp2-btn-sm bp2-btn-ghost"
-              onClick={onClose}
-              aria-label="关闭抽屉"
-              title="关闭 (Esc)"
-            >
-              <X size={15} />
-            </button>
+        <div className="bp2-sd-msg-bubble">
+          {(streamingDraft.reasoning || streamingDraft.toolCalls.length > 0) && (
+            <BotTrajectoryBlock
+              reasoning={streamingDraft.reasoning}
+              toolCalls={streamingDraft.toolCalls}
+              isStreaming={true}
+            />
+          )}
+          {streamingDraft.content ? (
+            <BotMessageRichContent
+              content={streamingDraft.content}
+              members={membersForRich}
+              onOpenArtifact={onOpenArtifact}
+              onPreviewImage={(img) => setLightboxImage(img)}
+            />
+          ) : (
+            !streamingDraft.reasoning &&
+            streamingDraft.toolCalls.length === 0 && (
+              <div className="bp2-sd-typing">正在思考…</div>
+            )
           )}
         </div>
-      </header>
-
-        {/* 顶部视图切换 Tab */}
-        <div className="bp2-sd-tabs" role="tablist" aria-label="会话视图切换">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'home'}
-            className={`bp2-sd-tab ${activeTab === 'home' ? 'is-active' : ''}`}
-            onClick={() => setActiveTab('home')}
-          >
-            <MessageSquare size={14} />
-            <span>1v1 私聊（Home）</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'sessions'}
-            className={`bp2-sd-tab ${activeTab === 'sessions' ? 'is-active' : ''}`}
-            onClick={() => {
-              setActiveTab('sessions')
-              void loadSessions(bot.id, { silent: false, reloadHome: false })
-            }}
-          >
-            <History size={14} />
-            <span>全部会话</span>
-            <span className="bp2-sd-tab-count bp2-mono">{sessions.length}</span>
-          </button>
-        </div>
-
-        {/* 主内容区 */}
-        {activeTab === 'home' ? (
-          <div className="bp2-sd-home-wrap">
-            <div className="bp2-sd-messages" role="log" aria-live="polite">
-              {homeError && <div className="bp2-sd-error">{homeError}</div>}
-
-              {loadingHome && homeMessages.length === 0 ? (
-                <div className="bp2-sd-empty">
-                  <Loader2 size={18} className="bp2-spin" />
-                  <span>正在加载 1v1 私聊记录…</span>
-                </div>
-              ) : homeMessages.length === 0 && !streamingDraft ? (
-                <div className="bp2-sd-empty">
-                  <Bot size={26} />
-                  <div className="bp2-sd-empty-title">与「{bot.name}」开始 1v1 私聊</div>
-                  <div className="bp2-sd-empty-sub">
-                    此处的对话与群聊、后台委派会话隔离，可随时点击右上角「+ 新建私聊」归档重开。
-                  </div>
-                </div>
-              ) : (
-                <>
-                  {homeMessages.map((msg) => {
-                    const isUser = msg.role === 'user'
-                    const isSystem = msg.role === 'system'
-                    const reasoning = msg.reasoning || msg.metadata?.reasoning
-                    const toolCalls = msg.toolCalls || msg.metadata?.toolCalls
-                    const attachments = msg.attachments || msg.metadata?.attachments
-                    return (
-                      <div
-                        key={String(msg.id)}
-                        className={`bp2-sd-msg ${isUser ? 'is-user' : isSystem ? 'is-system' : 'is-assistant'}`}
-                      >
-                        <div className="bp2-sd-msg-meta">
-                          <span className="bp2-sd-msg-sender">
-                            {isUser ? '我' : isSystem ? '系统' : bot.name}
-                          </span>
-                          {msg.createdAt && (
-                            <span className="bp2-sd-msg-time bp2-mono">
-                              {formatShortTime(msg.createdAt)}
-                            </span>
-                          )}
-                        </div>
-                        <div className="bp2-sd-msg-bubble">
-                          {!isUser && (reasoning || (toolCalls && toolCalls.length > 0)) && (
-                            <BotTrajectoryBlock
-                              reasoning={reasoning}
-                              toolCalls={toolCalls}
-                              isStreaming={false}
-                            />
-                          )}
-                          <BotMessageRichContent
-                            content={msg.content}
-                            members={membersForRich}
-                            attachments={attachments}
-                            onOpenArtifact={onOpenArtifact}
-                            onPreviewImage={(img) => setLightboxImage(img)}
-                          />
-                        </div>
-                      </div>
-                    )
-                  })}
-
-                  {streamingDraft && (
-                    <div className="bp2-sd-msg is-assistant is-streaming">
-                      <div className="bp2-sd-msg-meta">
-                        <span className="bp2-sd-msg-sender">{bot.name}</span>
-                        <span className="bp2-sd-streaming-tag">
-                          <Loader2 size={11} className="bp2-spin" />
-                          <span>回复中…</span>
-                        </span>
-                      </div>
-                      <div className="bp2-sd-msg-bubble">
-                        {(streamingDraft.reasoning || streamingDraft.toolCalls.length > 0) && (
-                          <BotTrajectoryBlock
-                            reasoning={streamingDraft.reasoning}
-                            toolCalls={streamingDraft.toolCalls}
-                            isStreaming={true}
-                          />
-                        )}
-                        {streamingDraft.content ? (
-                          <BotMessageRichContent
-                            content={streamingDraft.content}
-                            members={membersForRich}
-                            onOpenArtifact={onOpenArtifact}
-                            onPreviewImage={(img) => setLightboxImage(img)}
-                          />
-                        ) : (
-                          !streamingDraft.reasoning &&
-                          streamingDraft.toolCalls.length === 0 && (
-                            <div className="bp2-sd-typing">正在思考…</div>
-                          )
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </>
-              )}
-              <div ref={homeEndRef} />
-            </div>
-
-            {/* 底部输入框 */}
-            <div className="bp2-sd-composer">
-              <textarea
-                className="bp2-sd-textarea"
-                rows={2}
-                value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
-                onKeyDown={handleInputKeyDown}
-                placeholder={`向 ${bot.name} 发送 1v1 私聊消息…（Enter 发送，Shift+Enter 换行）`}
-                disabled={sending}
-              />
-              <button
-                type="button"
-                className="bp2-btn bp2-btn-primary bp2-sd-send-btn"
-                onClick={() => void handleSendHomeMessage()}
-                disabled={sending || !inputText.trim()}
-                title="发送 (Enter)"
-              >
-                {sending ? <Loader2 size={14} className="bp2-spin" /> : <Send size={14} />}
-                <span>发送</span>
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="bp2-sd-sessions-wrap">
-            {inspectSession ? (
-              <div className="bp2-sd-inspect">
-                <div className="bp2-sd-inspect-bar">
-                  <button
-                    type="button"
-                    className="bp2-btn bp2-btn-sm bp2-btn-ghost"
-                    onClick={() => {
-                      setInspectSession(null)
-                      setInspectMessages([])
-                      setInspectError('')
-                    }}
-                  >
-                    <ArrowLeft size={13} />
-                    <span>返回会话列表</span>
-                  </button>
-                  <div className="bp2-sd-inspect-title" title={inspectSession.title}>
-                    {inspectSession.title}
-                  </div>
-                  <span className="bp2-sd-readonly-badge">只读</span>
-                </div>
-
-                <div className="bp2-sd-messages">
-                  {inspectError && <div className="bp2-sd-error">{inspectError}</div>}
-                  {loadingInspect ? (
-                    <div className="bp2-sd-empty">
-                      <Loader2 size={18} className="bp2-spin" />
-                      <span>正在加载会话消息…</span>
-                    </div>
-                  ) : inspectMessages.length === 0 ? (
-                    <div className="bp2-sd-empty">
-                      <History size={22} />
-                      <span>该会话暂无消息记录</span>
-                    </div>
-                  ) : (
-                    inspectMessages.map((msg) => {
-                      const isUser = msg.role === 'user'
-                      const isSystem = msg.role === 'system'
-                      const reasoning = msg.reasoning || msg.metadata?.reasoning
-                      const toolCalls = msg.toolCalls || msg.metadata?.toolCalls
-                      const attachments = msg.attachments || msg.metadata?.attachments
-                      return (
-                        <div
-                          key={String(msg.id)}
-                          className={`bp2-sd-msg ${isUser ? 'is-user' : isSystem ? 'is-system' : 'is-assistant'}`}
-                        >
-                          <div className="bp2-sd-msg-meta">
-                            <span className="bp2-sd-msg-sender">
-                              {isUser ? '用户' : isSystem ? '系统' : bot.name}
-                            </span>
-                            {msg.createdAt && (
-                              <span className="bp2-sd-msg-time bp2-mono">
-                                {formatTime(msg.createdAt)}
-                              </span>
-                            )}
-                          </div>
-                          <div className="bp2-sd-msg-bubble">
-                            {!isUser && (reasoning || (toolCalls && toolCalls.length > 0)) && (
-                              <BotTrajectoryBlock
-                                reasoning={reasoning}
-                                toolCalls={toolCalls}
-                                isStreaming={false}
-                              />
-                            )}
-                            <BotMessageRichContent
-                              content={msg.content}
-                              members={membersForRich}
-                              attachments={attachments}
-                              onOpenArtifact={onOpenArtifact}
-                              onPreviewImage={(img) => setLightboxImage(img)}
-                            />
-                          </div>
-                        </div>
-                      )
-                    })
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="bp2-sd-session-list">
-                {sessionsError && <div className="bp2-sd-error">{sessionsError}</div>}
-                {loadingSessions && sessions.length === 0 ? (
-                  <div className="bp2-sd-empty">
-                    <Loader2 size={18} className="bp2-spin" />
-                    <span>正在加载全部会话…</span>
-                  </div>
-                ) : sessions.length === 0 ? (
-                  <div className="bp2-sd-empty">
-                    <History size={24} />
-                    <div className="bp2-sd-empty-title">暂无隔离会话记录</div>
-                    <div className="bp2-sd-empty-sub">
-                      该 Bot 参与的 1v1 私聊、群聊子会话与后台委派会话都会自动沉淀在这里。
-                    </div>
-                  </div>
-                ) : (
-                  sessions.map((s) => {
-                    const meta = sessionKindMeta(s.kind)
-                    return (
-                      <div
-                        key={s.sessionId}
-                        role="button"
-                        tabIndex={0}
-                        className={`bp2-sd-session-card ${s.active ? 'is-active' : ''}`}
-                        onClick={() => void handleOpenInspectSession(s)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault()
-                            void handleOpenInspectSession(s)
-                          }
-                        }}
-                      >
-                        <div className="bp2-sd-session-card-top">
-                          <span className={`bp2-sd-kind-badge ${meta.cls}`}>
-                            {meta.icon}
-                            <span>{meta.label}</span>
-                          </span>
-                          {s.active && <span className="bp2-sd-active-pill">当前活跃</span>}
-                          <span className="bp2-sd-session-time bp2-mono">
-                            <Clock size={11} />
-                            <span>{formatTime(s.updatedAt) || '—'}</span>
-                          </span>
-                        </div>
-                        <div className="bp2-sd-session-title">{s.title}</div>
-                        {(s.lastAsk || s.lastReply) && (
-                          <div className="bp2-sd-session-preview">
-                            {s.lastAsk && (
-                              <div className="bp2-sd-preview-line">
-                                <span className="bp2-sd-preview-label">问：</span>
-                                <span>{s.lastAsk}</span>
-                              </div>
-                            )}
-                            {s.lastReply && (
-                              <div className="bp2-sd-preview-line">
-                                <span className="bp2-sd-preview-label">答：</span>
-                                <span>{s.lastReply}</span>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                        <div className="bp2-sd-session-foot bp2-mono">
-                          <span className="bp2-sd-session-foot-meta">
-                            <span>{s.messageCount} 条消息</span>
-                            <span>ID: {s.sessionId.slice(0, 14)}</span>
-                          </span>
-                          <button
-                            type="button"
-                            className="bp2-sd-session-delete-btn"
-                            title="删除该会话"
-                            aria-label={`删除会话 ${s.title}`}
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              setDeleteSessionError('')
-                              setDeleteSessionTarget(s)
-                            }}
-                          >
-                            <Trash2 size={12} />
-                            <span>删除</span>
-                          </button>
-                        </div>
-                      </div>
-                    )
-                  })
-                )}
-              </div>
-            )}
-          </div>
-        )}
-      </>
+      </div>
     )
+  }
 
+  // 站内暗色二次确认弹窗与图片灯箱
   const overlays = (
     <>
-      {/* 清空全部会话确认弹窗 */}
       {confirmClearAllOpen && (
         <div
           className="bot-modal-backdrop bp2-sd-confirm-backdrop"
@@ -1120,7 +1204,6 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
         </div>
       )}
 
-      {/* 删除单条会话确认弹窗 */}
       {deleteSessionTarget && (
         <div
           className="bot-modal-backdrop bp2-sd-confirm-backdrop"
@@ -1205,17 +1288,234 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
     </>
   )
 
+  // ============================================================================
+  // 1. 内联模式（mode="inline"）：顶部 48px 身份与筛选栏 + 主从双栏
+  // ============================================================================
   if (isInline) {
+    const activeDetailSession = isSelectedActiveHome
+      ? activeHomeSession || selectedSession
+      : selectedSession
+    const activeMessages = isSelectedActiveHome ? homeMessages : selectedSessionMessages
+    const activeLoading = isSelectedActiveHome ? loadingHome : loadingSelected
+    const activeError = isSelectedActiveHome ? homeError : selectedError
+    const detailMeta = sessionKindMeta(activeDetailSession?.kind || 'home')
+
     return (
       <div
         className="bp2-session-inline"
         aria-label={`${bot.name} 专属会话与 1v1 私聊`}
       >
-        {innerContent}
+        {/* 顶部 48px 身份与筛选栏 */}
+        <header className="bp2-sd-inline-bar">
+          <div className="bp2-sd-inline-identity">
+            {onToggleSidebar && (
+              <button
+                type="button"
+                className="bot-gc-mobile-toggle"
+                onClick={onToggleSidebar}
+                aria-label="切换会话列表"
+              >
+                列表
+              </button>
+            )}
+            <button
+              type="button"
+              className="bp2-btn bp2-btn-sm bp2-btn-ghost bp2-sd-catalog-toggle"
+              onClick={() => setCatalogOpen((v) => !v)}
+              aria-label="折叠或展开会话目录"
+              title="会话目录"
+            >
+              <PanelLeft size={14} />
+              <span>目录</span>
+            </button>
+            <span className={`bp2-sd-avatar ${botToneClass}`} aria-hidden="true">
+              {bot.iconUrl ? (
+                <img src={bot.iconUrl} alt={bot.name} />
+              ) : (
+                avatarChar(bot.name, bot.id)
+              )}
+            </span>
+            <div className="bp2-sd-inline-info">
+              <h2 className="bp2-sd-inline-name" title={bot.name}>
+                {bot.name}
+              </h2>
+              <span className="bp2-sd-inline-desc" title={bot.description || bot.soul || ''}>
+                {soulSummary}
+              </span>
+            </div>
+          </div>
+
+          <div className="bp2-sd-filter-pills" role="tablist" aria-label="会话类型筛选">
+            {FILTER_OPTIONS.map((opt) => (
+              <button
+                key={opt.key}
+                type="button"
+                role="tab"
+                aria-selected={filterKind === opt.key}
+                className={`bp2-sd-filter-pill ${filterKind === opt.key ? 'is-active' : ''}`}
+                onClick={() => setFilterKind(opt.key)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="bp2-sd-inline-actions">
+            <button
+              type="button"
+              className="bp2-btn bp2-btn-sm bp2-btn-primary bp2-sd-new-btn"
+              onClick={() => void handleResetHomeChat()}
+              disabled={resetting || sending || clearingAllSessions}
+              title="归档当前 1v1 私聊并开启全新对话"
+            >
+              {resetting ? <Loader2 size={13} className="bp2-spin" /> : <MessageSquarePlus size={13} />}
+              <span>+ 新建私聊</span>
+            </button>
+            <button
+              type="button"
+              className="bp2-btn bp2-btn-sm bp2-btn-danger"
+              onClick={() => {
+                setClearAllError('')
+                setConfirmClearAllOpen(true)
+              }}
+              disabled={clearingAllSessions || sending || resetting}
+              title="清空该 Bot 全部历史会话并重置 1v1 私聊"
+            >
+              <Trash2 size={13} />
+              <span>清空全部</span>
+            </button>
+            <button
+              type="button"
+              className="bp2-btn bp2-btn-sm bp2-btn-ghost"
+              onClick={() => void loadSessions(bot.id)}
+              disabled={loadingSessions}
+              title="刷新会话与消息"
+              aria-label="刷新会话"
+            >
+              <RefreshCw size={13} className={loadingSessions ? 'bp2-spin' : ''} />
+            </button>
+          </div>
+        </header>
+
+        {/* 主从双栏内容区 */}
+        <div className={`bp2-sd-master-detail ${catalogOpen ? 'is-catalog-open' : ''}`}>
+          {/* 左侧 260px 紧凑会话目录 */}
+          <aside className="bp2-sd-catalog" aria-label="会话历史目录">
+            {sessionsError && <div className="bp2-sd-error">{sessionsError}</div>}
+            {loadingSessions && sessions.length === 0 ? (
+              <CatalogSkeleton />
+            ) : filteredSessions.length === 0 ? (
+              <div className="bp2-sd-catalog-empty">
+                <History size={20} />
+                <span>{filterKind === 'all' ? '暂无会话记录' : '该类型下暂无会话'}</span>
+              </div>
+            ) : (
+              <div className="bp2-sd-catalog-list">
+                {filteredSessions.map((s) =>
+                  renderSessionCard(
+                    s,
+                    s.sessionId === (selectedSessionId || homeSessionId),
+                  ),
+                )}
+              </div>
+            )}
+          </aside>
+
+          {catalogOpen && (
+            <div
+              className="bp2-sd-catalog-backdrop"
+              role="presentation"
+              onClick={() => setCatalogOpen(false)}
+            />
+          )}
+
+          {/* 右侧 780px 居中阅读宽消息流 */}
+          <main className="bp2-sd-detail">
+            {/* 子会话顶条 (40px) */}
+            <div className="bp2-sd-detail-bar">
+              <div className="bp2-sd-detail-bar-left">
+                <span className={`bp2-sd-kind-badge ${detailMeta.cls}`}>
+                  {detailMeta.icon}
+                  <span>{detailMeta.label}</span>
+                </span>
+                <span
+                  className="bp2-sd-detail-title"
+                  title={activeDetailSession?.title || '当前 1v1 私聊'}
+                >
+                  {activeDetailSession?.title || '当前 1v1 私聊'}
+                </span>
+                <span className="bp2-sd-detail-count bp2-mono">
+                  {activeMessages.length || activeDetailSession?.messageCount || 0} 条
+                </span>
+              </div>
+
+              <div className="bp2-sd-detail-bar-right">
+                {!isSelectedActiveHome && (
+                  <span className="bp2-sd-readonly-badge">历史只读</span>
+                )}
+                {activeDetailSession && (
+                  <button
+                    type="button"
+                    className="bp2-btn bp2-btn-sm bp2-btn-ghost"
+                    onClick={() => {
+                      setDeleteSessionError('')
+                      setDeleteSessionTarget(activeDetailSession)
+                    }}
+                    title="删除当前会话"
+                    aria-label="删除当前会话"
+                  >
+                    <Trash2 size={12} />
+                    <span>删除</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* 消息流 */}
+            <div className="bp2-sd-messages is-inline" role="log" aria-live="polite">
+              <div className="bp2-sd-messages-inner">
+                {activeError && <div className="bp2-sd-error">{activeError}</div>}
+
+                {activeLoading && activeMessages.length === 0 ? (
+                  <MessageSkeleton />
+                ) : activeMessages.length === 0 && !(isSelectedActiveHome && streamingDraft) ? (
+                  <div className="bp2-sd-empty">
+                    <Bot size={26} />
+                    <div className="bp2-sd-empty-title">
+                      {isSelectedActiveHome
+                        ? `与「${bot.name}」开始 1v1 私聊`
+                        : '该会话暂无消息记录'}
+                    </div>
+                    <div className="bp2-sd-empty-sub">
+                      {isSelectedActiveHome
+                        ? '此处的对话与群聊、后台委派会话隔离，可随时点击右上角「+ 新建私聊」归档重开。'
+                        : '可切换左侧其他会话，或点击下方按钮回到当前 1v1 私聊。'}
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    {activeMessages.map(renderMessageItem)}
+                    {isSelectedActiveHome && renderStreamingBubble()}
+                  </>
+                )}
+                <div ref={messageEndRef} />
+              </div>
+            </div>
+
+            {/* 底部交互区：活跃 1v1 私聊显示流式输入框，其他显示只读引导条 */}
+            {isSelectedActiveHome ? renderComposer() : renderReadonlyFooter()}
+          </main>
+        </div>
+
         {overlays}
       </div>
     )
   }
+
+  // ============================================================================
+  // 2. 抽屉模式（mode="drawer"）：520px 双 Tab 紧凑兼容形态
+  // ============================================================================
+  const drawerInspectSession = activeTab === 'sessions' ? selectedSession : null
 
   return (
     <div
@@ -1231,7 +1531,196 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
         aria-modal="true"
         aria-label={`${bot.name} 专属会话与 1v1 私聊`}
       >
-        {innerContent}
+        {/* 顶栏 */}
+        <header className="bp2-drawer-head bp2-sd-head">
+          <div className="bp2-sd-head-main">
+            <span className={`bp2-sd-avatar ${botToneClass}`} aria-hidden="true">
+              {bot.iconUrl ? (
+                <img src={bot.iconUrl} alt={bot.name} />
+              ) : (
+                avatarChar(bot.name, bot.id)
+              )}
+            </span>
+            <div className="bp2-sd-head-info">
+              <div className="bp2-sd-title-row">
+                <h2 className="bp2-drawer-title">{bot.name}</h2>
+                <span className="bp2-sd-bot-id bp2-mono">{bot.id}</span>
+              </div>
+              <p className="bp2-sd-soul" title={bot.description || bot.soul || ''}>
+                {soulSummary}
+              </p>
+            </div>
+          </div>
+
+          <div className="bp2-sd-head-actions">
+            <button
+              type="button"
+              className="bp2-btn bp2-btn-sm bp2-btn-primary"
+              onClick={() => void handleResetHomeChat()}
+              disabled={resetting || sending || clearingAllSessions}
+              title="归档当前 1v1 私聊并开启全新对话"
+            >
+              {resetting ? <Loader2 size={13} className="bp2-spin" /> : <MessageSquarePlus size={13} />}
+              <span>+ 新建</span>
+            </button>
+            <button
+              type="button"
+              className="bp2-btn bp2-btn-sm bp2-btn-danger"
+              onClick={() => {
+                setClearAllError('')
+                setConfirmClearAllOpen(true)
+              }}
+              disabled={clearingAllSessions || sending || resetting}
+              title="清空全部会话"
+              aria-label="清空全部会话"
+            >
+              <Trash2 size={13} />
+            </button>
+            <button
+              type="button"
+              className="bp2-btn bp2-btn-sm bp2-btn-ghost"
+              onClick={() => void loadSessions(bot.id)}
+              disabled={loadingSessions}
+              title="刷新会话与消息"
+              aria-label="刷新会话"
+            >
+              <RefreshCw size={13} className={loadingSessions ? 'bp2-spin' : ''} />
+            </button>
+            {onClose && (
+              <button
+                type="button"
+                className="bp2-btn bp2-btn-sm bp2-btn-ghost"
+                onClick={onClose}
+                aria-label="关闭抽屉"
+                title="关闭 (Esc)"
+              >
+                <X size={15} />
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* 双 Tab */}
+        <div className="bp2-sd-tabs" role="tablist" aria-label="会话视图切换">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'home'}
+            className={`bp2-sd-tab ${activeTab === 'home' ? 'is-active' : ''}`}
+            onClick={() => setActiveTab('home')}
+          >
+            <MessageSquare size={14} />
+            <span>1v1 私聊</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'sessions'}
+            className={`bp2-sd-tab ${activeTab === 'sessions' ? 'is-active' : ''}`}
+            onClick={() => {
+              setActiveTab('sessions')
+              setSelectedSessionId('')
+              setInspectSessionFallback(null)
+              void loadSessions(bot.id, { silent: false, reloadHome: false })
+            }}
+          >
+            <History size={14} />
+            <span>全部会话</span>
+            <span className="bp2-sd-tab-count bp2-mono">{sessions.length}</span>
+          </button>
+        </div>
+
+        {/* 主内容区 */}
+        {activeTab === 'home' ? (
+          <div className="bp2-sd-home-wrap">
+            <div className="bp2-sd-messages" role="log" aria-live="polite">
+              {homeError && <div className="bp2-sd-error">{homeError}</div>}
+              {loadingHome && homeMessages.length === 0 ? (
+                <MessageSkeleton />
+              ) : homeMessages.length === 0 && !streamingDraft ? (
+                <div className="bp2-sd-empty">
+                  <Bot size={26} />
+                  <div className="bp2-sd-empty-title">与「{bot.name}」开始 1v1 私聊</div>
+                  <div className="bp2-sd-empty-sub">
+                    此处的对话与群聊、后台委派会话隔离，可随时点击右上角「+ 新建」归档重开。
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {homeMessages.map(renderMessageItem)}
+                  {renderStreamingBubble()}
+                </>
+              )}
+              <div ref={messageEndRef} />
+            </div>
+            {renderComposer()}
+          </div>
+        ) : (
+          <div className="bp2-sd-sessions-wrap">
+            {drawerInspectSession ? (
+              <div className="bp2-sd-inspect">
+                <div className="bp2-sd-inspect-bar">
+                  <button
+                    type="button"
+                    className="bp2-btn bp2-btn-sm bp2-btn-ghost"
+                    onClick={() => {
+                      setSelectedSessionId('')
+                      setSelectedSessionMessages([])
+                      setSelectedError('')
+                      setInspectSessionFallback(null)
+                    }}
+                  >
+                    <ArrowLeft size={13} />
+                    <span>返回</span>
+                  </button>
+                  <span className={`bp2-sd-kind-badge ${sessionKindMeta(drawerInspectSession.kind).cls}`}>
+                    {sessionKindMeta(drawerInspectSession.kind).icon}
+                    <span>{sessionKindMeta(drawerInspectSession.kind).label}</span>
+                  </span>
+                  <div className="bp2-sd-inspect-title" title={drawerInspectSession.title}>
+                    {drawerInspectSession.title}
+                  </div>
+                  <span className="bp2-sd-readonly-badge">历史只读</span>
+                </div>
+
+                <div className="bp2-sd-messages">
+                  {selectedError && <div className="bp2-sd-error">{selectedError}</div>}
+                  {loadingSelected ? (
+                    <MessageSkeleton />
+                  ) : selectedSessionMessages.length === 0 ? (
+                    <div className="bp2-sd-empty">
+                      <History size={22} />
+                      <span>该会话暂无消息记录</span>
+                    </div>
+                  ) : (
+                    selectedSessionMessages.map(renderMessageItem)
+                  )}
+                </div>
+
+                {renderReadonlyFooter()}
+              </div>
+            ) : (
+              <div className="bp2-sd-session-list">
+                {sessionsError && <div className="bp2-sd-error">{sessionsError}</div>}
+                {loadingSessions && sessions.length === 0 ? (
+                  <CatalogSkeleton />
+                ) : sortedSessions.length === 0 ? (
+                  <div className="bp2-sd-empty">
+                    <History size={24} />
+                    <div className="bp2-sd-empty-title">暂无隔离会话记录</div>
+                    <div className="bp2-sd-empty-sub">
+                      该 Bot 参与的 1v1 私聊、群聊记录与委派任务都会自动沉淀在这里。
+                    </div>
+                  </div>
+                ) : (
+                  sortedSessions.map((s) =>
+                    renderSessionCard(s, s.sessionId === selectedSessionId),
+                  )
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </aside>
       {overlays}
     </div>
@@ -1247,6 +1736,7 @@ export const BotSessionDrawer: React.FC<BotSessionDrawerProps> = ({
   if (!bot) return null
   return (
     <BotSessionView
+      key={bot.id}
       bot={bot}
       initialSessionId={initialSessionId}
       mode="drawer"

@@ -81,6 +81,136 @@ function normalizeMetadata(raw) {
   }
 }
 
+function isMetaTargetingBot(meta, botId) {
+  if (!meta || typeof meta !== 'object') return false
+  const bid = String(botId || '').trim()
+  if (!bid) return false
+  if (
+    meta.botId === bid ||
+    meta.targetBotId === bid ||
+    meta.fromBotId === bid ||
+    meta.assigneeBotId === bid
+  ) {
+    return true
+  }
+  if (Array.isArray(meta.botIds) && meta.botIds.includes(bid)) return true
+  return false
+}
+
+/**
+ * 群聊子会话按 botId 精准过滤（listBotSessions 与 listBotSessionMessages 共享）：
+ * 仅保留与当前 botId 直接相关的上下文与回复：
+ * - 用户/owner 提问；
+ * - 当前 botId 自己的发言；
+ * - 其他 Bot 直接 @ 当前 botId 或被当前 botId 回复的消息；
+ * - 直接涉及当前 botId 的系统事件（派活/交付等）。
+ */
+function filterGroupMessagesForBot(rows, botId) {
+  const bid = String(botId || '').trim()
+  if (!Array.isArray(rows) || rows.length === 0) return []
+  if (!bid) return rows
+
+  const repliedIds = new Set()
+  for (const m of rows) {
+    if (m.senderKind === 'bot' && m.senderId === bid) {
+      const replyTo = m.metadata?.replyToMessageId || m.metadata?.replyTo
+      if (replyTo) repliedIds.add(replyTo)
+    }
+  }
+
+  return rows.filter((m) => {
+    if (m.senderKind === 'owner') return true
+    const mentions = Array.isArray(m.mentions) ? m.mentions : []
+    if (m.senderKind === 'bot') {
+      return m.senderId === bid || mentions.includes(bid) || repliedIds.has(m.id)
+    }
+    // system 或其他事件类型：仅保留直接涉及当前 botId 的记录
+    return (
+      m.senderId === bid ||
+      mentions.includes(bid) ||
+      repliedIds.has(m.id) ||
+      isMetaTargetingBot(m.metadata, bid) ||
+      (typeof m.content === 'string' && m.content.includes(`@${bid}`))
+    )
+  })
+}
+
+/**
+ * 共享组装逻辑：bot_jobs -> delegation 会话消息列表
+ */
+function buildJobDelegationMessages(job, botName) {
+  const messages = []
+  const fromBotId = typeof job.result === 'object' ? String(job.result?.fromBotId || '').trim() : ''
+  const askSenderName = fromBotId ? resolveBotInfo(fromBotId).name || fromBotId : '调度器'
+  if (job.task) {
+    messages.push({
+      id: `${job.jobId}:ask`,
+      role: 'user',
+      senderName: askSenderName,
+      content: job.task,
+      metadata: normalizeMetadata({}),
+      createdAt: job.startedAt,
+    })
+  }
+  const resultText =
+    typeof job.result === 'string'
+      ? job.result
+      : job.result?.card?.output || job.result?.output || job.result?.summary || ''
+  if (resultText || job.error) {
+    messages.push({
+      id: `${job.jobId}:reply`,
+      role: 'assistant',
+      senderName: botName,
+      content: resultText || `执行失败：${job.error}`,
+      metadata: normalizeMetadata({
+        reasoning: job.result?.reasoning || job.result?.card?.reasoning || '',
+        toolCalls: job.result?.toolCalls || job.result?.card?.toolCalls || [],
+        attachments: [],
+      }),
+      createdAt: job.finishedAt || job.updatedAt || job.startedAt,
+    })
+  }
+  return messages
+}
+
+/**
+ * 共享组装逻辑：bot_delegations -> delegation 会话消息列表
+ */
+function buildTaskDelegationMessages(del, botName) {
+  const messages = []
+  if (del.task) {
+    messages.push({
+      id: `${del.taskId}:task`,
+      role: 'user',
+      senderName: '调度器',
+      content: del.task,
+      metadata: normalizeMetadata({}),
+      createdAt: del.createdAt,
+    })
+  }
+  if (del.question) {
+    messages.push({
+      id: `${del.taskId}:question`,
+      role: 'assistant',
+      senderName: botName,
+      content: del.question,
+      metadata: normalizeMetadata({}),
+      createdAt: del.createdAt,
+    })
+  }
+  if (del.answer) {
+    messages.push({
+      id: `${del.taskId}:answer`,
+      role: 'user',
+      senderName: '我',
+      content: del.answer,
+      metadata: normalizeMetadata({}),
+      createdAt: del.answeredAt || del.createdAt,
+    })
+  }
+  return messages
+}
+
 function sanitizeToolCallsForStorage(toolCalls) {
   if (!Array.isArray(toolCalls)) return []
   return toolCalls.map((tc) => ({
@@ -441,22 +571,22 @@ export function listBotSessions(botId) {
     })
   }
 
-  // 2) 参与的群聊子会话
+  // 2) 参与的群聊子会话（与 listBotSessionMessages 共用同一套按 botId 精准过滤逻辑）
   const groups = listBotGroupRows()
   for (const g of groups) {
     const members = Array.isArray(g.memberBotIds) ? g.memberBotIds : []
     if (!members.includes(bid)) continue
-    const msgs = listBotGroupMessageRows(g.id, { limit: 500 })
+    const rawMsgs = listBotGroupMessageRows(g.id, { limit: 500 })
+    const msgs = filterGroupMessagesForBot(rawMsgs, bid)
     const lastOwner = [...msgs].reverse().find((m) => m.senderKind === 'owner')
     const lastBotReply = [...msgs].reverse().find((m) => m.senderKind === 'bot' && m.senderId === bid)
-    const lastAnyReply = lastBotReply || [...msgs].reverse().find((m) => m.senderKind === 'bot')
     const lastMsg = msgs[msgs.length - 1]
     sessions.push({
       sessionId: makeGroupBotSessionId(g.id, bid),
       kind: 'group',
       title: g.name || `群聊 ${g.id}`,
       lastAsk: snippet(lastOwner?.content || '', 120),
-      lastReply: snippet(lastAnyReply?.content || '', 120),
+      lastReply: snippet(lastBotReply?.content || '', 120),
       messageCount: msgs.length,
       updatedAt: lastMsg?.createdAt || g.updatedAt || g.createdAt,
       active: false,
@@ -464,7 +594,8 @@ export function listBotSessions(botId) {
     })
   }
 
-  // 3) 后台委派 / DAG 会话（bot_jobs + bot_delegations）
+  // 3) 后台委派 / DAG 会话（bot_jobs + bot_delegations，与 listBotSessionMessages 共用消息组装逻辑）
+  const botName = bot.name || bid
   const jobs = listBotJobRows({ botId: bid, limit: 200 })
   const seenJobIds = new Set()
   for (const job of jobs) {
@@ -472,19 +603,16 @@ export function listBotSessions(botId) {
     const sid = job.sessionId && !job.sessionId.startsWith('home:') && !job.sessionId.startsWith('group:')
       ? job.sessionId
       : `delegation:job:${job.jobId}`
-    const resultText =
-      typeof job.result === 'string'
-        ? job.result
-        : job.result?.card?.output || job.result?.output || job.result?.summary || job.error || ''
+    const jobMsgs = buildJobDelegationMessages(job, botName)
+    const replyMsg = [...jobMsgs].reverse().find((m) => m.role === 'assistant')
     const isActive = job.status === 'running' || job.status === 'queued' || job.status === 'needs_input'
-    const msgCount = (job.task ? 1 : 0) + (resultText ? 1 : 0)
     sessions.push({
       sessionId: sid,
       kind: 'delegation',
       title: snippet(job.task || `任务 ${job.jobId}`, 40),
       lastAsk: snippet(job.task || '', 120),
-      lastReply: snippet(resultText, 120),
-      messageCount: msgCount,
+      lastReply: snippet(replyMsg?.content || '', 120),
+      messageCount: jobMsgs.length,
       updatedAt: job.updatedAt || job.finishedAt || job.startedAt,
       active: isActive,
       jobId: job.jobId,
@@ -494,16 +622,15 @@ export function listBotSessions(botId) {
   const delegations = listBotDelegations({ botId: bid, limit: 200 })
   for (const del of delegations) {
     if (del.jobId && seenJobIds.has(del.jobId)) continue
-    const msgs = Array.isArray(del.messages) ? del.messages : []
+    const delMsgs = buildTaskDelegationMessages(del, botName)
     const lastReply = del.answer || del.question || ''
-    const msgCount = msgs.length > 0 ? msgs.length : 1 + (del.question ? 1 : 0) + (del.answer ? 1 : 0)
     sessions.push({
       sessionId: `delegation:task:${del.taskId}`,
       kind: 'delegation',
       title: snippet(del.task || `委派 ${del.taskId}`, 40),
       lastAsk: snippet(del.task || '', 120),
       lastReply: snippet(lastReply, 120),
-      messageCount: msgCount,
+      messageCount: delMsgs.length,
       updatedAt: del.answeredAt || del.createdAt,
       active: del.status === 'pending',
       ...(del.jobId ? { jobId: del.jobId } : {}),
@@ -563,7 +690,9 @@ export function listBotSessionMessages(botId, sessionId, { limit = 200 } = {}) {
       g.id === sid,
   )
   if (matchedGroup) {
-    const rows = listBotGroupMessageRows(matchedGroup.id, { limit })
+    const rawRows = listBotGroupMessageRows(matchedGroup.id, { limit: Math.max(limit, 500) })
+    const filtered = filterGroupMessagesForBot(rawRows, bid)
+    const rows = limit > 0 && filtered.length > limit ? filtered.slice(-limit) : filtered
     return {
       sessionId: sid,
       kind: 'group',
@@ -604,84 +733,22 @@ export function listBotSessionMessages(botId, sessionId, { limit = 200 } = {}) {
   }
 
   if (job) {
-    const messages = []
-    const fromBotId = typeof job.result === 'object' ? String(job.result?.fromBotId || '').trim() : ''
-    const askSenderName = fromBotId ? resolveBotInfo(fromBotId).name || fromBotId : '调度器'
-    if (job.task) {
-      messages.push({
-        id: `${job.jobId}:ask`,
-        role: 'user',
-        senderName: askSenderName,
-        content: job.task,
-        metadata: normalizeMetadata({}),
-        createdAt: job.startedAt,
-      })
-    }
-    const resultText =
-      typeof job.result === 'string'
-        ? job.result
-        : job.result?.card?.output || job.result?.output || job.result?.summary || ''
-    if (resultText || job.error) {
-      messages.push({
-        id: `${job.jobId}:reply`,
-        role: 'assistant',
-        senderName: botName,
-        content: resultText || `执行失败：${job.error}`,
-        metadata: normalizeMetadata({
-          reasoning: job.result?.reasoning || job.result?.card?.reasoning || '',
-          toolCalls: job.result?.toolCalls || job.result?.card?.toolCalls || [],
-          attachments: [],
-        }),
-        createdAt: job.finishedAt || job.updatedAt || job.startedAt,
-      })
-    }
     return {
       sessionId: sid,
       kind: 'delegation',
       jobId: job.jobId,
-      messages,
+      messages: buildJobDelegationMessages(job, botName),
     }
   }
 
   const taskId = sid.startsWith('delegation:task:') ? sid.slice('delegation:task:'.length) : sid
   const del = getBotDelegation(taskId)
   if (del) {
-    const messages = []
-    if (del.task) {
-      messages.push({
-        id: `${del.taskId}:task`,
-        role: 'user',
-        senderName: '调度器',
-        content: del.task,
-        metadata: normalizeMetadata({}),
-        createdAt: del.createdAt,
-      })
-    }
-    if (del.question) {
-      messages.push({
-        id: `${del.taskId}:question`,
-        role: 'assistant',
-        senderName: botName,
-        content: del.question,
-        metadata: normalizeMetadata({}),
-        createdAt: del.createdAt,
-      })
-    }
-    if (del.answer) {
-      messages.push({
-        id: `${del.taskId}:answer`,
-        role: 'user',
-        senderName: '我',
-        content: del.answer,
-        metadata: normalizeMetadata({}),
-        createdAt: del.answeredAt || del.createdAt,
-      })
-    }
     return {
       sessionId: sid,
       kind: 'delegation',
       ...(del.jobId ? { jobId: del.jobId } : {}),
-      messages,
+      messages: buildTaskDelegationMessages(del, botName),
     }
   }
 

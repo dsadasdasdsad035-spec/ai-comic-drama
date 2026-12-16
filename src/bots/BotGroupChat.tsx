@@ -1688,6 +1688,7 @@ export default function BotGroupChat({
       <section className="bot-gc-main">
         {isBotMode && activeBotProfile ? (
           <BotSessionView
+            key={activeBotProfile.id}
             bot={activeBotProfile}
             initialSessionId={activeConversation?.kind === 'bot' ? activeConversation.initialSessionId : undefined}
             mode="inline"

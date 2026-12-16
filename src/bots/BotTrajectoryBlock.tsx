@@ -118,8 +118,41 @@ export const BotTrajectoryBlock: React.FC<BotTrajectoryBlockProps> = React.memo(
     const safeToolCalls = Array.isArray(toolCalls) ? toolCalls : []
     const [reasoningOpen, setReasoningOpen] = useState<boolean>(isStreaming)
     const [userToggled, setUserToggled] = useState(false)
+    const [toolsOpen, setToolsOpen] = useState(false)
 
     const isReasoningExpanded = userToggled ? reasoningOpen : isStreaming || reasoningOpen
+
+    const toolsSummary = useMemo(() => {
+      const total = safeToolCalls.length
+      if (total === 0) return null
+      let runningCount = 0
+      let errorCount = 0
+      let totalDurationMs = 0
+      let hasDuration = false
+      for (const call of safeToolCalls) {
+        if (call.status === 'running') runningCount += 1
+        else if (call.status === 'error') errorCount += 1
+        if (typeof call.durationMs === 'number' && Number.isFinite(call.durationMs) && call.durationMs >= 0) {
+          totalDurationMs += call.durationMs
+          hasDuration = true
+        }
+      }
+      const doneCount = total - runningCount
+      const status =
+        runningCount > 0 ? 'running' : errorCount > 0 ? 'error' : 'success'
+      const title =
+        runningCount > 0
+          ? `调用工具中 · ${doneCount}/${total}`
+          : `工具调用 · ${total} 项`
+      const durationText = hasDuration ? formatDurationMs(totalDurationMs) : ''
+      const statusMeta =
+        status === 'running'
+          ? { cls: 'is-running', label: '运行中', icon: <Loader2 size={12} className="bp2-spin" /> }
+          : status === 'error'
+            ? { cls: 'is-error', label: '异常', icon: <XCircle size={12} /> }
+            : { cls: 'is-success', label: '成功', icon: <CheckCircle2 size={12} /> }
+      return { title, durationText, statusMeta }
+    }, [safeToolCalls])
 
     if (!trimmedReasoning && safeToolCalls.length === 0) {
       return null
@@ -156,14 +189,41 @@ export const BotTrajectoryBlock: React.FC<BotTrajectoryBlockProps> = React.memo(
           </div>
         )}
 
-        {safeToolCalls.length > 0 && (
-          <div className="bot-traj-tools" role="list" aria-label="工具调用记录">
-            {safeToolCalls.map((call, idx) => (
-              <ToolCallCard
-                key={call.toolCallId || call.id || `${call.name}-${idx}`}
-                call={call}
-              />
-            ))}
+        {toolsSummary && (
+          <div className={`bot-traj-tools-group ${toolsSummary.statusMeta.cls}`}>
+            <button
+              type="button"
+              className="bot-traj-tools-summary"
+              onClick={() => setToolsOpen((v) => !v)}
+              aria-expanded={toolsOpen}
+            >
+              <span className="bot-traj-tools-summary-left">
+                <span className="bot-traj-chevron" aria-hidden="true">
+                  {toolsOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                </span>
+                <Wrench size={12} className="bot-traj-tool-ico" />
+                <span className="bot-traj-tools-summary-title">{toolsSummary.title}</span>
+              </span>
+              <span className="bot-traj-tools-summary-right">
+                <span className={`bot-traj-status-badge ${toolsSummary.statusMeta.cls}`}>
+                  {toolsSummary.statusMeta.icon}
+                  <span>{toolsSummary.statusMeta.label}</span>
+                </span>
+                {toolsSummary.durationText && (
+                  <span className="bot-traj-duration bp2-mono">{toolsSummary.durationText}</span>
+                )}
+              </span>
+            </button>
+            {toolsOpen && (
+              <div className="bot-traj-tools" role="list" aria-label="工具调用记录">
+                {safeToolCalls.map((call, idx) => (
+                  <ToolCallCard
+                    key={call.toolCallId || call.id || `${call.name}-${idx}`}
+                    call={call}
+                  />
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>
