@@ -7247,11 +7247,28 @@ export function createAppHandler({ root }: { root: string }) {
                     send({ type: 'progress', chars: out.chars })
                   }
                 }
+                const tail = decoder.decode()
+                if (tail) {
+                  const out = parser.push(tail)
+                  if (!wantJson) {
+                    const textDelta = (out.deltas || []).join('')
+                    if (textDelta) send({ type: 'text_delta', delta: textDelta })
+                  }
+                  for (const delta of out.toolDeltas || []) {
+                    send({
+                      type: 'tool_call_delta',
+                      index: delta.index,
+                      id: delta.id,
+                      name: delta.name,
+                      delta: delta.delta,
+                    })
+                  }
+                }
                 // 放出被 think 标签检测扣住的尾巴；未闭合的 think 块会被丢弃。
                 parser.flush()
                 const text = parser.text.trim()
                 const toolCalls = parser.finalToolCalls()
-                if (parser.error && !text && !toolCalls.length) {
+                if (parser.error) {
                   send({ type: 'error', message: parser.error.slice(0, 600) })
                   res.end()
                   return

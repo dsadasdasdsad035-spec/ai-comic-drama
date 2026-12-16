@@ -710,7 +710,7 @@ export async function runBotDag({
   callerSessionId = '',
   groupId = '',
   maxConcurrency = 3,
-  nodeTimeoutMs = 120_000,
+  nodeTimeoutMs = 300_000,
   dshBaseUrl,
   internalToken,
   fetchImpl,
@@ -731,7 +731,7 @@ export async function runBotDag({
       botId: String(t?.botId || '').trim(),
       task: String(t?.task || '').trim(),
       dependsOn: Array.isArray(t?.dependsOn) ? t.dependsOn.map(String) : [],
-      timeoutMs: t?.timeoutMs != null ? Number(t.timeoutMs) : Number(nodeTimeoutMs) || 120_000,
+      timeoutMs: t?.timeoutMs != null ? Number(t.timeoutMs) : Number(nodeTimeoutMs) || 300_000,
     })
   }
   for (const node of byId.values()) {

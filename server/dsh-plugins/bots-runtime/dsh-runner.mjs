@@ -400,6 +400,8 @@ export class DshBotRunner {
     let lastAssistantText = ''
     let needsInputTriggered = false
     let lastTurnError = null
+    let maxStepsReached = false
+    let lastFinishReason = undefined
     const listeners = []
     const toolCallStartTimes = new Map()
 
@@ -612,12 +614,18 @@ export class DshBotRunner {
               sessionId,
             })
           }
-        } else if (frame?.type === 'end' && (frame?.outcome?.kind === 'error' || frame?.outcome?.kind === 'abandoned')) {
-          const errObj = frame.outcome.error || frame.outcome.failure || frame.outcome
-          if (frame.outcome.kind === 'error' || !abortController.signal.aborted) {
-            lastTurnError = {
-              code: String(errObj?.code || 'LLM_STREAM_ERROR'),
-              message: String(errObj?.message || 'LLM 流式调用失败'),
+        } else if (frame?.type === 'end') {
+          const fr = frame?.outcome?.finishReason ?? frame?.finishReason
+          if (fr != null && String(fr).trim()) {
+            lastFinishReason = String(fr).trim()
+          }
+          if (frame?.outcome?.kind === 'error' || frame?.outcome?.kind === 'abandoned') {
+            const errObj = frame.outcome.error || frame.outcome.failure || frame.outcome
+            if (frame.outcome.kind === 'error' || !abortController.signal.aborted) {
+              lastTurnError = {
+                code: String(errObj?.code || 'LLM_STREAM_ERROR'),
+                message: String(errObj?.message || 'LLM 流式调用失败'),
+              }
             }
           }
         }
@@ -666,7 +674,10 @@ export class DshBotRunner {
             if (type === 'step/start') {
               stepCount += 1
               currentStepText = ''
+              finalAssistantText = ''
+              lastTurnError = null
               if (stepCount > maxSteps) {
+                maxStepsReached = true
                 try {
                   agent.cancel?.('user')
                 } catch {
@@ -724,6 +735,9 @@ export class DshBotRunner {
               })
             } else if (type === 'assistant/message') {
               const msg = event?.data?.message || event?.message
+              if (msg?.finishReason != null && String(msg.finishReason).trim()) {
+                lastFinishReason = String(msg.finishReason).trim()
+              }
               const { text, hasToolCalls } = inspectAssistantMessage(msg)
               if (text.trim()) {
                 lastAssistantText = text
@@ -788,7 +802,7 @@ export class DshBotRunner {
           lastAssistantText ||
           extractLastAssistantText(agent.session) ||
           lastNonEmptyStepText
-        if (lastTurnError && !finalAssistantText) {
+        if (lastTurnError) {
           emit({
             type: 'error',
             code: lastTurnError.code || 'BOT_EXECUTION_FAILED',
@@ -798,6 +812,7 @@ export class DshBotRunner {
             sessionId,
           })
         } else {
+          const truncated = Boolean(maxStepsReached || lastFinishReason === 'length')
           emit({
             type: 'done',
             output: finalReply,
@@ -805,6 +820,9 @@ export class DshBotRunner {
             text: finalReply,
             steps: stepCount,
             aborted: abortController.signal.aborted,
+            ...(maxStepsReached ? { maxStepsReached: true } : {}),
+            ...(truncated ? { truncated: true } : {}),
+            ...(lastFinishReason ? { finishReason: lastFinishReason } : {}),
             jobId,
             botId,
             sessionId,

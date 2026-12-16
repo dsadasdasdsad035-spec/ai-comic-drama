@@ -757,6 +757,9 @@ export async function executeDshBot({
       const cleanToolCalls = Array.isArray(frame.toolCalls)
         ? frame.toolCalls
         : toolCalls.map(({ _startedAt, ...rest }) => rest)
+      const finishReason = frame.finishReason != null ? String(frame.finishReason) : undefined
+      const maxStepsReached = Boolean(frame.maxStepsReached)
+      const truncated = Boolean(frame.truncated || maxStepsReached || finishReason === 'length')
       doneResult = {
         output,
         reasoning: String(frame.reasoning ?? accumulatedReasoning),
@@ -766,6 +769,9 @@ export async function executeDshBot({
         toolCalls: cleanToolCalls,
         messages: finalMessages,
         sessionId: String(frame.sessionId || sessionId || ''),
+        ...(frame.truncated !== undefined || truncated ? { truncated } : {}),
+        ...(frame.maxStepsReached !== undefined || maxStepsReached ? { maxStepsReached } : {}),
+        ...(finishReason !== undefined ? { finishReason } : {}),
       }
       return
     }
@@ -856,22 +862,20 @@ export async function executeDshBot({
     return doneResult
   }
 
-  const fallbackOutput = accumulatedText.trim()
-  if (fallbackOutput) {
-    return {
-      output: fallbackOutput,
-      reasoning: accumulatedReasoning,
-      modelUsed,
-      steps,
-      toolLogs,
-      toolCalls: toolCalls.map(({ _startedAt, ...rest }) => rest),
-      messages: finalMessages,
-      sessionId: String(sessionId || ''),
-    }
-  }
+  const partialText = accumulatedText.trim()
+  const preview = partialText.length > 160 ? `${partialText.slice(0, 160)}…` : partialText
+  const incompleteMsg = partialText
+    ? `dsh-bots 流式响应提前结束且未收到 done 帧（已收到 ${partialText.length} 字符：${preview}）`
+    : 'dsh-bots 流式响应提前结束且未返回 done 或有效输出'
 
-  throw new DshBotsClientError('dsh-bots 流式响应提前结束且未返回 done 或有效输出', {
+  throw new DshBotsClientError(incompleteMsg, {
     code: 'DSH_STREAM_INCOMPLETE',
     statusCode: 502,
+    details: {
+      accumulatedLength: partialText.length,
+      accumulatedPreview: preview,
+      steps,
+      sessionId: String(sessionId || ''),
+    },
   })
 }

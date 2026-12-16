@@ -106,16 +106,24 @@ export function createOpenAIGateway({ baseUrl, getModels, getCreativeMaxTokens, 
     }
 
     const stream = Boolean(body.stream)
+    const parsePositiveInt = (v) => {
+      if (typeof v === 'number' && Number.isInteger(v) && v > 0) return v
+      if (typeof v === 'string' && /^[1-9]\d*$/.test(v.trim())) return Number(v.trim())
+      return NaN
+    }
+    const clientMaxTokens = parsePositiveInt(body.max_tokens ?? body.max_completion_tokens)
     const creativeMaxTokens = typeof getCreativeMaxTokens === 'function' ? Number(getCreativeMaxTokens()) : NaN
+    const effectiveMaxTokens = Number.isFinite(clientMaxTokens)
+      ? clientMaxTokens
+      : Number.isFinite(creativeMaxTokens) && creativeMaxTokens > 0
+        ? Math.floor(creativeMaxTokens)
+        : 16384
     const upstreamBody = {
       messages: body.messages,
       tools: body.tools,
       modelKey: resolved.modelKey,
       ...(resolved.tier ? { tier: resolved.tier } : {}),
-      // 留空就不带：`max_tokens` 缺失等于交给渠道默认上限
-      ...(Number.isFinite(creativeMaxTokens) && creativeMaxTokens > 0
-        ? { maxTokens: Math.floor(creativeMaxTokens) }
-        : {}),
+      maxTokens: effectiveMaxTokens,
       stream: true,
     }
 
@@ -185,7 +193,15 @@ export function createOpenAIGateway({ baseUrl, getModels, getCreativeMaxTokens, 
     const modelId = resolved.id
 
     if (!stream) {
-      const result = await collect(upstream, res)
+      let result
+      try {
+        result = await collect(upstream)
+      } catch (e) {
+        const status = Number(e?.statusCode) || 502
+        const code = e?.code || 'upstream_error'
+        sendJson(res, status, errorBody(e?.message || '上游流中途异常断开', 'api_error', code))
+        return
+      }
       sendJson(res, 200, {
         id,
         object: 'chat.completion',
@@ -208,7 +224,7 @@ export function createOpenAIGateway({ baseUrl, getModels, getCreativeMaxTokens, 
                   }
                 : {}),
             },
-            finish_reason: result.toolCalls.length ? 'tool_calls' : 'stop',
+            finish_reason: result.finishReason || (result.toolCalls.length ? 'tool_calls' : 'stop'),
           },
         ],
         ...(result.usage ? { usage: result.usage } : {}),
@@ -239,6 +255,7 @@ export function createOpenAIGateway({ baseUrl, getModels, getCreativeMaxTokens, 
     const streamedToolIndexes = new Set()
     let text = ''
     let finishReason = ''
+    let receivedDone = false
     let errored = false
 
     const reader = upstream.body?.getReader()
@@ -321,10 +338,12 @@ export function createOpenAIGateway({ baseUrl, getModels, getCreativeMaxTokens, 
                 ],
               })
             }
-            finishReason = toolCalls.length ? 'tool_calls' : 'stop'
+            const rawFinishReason = typeof event.finishReason === 'string' ? event.finishReason.trim() : ''
+            finishReason = rawFinishReason || (toolCalls.length ? 'tool_calls' : 'stop')
             if (event.usage && body.stream_options?.include_usage) {
               write({ id, object: 'chat.completion.chunk', created, model: modelId, choices: [], usage: event.usage })
             }
+            receivedDone = true
             finished = true
           } else if (event.type === 'error') {
             errored = true
@@ -334,22 +353,37 @@ export function createOpenAIGateway({ baseUrl, getModels, getCreativeMaxTokens, 
           }
         }
       }
-      while (!finished) {
-        const { value, done } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n')
-        let at
-        while ((at = buffer.indexOf('\n\n')) >= 0) {
-          const frame = buffer.slice(0, at)
-          buffer = buffer.slice(at + 2)
-          processFrame(frame)
-          if (finished) break
+      try {
+        while (!finished) {
+          const { value, done } = await reader.read()
+          if (done) break
+          buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n')
+          let at
+          while ((at = buffer.indexOf('\n\n')) >= 0) {
+            const frame = buffer.slice(0, at)
+            buffer = buffer.slice(at + 2)
+            processFrame(frame)
+            if (finished) break
+          }
+        }
+        if (!finished) {
+          buffer += decoder.decode().replace(/\r\n/g, '\n')
+          if (buffer.trim()) processFrame(buffer)
+        }
+      } catch (e) {
+        if (!errored && !receivedDone) {
+          errored = true
+          const msg = e?.message ? `上游流中途异常断开：${e.message}` : '上游流中途异常断开'
+          log(`[gateway] ${msg}`)
+          write(errorBody(msg, 'api_error', 'upstream_stream_interrupted'))
         }
       }
-      if (!finished) {
-        buffer += decoder.decode().replace(/\r\n/g, '\n')
-        if (buffer.trim()) processFrame(buffer)
-      }
+    }
+
+    if (!errored && !receivedDone) {
+      errored = true
+      log('[gateway] 上游流在收到 done 事件前异常断开')
+      write(errorBody('上游流中途异常断开，未收到完成信号', 'api_error', 'upstream_stream_interrupted'))
     }
 
     if (!errored) {
@@ -360,19 +394,26 @@ export function createOpenAIGateway({ baseUrl, getModels, getCreativeMaxTokens, 
         model: modelId,
         choices: [{ index: 0, delta: {}, finish_reason: finishReason || 'stop' }],
       })
+      if (res.writableEnded || res.destroyed) return
+      res.write(sseFrame(STREAM_DONE))
     }
     if (res.writableEnded || res.destroyed) return
-    res.write(sseFrame(STREAM_DONE))
     res.end()
   }
 
   /** 非流式：把 SSE 读完拼成一次完整结果 */
   async function collect(upstream) {
-    const out = { text: '', toolCalls: [], usage: undefined }
+    const out = { text: '', toolCalls: [], usage: undefined, finishReason: '' }
     const reader = upstream.body?.getReader()
-    if (!reader) return out
+    if (!reader) {
+      const err = new Error('上游响应流为空')
+      err.statusCode = 502
+      err.code = 'upstream_stream_interrupted'
+      throw err
+    }
     const decoder = new TextDecoder()
     let buffer = ''
+    let receivedDone = false
     const processFrame = (frame) => {
       for (const line of frame.split('\n')) {
         const trimmed = line.replace(/\r$/, '')
@@ -389,9 +430,16 @@ export function createOpenAIGateway({ baseUrl, getModels, getCreativeMaxTokens, 
         else if (event.type === 'done') {
           if (typeof event.text === 'string' && event.text.length >= out.text.length) out.text = event.text
           if (Array.isArray(event.toolCalls)) out.toolCalls = event.toolCalls
+          if (typeof event.finishReason === 'string' && event.finishReason.trim()) {
+            out.finishReason = event.finishReason.trim()
+          }
           if (event.usage) out.usage = event.usage
+          receivedDone = true
         } else if (event.type === 'error') {
-          throw new Error(event.message || '模型调用失败')
+          const err = new Error(event.message || '模型调用失败')
+          err.statusCode = 502
+          err.code = event.kind || 'upstream_error'
+          throw err
         }
       }
     }
@@ -408,6 +456,12 @@ export function createOpenAIGateway({ baseUrl, getModels, getCreativeMaxTokens, 
     }
     buffer += decoder.decode().replace(/\r\n/g, '\n')
     if (buffer.trim()) processFrame(buffer)
+    if (!receivedDone) {
+      const err = new Error('上游流中途异常断开，未收到完成信号')
+      err.statusCode = 502
+      err.code = 'upstream_stream_interrupted'
+      throw err
+    }
     return out
   }
 

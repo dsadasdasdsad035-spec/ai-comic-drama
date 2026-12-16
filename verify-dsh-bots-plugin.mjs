@@ -116,6 +116,29 @@ async function startMockDshRuntime() {
         if (!res.writableEnded) res.write(`${JSON.stringify(obj)}\n`)
       }
 
+      // 场景：流式响应提前断开且未发 done 帧（验证不会静默返回半截文本）
+      if (String(body.task || '').includes('__INCOMPLETE_STREAM__')) {
+        writeFrame({ type: 'delta', step: 1, delta: '这是一段尚未完成的半截回复' })
+        res.end()
+        return
+      }
+
+      // 场景：done 帧携带 truncated / maxStepsReached / finishReason 字段
+      if (String(body.task || '').includes('__TRUNCATED_DONE__')) {
+        writeFrame({ type: 'delta', step: 1, delta: '达到长度或步数上限的输出' })
+        writeFrame({
+          type: 'done',
+          output: '达到长度或步数上限的输出',
+          modelUsed: 'dsh-mock-model',
+          steps: 3,
+          truncated: true,
+          maxStepsReached: true,
+          finishReason: 'length',
+        })
+        res.end()
+        return
+      }
+
       // 场景：长耗时任务，用于测试 cancel
       if (String(body.task || '').includes('__SLOW_CANCEL__')) {
         writeFrame({ type: 'delta', step: 1, delta: '开始执行长任务...' })
@@ -256,6 +279,36 @@ try {
     assert.equal(health.ok, true)
     assert.equal(health.plugin, 'dsh-plugin-bots-runtime')
     ok('健康检查：GET /internal/dsh-bots/health 返回 200 OK')
+
+    // 3b-2. NDJSON 流提前断开未发 done 帧：必须抛出 DSH_STREAM_INCOMPLETE，不得静默返回半截文本
+    let incompleteErr = null
+    try {
+      await executeDshBot({
+        botId: TEST_BOT_ID,
+        task: '__INCOMPLETE_STREAM__',
+        sessionId: 'sess-incomplete-stream',
+      })
+    } catch (e) {
+      incompleteErr = e
+    }
+    assert.ok(incompleteErr instanceof DshBotsClientError, '流提前断开应抛出 DshBotsClientError')
+    assert.equal(incompleteErr.code, 'DSH_STREAM_INCOMPLETE')
+    assert.ok(incompleteErr.details?.accumulatedLength > 0, '错误上下文应包含已收集文本长度')
+    assert.ok(
+      String(incompleteErr.details?.accumulatedPreview || '').includes('半截回复'),
+      '错误上下文应包含已收集文本摘要',
+    )
+
+    // 3b-3. done 帧透传 truncated / maxStepsReached / finishReason
+    const truncatedRes = await executeDshBot({
+      botId: TEST_BOT_ID,
+      task: '__TRUNCATED_DONE__',
+      sessionId: 'sess-truncated-done',
+    })
+    assert.equal(truncatedRes.truncated, true)
+    assert.equal(truncatedRes.maxStepsReached, true)
+    assert.equal(truncatedRes.finishReason, 'length')
+    ok('流式收口保护：提前断流抛 DSH_STREAM_INCOMPLETE，done 帧 truncated/maxStepsReached/finishReason 完整透传')
 
     // 3c. 流式事件映射 + 群聊 @Bot 回复
     const receivedEvents = []
@@ -421,6 +474,38 @@ try {
             queueMicrotask(() => {
               if (cancelled) return
               emitCtxEvent('session/event', agent.session, { type: 'step/start' })
+              if (text.includes('__REAL_STEP_ERROR__')) {
+                // 第 1 步先产出正常文本，第 2 步发生错误，验证不被第 1 步旧文本掩盖
+                emitCtxEvent('session/event', agent.session, {
+                  type: 'assistant/message',
+                  data: { message: { role: 'assistant', content: [{ type: 'text', text: '第一步旧文本' }] } },
+                })
+                emitCtxEvent('session/event', agent.session, { type: 'step/start' })
+                emitCtxEvent('session/event', agent.session, {
+                  type: 'turn/end',
+                  data: { reason: { kind: 'error', error: { code: 'STEP2_FAIL', message: '第二步执行失败' } } },
+                })
+                if (idleResolve) {
+                  const r = idleResolve
+                  idleResolve = null
+                  r()
+                }
+                return
+              }
+              if (text.includes('__REAL_MAX_STEPS__')) {
+                // 第 1 步产出文本，随后触发第 2 步超过 maxSteps=1
+                emitCtxEvent('agent/stream', {
+                  agent,
+                  frame: { type: 'chunk', chunk: { type: 'text-delta', delta: '达到步数上限前的输出' } },
+                })
+                emitCtxEvent('session/event', agent.session, { type: 'step/start' })
+                if (idleResolve) {
+                  const r = idleResolve
+                  idleResolve = null
+                  r()
+                }
+                return
+              }
               if (text.includes('__REAL_ASK__')) {
                 realRunner.signalNeedsInput(agentId, {
                   question: '真实插件追问：确认发布？',
@@ -542,7 +627,34 @@ try {
     assert.equal(cancelResReal.ok, true)
     assert.equal(cancelResReal.cancelled, false)
 
-    ok('真实轨道 A 插件联调：health / 401 鉴权 / execute NDJSON / needs_input / cancel 全部通过')
+    // 4e-2. dsh-runner 后续步骤出错时不被旧步骤文本掩盖，稳定发出 error 帧
+    let stepErr = null
+    try {
+      await executeDshBot({
+        botId: TEST_BOT_ID,
+        task: '__REAL_STEP_ERROR__',
+        sessionId: 'sess-real-step-error',
+        jobId: 'job-real-step-error',
+      })
+    } catch (e) {
+      stepErr = e
+    }
+    assert.ok(stepErr instanceof DshBotsClientError, '后续步骤出错应抛出 DshBotsClientError 而非返回旧步骤文本')
+    assert.equal(stepErr.code, 'STEP2_FAIL')
+
+    // 4e-3. dsh-runner 触发 maxSteps 上限时，done 帧透传 maxStepsReached: true 与 truncated: true
+    const maxStepsRes = await executeDshBot({
+      botId: TEST_BOT_ID,
+      task: '__REAL_MAX_STEPS__',
+      sessionId: 'sess-real-max-steps',
+      jobId: 'job-real-max-steps',
+      maxSteps: 1,
+    })
+    assert.equal(maxStepsRes.maxStepsReached, true)
+    assert.equal(maxStepsRes.truncated, true)
+    assert.ok(maxStepsRes.output.includes('达到步数上限前的输出'))
+
+    ok('真实轨道 A 插件联调：health / 401 鉴权 / execute NDJSON / needs_input / cancel / 后续步骤报错与 maxSteps 透传全部通过')
 
     // 4f. 动态生效（免重启）：修改 SOUL / model / memoryEnabled / knowledgeBaseIds / skills / mcpServers / workspaceMode
     const dynBotId = 'dyn-hot-reload-bot'
