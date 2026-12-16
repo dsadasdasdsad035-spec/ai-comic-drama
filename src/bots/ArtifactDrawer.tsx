@@ -1,8 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, RefreshCw, X } from 'lucide-react'
-import { getBotArtifactApi, listBotArtifactsApi } from './botP2Api'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowLeft, FolderOpen, RefreshCw, X } from 'lucide-react'
+import { getBotArtifactApi, listBotArtifactsApi, openBotArtifactFolderApi } from './botP2Api'
 import type { BotArtifact } from './botP2Types'
-import { InlineArtifactCard } from './InlineArtifactCard'
+import { formatFileSize, InlineArtifactCard, resolveArtifactMeta } from './InlineArtifactCard'
 import './botP2.css'
 
 export interface ArtifactDrawerProps {
@@ -11,6 +11,8 @@ export interface ArtifactDrawerProps {
   itemId?: number | null
   sessionId?: string
   groupId?: string
+  /** 可选：打开抽屉时自动定位并预览的 Artifact ID */
+  initialArtifactId?: string | null
   /** 可选：由外部直接传入列表时优先使用，否则自动拉取后端 */
   artifacts?: BotArtifact[]
 }
@@ -61,6 +63,7 @@ export const ArtifactDrawer: React.FC<ArtifactDrawerProps> = ({
   itemId,
   sessionId,
   groupId,
+  initialArtifactId,
   artifacts: externalArtifacts,
 }) => {
   const [items, setItems] = useState<BotArtifact[]>(externalArtifacts || [])
@@ -70,11 +73,59 @@ export const ArtifactDrawer: React.FC<ArtifactDrawerProps> = ({
   const [keyword, setKeyword] = useState('')
   const [selected, setSelected] = useState<BotArtifact | null>(null)
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null)
+  const [openingRootFolder, setOpeningRootFolder] = useState(false)
+  const [drawerNotice, setDrawerNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
+  const noticeTimerRef = useRef<number | null>(null)
+  const appliedInitialIdRef = useRef<string | null>(null)
+  const filterStateRef = useRef({ filterKind, keyword })
+  filterStateRef.current = { filterKind, keyword }
 
-  const loadList = useCallback(async () => {
+  const showDrawerNotice = useCallback((kind: 'ok' | 'err', text: string) => {
+    setDrawerNotice({ kind, text })
+    if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current)
+    noticeTimerRef.current = window.setTimeout(() => setDrawerNotice(null), 2800)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current)
+    }
+  }, [])
+
+  const handleOpenRootFolder = useCallback(async () => {
+    if (openingRootFolder) return
+    setOpeningRootFolder(true)
+    try {
+      const res = await openBotArtifactFolderApi()
+      showDrawerNotice('ok', res.message || '已打开交付物文件夹')
+    } catch (err) {
+      showDrawerNotice('err', err instanceof Error ? err.message : '打开交付物文件夹失败')
+    } finally {
+      setOpeningRootFolder(false)
+    }
+  }, [openingRootFolder, showDrawerNotice])
+
+  const handleSelectArtifact = useCallback(
+    async (art: BotArtifact) => {
+      setSelected(art)
+      setSelectedVersion(art.version ?? 1)
+      if (!art.content && !externalArtifacts) {
+        try {
+          const full = await getBotArtifactApi(art.id)
+          setSelected(full)
+          setSelectedVersion(full.version ?? 1)
+        } catch {
+          // 保留已有摘要
+        }
+      }
+    },
+    [externalArtifacts],
+  )
+
+  const loadList = useCallback(async (): Promise<BotArtifact[]> => {
     if (externalArtifacts) {
       setItems(externalArtifacts)
-      return
+      return externalArtifacts
     }
     setLoading(true)
     setError(null)
@@ -87,18 +138,60 @@ export const ArtifactDrawer: React.FC<ArtifactDrawerProps> = ({
         limit: 100,
       })
       setItems(list)
+      return list
     } catch (err) {
       setError(err instanceof Error ? err.message : '加载 Artifact 列表失败')
+      return []
     } finally {
       setLoading(false)
     }
   }, [externalArtifacts, itemId, sessionId, groupId])
 
   useEffect(() => {
-    if (open) {
-      void loadList()
+    if (!open) {
+      appliedInitialIdRef.current = null
+      return
     }
-  }, [open, loadList])
+    let cancelled = false
+    void (async () => {
+      const list = await loadList()
+      if (cancelled) return
+      if (initialArtifactId && appliedInitialIdRef.current !== initialArtifactId) {
+        appliedInitialIdRef.current = initialArtifactId
+        const found = list.find((art) => art.id === initialArtifactId)
+        if (found) {
+          const { filterKind: curKind, keyword: curKeyword } = filterStateRef.current
+          const q = curKeyword.trim().toLowerCase()
+          const matchesFilter =
+            (curKind === 'all' || found.kind === curKind) &&
+            (!q ||
+              (found.title || '').toLowerCase().includes(q) ||
+              formatSource(found).toLowerCase().includes(q) ||
+              found.kind.toLowerCase().includes(q))
+          if (!matchesFilter) {
+            setFilterKind('all')
+            setKeyword('')
+          }
+          void handleSelectArtifact(found)
+        } else if (!externalArtifacts) {
+          setFilterKind('all')
+          setKeyword('')
+          try {
+            const full = await getBotArtifactApi(initialArtifactId)
+            if (!cancelled && full) {
+              setSelected(full)
+              setSelectedVersion(full.version ?? 1)
+            }
+          } catch {
+            // 未找到则停留在列表态
+          }
+        }
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [open, initialArtifactId, loadList, handleSelectArtifact, externalArtifacts])
 
   useEffect(() => {
     if (!open) return
@@ -124,20 +217,6 @@ export const ArtifactDrawer: React.FC<ArtifactDrawerProps> = ({
       )
     })
   }, [items, filterKind, keyword])
-
-  const handleSelectArtifact = async (art: BotArtifact) => {
-    setSelected(art)
-    setSelectedVersion(art.version ?? 1)
-    if (!art.content && !externalArtifacts) {
-      try {
-        const full = await getBotArtifactApi(art.id)
-        setSelected(full)
-        setSelectedVersion(full.version ?? 1)
-      } catch {
-        // 保留已有摘要
-      }
-    }
-  }
 
   const activeArtifact: BotArtifact | null = useMemo(() => {
     if (!selected) return null
@@ -184,6 +263,16 @@ export const ArtifactDrawer: React.FC<ArtifactDrawerProps> = ({
             </h3>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <button
+              type="button"
+              className="bp2-btn bp2-btn-sm"
+              onClick={() => void handleOpenRootFolder()}
+              disabled={openingRootFolder}
+              title="在系统文件管理器中打开交付物总目录"
+            >
+              <FolderOpen size={13} />
+              <span>{openingRootFolder ? '打开中…' : '打开交付物文件夹'}</span>
+            </button>
             {!externalArtifacts && (
               <button
                 type="button"
@@ -205,6 +294,12 @@ export const ArtifactDrawer: React.FC<ArtifactDrawerProps> = ({
             </button>
           </div>
         </div>
+
+        {drawerNotice && (
+          <div className={`bp2-art-toast ${drawerNotice.kind === 'ok' ? 'is-ok' : 'is-err'}`} role="status">
+            {drawerNotice.text}
+          </div>
+        )}
 
         {!selected && (
           <div className="bp2-drawer-controls">
@@ -265,24 +360,33 @@ export const ArtifactDrawer: React.FC<ArtifactDrawerProps> = ({
           ) : filtered.length === 0 ? (
             <div className="bp2-empty">暂无匹配的 Artifact 交付物</div>
           ) : (
-            filtered.map((art) => (
-              <button
-                key={art.id}
-                type="button"
-                className="bp2-art-list-item"
-                onClick={() => void handleSelectArtifact(art)}
-              >
-                <div className="bp2-art-list-top">
-                  <span className="bp2-art-badge">{KIND_BADGE[art.kind] || art.kind.toUpperCase()}</span>
-                  <span className="bp2-art-title">{art.title || '未命名 Artifact'}</span>
-                  <span className="bp2-art-version">v{art.version ?? 1}</span>
-                </div>
-                <div className="bp2-art-list-bottom">
-                  <span>{formatSource(art)}</span>
-                  <span className="bp2-mono">{formatTime(art.updatedAt || art.createdAt)}</span>
-                </div>
-              </button>
-            ))
+            filtered.map((art) => {
+              const resolved = resolveArtifactMeta(art)
+              const sizeStr = formatFileSize(resolved.sizeBytes)
+              return (
+                <button
+                  key={art.id}
+                  type="button"
+                  className="bp2-art-list-item"
+                  onClick={() => void handleSelectArtifact(art)}
+                >
+                  <div className="bp2-art-list-top">
+                    <span className="bp2-art-badge">
+                      {resolved.badgeText || KIND_BADGE[art.kind] || art.kind.toUpperCase()}
+                    </span>
+                    <span className="bp2-art-title">{art.title || resolved.filename || '未命名 Artifact'}</span>
+                    <span className="bp2-art-version">v{art.version ?? 1}</span>
+                  </div>
+                  <div className="bp2-art-list-bottom">
+                    <span>
+                      {formatSource(art)}
+                      {sizeStr ? ` · ${sizeStr}` : ''}
+                    </span>
+                    <span className="bp2-mono">{formatTime(art.updatedAt || art.createdAt)}</span>
+                  </div>
+                </button>
+              )
+            })
           )}
         </div>
       </aside>

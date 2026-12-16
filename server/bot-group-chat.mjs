@@ -15,13 +15,165 @@ import {
   getBotGroupMessageRow,
   getBotGroupRow,
   insertBotGroupMessage,
+  linkGroupMessageArtifact,
   linkGroupMessageItem,
   listBotGroupMessageRows,
   listBotGroupRows,
   updateBotGroupRow,
 } from './bot-db.mjs'
+import { createBotArtifact, getBotArtifact } from './bot-artifacts.mjs'
 import { publishBotEvent } from './bot-event-bus.mjs'
 import { delegateToBot } from './bot-orchestrator.mjs'
+
+function stripInlineMarkdown(line) {
+  return String(line || '')
+    .replace(/^#{1,6}\s+/, '')
+    .replace(/[*_`~]/g, '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function extractFirstHeading(text) {
+  const lines = String(text || '').split(/\r?\n/)
+  let inFence = false
+  for (const raw of lines) {
+    const line = raw.trim()
+    if (line.startsWith('```')) {
+      inFence = !inFence
+      continue
+    }
+    if (inFence) continue
+    const m = line.match(/^#{1,2}\s+(.+)$/)
+    if (m && m[1]) {
+      const clean = stripInlineMarkdown(m[1]).slice(0, 60)
+      if (clean) return clean
+    }
+  }
+  return ''
+}
+
+function extractHtmlTitle(html) {
+  const titleMatch = String(html || '').match(/<title[^>]*>([\s\S]*?)<\/title>/i)
+  if (titleMatch?.[1]) {
+    const clean = titleMatch[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim().slice(0, 60)
+    if (clean) return clean
+  }
+  const h1Match = String(html || '').match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)
+  if (h1Match?.[1]) {
+    const clean = h1Match[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim().slice(0, 60)
+    if (clean) return clean
+  }
+  return ''
+}
+
+function extractSummarySnippet(text, maxLen = 40) {
+  const lines = String(text || '').split(/\r?\n/)
+  for (const raw of lines) {
+    const line = raw.trim()
+    if (!line || line.startsWith('```')) continue
+    const clean = stripInlineMarkdown(line)
+    if (clean) return clean.slice(0, maxLen)
+  }
+  return ''
+}
+
+function extractLongestHtmlFence(text) {
+  const re = /```(?:html|htm)\s*\r?\n([\s\S]*?)```/gi
+  let best = ''
+  let m
+  while ((m = re.exec(String(text || ''))) !== null) {
+    const body = String(m[1] || '').trim()
+    if (body.length > best.length) best = body
+  }
+  return best
+}
+
+function isFullHtmlDocument(text) {
+  const t = String(text || '').trim()
+  if (!t) return false
+  return /(?:<!doctype\s+html|<html[\s>])/i.test(t) && /<\/html>/i.test(t)
+}
+
+/**
+ * 检测 Bot 回复是否包含实质性交付内容；若命中则返回可直接传给 createBotArtifact 的规格，否则返回 null。
+ */
+export function detectDeliverableFromContent(content, { senderName = '' } = {}) {
+  const text = String(content || '').trim()
+  if (!text || text.startsWith('执行失败：') || text === '（无输出）') return null
+  const label = String(senderName || 'Bot').trim() || 'Bot'
+
+  // 1. 完整 HTML 代码块或 HTML 文档
+  const fencedHtml = extractLongestHtmlFence(text)
+  if (fencedHtml && (fencedHtml.length >= 60 || /<(?:html|body|div|section|main|table|svg|canvas|script|style)[\s>]/i.test(fencedHtml))) {
+    const htmlTitle = extractHtmlTitle(fencedHtml) || extractFirstHeading(text)
+    const title = htmlTitle || `${label} 交付：HTML 预览`
+    return {
+      kind: 'html',
+      title,
+      content: fencedHtml,
+      summary: extractSummarySnippet(text, 120) || title,
+    }
+  }
+  if (isFullHtmlDocument(text)) {
+    const htmlTitle = extractHtmlTitle(text)
+    const title = htmlTitle || `${label} 交付：HTML 文档`
+    return {
+      kind: 'html',
+      title,
+      content: text,
+      summary: title,
+    }
+  }
+
+  // 2. Markdown 报告 / 方案 / 表格 / ≥ 300 字结构化交付
+  const hasHeading = /^#{1,3}\s+.+/m.test(text)
+  const hasTable = /\|.+\|\s*\r?\n\|\s*:?-{2,}/m.test(text)
+  const hasList = /^(?:[-*+]|\d+\.)\s+.+/m.test(text)
+  const hasCodeBlock = /```[\s\S]*?```/.test(text)
+  const hasMultiParagraph = text.split(/\r?\n\s*\r?\n/).filter((p) => p.trim()).length >= 2
+
+  const isSubstantialMarkdown =
+    hasTable ||
+    (hasHeading && (text.length >= 80 || hasList || hasCodeBlock)) ||
+    (text.length >= 300 && (hasHeading || hasList || hasCodeBlock || hasMultiParagraph || text.length >= 300))
+
+  if (!isSubstantialMarkdown) return null
+
+  const heading = extractFirstHeading(text)
+  const snippet = extractSummarySnippet(text, 36)
+  const title = heading || `${label} 交付：${snippet || 'Markdown 文档'}`
+  return {
+    kind: 'markdown',
+    title,
+    content: text,
+    summary: extractSummarySnippet(text, 120) || title,
+  }
+}
+
+function buildArtifactSpecFromMessage(msg, { title = '', kind = '' } = {}) {
+  const senderLabel = msg.senderName || msg.senderId || '成员'
+  const detected = detectDeliverableFromContent(msg.content, { senderName: senderLabel })
+  const cleanTitle = String(title || '').trim()
+  const cleanKind = String(kind || '').trim().toLowerCase()
+
+  if (detected) {
+    return {
+      kind: cleanKind || detected.kind,
+      title: cleanTitle || detected.title,
+      content: cleanKind && cleanKind !== 'html' ? msg.content : detected.content,
+      summary: detected.summary,
+    }
+  }
+
+  const snippet = extractSummarySnippet(msg.content, 36) || `消息 #${msg.id}`
+  return {
+    kind: cleanKind || 'markdown',
+    title: cleanTitle || `${senderLabel} 交付：${snippet}`,
+    content: String(msg.content || ''),
+    summary: extractSummarySnippet(msg.content, 120) || snippet,
+  }
+}
 
 function resolveMemberExperts(memberBotIds) {
   const all = listAllExperts()
@@ -214,8 +366,8 @@ export async function sendBotGroupMessage({
           : `执行失败：${res.error || '未知错误'}`
         const nextMentions = extractGroupMentions(replyText, group.members).filter((id) => id !== current.botId)
 
-        // 每个 Bot 完成后立即落库并推送 SSE 回群，无需等待同层最慢的 Bot
-        const botMsg = insertBotGroupMessage({
+        // 每个 Bot 完成后立即落库；若包含实质性交付则自动沉淀为 Artifact 并回写 artifactId
+        let botMsg = insertBotGroupMessage({
           groupId: group.id,
           senderKind: 'bot',
           senderId: current.botId,
@@ -224,6 +376,38 @@ export async function sendBotGroupMessage({
           mentions: nextMentions,
           relayDepth: current.depth,
         })
+
+        if (res.ok) {
+          try {
+            const spec = detectDeliverableFromContent(replyText, {
+              senderName: expert?.name || current.botId,
+            })
+            if (spec) {
+              const artifact = createBotArtifact({
+                title: spec.title,
+                kind: spec.kind,
+                content: spec.content,
+                summary: spec.summary,
+                metadata: {
+                  source: 'group_chat_auto',
+                  groupId: group.id,
+                  groupName: group.name,
+                  messageId: botMsg.id,
+                  senderId: current.botId,
+                  senderName: expert?.name || current.botId,
+                },
+                sessionId: group.sessionId,
+                groupId: group.id,
+                createdBy: current.botId,
+              })
+              const linked = linkGroupMessageArtifact(botMsg.id, artifact.id)
+              if (linked) botMsg = linked
+            }
+          } catch {
+            // 自动沉淀失败不阻断群消息正常落库与广播
+          }
+        }
+
         replies.push(botMsg)
 
         publishBotEvent({
@@ -328,4 +512,56 @@ export function promoteGroupMessageToItem({
     payload: { item, sourceGroupId: group.id, sourceMessageId: msg.id },
   })
   return { ok: true, item, message: updatedMsg }
+}
+
+/**
+ * 将群消息一键存为 Artifact（幂等：若该消息已关联且 Artifact 存在，直接返回已有记录）。
+ */
+export function promoteGroupMessageToArtifact({
+  groupId,
+  messageId,
+  title = '',
+  kind = '',
+} = {}) {
+  const group = getBotGroup(groupId)
+  if (!group) return { ok: false, statusCode: 404, error: `群聊不存在：${groupId}` }
+  const msg = getBotGroupMessageRow(messageId)
+  if (!msg || msg.groupId !== group.id) {
+    return { ok: false, statusCode: 404, error: `群消息不存在：${messageId}` }
+  }
+
+  if (msg.artifactId) {
+    const existing = getBotArtifact(msg.artifactId)
+    if (existing) {
+      return { ok: true, existed: true, artifact: existing, message: msg }
+    }
+  }
+
+  const spec = buildArtifactSpecFromMessage(msg, { title, kind })
+  const artifact = createBotArtifact({
+    title: spec.title,
+    kind: spec.kind,
+    content: spec.content,
+    summary: spec.summary,
+    metadata: {
+      source: 'group_chat_manual',
+      groupId: group.id,
+      groupName: group.name,
+      messageId: msg.id,
+      senderId: msg.senderId,
+      senderName: msg.senderName,
+    },
+    sessionId: group.sessionId,
+    groupId: group.id,
+    createdBy: msg.senderId || 'owner',
+  })
+
+  const updatedMsg = linkGroupMessageArtifact(msg.id, artifact.id) || { ...msg, artifactId: artifact.id }
+  publishBotEvent({
+    eventType: 'group.message_updated',
+    sessionId: group.sessionId,
+    payload: { groupId: group.id, message: updatedMsg, artifactId: artifact.id },
+  })
+
+  return { ok: true, existed: false, artifact, message: updatedMsg }
 }

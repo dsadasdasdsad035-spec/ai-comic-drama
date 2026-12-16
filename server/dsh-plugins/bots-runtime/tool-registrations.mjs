@@ -3,6 +3,7 @@
  * - ask_owner：挂起当前 Bot 执行并向用户发起追问（触发 needs_input 事件）
  * - delegate_to_bot：向指定子 Bot 委派任务（优先走主应用工具桥以落库，降级本地 runner）
  * - run_bot_dag：按依赖关系编排多 Bot DAG 执行
+ * - create_artifact：主动产出结构化 Artifact 交付物（经主应用 /api/bots/artifacts 内部桥接落库）
  */
 import { INTERNAL_TOKEN_HEADER } from './internal-routes.mjs'
 
@@ -267,6 +268,83 @@ export function registerOrchestrationTools(ctx, runner, options = {}) {
 
       const summary = { ok: !failedAny, results }
       return { summary, details: summary, failed: failedAny }
+    },
+  })
+
+  // 4. create_artifact：主动产出结构化 Artifact 交付物
+  safeRegister({
+    name: 'create_artifact',
+    description:
+      '将结构化交付物（HTML 预览页、Markdown 报告、JSON 表格、图表配置等）保存为 Artifact，便于用户预览、导出与复用。',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Artifact 标题' },
+        kind: {
+          type: 'string',
+          enum: ['html', 'markdown', 'json_table', 'chart', 'json', 'text'],
+          description: 'Artifact 类型，默认 markdown',
+        },
+        content: { type: 'string', description: 'Artifact 正文内容' },
+        summary: { type: 'string', description: '可选摘要' },
+        mimeType: { type: 'string', description: '可选 MIME 类型' },
+        groupId: { type: 'string', description: '可选关联群聊 ID' },
+        itemId: { type: 'number', description: '可选关联工单 Item ID' },
+        metadata: { type: 'object', description: '可选扩展元数据' },
+      },
+      required: ['title', 'content'],
+    },
+    output: makeToolOutput(),
+    presentCall: (args) => ({
+      card: 'generic',
+      title: `生成交付物：${String(args?.title || '').slice(0, 40)}`,
+      kind: 'other',
+    }),
+    execute: async (args, exec) => {
+      if (!baseUrl) {
+        const err = { ok: false, error: '未配置主应用地址（SB_STUDIO_BASE_URL），无法创建 Artifact' }
+        return { summary: err, details: err, failed: true }
+      }
+      const sessionId = String(exec?.agent?.session?.id || exec?.session?.id || exec?.sessionId || '')
+      const createdBy = String(args?.createdBy || exec?.agent?.botId || exec?.botId || 'bot')
+      try {
+        const headers = { 'Content-Type': 'application/json' }
+        if (internalToken) headers[INTERNAL_TOKEN_HEADER] = internalToken
+        const res = await fetch(`${baseUrl}/api/bots/artifacts`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            title: String(args?.title || '').trim(),
+            kind: String(args?.kind || 'markdown').trim(),
+            mimeType: args?.mimeType ? String(args.mimeType) : '',
+            content: args?.content ?? '',
+            summary: args?.summary ? String(args.summary) : '',
+            metadata: args?.metadata && typeof args.metadata === 'object' ? args.metadata : {},
+            itemId: args?.itemId ?? null,
+            sessionId,
+            groupId: args?.groupId ? String(args.groupId) : '',
+            createdBy,
+          }),
+          signal: exec?.signal,
+        })
+        const payload = await res.json().catch(() => ({ ok: false, message: `HTTP ${res.status}` }))
+        if (!res.ok || payload?.ok === false) {
+          const err = { ok: false, error: payload?.message || payload?.error || `创建 Artifact 失败（HTTP ${res.status}）` }
+          return { summary: err, details: payload, failed: true }
+        }
+        const art = payload?.artifact || {}
+        const summary = {
+          ok: true,
+          artifactId: art.id || '',
+          title: art.title || args?.title || '',
+          kind: art.kind || args?.kind || 'markdown',
+          sizeBytes: art.sizeBytes ?? 0,
+        }
+        return { summary, details: payload, failed: false }
+      } catch (err) {
+        const fail = { ok: false, error: err instanceof Error ? err.message : String(err) }
+        return { summary: fail, details: fail, failed: true }
+      }
     },
   })
 

@@ -29,7 +29,7 @@ import { hotspotStatus, runDtkHotspotSearch, runHotspotSearch } from './hotspot.
 import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { mediaPath, mediaPathFromUrl, resolveMediaRoot, resolveStaticRoot } from './paths.mjs'
 import { routeIdForProvider } from './studio-profile.mjs'
 import { openBundle, getBundle, readBundleFile, cleanupBundle, cleanupAllBundles } from './bundle.mjs'
@@ -328,7 +328,7 @@ import { deleteBotTrigger, getBotTrigger, listBotTriggerRuns, listBotTriggers, r
 // @ts-ignore 宿主 .mjs
 import { handleBotWebhook, startBotScheduler } from './bot-scheduler.mjs'
 // @ts-ignore 宿主 .mjs
-import { createBotGroup, deleteBotGroup, getBotGroup, listBotGroupMessages, listBotGroups, promoteGroupMessageToItem, sendBotGroupMessage, updateBotGroupMembers } from './bot-group-chat.mjs'
+import { createBotGroup, deleteBotGroup, getBotGroup, listBotGroupMessages, listBotGroups, promoteGroupMessageToArtifact, promoteGroupMessageToItem, sendBotGroupMessage, updateBotGroupMembers } from './bot-group-chat.mjs'
 // @ts-ignore 宿主 .mjs
 import { cancelBotJob, getBotJob, initBotOrchestrator, listBotJobs, replyToDelegatedTask, retryBotJob, startBotJob } from './bot-orchestrator.mjs'
 // @ts-ignore 宿主 .mjs
@@ -336,7 +336,7 @@ import { addBotItemComment, createBotItem, getBotItem, listBotDelegations, listB
 // @ts-ignore 宿主 .mjs
 import { formatSseFrame, publishBotEvent, replayBotEvents, subscribeBotEvents } from './bot-event-bus.mjs'
 // @ts-ignore 宿主 .mjs
-import { createBotArtifact, deleteBotArtifact, getBotArtifact, getBotArtifactPreview, listBotArtifacts, updateBotArtifact } from './bot-artifacts.mjs'
+import { createBotArtifact, deleteBotArtifact, ensureBotArtifactFile, getBotArtifact, getBotArtifactPreview, getBotArtifactsRoot, listBotArtifacts, updateBotArtifact } from './bot-artifacts.mjs'
 // @ts-ignore 宿主 .mjs
 import { deleteBotConnector, getBotConnector, getConnectorOAuthUrl, handleBotConnectorEvent, listBotConnectors, listConnectorProviders, sendBotConnectorNotification, testBotConnectorConnection, upsertBotConnector } from './bot-connectors.mjs'
 // @ts-ignore 宿主 .mjs
@@ -5288,8 +5288,25 @@ export function createAppHandler({ root }: { root: string }) {
               res.end(JSON.stringify(result))
               return
             }
+            if (parts.length === 4 && parts[1] === 'messages' && parts[3] === 'to-artifact' && req.method === 'POST') {
+              const body = await readJson(req)
+              const result = promoteGroupMessageToArtifact({
+                groupId: parts[0],
+                messageId: Number(parts[2]),
+                title: body?.title || '',
+                kind: body?.kind || '',
+              })
+              if (!result.ok) {
+                res.statusCode = result.statusCode || 400
+                res.end(JSON.stringify({ ok: false, message: result.error, error: result.error }))
+                return
+              }
+              res.statusCode = result.existed ? 200 : 201
+              res.end(JSON.stringify({ ok: true, artifact: result.artifact, message: result.message }))
+              return
+            }
             res.statusCode = 405
-            res.end(JSON.stringify({ ok: false, message: '支持 GET/POST /api/bots/groups, GET/PATCH/DELETE /api/bots/groups/<id>, GET/POST /api/bots/groups/<id>/messages, POST /api/bots/groups/<id>/messages/<msgId>/to-item' }))
+            res.end(JSON.stringify({ ok: false, message: '支持 GET/POST /api/bots/groups, GET/PATCH/DELETE /api/bots/groups/<id>, GET/POST /api/bots/groups/<id>/messages, POST /api/bots/groups/<id>/messages/<msgId>/to-item, POST /api/bots/groups/<id>/messages/<msgId>/to-artifact' }))
           } catch (e: any) {
             res.statusCode = 400
             res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
@@ -5300,6 +5317,31 @@ export function createAppHandler({ root }: { root: string }) {
         // === P2: Artifacts 通用交付物存储与预览 ===
         if (url === '/api/bots/artifacts' || url.startsWith('/api/bots/artifacts/')) {
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          const launchSystemOpen = (targetPath: string, { reveal = false, dryRun = false } = {}): { revealed: boolean } => {
+            const platform = process.platform
+            const revealed = reveal && (platform === 'darwin' || platform === 'win32')
+            if (dryRun) return { revealed }
+            let cmd = ''
+            let args: string[] = []
+            if (platform === 'darwin') {
+              cmd = 'open'
+              args = reveal ? ['-R', targetPath] : [targetPath]
+            } else if (platform === 'win32') {
+              if (reveal) {
+                cmd = 'explorer'
+                args = [`/select,${targetPath}`]
+              } else {
+                cmd = 'cmd'
+                args = ['/c', 'start', '', targetPath]
+              }
+            } else {
+              cmd = 'xdg-open'
+              args = [reveal ? path.dirname(targetPath) : targetPath]
+            }
+            const child = spawn(cmd, args, { detached: true, stdio: 'ignore' })
+            child.unref()
+            return { revealed }
+          }
           try {
             const subPath =
               url === '/api/bots/artifacts'
@@ -5326,6 +5368,14 @@ export function createAppHandler({ root }: { root: string }) {
               const artifact = createBotArtifact(body || {})
               res.statusCode = 201
               res.end(JSON.stringify({ ok: true, artifact }))
+              return
+            }
+            if (parts.length === 1 && parts[0] === 'open-folder' && req.method === 'POST') {
+              const body = await readJson(req).catch(() => ({}))
+              const dir = getBotArtifactsRoot()
+              fs.mkdirSync(dir, { recursive: true })
+              const { revealed } = launchSystemOpen(dir, { reveal: false, dryRun: Boolean(body?.dryRun) })
+              res.end(JSON.stringify({ ok: true, path: dir, revealed }))
               return
             }
             if (parts.length === 1 && req.method === 'GET') {
@@ -5369,8 +5419,42 @@ export function createAppHandler({ root }: { root: string }) {
               res.end(JSON.stringify({ ok: true, preview }))
               return
             }
+            if (parts.length === 2 && parts[1] === 'raw' && req.method === 'GET') {
+              const info = ensureBotArtifactFile(parts[0])
+              if (!info || !fs.existsSync(info.filePath)) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: 'Artifact 不存在' }))
+                return
+              }
+              serveFile(res, req, info.filePath, info.mimeType)
+              return
+            }
+            if (parts.length === 2 && parts[1] === 'open-folder' && req.method === 'POST') {
+              const body = await readJson(req).catch(() => ({}))
+              const info = ensureBotArtifactFile(parts[0])
+              if (!info || !fs.existsSync(info.filePath)) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: 'Artifact 不存在' }))
+                return
+              }
+              const { revealed } = launchSystemOpen(info.filePath, { reveal: true, dryRun: Boolean(body?.dryRun) })
+              res.end(JSON.stringify({ ok: true, path: info.filePath, revealed }))
+              return
+            }
+            if (parts.length === 2 && parts[1] === 'open-file' && req.method === 'POST') {
+              const body = await readJson(req).catch(() => ({}))
+              const info = ensureBotArtifactFile(parts[0])
+              if (!info || !fs.existsSync(info.filePath)) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: 'Artifact 不存在' }))
+                return
+              }
+              launchSystemOpen(info.filePath, { reveal: false, dryRun: Boolean(body?.dryRun) })
+              res.end(JSON.stringify({ ok: true, path: info.filePath }))
+              return
+            }
             res.statusCode = 405
-            res.end(JSON.stringify({ ok: false, message: '支持 GET/POST /api/bots/artifacts, GET/PATCH/DELETE /api/bots/artifacts/<id>, GET /api/bots/artifacts/<id>/preview' }))
+            res.end(JSON.stringify({ ok: false, message: '支持 GET/POST /api/bots/artifacts, POST /api/bots/artifacts/open-folder, GET/PATCH/DELETE /api/bots/artifacts/<id>, GET /api/bots/artifacts/<id>/preview, GET /api/bots/artifacts/<id>/raw, POST /api/bots/artifacts/<id>/open-folder, POST /api/bots/artifacts/<id>/open-file' }))
           } catch (e: any) {
             res.statusCode = 400
             res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))

@@ -9,7 +9,21 @@
 // 1. Artifact 通用交付物
 // ============================================================================
 
-export type BotArtifactKind = 'html' | 'markdown' | 'json_table' | 'chart' | 'json' | 'text'
+export type BotArtifactKind =
+  | 'html'
+  | 'markdown'
+  | 'json_table'
+  | 'table'
+  | 'csv'
+  | 'chart'
+  | 'json'
+  | 'text'
+  | 'image'
+  | 'video'
+  | 'audio'
+  | 'pdf'
+  | 'file'
+  | (string & {})
 
 export interface BotArtifactVersion {
   version: number
@@ -23,6 +37,9 @@ export interface BotArtifact {
   id: string
   title: string
   kind: BotArtifactKind
+  type?: string
+  filePath?: string
+  filename?: string
   mimeType?: string
   content: string
   summary?: string
@@ -44,6 +61,9 @@ export interface BotArtifactPreview {
   id: string
   title: string
   kind: BotArtifactKind
+  type?: string
+  filePath?: string
+  filename?: string
   mimeType: string
   content: string
   sizeBytes: number

@@ -8,8 +8,10 @@ import type {
   BotTriggerRun,
   BotUpsertPayload,
   PromoteGroupMessageResult,
+  SaveGroupMessageToArtifactResult,
   SendBotGroupMessageResult,
 } from './botP1Types'
+import type { BotArtifact } from './botP2Types'
 
 async function readJson(res: Response): Promise<Record<string, unknown>> {
   const j = (await res.json().catch(() => ({}))) as Record<string, unknown>
@@ -173,6 +175,40 @@ export async function promoteGroupMessageToItemApi(
     }),
   )
   return j as unknown as PromoteGroupMessageResult
+}
+
+export async function saveGroupMessageToArtifactApi(
+  groupId: string,
+  messageId: string | number,
+): Promise<SaveGroupMessageToArtifactResult> {
+  const j = await readJson(
+    await fetch(
+      `/api/bots/groups/${encodeURIComponent(groupId)}/messages/${encodeURIComponent(String(messageId))}/to-artifact`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      },
+    ),
+  )
+  const artifact =
+    j.artifact && typeof j.artifact === 'object' ? (j.artifact as BotArtifact) : undefined
+  const rawMessage =
+    j.message && typeof j.message === 'object' ? (j.message as BotGroupMessage) : undefined
+  const artifactId =
+    (typeof artifact?.id === 'string' && artifact.id.trim()) ||
+    (typeof j.artifactId === 'string' && j.artifactId.trim()) ||
+    (typeof rawMessage?.artifactId === 'string' && rawMessage.artifactId.trim()) ||
+    undefined
+  const message = rawMessage
+    ? { ...rawMessage, ...(artifactId && !rawMessage.artifactId ? { artifactId } : {}) }
+    : undefined
+  return {
+    ok: true,
+    ...(artifact ? { artifact } : {}),
+    ...(message ? { message } : {}),
+    ...(artifactId ? { artifactId } : {}),
+  }
 }
 
 // ============================================================================

@@ -1,6 +1,27 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
-import { Check, Copy, Download, Maximize2, Minimize2, AlertTriangle } from 'lucide-react'
+import remarkGfm from 'remark-gfm'
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  File,
+  FileArchive,
+  FileSpreadsheet,
+  FileText,
+  FolderOpen,
+  Maximize2,
+  Minimize2,
+  Music,
+  Presentation,
+} from 'lucide-react'
+import {
+  getBotArtifactRawUrl,
+  openBotArtifactFileApi,
+  openBotArtifactFolderApi,
+} from './botP2Api'
 import type { BotArtifact, BotArtifactKind } from './botP2Types'
 import './botP2.css'
 
@@ -11,16 +32,209 @@ export interface InlineArtifactCardProps {
   initialMode?: 'render' | 'source'
 }
 
+export type ArtifactPreviewKind =
+  | 'html'
+  | 'markdown'
+  | 'table'
+  | 'chart'
+  | 'video'
+  | 'audio'
+  | 'image'
+  | 'pdf'
+  | 'binary'
+  | 'text'
+
+export interface ResolvedArtifactMeta {
+  filePath?: string
+  filename?: string
+  mimeType?: string
+  sizeBytes?: number
+  ext: string
+  previewKind: ArtifactPreviewKind
+  badgeText: string
+  hasLocalFile: boolean
+}
+
+const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'm4v'])
+const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'm4a'])
+const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp'])
+const PDF_EXTS = new Set(['pdf'])
+const MARKDOWN_EXTS = new Set(['md', 'markdown'])
+const HTML_EXTS = new Set(['html', 'htm'])
+const DELIMITED_EXTS = new Set(['csv', 'tsv'])
+const OFFICE_DOC_EXTS = new Set(['doc', 'docx', 'rtf', 'odt'])
+const OFFICE_SHEET_EXTS = new Set(['xls', 'xlsx', 'ods'])
+const OFFICE_SLIDE_EXTS = new Set(['ppt', 'pptx', 'odp', 'key'])
+const ARCHIVE_EXTS = new Set(['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2'])
+const BINARY_EXTS = new Set([
+  ...OFFICE_DOC_EXTS,
+  ...OFFICE_SHEET_EXTS,
+  ...OFFICE_SLIDE_EXTS,
+  ...ARCHIVE_EXTS,
+  'exe',
+  'dmg',
+  'pkg',
+  'apk',
+  'bin',
+  'iso',
+])
+
 const KIND_BADGE: Record<string, string> = {
   html: 'HTML',
   markdown: 'MD',
   json_table: 'TABLE',
+  table: 'TABLE',
+  csv: 'CSV',
   chart: 'CHART',
   json: 'JSON',
   text: 'TEXT',
+  video: 'VIDEO',
+  audio: 'AUDIO',
+  image: 'IMG',
+  pdf: 'PDF',
+  file: 'FILE',
 }
 
-function getFileExtension(kind: BotArtifactKind): string {
+function readMetaString(meta: Record<string, unknown> | undefined, keys: string[]): string | undefined {
+  if (!meta) return undefined
+  for (const key of keys) {
+    const val = meta[key]
+    if (typeof val === 'string' && val.trim()) return val.trim()
+  }
+  return undefined
+}
+
+function readMetaNumber(meta: Record<string, unknown> | undefined, keys: string[]): number | undefined {
+  if (!meta) return undefined
+  for (const key of keys) {
+    const val = meta[key]
+    if (typeof val === 'number' && Number.isFinite(val) && val >= 0) return val
+    if (typeof val === 'string' && val.trim() && Number.isFinite(Number(val))) {
+      const n = Number(val)
+      if (n >= 0) return n
+    }
+  }
+  return undefined
+}
+
+function extractBasename(p?: string): string | undefined {
+  if (!p) return undefined
+  const normalized = p.replace(/\\/g, '/')
+  const parts = normalized.split('/').filter(Boolean)
+  return parts.length > 0 ? parts[parts.length - 1] : undefined
+}
+
+function extractExt(name?: string): string {
+  if (!name) return ''
+  const clean = name.split('?')[0].split('#')[0]
+  const base = extractBasename(clean) || clean
+  const idx = base.lastIndexOf('.')
+  if (idx <= 0 || idx === base.length - 1) return ''
+  return base.slice(idx + 1).toLowerCase()
+}
+
+export function formatFileSize(bytes?: number): string {
+  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return ''
+  if (bytes < 1024) return `${Math.round(bytes)} B`
+  const kb = bytes / 1024
+  if (kb < 1024) return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`
+  const mb = kb / 1024
+  if (mb < 1024) return `${mb < 10 ? mb.toFixed(2) : mb.toFixed(1)} MB`
+  const gb = mb / 1024
+  return `${gb.toFixed(2)} GB`
+}
+
+export function resolveArtifactMeta(artifact: BotArtifact): ResolvedArtifactMeta {
+  const meta = artifact.metadata
+  const filePath =
+    artifact.filePath ||
+    readMetaString(meta, ['filePath', 'file_path', 'localPath', 'local_path', 'path'])
+  const filename =
+    artifact.filename ||
+    readMetaString(meta, ['filename', 'fileName', 'file_name', 'name']) ||
+    extractBasename(filePath)
+  const mimeType = (
+    artifact.mimeType ||
+    readMetaString(meta, ['mimeType', 'mime_type', 'contentType', 'content_type']) ||
+    ''
+  ).toLowerCase()
+  const sizeBytes =
+    artifact.sizeBytes ?? readMetaNumber(meta, ['sizeBytes', 'size_bytes', 'size', 'fileSize'])
+  const ext = extractExt(filename) || extractExt(filePath) || extractExt(artifact.title)
+  const rawKind = String(artifact.type || artifact.kind || '').toLowerCase()
+  const hasLocalFile = Boolean(filePath || filename)
+
+  let previewKind: ArtifactPreviewKind = 'text'
+  if (rawKind === 'chart') {
+    previewKind = 'chart'
+  } else if (rawKind === 'html' || HTML_EXTS.has(ext) || mimeType.startsWith('text/html')) {
+    previewKind = 'html'
+  } else if (rawKind === 'video' || VIDEO_EXTS.has(ext) || mimeType.startsWith('video/')) {
+    previewKind = 'video'
+  } else if (rawKind === 'audio' || AUDIO_EXTS.has(ext) || mimeType.startsWith('audio/')) {
+    previewKind = 'audio'
+  } else if (rawKind === 'image' || IMAGE_EXTS.has(ext) || mimeType.startsWith('image/')) {
+    previewKind = 'image'
+  } else if (rawKind === 'pdf' || PDF_EXTS.has(ext) || mimeType === 'application/pdf') {
+    previewKind = 'pdf'
+  } else if (
+    rawKind === 'markdown' ||
+    rawKind === 'md' ||
+    MARKDOWN_EXTS.has(ext) ||
+    mimeType === 'text/markdown'
+  ) {
+    previewKind = 'markdown'
+  } else if (
+    rawKind === 'json_table' ||
+    rawKind === 'table' ||
+    rawKind === 'csv' ||
+    DELIMITED_EXTS.has(ext) ||
+    mimeType === 'text/csv' ||
+    mimeType === 'text/tab-separated-values'
+  ) {
+    previewKind = 'table'
+  } else if (
+    rawKind === 'file' ||
+    BINARY_EXTS.has(ext) ||
+    mimeType.includes('officedocument') ||
+    mimeType.includes('msword') ||
+    mimeType.includes('ms-excel') ||
+    mimeType.includes('ms-powerpoint') ||
+    mimeType === 'application/zip' ||
+    mimeType === 'application/octet-stream' ||
+    (!artifact.content && hasLocalFile)
+  ) {
+    previewKind = 'binary'
+  } else if (rawKind === 'json' || ext === 'json' || mimeType === 'application/json') {
+    // 若 JSON 可解析为结构化表格，在渲染时自动走表格；否则退回源码
+    previewKind = 'table'
+  }
+
+  let badgeText = KIND_BADGE[rawKind] || (rawKind ? rawKind.toUpperCase() : 'FILE')
+  if (ext && (previewKind === 'binary' || previewKind === 'video' || previewKind === 'audio' || previewKind === 'image' || previewKind === 'pdf' || DELIMITED_EXTS.has(ext))) {
+    badgeText = ext.toUpperCase()
+  } else if (previewKind === 'markdown') {
+    badgeText = 'MD'
+  } else if (previewKind === 'html') {
+    badgeText = 'HTML'
+  } else if (previewKind === 'chart') {
+    badgeText = 'CHART'
+  }
+
+  return {
+    filePath,
+    filename,
+    mimeType: mimeType || undefined,
+    sizeBytes,
+    ext,
+    previewKind,
+    badgeText,
+    hasLocalFile,
+  }
+}
+
+function getFileExtension(kind: BotArtifactKind, ext: string): string {
+  if (ext) return ext
   switch (kind) {
     case 'html':
       return 'html'
@@ -30,6 +244,8 @@ function getFileExtension(kind: BotArtifactKind): string {
     case 'chart':
     case 'json':
       return 'json'
+    case 'csv':
+      return 'csv'
     default:
       return 'txt'
   }
@@ -37,12 +253,78 @@ function getFileExtension(kind: BotArtifactKind): string {
 
 function sanitizeFilename(title: string, ext: string): string {
   const base = (title || 'artifact').replace(/[\\/:*?"<>|]+/g, '_').trim() || 'artifact'
-  return `${base}.${ext}`
+  if (ext && base.toLowerCase().endsWith(`.${ext.toLowerCase()}`)) return base
+  return ext ? `${base}.${ext}` : base
+}
+
+function isSafeHref(href?: string): boolean {
+  if (!href) return false
+  const trimmed = href.trim().toLowerCase()
+  if (trimmed.startsWith('javascript:') || trimmed.startsWith('vbscript:') || trimmed.startsWith('data:')) {
+    return false
+  }
+  return true
 }
 
 interface ParsedTable {
   columns: string[]
   rows: string[][]
+}
+
+function parseDelimitedTable(content: string, delimiter: ',' | '\t'): ParsedTable {
+  const rows: string[][] = []
+  let currentRow: string[] = []
+  let currentField = ''
+  let inQuotes = false
+  const text = content.replace(/^\uFEFF/, '')
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          currentField += '"'
+          i++
+        } else {
+          inQuotes = false
+        }
+      } else {
+        currentField += ch
+      }
+    } else if (ch === '"') {
+      inQuotes = true
+    } else if (ch === delimiter) {
+      currentRow.push(currentField)
+      currentField = ''
+    } else if (ch === '\r') {
+      if (text[i + 1] === '\n') i++
+      currentRow.push(currentField)
+      rows.push(currentRow)
+      currentRow = []
+      currentField = ''
+    } else if (ch === '\n') {
+      currentRow.push(currentField)
+      rows.push(currentRow)
+      currentRow = []
+      currentField = ''
+    } else {
+      currentField += ch
+    }
+  }
+  if (currentField.length > 0 || currentRow.length > 0) {
+    currentRow.push(currentField)
+    rows.push(currentRow)
+  }
+
+  const nonEmpty = rows.filter((r) => r.some((cell) => cell.trim() !== ''))
+  if (nonEmpty.length === 0) return { columns: [], rows: [] }
+  const columns = nonEmpty[0].map((c, idx) => c.trim() || `列 ${idx + 1}`)
+  const bodyRows = nonEmpty.slice(1).map((r) => {
+    const padded = r.slice(0, columns.length)
+    while (padded.length < columns.length) padded.push('')
+    return padded
+  })
+  return { columns, rows: bodyRows }
 }
 
 function parseJsonTable(content: string): { table: ParsedTable | null; error: string | null } {
@@ -76,6 +358,9 @@ function parseJsonTable(content: string): { table: ParsedTable | null; error: st
     }
     if (parsed && typeof parsed === 'object') {
       const obj = parsed as Record<string, unknown>
+      if (!Array.isArray(obj.columns) && !Array.isArray(obj.rows)) {
+        return { table: null, error: '表格数据格式无效' }
+      }
       const rawCols = Array.isArray(obj.columns) ? obj.columns.map((c) => String(c)) : []
       const rawRows = Array.isArray(obj.rows) ? obj.rows : []
       const rows = rawRows.map((r) => {
@@ -99,6 +384,26 @@ function parseJsonTable(content: string): { table: ParsedTable | null; error: st
   } catch (err) {
     return { table: null, error: err instanceof Error ? err.message : 'JSON 解析失败' }
   }
+}
+
+function parseAnyTable(
+  content: string,
+  ext: string,
+  mimeType?: string,
+): { table: ParsedTable | null; error: string | null } {
+  const trimmed = (content || '').trim()
+  if (!trimmed) return { table: { columns: [], rows: [] }, error: null }
+  if (ext === 'tsv' || mimeType === 'text/tab-separated-values') {
+    return { table: parseDelimitedTable(content, '\t'), error: null }
+  }
+  if (ext === 'csv' || mimeType === 'text/csv') {
+    return { table: parseDelimitedTable(content, ','), error: null }
+  }
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    return parseJsonTable(content)
+  }
+  // 兜底尝试 CSV 解析
+  return { table: parseDelimitedTable(content, ','), error: null }
 }
 
 interface ParsedChart {
@@ -141,6 +446,14 @@ function parseChartData(content: string): { chart: ParsedChart | null; error: st
   }
 }
 
+function renderBinaryIcon(ext: string) {
+  if (OFFICE_SHEET_EXTS.has(ext)) return <FileSpreadsheet size={28} />
+  if (OFFICE_SLIDE_EXTS.has(ext)) return <Presentation size={28} />
+  if (OFFICE_DOC_EXTS.has(ext)) return <FileText size={28} />
+  if (ARCHIVE_EXTS.has(ext)) return <FileArchive size={28} />
+  return <File size={28} />
+}
+
 export const InlineArtifactCard: React.FC<InlineArtifactCardProps> = ({
   artifact,
   defaultHeight = 320,
@@ -153,10 +466,36 @@ export const InlineArtifactCard: React.FC<InlineArtifactCardProps> = ({
   const [iframeLoaded, setIframeLoaded] = useState(false)
   const [renderError, setRenderError] = useState<string | null>(null)
   const [height, setHeight] = useState(Math.min(560, Math.max(180, defaultHeight)))
+  const [openingFolder, setOpeningFolder] = useState(false)
+  const [openingFile, setOpeningFile] = useState(false)
+  const [actionToast, setActionToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
   const dragStartRef = useRef<{ y: number; h: number } | null>(null)
+  const toastTimerRef = useRef<number | null>(null)
 
-  const badgeText = KIND_BADGE[artifact.kind] || artifact.kind.toUpperCase()
+  const resolved = useMemo(() => resolveArtifactMeta(artifact), [artifact])
+  const rawUrl = useMemo(() => getBotArtifactRawUrl(artifact.id), [artifact.id])
   const versionLabel = `v${artifact.version ?? 1}`
+  const isMediaOrBinary =
+    resolved.previewKind === 'video' ||
+    resolved.previewKind === 'audio' ||
+    resolved.previewKind === 'image' ||
+    resolved.previewKind === 'pdf' ||
+    resolved.previewKind === 'binary'
+  const hasTextContent = Boolean(artifact.content && artifact.content.length > 0)
+  const canToggleSource = hasTextContent && !isMediaOrBinary
+  const showSystemOpen = resolved.hasLocalFile || resolved.previewKind !== 'text'
+
+  const showToast = (kind: 'ok' | 'err', text: string) => {
+    setActionToast({ kind, text })
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = window.setTimeout(() => setActionToast(null), 2600)
+  }
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    }
+  }, [])
 
   useEffect(() => {
     setIframeLoaded(false)
@@ -178,16 +517,20 @@ export const InlineArtifactCard: React.FC<InlineArtifactCardProps> = ({
   }, [fullscreen])
 
   const tableParsed = useMemo(
-    () => (artifact.kind === 'json_table' ? parseJsonTable(artifact.content) : null),
-    [artifact.kind, artifact.content],
+    () =>
+      resolved.previewKind === 'table'
+        ? parseAnyTable(artifact.content, resolved.ext, resolved.mimeType)
+        : null,
+    [resolved.previewKind, resolved.ext, resolved.mimeType, artifact.content],
   )
 
   const chartParsed = useMemo(
-    () => (artifact.kind === 'chart' ? parseChartData(artifact.content) : null),
-    [artifact.kind, artifact.content],
+    () => (resolved.previewKind === 'chart' ? parseChartData(artifact.content) : null),
+    [resolved.previewKind, artifact.content],
   )
 
   const handleCopy = async () => {
+    if (!hasTextContent) return
     try {
       await navigator.clipboard.writeText(artifact.content)
       setCopied(true)
@@ -198,17 +541,53 @@ export const InlineArtifactCard: React.FC<InlineArtifactCardProps> = ({
   }
 
   const handleDownload = () => {
-    const ext = getFileExtension(artifact.kind)
-    const mime = artifact.mimeType || 'text/plain; charset=utf-8'
+    const ext = getFileExtension(artifact.kind, resolved.ext)
+    const downloadName = resolved.filename || sanitizeFilename(artifact.title, ext)
+    if (isMediaOrBinary || (!hasTextContent && resolved.hasLocalFile)) {
+      const a = document.createElement('a')
+      a.href = rawUrl
+      a.download = downloadName
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      return
+    }
+    const mime = resolved.mimeType || 'text/plain; charset=utf-8'
     const blob = new Blob([artifact.content], { type: mime })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = sanitizeFilename(artifact.title, ext)
+    a.download = downloadName
     document.body.appendChild(a)
     a.click()
     a.remove()
     URL.revokeObjectURL(url)
+  }
+
+  const handleOpenFolder = async () => {
+    if (openingFolder) return
+    setOpeningFolder(true)
+    try {
+      await openBotArtifactFolderApi(artifact.id)
+      showToast('ok', '已打开所在文件夹')
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : '打开文件夹失败')
+    } finally {
+      setOpeningFolder(false)
+    }
+  }
+
+  const handleOpenFile = async () => {
+    if (openingFile) return
+    setOpeningFile(true)
+    try {
+      await openBotArtifactFileApi(artifact.id)
+      showToast('ok', '已调用系统应用打开')
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : '系统打开失败')
+    } finally {
+      setOpeningFile(false)
+    }
   }
 
   const handleResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -234,14 +613,16 @@ export const InlineArtifactCard: React.FC<InlineArtifactCardProps> = ({
         <AlertTriangle size={14} />
         <span>渲染失败或触发安全拦截：{msg}</span>
       </span>
-      <button type="button" className="bp2-btn bp2-btn-sm" onClick={() => setMode('source')}>
-        切至源码查看
-      </button>
+      {canToggleSource && (
+        <button type="button" className="bp2-btn bp2-btn-sm" onClick={() => setMode('source')}>
+          切至源码查看
+        </button>
+      )}
     </div>
   )
 
   const renderBody = (isFullscreenView: boolean) => {
-    if (mode === 'source') {
+    if (mode === 'source' && canToggleSource) {
       return (
         <pre className="bp2-art-source" style={isFullscreenView ? { maxHeight: 'none', flex: 1 } : undefined}>
           <code>{artifact.content}</code>
@@ -249,7 +630,7 @@ export const InlineArtifactCard: React.FC<InlineArtifactCardProps> = ({
       )
     }
 
-    if (artifact.kind === 'html') {
+    if (resolved.previewKind === 'html') {
       if (renderError) {
         return renderErrorBanner(renderError)
       }
@@ -287,16 +668,157 @@ export const InlineArtifactCard: React.FC<InlineArtifactCardProps> = ({
       )
     }
 
-    if (artifact.kind === 'markdown') {
+    if (resolved.previewKind === 'video') {
       return (
-        <div className="bp2-art-markdown" style={isFullscreenView ? { maxHeight: 'none' } : undefined}>
-          <ReactMarkdown>{artifact.content}</ReactMarkdown>
+        <div className={`bp2-art-media-wrap ${isFullscreenView ? 'is-fullscreen' : ''}`}>
+          <video className="bp2-art-video" controls preload="metadata" src={rawUrl} />
         </div>
       )
     }
 
-    if (artifact.kind === 'json_table') {
+    if (resolved.previewKind === 'audio') {
+      const sizeStr = formatFileSize(resolved.sizeBytes)
+      return (
+        <div className="bp2-art-audio-wrap">
+          <div className="bp2-art-audio-meta">
+            <span className="bp2-art-file-icon">
+              <Music size={20} />
+            </span>
+            <div className="bp2-art-file-info">
+              <div className="bp2-art-file-name" title={resolved.filename || artifact.title}>
+                {resolved.filename || artifact.title || '音频文件'}
+              </div>
+              {sizeStr && <div className="bp2-art-file-sub bp2-mono">{sizeStr}</div>}
+            </div>
+          </div>
+          <audio className="bp2-art-audio" controls src={rawUrl} />
+        </div>
+      )
+    }
+
+    if (resolved.previewKind === 'image') {
+      return (
+        <div className={`bp2-art-media-wrap ${isFullscreenView ? 'is-fullscreen' : ''}`}>
+          <img
+            className="bp2-art-image"
+            src={rawUrl}
+            alt={artifact.title || resolved.filename || '图片预览'}
+          />
+        </div>
+      )
+    }
+
+    if (resolved.previewKind === 'pdf') {
+      return (
+        <>
+          <div
+            className="bp2-art-pdf-wrap"
+            style={isFullscreenView ? { flex: 1, height: '100%' } : { height: `${Math.max(height, 360)}px` }}
+          >
+            <iframe
+              className="bp2-art-pdf-iframe"
+              title={artifact.title || resolved.filename || 'PDF 预览'}
+              src={rawUrl}
+            />
+          </div>
+          {!isFullscreenView && (
+            <div
+              className="bp2-art-resize-handle"
+              title="拖拽调整预览高度"
+              onPointerDown={handleResizePointerDown}
+            />
+          )}
+        </>
+      )
+    }
+
+    if (resolved.previewKind === 'binary') {
+      const displayName = resolved.filename || artifact.title || '未命名文件'
+      const sizeStr = formatFileSize(resolved.sizeBytes)
+      return (
+        <div className="bp2-art-file-card">
+          <div className="bp2-art-file-icon is-lg">{renderBinaryIcon(resolved.ext)}</div>
+          <div className="bp2-art-file-info">
+            <div className="bp2-art-file-name-row">
+              <span className="bp2-art-badge">{resolved.badgeText}</span>
+              <span className="bp2-art-file-name" title={displayName}>
+                {displayName}
+              </span>
+            </div>
+            <div className="bp2-art-file-meta-row">
+              {sizeStr && <span className="bp2-mono">{sizeStr}</span>}
+              {resolved.mimeType && <span>{resolved.mimeType}</span>}
+            </div>
+            {resolved.filePath && (
+              <div className="bp2-art-file-path bp2-mono" title={resolved.filePath}>
+                {resolved.filePath}
+              </div>
+            )}
+            <div className="bp2-art-file-actions">
+              <button
+                type="button"
+                className="bp2-btn bp2-btn-sm bp2-btn-primary"
+                onClick={() => void handleOpenFile()}
+                disabled={openingFile}
+              >
+                <ExternalLink size={12} />
+                <span>{openingFile ? '打开中…' : '系统应用打开'}</span>
+              </button>
+              <button
+                type="button"
+                className="bp2-btn bp2-btn-sm"
+                onClick={() => void handleOpenFolder()}
+                disabled={openingFolder}
+              >
+                <FolderOpen size={12} />
+                <span>{openingFolder ? '打开中…' : '打开所在文件夹'}</span>
+              </button>
+              <button type="button" className="bp2-btn bp2-btn-sm" onClick={handleDownload}>
+                <Download size={12} />
+                <span>下载</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )
+    }
+
+    if (resolved.previewKind === 'markdown') {
+      return (
+        <div className="bp2-art-markdown" style={isFullscreenView ? { maxHeight: 'none' } : undefined}>
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm]}
+            components={{
+              a: ({ href, children, ...props }) => {
+                if (!isSafeHref(href)) {
+                  return <span>{children}</span>
+                }
+                return (
+                  <a href={href} target="_blank" rel="noopener noreferrer" {...props}>
+                    {children}
+                  </a>
+                )
+              },
+            }}
+          >
+            {artifact.content}
+          </ReactMarkdown>
+        </div>
+      )
+    }
+
+    if (resolved.previewKind === 'table') {
+      // 普通 JSON 若无法解析为表格，直接回退为源码视图而非报错
+      const isPlainJson =
+        String(artifact.type || artifact.kind || '').toLowerCase() === 'json' || resolved.ext === 'json'
       if (tableParsed?.error || !tableParsed?.table) {
+        if (isPlainJson) {
+          return (
+            <pre className="bp2-art-source" style={isFullscreenView ? { maxHeight: 'none', flex: 1 } : undefined}>
+              <code>{artifact.content}</code>
+            </pre>
+          )
+        }
         return renderErrorBanner(tableParsed?.error || '表格数据不可解析')
       }
       const { columns, rows } = tableParsed.table
@@ -324,7 +846,7 @@ export const InlineArtifactCard: React.FC<InlineArtifactCardProps> = ({
       )
     }
 
-    if (artifact.kind === 'chart') {
+    if (resolved.previewKind === 'chart') {
       if (chartParsed?.error || !chartParsed?.chart) {
         return renderErrorBanner(chartParsed?.error || '图表配置不可解析')
       }
@@ -368,36 +890,64 @@ export const InlineArtifactCard: React.FC<InlineArtifactCardProps> = ({
 
   const renderToolbarActions = (inFullscreen: boolean) => (
     <div className="bp2-art-actions">
-      <div className="bp2-seg" role="tablist" aria-label="视图模式">
+      {canToggleSource && (
+        <div className="bp2-seg" role="tablist" aria-label="视图模式">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'render'}
+            className={`bp2-seg-btn ${mode === 'render' ? 'is-active' : ''}`}
+            onClick={() => setMode('render')}
+          >
+            渲染
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'source'}
+            className={`bp2-seg-btn ${mode === 'source' ? 'is-active' : ''}`}
+            onClick={() => setMode('source')}
+          >
+            源码
+          </button>
+        </div>
+      )}
+
+      {showSystemOpen && (
         <button
           type="button"
-          role="tab"
-          aria-selected={mode === 'render'}
-          className={`bp2-seg-btn ${mode === 'render' ? 'is-active' : ''}`}
-          onClick={() => setMode('render')}
+          className="bp2-btn bp2-btn-sm"
+          onClick={() => void handleOpenFile()}
+          disabled={openingFile}
+          title="使用系统默认应用打开"
         >
-          渲染
+          <ExternalLink size={12} />
+          <span>{openingFile ? '打开中…' : '系统打开'}</span>
         </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === 'source'}
-          className={`bp2-seg-btn ${mode === 'source' ? 'is-active' : ''}`}
-          onClick={() => setMode('source')}
-        >
-          源码
-        </button>
-      </div>
+      )}
 
       <button
         type="button"
-        className={`bp2-btn bp2-btn-sm ${copied ? 'bp2-btn-ok' : ''}`}
-        onClick={handleCopy}
-        title="复制源码"
+        className="bp2-btn bp2-btn-sm"
+        onClick={() => void handleOpenFolder()}
+        disabled={openingFolder}
+        title="在系统文件管理器中打开所在文件夹"
       >
-        {copied ? <Check size={12} /> : <Copy size={12} />}
-        <span>{copied ? '已复制' : '复制'}</span>
+        <FolderOpen size={12} />
+        <span>{openingFolder ? '打开中…' : '打开文件夹'}</span>
       </button>
+
+      {hasTextContent && (
+        <button
+          type="button"
+          className={`bp2-btn bp2-btn-sm ${copied ? 'bp2-btn-ok' : ''}`}
+          onClick={handleCopy}
+          title="复制源码"
+        >
+          {copied ? <Check size={12} /> : <Copy size={12} />}
+          <span>{copied ? '已复制' : '复制'}</span>
+        </button>
+      )}
 
       <button type="button" className="bp2-btn bp2-btn-sm" onClick={handleDownload} title="下载文件">
         <Download size={12} />
@@ -433,14 +983,19 @@ export const InlineArtifactCard: React.FC<InlineArtifactCardProps> = ({
       <div className={`bp2-art-card ${className}`.trim()}>
         <div className="bp2-art-header">
           <div className="bp2-art-meta">
-            <span className="bp2-art-badge">{badgeText}</span>
-            <span className="bp2-art-title" title={artifact.title}>
-              {artifact.title || '未命名 Artifact'}
+            <span className="bp2-art-badge">{resolved.badgeText}</span>
+            <span className="bp2-art-title" title={artifact.title || resolved.filename}>
+              {artifact.title || resolved.filename || '未命名 Artifact'}
             </span>
             <span className="bp2-art-version">{versionLabel}</span>
           </div>
           {renderToolbarActions(false)}
         </div>
+        {actionToast && (
+          <div className={`bp2-art-toast ${actionToast.kind === 'ok' ? 'is-ok' : 'is-err'}`} role="status">
+            {actionToast.text}
+          </div>
+        )}
         <div className="bp2-art-body">{renderBody(false)}</div>
       </div>
 
@@ -453,12 +1008,17 @@ export const InlineArtifactCard: React.FC<InlineArtifactCardProps> = ({
         >
           <div className="bp2-fullscreen-bar">
             <div className="bp2-art-meta">
-              <span className="bp2-art-badge">{badgeText}</span>
-              <span className="bp2-art-title">{artifact.title || '未命名 Artifact'}</span>
+              <span className="bp2-art-badge">{resolved.badgeText}</span>
+              <span className="bp2-art-title">{artifact.title || resolved.filename || '未命名 Artifact'}</span>
               <span className="bp2-art-version">{versionLabel}</span>
             </div>
             {renderToolbarActions(true)}
           </div>
+          {actionToast && (
+            <div className={`bp2-art-toast ${actionToast.kind === 'ok' ? 'is-ok' : 'is-err'}`} role="status">
+              {actionToast.text}
+            </div>
+          )}
           <div className="bp2-fullscreen-body">{renderBody(true)}</div>
         </div>
       )}

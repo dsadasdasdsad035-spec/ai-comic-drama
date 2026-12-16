@@ -1,4 +1,5 @@
 import type { BotItem } from './botTaskTypes'
+import type { BotArtifact } from './botP2Types'
 import type { CreativeExpert } from '../creative/expertTypes'
 
 export type BotProfile = CreativeExpert
@@ -64,6 +65,7 @@ export interface BotGroupMessage {
   mentions: string[]
   relayDepth: number
   linkedItemId?: number | null
+  artifactId?: string
   createdAt: string
   /** 前端展示态：若本条消息触发了深度/循环拦截提示 */
   relayWarning?: string
@@ -128,5 +130,13 @@ export interface PromoteGroupMessageResult {
   ok: boolean
   item?: BotItem
   message?: BotGroupMessage
+  error?: string
+}
+
+export interface SaveGroupMessageToArtifactResult {
+  ok: boolean
+  artifact?: BotArtifact
+  message?: BotGroupMessage
+  artifactId?: string
   error?: string
 }

@@ -3,7 +3,7 @@ import { Bot, Brain, Clock, FolderOpen, MessagesSquare, Plug, Radar } from 'luci
 import type { CreativeExpert } from '../creative/expertTypes'
 import { listBotsApi } from './botP1Api'
 import { listBotArtifactsApi } from './botP2Api'
-import { useBotTaskStore } from './botTaskApi'
+import { subscribeBotEventFrames, useBotTaskStore } from './botTaskApi'
 import ArtifactDrawer from './ArtifactDrawer'
 import BotGroupChat from './BotGroupChat'
 import BotRosterPanel from './BotRosterPanel'
@@ -21,6 +21,7 @@ export default function BotWorkspaceView() {
   const [experts, setExperts] = useState<CreativeExpert[]>([])
   const [selectedItemId, setSelectedItemId] = useState<number | null>(null)
   const [artifactDrawerOpen, setArtifactDrawerOpen] = useState(false)
+  const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null)
   const [artifactCount, setArtifactCount] = useState<number>(0)
   const botStore = useBotTaskStore()
 
@@ -43,6 +44,23 @@ export default function BotWorkspaceView() {
     void refreshBots()
     refreshArtifactCount()
   }, [refreshBots, refreshArtifactCount])
+
+  useEffect(() => {
+    return subscribeBotEventFrames((frame) => {
+      if (
+        frame.eventType === 'artifact.created' ||
+        frame.eventType === 'artifact.updated' ||
+        frame.eventType === 'artifact.deleted'
+      ) {
+        refreshArtifactCount()
+      }
+    })
+  }, [refreshArtifactCount])
+
+  const handleOpenArtifact = useCallback((artifactId: string) => {
+    setSelectedArtifactId(artifactId)
+    setArtifactDrawerOpen(true)
+  }, [])
 
   return (
     <div className="bot-workspace">
@@ -114,7 +132,10 @@ export default function BotWorkspaceView() {
           <button
             type="button"
             className="bot-ws-artifact-btn"
-            onClick={() => setArtifactDrawerOpen(true)}
+            onClick={() => {
+              setSelectedArtifactId(null)
+              setArtifactDrawerOpen(true)
+            }}
             title="打开 Artifact 交付物抽屉"
           >
             <FolderOpen size={14} />
@@ -131,6 +152,8 @@ export default function BotWorkspaceView() {
           <BotGroupChat
             experts={experts}
             onOpenItem={(id) => setSelectedItemId(id)}
+            onOpenArtifact={handleOpenArtifact}
+            onArtifactCreated={() => refreshArtifactCount()}
             onBotsChanged={refreshBots}
             onOpenRoster={() => setActiveTab('roster')}
           />
@@ -156,8 +179,10 @@ export default function BotWorkspaceView() {
 
       <ArtifactDrawer
         open={artifactDrawerOpen}
+        initialArtifactId={selectedArtifactId}
         onClose={() => {
           setArtifactDrawerOpen(false)
+          setSelectedArtifactId(null)
           refreshArtifactCount()
         }}
       />

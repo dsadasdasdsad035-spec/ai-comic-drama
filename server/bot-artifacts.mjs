@@ -1,10 +1,12 @@
 /**
- * 通用 Artifact 存储与管理（P2 核心）。
+ * 通用 Artifact 存储与管理（P2 核心 + 交付物同步落盘与元信息增强）。
  *
- * 支持 HTML / Markdown / JSON 表格 / 图表配置（chart）/ 纯文本 / JSON 等交付物，
- * 支持关联 Item / Session / Group，提供大小与 MIME/格式安全校验、CRUD、筛选与预览读取。
+ * 支持 HTML / Markdown / JSON 表格 / 图表配置（chart）/ 纯文本 / JSON / 外部文件（file）等交付物，
+ * 支持关联 Item / Session / Group，提供大小与 MIME/格式安全校验、同步/懒落盘、CRUD、筛选与预览读取。
  */
 import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
 import {
   deleteBotArtifactRow,
   getBotArtifactRow,
@@ -13,33 +15,78 @@ import {
   updateBotArtifactRow,
 } from './bot-db.mjs'
 import { publishBotEvent } from './bot-event-bus.mjs'
+import { resolveStateRoot } from './paths.mjs'
 
 export const MAX_ARTIFACT_BYTES = 2 * 1024 * 1024 // 2 MiB
+
+export const MIME_BY_EXT = {
+  md: 'text/markdown; charset=utf-8',
+  markdown: 'text/markdown; charset=utf-8',
+  html: 'text/html; charset=utf-8',
+  htm: 'text/html; charset=utf-8',
+  json: 'application/json; charset=utf-8',
+  csv: 'text/csv; charset=utf-8',
+  tsv: 'text/tab-separated-values; charset=utf-8',
+  txt: 'text/plain; charset=utf-8',
+  log: 'text/plain; charset=utf-8',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  m4a: 'audio/mp4',
+  aac: 'audio/aac',
+  ogg: 'audio/ogg',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  svg: 'image/svg+xml',
+  pdf: 'application/pdf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+}
 
 export const ARTIFACT_KIND_SPECS = {
   html: {
     defaultMime: 'text/html; charset=utf-8',
+    defaultExt: 'html',
     allowedMimes: ['text/html', 'application/xhtml+xml'],
   },
   markdown: {
     defaultMime: 'text/markdown; charset=utf-8',
+    defaultExt: 'md',
     allowedMimes: ['text/markdown', 'text/x-markdown', 'text/plain'],
   },
   json_table: {
     defaultMime: 'application/json; charset=utf-8',
+    defaultExt: 'json',
     allowedMimes: ['application/json', 'text/json'],
   },
   chart: {
     defaultMime: 'application/json; charset=utf-8',
+    defaultExt: 'json',
     allowedMimes: ['application/json', 'text/json'],
   },
   json: {
     defaultMime: 'application/json; charset=utf-8',
+    defaultExt: 'json',
     allowedMimes: ['application/json', 'text/json'],
   },
   text: {
     defaultMime: 'text/plain; charset=utf-8',
-    allowedMimes: ['text/plain', 'text/csv'],
+    defaultExt: 'txt',
+    allowedMimes: ['text/plain', 'text/csv', 'text/tab-separated-values'],
+  },
+  file: {
+    defaultMime: 'application/octet-stream',
+    defaultExt: 'bin',
+    allowedMimes: null, // 任意 MIME
   },
 }
 
@@ -52,20 +99,179 @@ function normalizeMimeBase(mime) {
     .toLowerCase()
 }
 
+export function mimeTypeForExt(extOrPath, fallback = 'application/octet-stream') {
+  const raw = String(extOrPath || '').trim()
+  if (!raw) return fallback
+  const ext = raw.includes('.') ? path.extname(raw).slice(1).toLowerCase() : raw.replace(/^\./, '').toLowerCase()
+  return MIME_BY_EXT[ext] || fallback
+}
+
+function defaultExtForArtifact(kind, mimeType) {
+  const mimeBase = normalizeMimeBase(mimeType)
+  if (mimeBase === 'text/csv') return 'csv'
+  if (mimeBase === 'text/tab-separated-values') return 'tsv'
+  if (mimeBase === 'text/html') return 'html'
+  if (mimeBase === 'text/markdown' || mimeBase === 'text/x-markdown') return 'md'
+  if (mimeBase === 'application/json' || mimeBase === 'text/json') return 'json'
+  const spec = ARTIFACT_KIND_SPECS[kind]
+  return spec?.defaultExt || 'txt'
+}
+
+/** 获取交付物总落盘目录：<stateRoot>/artifacts */
+export function getBotArtifactsRoot(appRoot) {
+  return path.join(resolveStateRoot(appRoot), 'artifacts')
+}
+
+/** 清理非法文件名字符，避免路径穿越 */
+export function sanitizeArtifactFilename(rawName, { kind = 'markdown', mimeType = '' } = {}) {
+  const fallbackExt = defaultExtForArtifact(kind, mimeType)
+  const base = path.basename(String(rawName || '').replace(/\\/g, '/'))
+  const cleaned = base
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/[<>:"/\\|?*]/g, '_')
+    .replace(/\.\.+/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\.+|\.+$/g, '')
+
+  let name = cleaned || 'artifact'
+  const parsed = path.parse(name)
+  let stem = (parsed.name || 'artifact').trim().slice(0, 80)
+  let ext = (parsed.ext || '').replace(/[^a-zA-Z0-9.]/g, '').toLowerCase()
+  if (!ext || ext === '.') {
+    ext = `.${fallbackExt}`
+  }
+  if (!stem) stem = 'artifact'
+  return `${stem}${ext}`
+}
+
+function safeArtifactIdSegment(id) {
+  const clean = String(id || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .replace(/^\.+|\.+$/g, '')
+  if (!clean || clean === '.' || clean === '..') {
+    throw new Error(`非法 Artifact ID：${id}`)
+  }
+  return clean
+}
+
+function managedArtifactPath(id, filename) {
+  const root = getBotArtifactsRoot()
+  const safeId = safeArtifactIdSegment(id)
+  const safeName = path.basename(String(filename || 'artifact.txt'))
+  const full = path.resolve(root, safeId, safeName)
+  const rel = path.relative(root, full)
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw new Error(`Artifact 落盘路径越界：${id}/${filename}`)
+  }
+  return full
+}
+
+function resolveLinkedFile(metadata) {
+  const raw = metadata && typeof metadata === 'object' ? String(metadata.filePath || '').trim() : ''
+  if (!raw) return null
+  const resolved = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(process.cwd(), raw)
+  try {
+    const stat = fs.statSync(resolved)
+    if (stat.isFile()) {
+      return {
+        filePath: resolved,
+        filename: path.basename(resolved),
+        sizeBytes: stat.size,
+        mimeType: mimeTypeForExt(resolved, ''),
+      }
+    }
+  } catch {
+    // 文件不存在时回退托管落盘
+  }
+  return null
+}
+
+function resolveArtifactFileMeta(artifact) {
+  if (!artifact) return null
+  const linked = resolveLinkedFile(artifact.metadata)
+  if (linked) {
+    return {
+      filePath: linked.filePath,
+      filename: linked.filename,
+      mimeType: linked.mimeType || artifact.mimeType || 'application/octet-stream',
+      sizeBytes: linked.sizeBytes,
+      isExternal: true,
+    }
+  }
+  const preferredName =
+    (artifact.metadata && typeof artifact.metadata === 'object' && artifact.metadata.filename) ||
+    artifact.title ||
+    artifact.id
+  const filename = sanitizeArtifactFilename(preferredName, {
+    kind: artifact.kind,
+    mimeType: artifact.mimeType,
+  })
+  const filePath = managedArtifactPath(artifact.id, filename)
+  let sizeBytes = Number(artifact.sizeBytes || 0)
+  try {
+    const stat = fs.statSync(filePath)
+    if (stat.isFile()) {
+      sizeBytes = stat.size
+    }
+  } catch {
+    // 尚未落盘，保留数据库中的 sizeBytes
+  }
+  const mimeType = artifact.mimeType || mimeTypeForExt(filename, 'application/octet-stream')
+  return {
+    filePath,
+    filename,
+    mimeType,
+    sizeBytes,
+    isExternal: false,
+  }
+}
+
+function enrichArtifact(artifact) {
+  if (!artifact) return null
+  const meta = resolveArtifactFileMeta(artifact)
+  return {
+    ...artifact,
+    filePath: meta.filePath,
+    filename: meta.filename,
+    mimeType: meta.mimeType,
+    sizeBytes: meta.sizeBytes,
+  }
+}
+
+function writeManagedArtifactFile(artifact) {
+  const meta = resolveArtifactFileMeta(artifact)
+  if (!meta || meta.isExternal) return meta
+  fs.mkdirSync(path.dirname(meta.filePath), { recursive: true })
+  fs.writeFileSync(meta.filePath, String(artifact.content ?? ''), 'utf8')
+  try {
+    meta.sizeBytes = fs.statSync(meta.filePath).size
+  } catch {
+    // ignore
+  }
+  return meta
+}
+
 function genArtifactId() {
   return `art-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`
 }
 
-function normalizeAndValidateArtifact({ kind, mimeType, content, maxBytes = MAX_ARTIFACT_BYTES }) {
-  const k = String(kind || 'markdown').trim().toLowerCase()
-  if (!VALID_KINDS.has(k)) {
-    throw new Error(`不支持的 Artifact 类型：${kind}（允许：${Array.from(VALID_KINDS).join(', ')}）`)
+function normalizeAndValidateArtifact({ kind, mimeType, content, metadata = {}, maxBytes = MAX_ARTIFACT_BYTES }) {
+  const rawKind = String(kind || 'markdown').trim().toLowerCase()
+  const linked = resolveLinkedFile(metadata)
+  const k = rawKind === 'file' && linked ? 'text' : rawKind
+  if (!VALID_KINDS.has(k) || k === 'file') {
+    throw new Error(`不支持的 Artifact 类型：${kind}（允许：html, markdown, json_table, chart, json, text）`)
   }
   const spec = ARTIFACT_KIND_SPECS[k]
 
-  let finalMime = String(mimeType || '').trim() || spec.defaultMime
+  let finalMime = String(mimeType || '').trim()
+  if (!finalMime) {
+    finalMime = (linked && linked.mimeType) || spec.defaultMime
+  }
   const mimeBase = normalizeMimeBase(finalMime)
-  if (!spec.allowedMimes.includes(mimeBase)) {
+  if (spec.allowedMimes && !linked && !spec.allowedMimes.includes(mimeBase)) {
     throw new Error(`MIME 类型 ${finalMime} 与 Artifact 类型 ${k} 不匹配`)
   }
 
@@ -80,12 +286,12 @@ function normalizeAndValidateArtifact({ kind, mimeType, content, maxBytes = MAX_
     textContent = String(content)
   }
 
-  const sizeBytes = Buffer.byteLength(textContent, 'utf8')
-  if (sizeBytes > maxBytes) {
+  const sizeBytes = linked ? linked.sizeBytes : Buffer.byteLength(textContent, 'utf8')
+  if (!linked && sizeBytes > maxBytes) {
     throw new Error(`Artifact 内容超过大小限制（${sizeBytes} > ${maxBytes} bytes）`)
   }
 
-  if (k === 'json_table' || k === 'chart' || k === 'json') {
+  if (!linked && (k === 'json_table' || k === 'chart' || k === 'json')) {
     if (!textContent.trim()) {
       throw new Error(`Artifact 类型 ${k} 内容不能为空`)
     }
@@ -134,9 +340,10 @@ export function createBotArtifact({
   if (!cleanTitle) {
     throw new Error('Artifact 标题（title）不能为空')
   }
-  const validated = normalizeAndValidateArtifact({ kind, mimeType, content })
+  const cleanMeta = metadata && typeof metadata === 'object' ? { ...metadata } : {}
+  const validated = normalizeAndValidateArtifact({ kind, mimeType, content, metadata: cleanMeta })
   const id = genArtifactId()
-  const artifact = insertBotArtifactRow({
+  const inserted = insertBotArtifactRow({
     id,
     title: cleanTitle,
     kind: validated.kind,
@@ -144,12 +351,15 @@ export function createBotArtifact({
     content: validated.content,
     sizeBytes: validated.sizeBytes,
     summary: String(summary || ''),
-    metadata: metadata && typeof metadata === 'object' ? metadata : {},
+    metadata: cleanMeta,
     itemId: itemId != null && itemId !== '' ? Number(itemId) : null,
     sessionId: String(sessionId || ''),
     groupId: String(groupId || ''),
     createdBy: String(createdBy || 'system'),
   })
+
+  writeManagedArtifactFile(inserted)
+  const artifact = enrichArtifact(inserted)
 
   publishBotEvent({
     eventType: 'artifact.created',
@@ -160,7 +370,11 @@ export function createBotArtifact({
       title: artifact.title,
       kind: artifact.kind,
       groupId: artifact.groupId,
+      ...(artifact.metadata?.messageId != null ? { messageId: artifact.metadata.messageId } : {}),
+      createdBy: artifact.createdBy,
       sizeBytes: artifact.sizeBytes,
+      filename: artifact.filename,
+      filePath: artifact.filePath,
     },
   })
 
@@ -168,7 +382,8 @@ export function createBotArtifact({
 }
 
 export function getBotArtifact(id, { includeContent = true } = {}) {
-  return getBotArtifactRow(id, { includeContent })
+  const row = getBotArtifactRow(id, { includeContent })
+  return enrichArtifact(row)
 }
 
 export function listBotArtifacts({
@@ -180,7 +395,8 @@ export function listBotArtifacts({
   limit = 100,
   offset = 0,
 } = {}) {
-  return listBotArtifactRows({ kind, itemId, sessionId, groupId, includeContent, limit, offset })
+  const rows = listBotArtifactRows({ kind, itemId, sessionId, groupId, includeContent, limit, offset })
+  return rows.map((r) => enrichArtifact(r))
 }
 
 export function updateBotArtifact(id, patch = {}) {
@@ -190,27 +406,32 @@ export function updateBotArtifact(id, patch = {}) {
   const nextKind = patch.kind !== undefined ? patch.kind : existing.kind
   const nextMime = patch.mimeType !== undefined ? patch.mimeType : patch.kind !== undefined ? '' : existing.mimeType
   const nextContent = patch.content !== undefined ? patch.content : existing.content
+  const nextMetadata = patch.metadata !== undefined ? patch.metadata : existing.metadata
   const validated = normalizeAndValidateArtifact({
     kind: nextKind,
     mimeType: nextMime,
     content: nextContent,
+    metadata: nextMetadata,
   })
 
   const nextTitle = patch.title !== undefined ? String(patch.title).trim() : existing.title
   if (!nextTitle) throw new Error('Artifact 标题（title）不能为空')
 
-  const updated = updateBotArtifactRow(id, {
+  const updatedRow = updateBotArtifactRow(id, {
     title: nextTitle,
     kind: validated.kind,
     mimeType: validated.mimeType,
     content: validated.content,
     sizeBytes: validated.sizeBytes,
     summary: patch.summary !== undefined ? String(patch.summary) : existing.summary,
-    metadata: patch.metadata !== undefined ? patch.metadata : existing.metadata,
+    metadata: nextMetadata,
     itemId: patch.itemId !== undefined ? patch.itemId : existing.itemId,
     sessionId: patch.sessionId !== undefined ? patch.sessionId : existing.sessionId,
     groupId: patch.groupId !== undefined ? patch.groupId : existing.groupId,
   })
+
+  writeManagedArtifactFile(updatedRow)
+  const updated = enrichArtifact(updatedRow)
 
   publishBotEvent({
     eventType: 'artifact.updated',
@@ -221,6 +442,8 @@ export function updateBotArtifact(id, patch = {}) {
       title: updated.title,
       kind: updated.kind,
       sizeBytes: updated.sizeBytes,
+      filename: updated.filename,
+      filePath: updated.filePath,
     },
   })
 
@@ -232,6 +455,15 @@ export function deleteBotArtifact(id) {
   if (!existing) return false
   const ok = deleteBotArtifactRow(id)
   if (ok) {
+    try {
+      const dir = path.resolve(getBotArtifactsRoot(), safeArtifactIdSegment(existing.id))
+      const rel = path.relative(getBotArtifactsRoot(), dir)
+      if (rel && !rel.startsWith('..') && !path.isAbsolute(rel) && fs.existsSync(dir)) {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    } catch {
+      // 忽略清理失败
+    }
     publishBotEvent({
       eventType: 'artifact.deleted',
       itemId: existing.itemId,
@@ -243,11 +475,33 @@ export function deleteBotArtifact(id) {
 }
 
 /**
+ * 确保 Artifact 在磁盘上有真实文件（若为历史存量尚未落盘的数据则按需懒落盘）。
+ */
+export function ensureBotArtifactFile(id) {
+  const row = getBotArtifactRow(id, { includeContent: true })
+  if (!row) return null
+  const meta = resolveArtifactFileMeta(row)
+  if (!meta.isExternal && !fs.existsSync(meta.filePath)) {
+    writeManagedArtifactFile(row)
+  }
+  const artifact = enrichArtifact(row)
+  return {
+    artifact,
+    filePath: artifact.filePath,
+    filename: artifact.filename,
+    mimeType: artifact.mimeType,
+    sizeBytes: artifact.sizeBytes,
+    isExternal: meta.isExternal,
+  }
+}
+
+/**
  * 读取 Artifact 预览内容与渲染元信息（对 JSON 表格/图表自动解析 parsed 字段，对 HTML 提供沙箱建议）。
  */
 export function getBotArtifactPreview(id) {
-  const artifact = getBotArtifactRow(id, { includeContent: true })
-  if (!artifact) return null
+  const row = getBotArtifactRow(id, { includeContent: true })
+  if (!row) return null
+  const artifact = enrichArtifact(row)
 
   const preview = {
     id: artifact.id,
@@ -255,6 +509,8 @@ export function getBotArtifactPreview(id) {
     kind: artifact.kind,
     mimeType: artifact.mimeType,
     sizeBytes: artifact.sizeBytes,
+    filePath: artifact.filePath,
+    filename: artifact.filename,
     summary: artifact.summary,
     content: artifact.content,
     parsed: null,

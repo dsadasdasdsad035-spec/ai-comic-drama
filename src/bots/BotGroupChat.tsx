@@ -5,6 +5,8 @@ import {
   Bot,
   Check,
   Copy,
+  FileText,
+  FolderOpen,
   ListPlus,
   MessageSquarePlus,
   Plus,
@@ -23,6 +25,7 @@ import {
   listBotGroupMessagesApi,
   listBotGroupsApi,
   promoteGroupMessageToItemApi,
+  saveGroupMessageToArtifactApi,
   sendBotGroupMessageApi,
   updateBotGroupApi,
 } from './botP1Api'
@@ -70,6 +73,8 @@ function renderMessageContent(content: string, members: BotGroupMember[]) {
 export interface BotGroupChatProps {
   experts: CreativeExpert[]
   onOpenItem?: (itemId: number) => void
+  onOpenArtifact?: (artifactId: string) => void
+  onArtifactCreated?: (artifactId: string) => void
   onBotsChanged?: () => void | Promise<void>
   onOpenRoster?: () => void
 }
@@ -77,6 +82,8 @@ export interface BotGroupChatProps {
 export default function BotGroupChat({
   experts,
   onOpenItem,
+  onOpenArtifact,
+  onArtifactCreated,
   onBotsChanged,
   onOpenRoster,
 }: BotGroupChatProps) {
@@ -111,6 +118,8 @@ export default function BotGroupChat({
 
   // 复制反馈
   const [copiedMsgId, setCopiedMsgId] = useState<number | null>(null)
+  // 存为交付物防重态
+  const [savingArtifactMsgId, setSavingArtifactMsgId] = useState<number | null>(null)
 
   // 拉群 / 成员管理弹窗
   const [groupModalMode, setGroupModalMode] = useState<'create' | 'edit' | null>(null)
@@ -612,6 +621,30 @@ export default function BotGroupChat({
     }
   }
 
+  const handleSaveToArtifact = async (msg: BotGroupMessage) => {
+    if (!activeGroup) return
+    if (msg.artifactId) {
+      onOpenArtifact?.(msg.artifactId)
+      return
+    }
+    if (savingArtifactMsgId === msg.id) return
+    setSavingArtifactMsgId(msg.id)
+    try {
+      const res = await saveGroupMessageToArtifactApi(activeGroup.id, msg.id)
+      const artifactId = res.artifact?.id || res.artifactId || res.message?.artifactId
+      if (artifactId) {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === msg.id ? { ...m, artifactId } : m)),
+        )
+        onArtifactCreated?.(artifactId)
+      }
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : '存为交付物失败')
+    } finally {
+      setSavingArtifactMsgId((cur) => (cur === msg.id ? null : cur))
+    }
+  }
+
   const openPromoteModal = (msg: BotGroupMessage) => {
     setPromoteTarget(msg)
     setPromoteTitle(msg.content.replace(/\s+/g, ' ').slice(0, 40))
@@ -877,16 +910,30 @@ export default function BotGroupChat({
                         </div>
                       )}
 
-                      {msg.linkedItemId ? (
+                      {msg.linkedItemId || msg.artifactId ? (
                         <div className="bot-gc-msg-footer">
-                          <button
-                            type="button"
-                            className="bot-gc-item-badge"
-                            onClick={() => onOpenItem?.(msg.linkedItemId!)}
-                          >
-                            <span>已关联 Item: {linkedTitle}</span>
-                            <ArrowUpRight size={13} />
-                          </button>
+                          {msg.linkedItemId ? (
+                            <button
+                              type="button"
+                              className="bot-gc-item-badge"
+                              onClick={() => onOpenItem?.(msg.linkedItemId!)}
+                            >
+                              <span>已关联 Item: {linkedTitle}</span>
+                              <ArrowUpRight size={13} />
+                            </button>
+                          ) : null}
+                          {msg.artifactId ? (
+                            <button
+                              type="button"
+                              className="bot-gc-artifact-badge"
+                              onClick={() => onOpenArtifact?.(msg.artifactId!)}
+                              title="打开 Artifact 交付物预览"
+                            >
+                              <FolderOpen size={12} />
+                              <span>Artifact 交付物</span>
+                              <ArrowUpRight size={13} />
+                            </button>
+                          ) : null}
                         </div>
                       ) : null}
 
@@ -901,6 +948,24 @@ export default function BotGroupChat({
                           {copiedMsgId === msg.id ? <Check size={13} /> : <Copy size={13} />}
                           <span>{copiedMsgId === msg.id ? '已复制' : '复制'}</span>
                         </button>
+                        {msg.id > 0 && (
+                          <button
+                            type="button"
+                            className="bot-gc-hover-btn"
+                            disabled={savingArtifactMsgId === msg.id}
+                            onClick={() => void handleSaveToArtifact(msg)}
+                            title={msg.artifactId ? '查看交付物' : '将本条消息存为交付物'}
+                          >
+                            {msg.artifactId ? <FolderOpen size={13} /> : <FileText size={13} />}
+                            <span>
+                              {msg.artifactId
+                                ? '查看交付物'
+                                : savingArtifactMsgId === msg.id
+                                  ? '保存中…'
+                                  : '存为交付物'}
+                            </span>
+                          </button>
+                        )}
                         {msg.id > 0 && (
                           <button
                             type="button"

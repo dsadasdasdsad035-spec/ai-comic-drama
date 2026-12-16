@@ -97,6 +97,45 @@ export async function getBotArtifactPreviewApi(id: string): Promise<BotArtifactP
   return j.preview as BotArtifactPreview
 }
 
+export function getBotArtifactRawUrl(id: string): string {
+  return `/api/bots/artifacts/${encodeURIComponent(id)}/raw`
+}
+
+export async function openBotArtifactFolderApi(
+  id?: string,
+): Promise<{ ok: boolean; path?: string; message?: string }> {
+  const url = id
+    ? `/api/bots/artifacts/${encodeURIComponent(id)}/open-folder`
+    : '/api/bots/artifacts/open-folder'
+  const j = await readJson(
+    await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  )
+  return {
+    ok: true,
+    path: typeof j.path === 'string' ? j.path : undefined,
+    message: typeof j.message === 'string' ? j.message : undefined,
+  }
+}
+
+export async function openBotArtifactFileApi(
+  id: string,
+): Promise<{ ok: boolean; path?: string; message?: string }> {
+  const j = await readJson(
+    await fetch(`/api/bots/artifacts/${encodeURIComponent(id)}/open-file`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  )
+  return {
+    ok: true,
+    path: typeof j.path === 'string' ? j.path : undefined,
+    message: typeof j.message === 'string' ? j.message : undefined,
+  }
+}
+
 // ============================================================================
 // 2. Connectors 外部连接器
 // ============================================================================

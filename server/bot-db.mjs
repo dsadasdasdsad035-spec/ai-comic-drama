@@ -180,6 +180,7 @@ function initSchema(db) {
       mentions_json   TEXT NOT NULL DEFAULT '[]',
       relay_depth     INTEGER NOT NULL DEFAULT 0,
       item_id         INTEGER REFERENCES bot_items(id) ON DELETE SET NULL,
+      artifact_id     TEXT NOT NULL DEFAULT '',
       created_at      TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_bot_group_messages_group ON bot_group_messages(group_id, id ASC);
@@ -254,6 +255,11 @@ function initSchema(db) {
   `)
   try {
     db.exec("ALTER TABLE bot_triggers ADD COLUMN timezone TEXT NOT NULL DEFAULT ''")
+  } catch {
+    // 列已存在时忽略
+  }
+  try {
+    db.exec("ALTER TABLE bot_group_messages ADD COLUMN artifact_id TEXT NOT NULL DEFAULT ''")
   } catch {
     // 列已存在时忽略
   }
@@ -1169,6 +1175,7 @@ function mapGroupMessageRow(row) {
     mentions: safeJsonParse(row.mentions_json, []),
     relayDepth: Number(row.relay_depth || 0),
     itemId: row.item_id != null ? Number(row.item_id) : null,
+    artifactId: String(row.artifact_id || ''),
     createdAt: row.created_at,
   }
 }
@@ -1182,14 +1189,15 @@ export function insertBotGroupMessage({
   mentions = [],
   relayDepth = 0,
   itemId = null,
+  artifactId = '',
 } = {}) {
   const db = getBotDb()
   const ts = nowIso()
   const info = db
     .prepare(
       `INSERT INTO bot_group_messages (
-        group_id, sender_kind, sender_id, sender_name, content, mentions_json, relay_depth, item_id, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        group_id, sender_kind, sender_id, sender_name, content, mentions_json, relay_depth, item_id, artifact_id, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       String(groupId),
@@ -1200,6 +1208,7 @@ export function insertBotGroupMessage({
       JSON.stringify(Array.isArray(mentions) ? mentions : []),
       Number(relayDepth || 0),
       itemId != null ? Number(itemId) : null,
+      String(artifactId || ''),
       ts,
     )
   db.prepare('UPDATE bot_group_chats SET updated_at = ? WHERE id = ?').run(ts, String(groupId))
@@ -1230,6 +1239,14 @@ export function linkGroupMessageItem(messageId, itemId) {
   if (!Number.isInteger(id) || id <= 0) return null
   const db = getBotDb()
   db.prepare('UPDATE bot_group_messages SET item_id = ? WHERE id = ?').run(Number(itemId), id)
+  return getBotGroupMessageRow(id)
+}
+
+export function linkGroupMessageArtifact(messageId, artifactId) {
+  const id = Number(messageId)
+  if (!Number.isInteger(id) || id <= 0) return null
+  const db = getBotDb()
+  db.prepare('UPDATE bot_group_messages SET artifact_id = ? WHERE id = ?').run(String(artifactId || ''), id)
   return getBotGroupMessageRow(id)
 }
 
