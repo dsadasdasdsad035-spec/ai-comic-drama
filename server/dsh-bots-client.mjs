@@ -482,6 +482,7 @@ export async function executeDshBot({
   signal,
   onEvent = null,
   onDelta = null,
+  onReasoning = null,
   onToolCall = null,
   onToolResult = null,
   onNeedsInput = null,
@@ -622,9 +623,12 @@ export async function executeDshBot({
 
   const ct = String(res.headers?.get?.('content-type') || '').toLowerCase()
   let accumulatedText = ''
+  let accumulatedReasoning = ''
   let modelUsed = String(botConfig?.modelId || 'default')
   let steps = 1
   const toolLogs = []
+  const toolCalls = []
+  const toolCallById = new Map()
   let finalMessages = Array.isArray(messages) ? messages.map((m) => ({ ...m })) : []
   let doneResult = null
   let needsInputResult = null
@@ -644,7 +648,21 @@ export async function executeDshBot({
       steps = Math.max(steps, Number(frame.steps))
     }
 
+    if (type === 'reasoning' || type === 'thinking') {
+      const reasoning = String(frame.reasoning ?? frame.thinking ?? frame.delta ?? frame.text ?? '')
+      if (reasoning) {
+        accumulatedReasoning += reasoning
+        if (onReasoning) onReasoning(reasoning, frame)
+      }
+      return
+    }
+
     if (type === 'delta') {
+      const reasoning = String(frame.reasoning ?? frame.thinking ?? '')
+      if (reasoning) {
+        accumulatedReasoning += reasoning
+        if (onReasoning) onReasoning(reasoning, frame)
+      }
       const delta = String(frame.delta ?? frame.text ?? frame.content ?? '')
       if (delta) {
         accumulatedText += delta
@@ -654,15 +672,57 @@ export async function executeDshBot({
     }
 
     if (type === 'tool_call') {
+      const callId = String(frame.callId || frame.toolCallId || frame.id || `tc_${toolCalls.length + 1}`)
+      const toolName = String(frame.toolName || frame.name || '')
+      const entry = {
+        callId,
+        toolName,
+        args: frame.args ?? frame.input ?? {},
+        result: undefined,
+        ok: null,
+        durationMs: null,
+        status: 'running',
+        _startedAt: Date.now(),
+      }
+      toolCalls.push(entry)
+      toolCallById.set(callId, entry)
       if (onToolCall) onToolCall(frame)
       return
     }
 
     if (type === 'tool_result') {
+      const callId = String(frame.callId || frame.toolCallId || frame.id || '')
+      const toolName = String(frame.toolName || frame.name || '')
+      const ok = frame.ok === false || frame.failed === true ? false : true
+      const status = frame.status ? String(frame.status) : ok ? 'done' : 'error'
+      let entry = callId ? toolCallById.get(callId) : null
+      if (!entry) {
+        entry = {
+          callId: callId || `tc_${toolCalls.length + 1}`,
+          toolName,
+          args: {},
+          result: undefined,
+          ok,
+          durationMs: null,
+          status,
+          _startedAt: Date.now(),
+        }
+        toolCalls.push(entry)
+        if (callId) toolCallById.set(callId, entry)
+      }
+      if (toolName && !entry.toolName) entry.toolName = toolName
+      entry.ok = ok
+      entry.status = status
+      entry.result = frame.result ?? frame.output ?? frame.summary
+      if (frame.error) entry.error = String(frame.error)
+      entry.durationMs = Number.isFinite(Number(frame.durationMs))
+        ? Number(frame.durationMs)
+        : Math.max(0, Date.now() - (entry._startedAt || Date.now()))
+
       toolLogs.push({
         step: Number(frame.step || steps || 1),
-        name: String(frame.name || frame.toolName || ''),
-        ok: frame.ok === false || frame.failed === true ? false : true,
+        name: toolName,
+        ok,
       })
       if (onToolResult) onToolResult(frame)
       return
@@ -694,11 +754,16 @@ export async function executeDshBot({
     if (type === 'done') {
       const output = String(frame.output ?? frame.reply ?? frame.text ?? frame.content ?? accumulatedText).trim()
       if (Array.isArray(frame.messages)) finalMessages = frame.messages
+      const cleanToolCalls = Array.isArray(frame.toolCalls)
+        ? frame.toolCalls
+        : toolCalls.map(({ _startedAt, ...rest }) => rest)
       doneResult = {
         output,
+        reasoning: String(frame.reasoning ?? accumulatedReasoning),
         modelUsed: String(frame.modelUsed || frame.model || modelUsed),
         steps: Number(frame.steps || steps || 1),
         toolLogs: Array.isArray(frame.toolLogs) ? frame.toolLogs : toolLogs,
+        toolCalls: cleanToolCalls,
         messages: finalMessages,
         sessionId: String(frame.sessionId || sessionId || ''),
       }
@@ -795,9 +860,11 @@ export async function executeDshBot({
   if (fallbackOutput) {
     return {
       output: fallbackOutput,
+      reasoning: accumulatedReasoning,
       modelUsed,
       steps,
       toolLogs,
+      toolCalls: toolCalls.map(({ _startedAt, ...rest }) => rest),
       messages: finalMessages,
       sessionId: String(sessionId || ''),
     }

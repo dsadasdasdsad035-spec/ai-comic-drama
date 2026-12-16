@@ -131,6 +131,10 @@ export async function runBotAgentLoop({
   sessionId = '',
   extraTools = [],
   fetchImpl = fetch,
+  onDelta = null,
+  onReasoning = null,
+  onToolCall = null,
+  onToolResult = null,
 } = {}) {
   if (signal?.aborted) throw new Error('任务已取消')
 
@@ -192,6 +196,10 @@ export async function runBotAgentLoop({
           },
         })
       }
+      if (typeof onDelta === 'function') onDelta(delta, frame)
+    },
+    onReasoning: (reasoning, frame) => {
+      if (typeof onReasoning === 'function') onReasoning(reasoning, frame)
     },
     onToolCall: (frame) => {
       if (jobId || sessionId || itemId != null) {
@@ -209,6 +217,7 @@ export async function runBotAgentLoop({
           },
         })
       }
+      if (typeof onToolCall === 'function') onToolCall(frame)
     },
     onToolResult: (frame) => {
       if (jobId || sessionId || itemId != null) {
@@ -226,6 +235,7 @@ export async function runBotAgentLoop({
           },
         })
       }
+      if (typeof onToolResult === 'function') onToolResult(frame)
     },
   })
 }

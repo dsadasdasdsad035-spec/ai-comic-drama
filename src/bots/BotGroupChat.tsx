@@ -1,18 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Activity,
   AlertTriangle,
   ArrowUpRight,
   Bot,
   Check,
+  ChevronDown,
   Copy,
   FileText,
   FolderOpen,
   ListPlus,
+  Loader2,
   MessageSquarePlus,
+  Paperclip,
   Plus,
   Send,
   Square,
   Trash2,
+  Upload,
   UserPlus,
   Users,
   X,
@@ -27,11 +32,50 @@ import {
   promoteGroupMessageToItemApi,
   saveGroupMessageToArtifactApi,
   sendBotGroupMessageApi,
+  stopGroupChatApi,
   updateBotGroupApi,
+  uploadGroupAttachmentApi,
 } from './botP1Api'
-import type { BotGroup, BotGroupMember, BotGroupMessage, BotGroupRelayWarningEvent } from './botP1Types'
+import type {
+  BotGroup,
+  BotGroupMember,
+  BotGroupMessage,
+  BotGroupRelayWarningEvent,
+  GroupMessageAttachment,
+  GroupToolCallRecord,
+} from './botP1Types'
+import { subscribeBotEventFrames } from './botTaskApi'
+import { BotMessageRichContent, type PreviewImagePayload } from './BotMessageRichContent'
+import { BotTrajectoryBlock } from './BotTrajectoryBlock'
+import { formatFileSize } from './InlineArtifactCard'
+import ItemDetailDrawer, { ITEM_STATUS_META } from './ItemDetailDrawer'
+import { useGroupBotActivity, type GroupBotActivity } from './useGroupBotActivity'
+import './botP2.css'
 
 const MAX_RELAY_DEPTH = 3
+
+interface StreamingDraft {
+  key: string
+  groupId: string
+  botId: string
+  botName: string
+  turnId: string
+  content: string
+  reasoning: string
+  toolCalls: GroupToolCallRecord[]
+  startedAt: string
+}
+
+interface PendingAttachment {
+  localId: string
+  filename: string
+  mimeType?: string
+  sizeBytes?: number
+  previewUrl?: string
+  status: 'uploading' | 'ready' | 'error'
+  error?: string
+  uploaded?: GroupMessageAttachment
+}
 
 function formatShortTime(iso?: string): string {
   if (!iso) return ''
@@ -45,29 +89,6 @@ function formatShortTime(iso?: string): string {
 function avatarChar(name?: string, id?: string): string {
   const s = String(name || id || '?').trim()
   return s ? s.slice(0, 1).toUpperCase() : '?'
-}
-
-/** 渲染消息文本，将 @Bot 渲染为高亮胶囊 */
-function renderMessageContent(content: string, members: BotGroupMember[]) {
-  if (!content) return null
-  const tokens = members
-    .flatMap((m) => [m.name, m.id])
-    .filter(Boolean)
-    .sort((a, b) => b.length - a.length)
-  if (tokens.length === 0) return content
-
-  const escaped = tokens.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-  const re = new RegExp(`(@(?:${escaped.join('|')}))`, 'g')
-  const parts = content.split(re)
-  return parts.map((part, idx) =>
-    part.startsWith('@') && re.test(part) ? (
-      <span key={idx} className="bot-mention-pill">
-        {part}
-      </span>
-    ) : (
-      <span key={idx}>{part}</span>
-    ),
-  )
 }
 
 export interface BotGroupChatProps {
@@ -101,14 +122,23 @@ export default function BotGroupChat({
   // 发送与流式/插话控制
   const [draft, setDraft] = useState('')
   const [inFlightCount, setInFlightCount] = useState(0)
+  const [stopping, setStopping] = useState(false)
   const [busyBotIds, setBusyBotIds] = useState<string[]>([])
+  const [streamingDrafts, setStreamingDrafts] = useState<Record<string, StreamingDraft>>({})
   const [interruptBanner, setInterruptBanner] = useState('')
   const [relayWarningBanner, setRelayWarningBanner] = useState('')
   const [relayWarningsByMsgId, setRelayWarningsByMsgId] = useState<Record<number, string>>({})
   const abortRef = useRef<AbortController | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
   const streamEndRef = useRef<HTMLDivElement | null>(null)
   const activeGroupIdRef = useRef<string>('')
+  const groupsRef = useRef<BotGroup[]>([])
+  const dragDepthRef = useRef(0)
+
+  // 附件上传与拖拽状态
+  const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([])
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false)
 
   // @Bot 补全浮层
   const [mentionOpen, setMentionOpen] = useState(false)
@@ -120,6 +150,8 @@ export default function BotGroupChat({
   const [copiedMsgId, setCopiedMsgId] = useState<number | null>(null)
   // 存为交付物防重态
   const [savingArtifactMsgId, setSavingArtifactMsgId] = useState<number | null>(null)
+  // 图片灯箱预览
+  const [lightboxImage, setLightboxImage] = useState<PreviewImagePayload | null>(null)
 
   // 拉群 / 成员管理弹窗
   const [groupModalMode, setGroupModalMode] = useState<'create' | 'edit' | null>(null)
@@ -149,6 +181,38 @@ export default function BotGroupChat({
   const [promoteSaving, setPromoteSaving] = useState(false)
   const [promoteError, setPromoteError] = useState('')
   const [linkedItemTitles, setLinkedItemTitles] = useState<Record<number, string>>({})
+
+  // 本群活跃任务胶囊浮层 & 一键钻取状态
+  const [tasksPopoverOpen, setTasksPopoverOpen] = useState(false)
+  const [localItemId, setLocalItemId] = useState<number | null>(null)
+  const [highlightedStreamingBotId, setHighlightedStreamingBotId] = useState<string | null>(null)
+  const tasksPopoverRef = useRef<HTMLDivElement | null>(null)
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const openItemDetail = useCallback(
+    (itemId: number) => {
+      if (onOpenItem) {
+        onOpenItem(itemId)
+      } else {
+        setLocalItemId(itemId)
+      }
+    },
+    [onOpenItem],
+  )
+
+  const scrollToStreamingBot = useCallback((botId: string) => {
+    const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(botId) : botId
+    const el = document.querySelector(`[data-streaming-bot-id="${escaped}"]`) as HTMLElement | null
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      setHighlightedStreamingBotId(botId)
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current)
+      highlightTimerRef.current = setTimeout(() => {
+        highlightTimerRef.current = null
+        setHighlightedStreamingBotId(null)
+      }, 1800)
+    }
+  }, [])
 
   const activeGroup = useMemo(
     () => groups.find((g) => g.id === activeGroupId) || null,
@@ -189,8 +253,18 @@ export default function BotGroupChat({
   }, [loadGroups])
 
   useEffect(() => {
+    groupsRef.current = groups
+  }, [groups])
+
+  useEffect(() => {
     activeGroupIdRef.current = activeGroupId
     setRelayWarningBanner('')
+    setPendingAttachments((prev) => {
+      prev.forEach((p) => {
+        if (p.previewUrl) URL.revokeObjectURL(p.previewUrl)
+      })
+      return []
+    })
     if (activeGroupId) {
       void loadMessages(activeGroupId)
     } else {
@@ -198,10 +272,17 @@ export default function BotGroupChat({
     }
   }, [activeGroupId, loadMessages])
 
-  // 订阅 SSE：接收 group.relay_warning 与 group.deleted
+  // 订阅 SSE：接收流式增量、思考过程、工具调用、消息落库、停止、接力告警与群删除
   useEffect(() => {
-    if (typeof EventSource === 'undefined') return
-    const es = new EventSource('/api/bots/events/stream')
+    const resolveBotName = (groupId: string, botId: string, fallback?: string): string => {
+      if (fallback && fallback.trim()) return fallback.trim()
+      const grp = groupsRef.current.find((g) => g.id === groupId)
+      const member = grp?.members.find((m) => m.id === botId)
+      return member?.name || botId
+    }
+
+    const draftKeyFor = (groupId: string, botId: string, turnId?: string) =>
+      `${groupId}::${botId}::${turnId || 'default'}`
 
     const handleRelayWarningPayload = (payload: BotGroupRelayWarningEvent | null) => {
       if (!payload || !payload.relayWarning) return
@@ -229,59 +310,301 @@ export default function BotGroupChat({
       })
     }
 
-    const onRelayWarning = (ev: Event) => {
-      try {
-        const raw = JSON.parse((ev as MessageEvent).data)
-        const payload = (raw?.payload || raw) as BotGroupRelayWarningEvent
-        handleRelayWarningPayload(payload)
-      } catch {
-        /* 忽略畸形事件 */
-      }
-    }
+    return subscribeBotEventFrames((frame) => {
+      const eventType = frame.eventType || ''
+      const payload = (frame.payload || {}) as Record<string, unknown>
+      const evGroupId = typeof payload.groupId === 'string' ? payload.groupId : ''
 
-    const onGroupDeleted = (ev: Event) => {
-      try {
-        const raw = JSON.parse((ev as MessageEvent).data)
-        const payload = (raw?.payload || raw) as { groupId?: string }
-        handleGroupDeletedPayload(payload)
-      } catch {
-        /* 忽略畸形事件 */
+      if (eventType === 'group.relay_warning') {
+        handleRelayWarningPayload(payload as unknown as BotGroupRelayWarningEvent)
+        return
       }
-    }
+      if (eventType === 'group.deleted') {
+        handleGroupDeletedPayload(payload as { groupId?: string })
+        return
+      }
 
-    const onMessage = (ev: MessageEvent) => {
-      try {
-        const raw = JSON.parse(ev.data)
-        const eventType = raw?.eventType || raw?.type
-        if (eventType === 'group.relay_warning') {
-          handleRelayWarningPayload((raw?.payload || raw) as BotGroupRelayWarningEvent)
-        } else if (eventType === 'group.deleted') {
-          handleGroupDeletedPayload((raw?.payload || raw) as { groupId?: string })
+      if (eventType === 'group.bot_delta') {
+        const botId = String(payload.botId || '')
+        if (!evGroupId || !botId) return
+        const turnId = String(payload.turnId || 'default')
+        const delta = String(payload.delta ?? payload.text ?? '')
+        if (!delta) return
+        const botName = resolveBotName(evGroupId, botId, typeof payload.botName === 'string' ? payload.botName : undefined)
+        const key = draftKeyFor(evGroupId, botId, turnId)
+        setStreamingDrafts((prev) => {
+          const cur = prev[key] || {
+            key,
+            groupId: evGroupId,
+            botId,
+            botName,
+            turnId,
+            content: '',
+            reasoning: '',
+            toolCalls: [],
+            startedAt: new Date().toISOString(),
+          }
+          return {
+            ...prev,
+            [key]: { ...cur, botName, content: cur.content + delta },
+          }
+        })
+        if (evGroupId === activeGroupIdRef.current) {
+          setBusyBotIds((prev) => (prev.includes(botId) ? prev : [...prev, botId]))
         }
-      } catch {
-        /* 忽略非 JSON 心跳 */
+        return
+      }
+
+      if (eventType === 'group.bot_reasoning') {
+        const botId = String(payload.botId || '')
+        if (!evGroupId || !botId) return
+        const turnId = String(payload.turnId || 'default')
+        const delta = String(payload.delta ?? payload.text ?? '')
+        if (!delta) return
+        const botName = resolveBotName(evGroupId, botId, typeof payload.botName === 'string' ? payload.botName : undefined)
+        const key = draftKeyFor(evGroupId, botId, turnId)
+        setStreamingDrafts((prev) => {
+          const cur = prev[key] || {
+            key,
+            groupId: evGroupId,
+            botId,
+            botName,
+            turnId,
+            content: '',
+            reasoning: '',
+            toolCalls: [],
+            startedAt: new Date().toISOString(),
+          }
+          return {
+            ...prev,
+            [key]: { ...cur, botName, reasoning: cur.reasoning + delta },
+          }
+        })
+        if (evGroupId === activeGroupIdRef.current) {
+          setBusyBotIds((prev) => (prev.includes(botId) ? prev : [...prev, botId]))
+        }
+        return
+      }
+
+      if (eventType === 'group.bot_tool_call') {
+        const botId = String(payload.botId || '')
+        if (!evGroupId || !botId) return
+        const turnId = String(payload.turnId || 'default')
+        const toolCallId = String(payload.toolCallId || payload.id || `tc-${Date.now()}`)
+        const name = String(payload.name || 'tool')
+        const botName = resolveBotName(evGroupId, botId, typeof payload.botName === 'string' ? payload.botName : undefined)
+        const key = draftKeyFor(evGroupId, botId, turnId)
+        const record: GroupToolCallRecord = {
+          id: toolCallId,
+          toolCallId,
+          name,
+          status: 'running',
+          args: payload.args,
+          input: payload.input,
+          startedAt: typeof payload.startedAt === 'string' ? payload.startedAt : new Date().toISOString(),
+        }
+        setStreamingDrafts((prev) => {
+          const cur = prev[key] || {
+            key,
+            groupId: evGroupId,
+            botId,
+            botName,
+            turnId,
+            content: '',
+            reasoning: '',
+            toolCalls: [],
+            startedAt: new Date().toISOString(),
+          }
+          const idx = cur.toolCalls.findIndex(
+            (tc) => (tc.toolCallId || tc.id) === toolCallId,
+          )
+          const nextCalls =
+            idx >= 0
+              ? cur.toolCalls.map((tc, i) => (i === idx ? { ...tc, ...record } : tc))
+              : [...cur.toolCalls, record]
+          return {
+            ...prev,
+            [key]: { ...cur, botName, toolCalls: nextCalls },
+          }
+        })
+        if (evGroupId === activeGroupIdRef.current) {
+          setBusyBotIds((prev) => (prev.includes(botId) ? prev : [...prev, botId]))
+        }
+        return
+      }
+
+      if (eventType === 'group.bot_tool_result') {
+        const botId = String(payload.botId || '')
+        if (!evGroupId || !botId) return
+        const turnId = String(payload.turnId || 'default')
+        const toolCallId = String(payload.toolCallId || payload.id || '')
+        const name = String(payload.name || 'tool')
+        const errStr = typeof payload.error === 'string' && payload.error ? payload.error : undefined
+        const rawStatus = typeof payload.status === 'string' ? payload.status : ''
+        const status: 'running' | 'success' | 'error' =
+          errStr || rawStatus === 'error' || rawStatus === 'failed' ? 'error' : 'success'
+        const durationMs = typeof payload.durationMs === 'number' ? payload.durationMs : undefined
+        const key = draftKeyFor(evGroupId, botId, turnId)
+        setStreamingDrafts((prev) => {
+          const cur = prev[key]
+          if (!cur) return prev
+          let matched = false
+          const nextCalls = cur.toolCalls.map((tc) => {
+            const tcId = tc.toolCallId || tc.id || ''
+            if (!matched && ((toolCallId && tcId === toolCallId) || (!toolCallId && tc.name === name && tc.status === 'running'))) {
+              matched = true
+              return {
+                ...tc,
+                status,
+                result: payload.result !== undefined ? payload.result : tc.result,
+                output: payload.output !== undefined ? payload.output : tc.output,
+                error: errStr,
+                durationMs: durationMs ?? tc.durationMs,
+                finishedAt: new Date().toISOString(),
+              }
+            }
+            return tc
+          })
+          if (!matched) {
+            nextCalls.push({
+              id: toolCallId || `tc-${Date.now()}`,
+              toolCallId: toolCallId || undefined,
+              name,
+              status,
+              result: payload.result,
+              output: payload.output,
+              error: errStr,
+              durationMs,
+              finishedAt: new Date().toISOString(),
+            })
+          }
+          return {
+            ...prev,
+            [key]: { ...cur, toolCalls: nextCalls },
+          }
+        })
+        return
+      }
+
+      if (eventType === 'group.message') {
+        const rawMsg = (payload.message && typeof payload.message === 'object'
+          ? payload.message
+          : payload) as Partial<BotGroupMessage>
+        const msgGroupId = rawMsg.groupId || evGroupId
+        if (!msgGroupId) return
+        const msgBotId = String(payload.botId || (rawMsg.senderKind === 'bot' ? rawMsg.senderId : '') || '')
+        const msgTurnId = String(payload.turnId || rawMsg.metadata?.turnId || '')
+
+        if (msgBotId) {
+          setStreamingDrafts((prev) => {
+            const next = { ...prev }
+            let changed = false
+            for (const [k, d] of Object.entries(next)) {
+              if (d.groupId === msgGroupId && d.botId === msgBotId && (!msgTurnId || d.turnId === msgTurnId || d.turnId === 'default')) {
+                delete next[k]
+                changed = true
+              }
+            }
+            return changed ? next : prev
+          })
+          if (msgGroupId === activeGroupIdRef.current) {
+            setBusyBotIds((prev) => prev.filter((id) => id !== msgBotId))
+          }
+        }
+
+        if (msgGroupId === activeGroupIdRef.current && typeof rawMsg.id === 'number' && rawMsg.id > 0) {
+          const fullMsg = rawMsg as BotGroupMessage
+          setMessages((prev) => {
+            if (prev.some((m) => m.id === fullMsg.id)) return prev
+            return [...prev, fullMsg]
+          })
+        }
+        return
+      }
+
+      if (eventType === 'group.stopped') {
+        if (!evGroupId) return
+        setStreamingDrafts((prev) => {
+          const next = { ...prev }
+          let changed = false
+          for (const [k, d] of Object.entries(next)) {
+            if (d.groupId === evGroupId) {
+              delete next[k]
+              changed = true
+            }
+          }
+          return changed ? next : prev
+        })
+        if (evGroupId === activeGroupIdRef.current) {
+          setBusyBotIds([])
+          setInFlightCount(0)
+          setStopping(false)
+        }
+      }
+    })
+  }, [])
+
+  const activeStreamingDrafts = useMemo(
+    () => Object.values(streamingDrafts).filter((d) => d.groupId === activeGroupId),
+    [streamingDrafts, activeGroupId],
+  )
+
+  const {
+    activityByBotId,
+    groupItems,
+    workingCount,
+    needsYouCount,
+    streamingByJobId,
+  } = useGroupBotActivity(activeGroup, messages, activeStreamingDrafts, busyBotIds)
+
+  // 点击浮层外部关闭本群活跃任务浮层
+  useEffect(() => {
+    if (!tasksPopoverOpen) return
+    const onPointerDown = (e: MouseEvent) => {
+      if (tasksPopoverRef.current && !tasksPopoverRef.current.contains(e.target as Node)) {
+        setTasksPopoverOpen(false)
       }
     }
+    window.addEventListener('mousedown', onPointerDown)
+    return () => window.removeEventListener('mousedown', onPointerDown)
+  }, [tasksPopoverOpen])
 
-    es.addEventListener('group.relay_warning', onRelayWarning)
-    es.addEventListener('group.deleted', onGroupDeleted)
-    es.onmessage = onMessage
+  // 切换群聊时关闭任务浮层
+  useEffect(() => {
+    setTasksPopoverOpen(false)
+  }, [activeGroupId])
 
+  useEffect(() => {
     return () => {
-      es.removeEventListener('group.relay_warning', onRelayWarning)
-      es.removeEventListener('group.deleted', onGroupDeleted)
-      es.close()
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current)
     }
   }, [])
+  const isGenerating = inFlightCount > 0 || activeStreamingDrafts.length > 0
+  const hasUploadingAttachments = pendingAttachments.some((a) => a.status === 'uploading')
+  const readyAttachments = useMemo(
+    () =>
+      pendingAttachments
+        .filter((a) => a.status === 'ready' && a.uploaded)
+        .map((a) => a.uploaded!),
+    [pendingAttachments],
+  )
 
   useEffect(() => {
     streamEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
-  }, [messages.length])
+  }, [messages.length, activeStreamingDrafts.length])
 
   // 全局 Esc 关闭弹窗/抽屉
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
+      if (lightboxImage) {
+        setLightboxImage(null)
+        return
+      }
+      if (tasksPopoverOpen) {
+        setTasksPopoverOpen(false)
+        return
+      }
       if (mentionOpen) {
         setMentionOpen(false)
         return
@@ -308,7 +631,7 @@ export default function BotGroupChat({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [mentionOpen, deleteGroupTarget, deletingGroup, quickBotOpen, quickBotSaving, promoteTarget, groupModalMode, membersDrawerOpen])
+  }, [lightboxImage, tasksPopoverOpen, mentionOpen, deleteGroupTarget, deletingGroup, quickBotOpen, quickBotSaving, promoteTarget, groupModalMode, membersDrawerOpen])
 
   // 计算过滤后的 @Bot 候选
   const mentionCandidates = useMemo(() => {
@@ -367,29 +690,164 @@ export default function BotGroupChat({
     })
   }
 
-  const handleStopGeneration = () => {
+  const uploadFiles = useCallback(
+    async (files: FileList | File[]) => {
+      if (!activeGroup) return
+      const list = Array.from(files).filter((f) => f && f.size >= 0)
+      if (list.length === 0) return
+
+      const groupId = activeGroup.id
+      const entries: PendingAttachment[] = list.map((file) => ({
+        localId: `up-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        filename: file.name || `粘贴文件-${Date.now()}`,
+        mimeType: file.type || undefined,
+        sizeBytes: file.size,
+        previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined,
+        status: 'uploading',
+      }))
+
+      setPendingAttachments((prev) => [...prev, ...entries])
+
+      await Promise.all(
+        list.map(async (file, idx) => {
+          const localId = entries[idx].localId
+          try {
+            const uploaded = await uploadGroupAttachmentApi(groupId, file)
+            setPendingAttachments((prev) =>
+              prev.map((item) =>
+                item.localId === localId ? { ...item, status: 'ready', uploaded } : item,
+              ),
+            )
+          } catch (e: unknown) {
+            const msg = e instanceof Error ? e.message : '上传失败'
+            setPendingAttachments((prev) =>
+              prev.map((item) =>
+                item.localId === localId ? { ...item, status: 'error', error: msg } : item,
+              ),
+            )
+          }
+        }),
+      )
+    },
+    [activeGroup],
+  )
+
+  const removePendingAttachment = (localId: string) => {
+    setPendingAttachments((prev) => {
+      const target = prev.find((p) => p.localId === localId)
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl)
+      return prev.filter((p) => p.localId !== localId)
+    })
+  }
+
+  const handleComposerDragEnter = (e: React.DragEvent) => {
+    if (!activeGroup) return
+    if (!e.dataTransfer?.types?.includes('Files')) return
+    e.preventDefault()
+    e.stopPropagation()
+    dragDepthRef.current += 1
+    setIsDraggingFiles(true)
+  }
+
+  const handleComposerDragOver = (e: React.DragEvent) => {
+    if (!activeGroup) return
+    if (!e.dataTransfer?.types?.includes('Files')) return
+    e.preventDefault()
+    e.stopPropagation()
+  }
+
+  const handleComposerDragLeave = (e: React.DragEvent) => {
+    if (!activeGroup) return
+    e.preventDefault()
+    e.stopPropagation()
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+    if (dragDepthRef.current === 0) {
+      setIsDraggingFiles(false)
+    }
+  }
+
+  const handleComposerDrop = (e: React.DragEvent) => {
+    if (!activeGroup) return
+    e.preventDefault()
+    e.stopPropagation()
+    dragDepthRef.current = 0
+    setIsDraggingFiles(false)
+    if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+      void uploadFiles(e.dataTransfer.files)
+    }
+  }
+
+  const handleInputPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!activeGroup) return
+    const dt = e.clipboardData
+    if (!dt) return
+    const pastedFiles: File[] = []
+    if (dt.files && dt.files.length > 0) {
+      for (let i = 0; i < dt.files.length; i += 1) {
+        const f = dt.files[i]
+        if (f) pastedFiles.push(f)
+      }
+    } else if (dt.items) {
+      for (let i = 0; i < dt.items.length; i += 1) {
+        const item = dt.items[i]
+        if (item.kind === 'file') {
+          const f = item.getAsFile()
+          if (f) pastedFiles.push(f)
+        }
+      }
+    }
+    if (pastedFiles.length > 0) {
+      e.preventDefault()
+      void uploadFiles(pastedFiles)
+    }
+  }
+
+  const handleStopGeneration = async () => {
+    if (!activeGroup || stopping) return
+    setStopping(true)
     if (abortRef.current) {
       abortRef.current.abort()
       abortRef.current = null
     }
-    setInFlightCount(0)
-    setBusyBotIds([])
-    setInterruptBanner('已停止当前生成')
-    window.setTimeout(() => setInterruptBanner(''), 2500)
+    try {
+      await stopGroupChatApi(activeGroup.id)
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : '停止生成失败')
+    } finally {
+      setStopping(false)
+      setInFlightCount(0)
+      setBusyBotIds([])
+      setStreamingDrafts((prev) => {
+        const next = { ...prev }
+        for (const [k, d] of Object.entries(next)) {
+          if (d.groupId === activeGroup.id) delete next[k]
+        }
+        return next
+      })
+      setInterruptBanner('已停止当前生成')
+      window.setTimeout(() => setInterruptBanner(''), 2500)
+    }
   }
 
   const handleSend = async () => {
-    if (!activeGroup) return
+    if (!activeGroup || hasUploadingAttachments) return
     const text = draft.trim()
-    if (!text) return
+    const attachmentsToSend = readyAttachments
+    if (!text && attachmentsToSend.length === 0) return
 
-    const wasBusy = inFlightCount > 0
+    const wasBusy = isGenerating
     if (wasBusy) {
       setInterruptBanner('已插话，当前轮次将按最新指令调整')
       window.setTimeout(() => setInterruptBanner(''), 3500)
     }
 
     setDraft('')
+    setPendingAttachments((prev) => {
+      prev.forEach((p) => {
+        if (p.previewUrl) URL.revokeObjectURL(p.previewUrl)
+      })
+      return []
+    })
     setMentionOpen(false)
     setError('')
 
@@ -405,6 +863,7 @@ export default function BotGroupChat({
       mentions: [],
       relayDepth: 0,
       createdAt: new Date().toISOString(),
+      ...(attachmentsToSend.length > 0 ? { metadata: { attachments: attachmentsToSend } } : {}),
     }
     setMessages((prev) => [...prev, optimistic])
 
@@ -427,7 +886,12 @@ export default function BotGroupChat({
     try {
       const res = await sendBotGroupMessageApi(
         activeGroup.id,
-        { content: text, senderName: '我', maxRelayDepth: MAX_RELAY_DEPTH },
+        {
+          content: text,
+          senderName: '我',
+          maxRelayDepth: MAX_RELAY_DEPTH,
+          ...(attachmentsToSend.length > 0 ? { attachments: attachmentsToSend } : {}),
+        },
         ctrl.signal,
       )
       if (res.relayWarning) {
@@ -452,6 +916,21 @@ export default function BotGroupChat({
         }
         return [...withoutTemp, ...toAdd]
       })
+      // 响应完成后清理本群残留的已落库流式草稿
+      if (res.replies && res.replies.length > 0) {
+        const repliedBotIds = new Set(res.replies.map((r) => r.senderId))
+        setStreamingDrafts((prev) => {
+          const next = { ...prev }
+          let changed = false
+          for (const [k, d] of Object.entries(next)) {
+            if (d.groupId === activeGroup.id && repliedBotIds.has(d.botId)) {
+              delete next[k]
+              changed = true
+            }
+          }
+          return changed ? next : prev
+        })
+      }
     } catch (e: unknown) {
       if ((e as { name?: string })?.name !== 'AbortError') {
         setError(e instanceof Error ? e.message : String(e))
@@ -803,6 +1282,113 @@ export default function BotGroupChat({
           <div className="bot-gc-header-right">
             {activeGroup && (
               <>
+                <div className="bot-gc-task-capsule-wrap" ref={tasksPopoverRef}>
+                  <button
+                    type="button"
+                    className={`bot-gc-task-capsule ${
+                      needsYouCount > 0
+                        ? 'has-needs-you'
+                        : workingCount > 0
+                          ? 'is-working'
+                          : 'is-idle'
+                    }`}
+                    aria-expanded={tasksPopoverOpen}
+                    aria-haspopup="dialog"
+                    onClick={() => setTasksPopoverOpen((v) => !v)}
+                    title="查看本群活跃任务"
+                  >
+                    <span
+                      className={`bot-gc-act-dot ${
+                        needsYouCount > 0
+                          ? 'is-needs_you'
+                          : workingCount > 0
+                            ? 'is-background'
+                            : 'is-idle'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <Activity size={13} aria-hidden="true" />
+                    {workingCount > 0 || needsYouCount > 0 ? (
+                      <span className="bot-gc-task-capsule-text">
+                        <span className="bot-mono">{workingCount}</span> 进行中 ·{' '}
+                        <span className="bot-mono">{needsYouCount}</span> 待决策
+                      </span>
+                    ) : (
+                      <span className="bot-gc-task-capsule-text">无活跃任务</span>
+                    )}
+                    <ChevronDown
+                      size={13}
+                      className={`bot-gc-task-capsule-caret ${tasksPopoverOpen ? 'is-open' : ''}`}
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  {tasksPopoverOpen && (
+                    <div
+                      className="bot-gc-task-popover"
+                      role="dialog"
+                      aria-label="本群活跃任务列表"
+                    >
+                      <div className="bot-gc-task-popover-head">
+                        <span className="bot-gc-task-popover-title">本群活跃任务</span>
+                        <span className="bot-gc-task-popover-meta bot-mono">
+                          {groupItems.length} 项
+                        </span>
+                      </div>
+                      {groupItems.length === 0 ? (
+                        <div className="bot-gc-task-popover-empty">
+                          当前群聊暂无进行中或待决策的任务
+                        </div>
+                      ) : (
+                        <div className="bot-gc-task-popover-list">
+                          {groupItems.map((entry) => {
+                            const meta =
+                              ITEM_STATUS_META[entry.item.status] || ITEM_STATUS_META.in_progress
+                            return (
+                              <button
+                                key={entry.item.id}
+                                type="button"
+                                className="bot-gc-task-popover-item"
+                                onClick={() => {
+                                  setTasksPopoverOpen(false)
+                                  openItemDetail(entry.item.id)
+                                }}
+                              >
+                                <div className="bot-gc-task-popover-item-top">
+                                  <span className={`it-badge tone-${meta.tone}`}>
+                                    <span
+                                      className={`it-badge-ico ${
+                                        entry.item.status === 'in_progress' ? 'is-spin' : ''
+                                      }`}
+                                      aria-hidden="true"
+                                    >
+                                      {meta.icon}
+                                    </span>
+                                    <span>{meta.label}</span>
+                                  </span>
+                                  <span className="bot-gc-task-popover-owner">
+                                    @{entry.ownerBotName}
+                                  </span>
+                                  <ArrowUpRight
+                                    size={13}
+                                    className="bot-gc-task-popover-arrow"
+                                    aria-hidden="true"
+                                  />
+                                </div>
+                                <div
+                                  className="bot-gc-task-popover-item-title"
+                                  title={entry.item.title}
+                                >
+                                  {entry.item.title}
+                                </div>
+                              </button>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
                 <button
                   type="button"
                   className="bot-gc-delete-btn"
@@ -866,42 +1452,58 @@ export default function BotGroupChat({
               </div>
             ) : loadingMessages && messages.length === 0 ? (
               <div className="bot-gc-placeholder">正在加载消息…</div>
-            ) : enrichedMessages.length === 0 ? (
+            ) : enrichedMessages.length === 0 && activeStreamingDrafts.length === 0 ? (
               <div className="bot-gc-placeholder">
                 输入 <span className="bot-mention-pill">@Bot</span> 显式点名协作，或直接发言由默认主 Bot 响应。
               </div>
             ) : (
-              enrichedMessages.map((msg) => {
-                const isOwner = msg.senderKind === 'owner'
-                const linkedTitle =
-                  msg.linkedItemTitle ||
-                  (msg.linkedItemId ? linkedItemTitles[msg.linkedItemId] : '') ||
-                  (msg.linkedItemId ? `#${msg.linkedItemId}` : '')
-                return (
-                  <article
-                    key={msg.id}
-                    className={`bot-gc-msg ${isOwner ? 'is-owner' : 'is-bot'}`}
-                  >
-                    <div className="bot-gc-msg-avatar" aria-hidden="true">
-                      {avatarChar(msg.senderName, msg.senderId)}
-                    </div>
-                    <div className="bot-gc-msg-body">
-                      <div className="bot-gc-msg-head">
-                        <span className="bot-gc-msg-name">{msg.senderName || msg.senderId}</span>
-                        {!isOwner && msg.relayDepth > 0 && (
-                          <span className="bot-gc-relay-pill">
-                            ↳ 接力自 @{msg.relayFromName || 'Bot'} · 深度{' '}
-                            <span className="bot-mono">
-                              {msg.relayDepth}/{MAX_RELAY_DEPTH}
+              <>
+                {enrichedMessages.map((msg) => {
+                  const isOwner = msg.senderKind === 'owner'
+                  const linkedTitle =
+                    msg.linkedItemTitle ||
+                    (msg.linkedItemId ? linkedItemTitles[msg.linkedItemId] : '') ||
+                    (msg.linkedItemId ? `#${msg.linkedItemId}` : '')
+                  return (
+                    <article
+                      key={msg.id}
+                      className={`bot-gc-msg ${isOwner ? 'is-owner' : 'is-bot'}`}
+                    >
+                      <div className="bot-gc-msg-avatar" aria-hidden="true">
+                        {avatarChar(msg.senderName, msg.senderId)}
+                      </div>
+                      <div className="bot-gc-msg-body">
+                        <div className="bot-gc-msg-head">
+                          <span className="bot-gc-msg-name">{msg.senderName || msg.senderId}</span>
+                          {!isOwner && msg.relayDepth > 0 && (
+                            <span className="bot-gc-relay-pill">
+                              ↳ 接力自 @{msg.relayFromName || 'Bot'} · 深度{' '}
+                              <span className="bot-mono">
+                                {msg.relayDepth}/{MAX_RELAY_DEPTH}
+                              </span>
                             </span>
-                          </span>
-                        )}
-                        <span className="bot-gc-msg-time">{formatShortTime(msg.createdAt)}</span>
-                      </div>
+                          )}
+                          <span className="bot-gc-msg-time">{formatShortTime(msg.createdAt)}</span>
+                        </div>
 
-                      <div className="bot-gc-msg-text">
-                        {renderMessageContent(msg.content, activeGroup.members)}
-                      </div>
+                        {!isOwner && (msg.metadata?.reasoning || (msg.metadata?.toolCalls && msg.metadata.toolCalls.length > 0)) && (
+                          <BotTrajectoryBlock
+                            reasoning={msg.metadata?.reasoning}
+                            toolCalls={msg.metadata?.toolCalls}
+                            isStreaming={false}
+                          />
+                        )}
+
+                        <div className="bot-gc-msg-text">
+                          <BotMessageRichContent
+                            content={msg.content}
+                            members={activeGroup.members}
+                            artifactId={msg.artifactId}
+                            attachments={msg.metadata?.attachments}
+                            onOpenArtifact={onOpenArtifact}
+                            onPreviewImage={setLightboxImage}
+                          />
+                        </div>
 
                       {msg.relayWarning && (
                         <div className="bot-gc-relay-warn" role="status">
@@ -916,7 +1518,7 @@ export default function BotGroupChat({
                             <button
                               type="button"
                               className="bot-gc-item-badge"
-                              onClick={() => onOpenItem?.(msg.linkedItemId!)}
+                              onClick={() => openItemDetail(msg.linkedItemId!)}
                             >
                               <span>已关联 Item: {linkedTitle}</span>
                               <ArrowUpRight size={13} />
@@ -980,15 +1582,77 @@ export default function BotGroupChat({
                       </div>
                     </div>
                   </article>
-                )
-              })
+                  )
+                })}
+
+                {activeStreamingDrafts.map((d) => (
+                  <article
+                    key={d.key}
+                    data-streaming-bot-id={d.botId}
+                    data-streaming-turn-key={d.key}
+                    className={`bot-gc-msg is-bot is-streaming ${
+                      highlightedStreamingBotId === d.botId ? 'is-drill-highlight' : ''
+                    }`}
+                    aria-live="polite"
+                  >
+                    <div className="bot-gc-msg-avatar" aria-hidden="true">
+                      {avatarChar(d.botName, d.botId)}
+                    </div>
+                    <div className="bot-gc-msg-body">
+                      <div className="bot-gc-msg-head">
+                        <span className="bot-gc-msg-name">{d.botName}</span>
+                        <span className="bot-gc-streaming-pill">
+                          <Loader2 size={11} className="bp2-spin" />
+                          <span>生成中</span>
+                        </span>
+                        <span className="bot-gc-msg-time">{formatShortTime(d.startedAt)}</span>
+                      </div>
+
+                      {(d.reasoning || d.toolCalls.length > 0) && (
+                        <BotTrajectoryBlock
+                          reasoning={d.reasoning}
+                          toolCalls={d.toolCalls}
+                          isStreaming
+                        />
+                      )}
+
+                      <div className="bot-gc-msg-text is-streaming">
+                        {d.content ? (
+                          <BotMessageRichContent
+                            content={d.content}
+                            members={activeGroup.members}
+                            onOpenArtifact={onOpenArtifact}
+                            onPreviewImage={setLightboxImage}
+                          />
+                        ) : (
+                          <span className="bot-gc-stream-placeholder">正在组织回复…</span>
+                        )}
+                        <span className="bot-gc-stream-cursor" aria-hidden="true" />
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </>
             )}
             <div ref={streamEndRef} />
           </div>
         </div>
 
-        {/* 底部吸底输入区：流式输出期间始终保持可用 */}
-        <div className="bot-gc-composer-wrap">
+        {/* 底部吸底输入区：流式输出期间始终保持可用，支持拖拽/粘贴/选择附件 */}
+        <div
+          className={`bot-gc-composer-wrap ${isDraggingFiles ? 'is-dragging' : ''}`}
+          onDragEnter={handleComposerDragEnter}
+          onDragOver={handleComposerDragOver}
+          onDragLeave={handleComposerDragLeave}
+          onDrop={handleComposerDrop}
+        >
+          {isDraggingFiles && (
+            <div className="bot-gc-drop-overlay" aria-hidden="true">
+              <Upload size={22} />
+              <span>松开鼠标上传附件到当前群聊</span>
+            </div>
+          )}
+
           {mentionOpen && mentionCandidates.length > 0 && (
             <div className="bot-mention-popover" role="listbox" aria-label="@Bot 补全列表">
               {mentionCandidates.map((m, idx) => (
@@ -1013,7 +1677,79 @@ export default function BotGroupChat({
             </div>
           )}
 
+          {pendingAttachments.length > 0 && (
+            <div className="bot-gc-attach-chips" aria-label="待发送附件">
+              {pendingAttachments.map((att) => (
+                <div
+                  key={att.localId}
+                  className={`bot-gc-attach-chip ${att.status === 'error' ? 'is-error' : ''} ${att.status === 'uploading' ? 'is-uploading' : ''}`}
+                >
+                  {att.previewUrl ? (
+                    <img
+                      className="bot-gc-attach-chip-thumb"
+                      src={att.previewUrl}
+                      alt={att.filename}
+                    />
+                  ) : (
+                    <span className="bot-gc-attach-chip-icon">
+                      <FileText size={14} />
+                    </span>
+                  )}
+                  <div className="bot-gc-attach-chip-meta">
+                    <span className="bot-gc-attach-chip-name" title={att.filename}>
+                      {att.filename}
+                    </span>
+                    <span className="bot-gc-attach-chip-sub bp2-mono">
+                      {att.status === 'uploading' ? (
+                        <>
+                          <Loader2 size={10} className="bp2-spin" />
+                          <span>上传中…</span>
+                        </>
+                      ) : att.status === 'error' ? (
+                        <span>{att.error || '上传失败'}</span>
+                      ) : (
+                        <span>{formatFileSize(att.sizeBytes) || '已就绪'}</span>
+                      )}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="bot-gc-attach-chip-remove"
+                    onClick={() => removePendingAttachment(att.localId)}
+                    aria-label={`移除附件 ${att.filename}`}
+                    title="移除附件"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              if (e.target.files && e.target.files.length > 0) {
+                void uploadFiles(e.target.files)
+              }
+              e.target.value = ''
+            }}
+          />
+
           <div className="bot-gc-composer">
+            <button
+              type="button"
+              className="bot-gc-attach-trigger"
+              disabled={!activeGroup}
+              onClick={() => fileInputRef.current?.click()}
+              title="上传附件（也支持拖拽或 Ctrl/Cmd+V 粘贴）"
+              aria-label="上传附件"
+            >
+              <Paperclip size={16} />
+            </button>
             <textarea
               ref={inputRef}
               className="bot-gc-input"
@@ -1021,28 +1757,34 @@ export default function BotGroupChat({
               value={draft}
               disabled={!activeGroup}
               placeholder={
-                inFlightCount > 0
-                  ? 'Bot 正在生成中，可直接输入并发送插话纠偏…（输入 @ 点名）'
-                  : '输入消息，输入 @ 点名特定 Bot（Enter 发送，Shift+Enter 换行）'
+                isGenerating
+                  ? 'Bot 正在生成中，可直接输入并发送插话纠偏…（输入 @ 点名，支持拖拽/粘贴附件）'
+                  : '输入消息，输入 @ 点名特定 Bot，或拖拽/粘贴附件（Enter 发送，Shift+Enter 换行）'
               }
               onChange={(e) => handleDraftChange(e.target.value, e.target.selectionStart ?? e.target.value.length)}
               onKeyDown={handleInputKeyDown}
+              onPaste={handleInputPaste}
             />
             <div className="bot-gc-composer-actions">
-              {inFlightCount > 0 && (
+              {isGenerating && (
                 <button
                   type="button"
                   className="bot-btn-danger-outline"
-                  onClick={handleStopGeneration}
+                  disabled={stopping}
+                  onClick={() => void handleStopGeneration()}
                 >
-                  <Square size={12} />
-                  <span>停止生成</span>
+                  {stopping ? <Loader2 size={12} className="bp2-spin" /> : <Square size={12} />}
+                  <span>{stopping ? '停止中…' : '停止生成'}</span>
                 </button>
               )}
               <button
                 type="button"
                 className="bot-btn-accent"
-                disabled={!activeGroup || !draft.trim()}
+                disabled={
+                  !activeGroup ||
+                  hasUploadingAttachments ||
+                  (!draft.trim() && readyAttachments.length === 0)
+                }
                 onClick={() => void handleSend()}
               >
                 <Send size={14} />
@@ -1079,21 +1821,78 @@ export default function BotGroupChat({
             <div className="bot-gc-empty">未选择群聊</div>
           ) : (
             activeGroup.members.map((m) => {
-              const busy = busyBotIds.includes(m.id)
               const isDefault = activeGroup.defaultBotId === m.id
+              const activity: GroupBotActivity = activityByBotId[m.id] || {
+                botId: m.id,
+                kind: busyBotIds.includes(m.id) ? 'streaming' : 'idle',
+                label: busyBotIds.includes(m.id) ? '群聊思考中' : '空闲',
+                detail: busyBotIds.includes(m.id) ? '群聊思考中' : '空闲',
+              }
+              const canDrill =
+                activity.kind === 'streaming' ||
+                ((activity.kind === 'background' || activity.kind === 'needs_you') &&
+                  activity.activeItemId != null)
+              const handleDrill = () => {
+                if (!canDrill) return
+                if (activity.kind === 'streaming') {
+                  scrollToStreamingBot(m.id)
+                  setMembersDrawerOpen(false)
+                } else if (activity.activeItemId != null) {
+                  openItemDetail(activity.activeItemId)
+                  setMembersDrawerOpen(false)
+                }
+              }
               return (
-                <div key={m.id} className="bot-gc-member-row">
+                <div
+                  key={m.id}
+                  className={`bot-gc-member-row is-act-${activity.kind} ${canDrill ? 'is-clickable' : ''}`}
+                  role={canDrill ? 'button' : undefined}
+                  tabIndex={canDrill ? 0 : undefined}
+                  title={
+                    canDrill
+                      ? activity.kind === 'streaming'
+                        ? '点击定位到当前流式气泡'
+                        : '点击查看任务详情'
+                      : activity.detail
+                  }
+                  onClick={handleDrill}
+                  onKeyDown={(e) => {
+                    if (canDrill && (e.key === 'Enter' || e.key === ' ')) {
+                      e.preventDefault()
+                      handleDrill()
+                    }
+                  }}
+                >
                   <span className="bot-gc-member-avatar">{avatarChar(m.name, m.id)}</span>
                   <div className="bot-gc-member-info">
                     <div className="bot-gc-member-top">
                       <span className="bot-gc-member-name">{m.name}</span>
                       {isDefault && <span className="bot-gc-default-tag">主</span>}
-                      <span
-                        className={`bot-gc-status-dot ${busy ? 'is-busy' : ''}`}
-                        title={busy ? '思考中' : '空闲'}
-                      />
+                      {canDrill && (
+                        <ArrowUpRight
+                          size={12}
+                          className="bot-gc-member-drill-ico"
+                          aria-hidden="true"
+                        />
+                      )}
                     </div>
                     <div className="bot-gc-member-desc">{m.description || m.id}</div>
+                    <div
+                      className={`bot-gc-member-activity is-${activity.kind}`}
+                      title={activity.detail}
+                    >
+                      <span
+                        className={`bot-gc-act-dot is-${activity.kind}`}
+                        aria-hidden="true"
+                      />
+                      {activity.kind === 'streaming' && (
+                        <Loader2 size={11} className="bp2-spin" aria-hidden="true" />
+                      )}
+                      {activity.kind === 'needs_you' && (
+                        <AlertTriangle size={11} aria-hidden="true" />
+                      )}
+                      <span className="bot-gc-member-activity-text">{activity.detail}</span>
+                    </div>
                   </div>
                 </div>
               )
@@ -1413,6 +2212,45 @@ export default function BotGroupChat({
             </div>
           </div>
         </div>
+      )}
+      {/* 图片放大灯箱预览 */}
+      {lightboxImage && (
+        <div
+          className="bot-gc-lightbox-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={lightboxImage.alt || '图片预览'}
+          onClick={() => setLightboxImage(null)}
+        >
+          <button
+            type="button"
+            className="bot-gc-lightbox-close"
+            onClick={() => setLightboxImage(null)}
+            aria-label="关闭图片预览"
+          >
+            <X size={18} />
+          </button>
+          <img
+            className="bot-gc-lightbox-img"
+            src={lightboxImage.src}
+            alt={lightboxImage.alt || '图片预览'}
+            onClick={(e) => e.stopPropagation()}
+          />
+          {lightboxImage.alt && (
+            <div className="bot-gc-lightbox-caption" onClick={(e) => e.stopPropagation()}>
+              {lightboxImage.alt}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 若外部未传入 onOpenItem，则在群聊内直接挂载 ItemDetailDrawer */}
+      {!onOpenItem && (
+        <ItemDetailDrawer
+          itemId={localItemId}
+          streamingByJobId={streamingByJobId}
+          onClose={() => setLocalItemId(null)}
+        />
       )}
     </div>
   )

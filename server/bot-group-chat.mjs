@@ -7,6 +7,9 @@
  * - 显式 `@Bot` 路由与接力发言（支持 `@botId` 或 `@botName`，受 maxRelayDepth 限制防死循环）；
  * - 群消息一键转为 Item 工单追踪（promoteGroupMessageToItem）。
  */
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
 import { listAllExperts } from './experts.mjs'
 import {
   createBotGroupRow,
@@ -21,9 +24,10 @@ import {
   listBotGroupRows,
   updateBotGroupRow,
 } from './bot-db.mjs'
-import { createBotArtifact, getBotArtifact } from './bot-artifacts.mjs'
+import { createBotArtifact, getBotArtifact, MIME_BY_EXT } from './bot-artifacts.mjs'
 import { publishBotEvent } from './bot-event-bus.mjs'
 import { delegateToBot } from './bot-orchestrator.mjs'
+import { resolveStateRoot } from './paths.mjs'
 
 function stripInlineMarkdown(line) {
   return String(line || '')
@@ -183,6 +187,243 @@ function resolveMemberExperts(memberBotIds) {
 
 // 按 groupId:botId 维护增量历史游标（值为该 Bot 上次发言落库的消息 id）
 const groupBotHistoryCursor = new Map()
+
+// 按 groupId 维护当前运行中的 AbortController 集合（支持同群多并发 Bot 一键停止）
+/** @type {Map<string, Set<AbortController>>} */
+const activeGroupControllers = new Map()
+
+const TEXT_ATTACHMENT_EXTS = new Set([
+  'md', 'markdown', 'txt', 'log', 'json', 'csv', 'tsv',
+  'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'py', 'go', 'rs',
+  'java', 'c', 'cpp', 'h', 'hpp', 'css', 'scss', 'less',
+  'html', 'htm', 'xml', 'yaml', 'yml', 'toml', 'sh', 'bash',
+  'sql', 'ini', 'env', 'conf', 'cfg',
+])
+
+const MAX_GROUP_ATTACHMENT_BYTES = 50 * 1024 * 1024 // 50 MiB
+const MAX_TEXT_PREVIEW_CHARS = 2000
+
+function sanitizePathSegment(raw, fallback = 'item') {
+  const clean = String(raw || '')
+    .replace(/[/\\]/g, '_')
+    .replace(/\.\.+/g, '_')
+    .replace(/[\x00-\x1f\x7f<>:"|?*]/g, '_')
+    .trim()
+  return clean ? clean.slice(0, 120) : fallback
+}
+
+function sanitizeAttachmentFilename(raw) {
+  const base = path.basename(String(raw || '').trim())
+  const clean = base
+    .replace(/[/\\]/g, '_')
+    .replace(/\.\.+/g, '.')
+    .replace(/[\x00-\x1f\x7f<>:"|?*]/g, '_')
+    .trim()
+  if (!clean || clean === '.' || clean === '..') return 'attachment.bin'
+  return clean.slice(0, 160)
+}
+
+function inferAttachmentMimeType(filename, providedMime = '') {
+  const rawMime = String(providedMime || '').trim()
+  if (rawMime && rawMime !== 'application/octet-stream') return rawMime
+  const ext = path.extname(String(filename || '')).replace(/^\./, '').toLowerCase()
+  if (ext && MIME_BY_EXT[ext]) return MIME_BY_EXT[ext]
+  if (ext && TEXT_ATTACHMENT_EXTS.has(ext)) return 'text/plain; charset=utf-8'
+  return rawMime || 'application/octet-stream'
+}
+
+function isTextLikeAttachment(filename, mimeType) {
+  const ext = path.extname(String(filename || '')).replace(/^\./, '').toLowerCase()
+  if (ext && TEXT_ATTACHMENT_EXTS.has(ext)) return true
+  const lowerMime = String(mimeType || '').toLowerCase()
+  return (
+    lowerMime.startsWith('text/') ||
+    lowerMime.includes('application/json') ||
+    lowerMime.includes('application/xml') ||
+    lowerMime.includes('application/javascript')
+  )
+}
+
+export function getGroupAttachmentsRoot() {
+  return path.join(resolveStateRoot(process.cwd()), 'group-attachments')
+}
+
+/**
+ * 将群聊附件安全落盘至 <stateRoot>/group-attachments/<groupId>/<attachmentId>/<safeFilename>。
+ */
+export function saveBotGroupAttachment({
+  groupId,
+  filename = 'attachment.bin',
+  mimeType = '',
+  buffer,
+} = {}) {
+  const group = getBotGroup(groupId)
+  if (!group) {
+    return { ok: false, statusCode: 404, error: `群聊不存在：${groupId}` }
+  }
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || '')
+  if (buf.length === 0) {
+    return { ok: false, statusCode: 400, error: '附件内容不能为空' }
+  }
+  if (buf.length > MAX_GROUP_ATTACHMENT_BYTES) {
+    return { ok: false, statusCode: 413, error: `附件体积超过上限（最大 ${Math.round(MAX_GROUP_ATTACHMENT_BYTES / 1024 / 1024)}MB）` }
+  }
+
+  const attachmentId = `att_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`
+  const safeGroupId = sanitizePathSegment(group.id, 'group')
+  const safeFilename = sanitizeAttachmentFilename(filename)
+  const resolvedMime = inferAttachmentMimeType(safeFilename, mimeType)
+
+  const dir = path.join(getGroupAttachmentsRoot(), safeGroupId, attachmentId)
+  fs.mkdirSync(dir, { recursive: true })
+  const filePath = path.join(dir, safeFilename)
+  fs.writeFileSync(filePath, buf)
+
+  let textPreview = ''
+  if (isTextLikeAttachment(safeFilename, resolvedMime)) {
+    try {
+      const decoded = buf.toString('utf8')
+      if (decoded.trim()) {
+        textPreview = decoded.slice(0, MAX_TEXT_PREVIEW_CHARS)
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  const url = `/api/bots/groups/${encodeURIComponent(group.id)}/attachments/${encodeURIComponent(attachmentId)}/raw`
+  const attachment = {
+    id: attachmentId,
+    filename: safeFilename,
+    mimeType: resolvedMime,
+    sizeBytes: buf.length,
+    url,
+    ...(textPreview ? { textPreview } : {}),
+  }
+
+  const meta = {
+    ...attachment,
+    groupId: group.id,
+    safeFilename,
+    createdAt: new Date().toISOString(),
+  }
+  fs.writeFileSync(path.join(dir, '.meta.json'), JSON.stringify(meta, null, 2), 'utf8')
+
+  return {
+    ok: true,
+    attachment,
+    ...attachment,
+  }
+}
+
+/**
+ * 解析群聊附件的本地物理文件路径与元信息（用于 GET .../raw 流式输出）。
+ */
+export function resolveBotGroupAttachmentFile(groupId, attachmentId) {
+  const safeGroupId = sanitizePathSegment(groupId, '')
+  const safeAttachmentId = sanitizePathSegment(attachmentId, '')
+  if (!safeGroupId || !safeAttachmentId) return null
+
+  const rootDir = path.resolve(getGroupAttachmentsRoot())
+  const dir = path.resolve(rootDir, safeGroupId, safeAttachmentId)
+  if (!dir.startsWith(rootDir + path.sep)) return null
+
+  const metaPath = path.join(dir, '.meta.json')
+  if (!fs.existsSync(metaPath)) return null
+
+  try {
+    const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'))
+    const safeFilename = sanitizeAttachmentFilename(meta?.safeFilename || meta?.filename || '')
+    const filePath = path.resolve(dir, safeFilename)
+    if (!filePath.startsWith(dir + path.sep) || !fs.existsSync(filePath)) return null
+    return {
+      filePath,
+      mimeType: String(meta?.mimeType || 'application/octet-stream'),
+      filename: String(meta?.filename || safeFilename),
+      sizeBytes: Number(meta?.sizeBytes || 0),
+    }
+  } catch {
+    return null
+  }
+}
+
+function normalizeAttachmentsInput(rawList) {
+  if (!Array.isArray(rawList)) return []
+  const list = []
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue
+    const id = String(item.id || item.attachmentId || '').trim()
+    const filename = String(item.filename || item.name || '').trim()
+    const url = String(item.url || '').trim()
+    if (!id && !filename && !url) continue
+    const mimeType = String(item.mimeType || item.type || 'application/octet-stream').trim()
+    const sizeBytes = Number.isFinite(Number(item.sizeBytes ?? item.size)) ? Number(item.sizeBytes ?? item.size) : 0
+    const textPreview = typeof item.textPreview === 'string' && item.textPreview.trim()
+      ? item.textPreview.slice(0, MAX_TEXT_PREVIEW_CHARS)
+      : ''
+    list.push({
+      id,
+      filename: filename || id || 'attachment',
+      mimeType,
+      sizeBytes,
+      url,
+      ...(textPreview ? { textPreview } : {}),
+    })
+  }
+  return list
+}
+
+function formatAttachmentsPromptBlock(attachments) {
+  if (!Array.isArray(attachments) || attachments.length === 0) return ''
+  const lines = ['【用户上传的附件】']
+  for (let i = 0; i < attachments.length; i += 1) {
+    const att = attachments[i]
+    lines.push(
+      `${i + 1}. 文件名：${att.filename || att.id} | 类型：${att.mimeType || 'unknown'} | 大小：${att.sizeBytes || 0} bytes | 地址：${att.url || '(无)'}`,
+    )
+    if (att.textPreview) {
+      lines.push(`   内容预览：\n\`\`\`\n${att.textPreview}\n\`\`\``)
+    }
+  }
+  return lines.join('\n')
+}
+
+/**
+ * 一键停止指定群聊中正在运行的所有 Bot 及后续接力。
+ */
+export function stopBotGroup(groupId, { reason = 'user_stopped' } = {}) {
+  const group = getBotGroup(groupId)
+  if (!group) {
+    return { ok: false, statusCode: 404, error: `群聊不存在：${groupId}` }
+  }
+  const set = activeGroupControllers.get(group.id)
+  let stopped = false
+  if (set && set.size > 0) {
+    const err = new Error(String(reason || 'user_stopped'))
+    for (const ctrl of [...set]) {
+      try {
+        if (!ctrl.signal.aborted) {
+          ctrl.abort(err)
+          stopped = true
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    set.clear()
+    activeGroupControllers.delete(group.id)
+  }
+  publishBotEvent({
+    eventType: 'group.stopped',
+    sessionId: group.sessionId,
+    payload: {
+      groupId: group.id,
+      stopped,
+      reason: String(reason || 'user_stopped'),
+    },
+  })
+  return { ok: true, groupId: group.id, stopped }
+}
 
 function historyCursorKey(groupId, botId) {
   return `${groupId}:${botId}`
@@ -437,6 +678,7 @@ export async function sendBotGroupMessage({
   senderId = 'owner',
   senderName = '我',
   content = '',
+  attachments = [],
   maxRelayDepth = 2,
   dshBaseUrl,
   internalToken,
@@ -445,7 +687,9 @@ export async function sendBotGroupMessage({
 } = {}) {
   const group = getBotGroup(groupId)
   if (!group) return { ok: false, error: `群聊不存在：${groupId}` }
-  const text = String(content || '').trim()
+  const normalizedAttachments = normalizeAttachmentsInput(attachments)
+  const rawText = String(content || '').trim()
+  const text = rawText || (normalizedAttachments.length > 0 ? `[上传了 ${normalizedAttachments.length} 个附件]` : '')
   if (!text) return { ok: false, error: '消息内容不能为空' }
 
   const mentions = extractGroupMentions(text, group.members)
@@ -457,6 +701,7 @@ export async function sendBotGroupMessage({
     content: text,
     mentions,
     relayDepth: 0,
+    metadata: normalizedAttachments.length > 0 ? { attachments: normalizedAttachments } : {},
   })
 
   publishBotEvent({
@@ -484,6 +729,16 @@ export async function sendBotGroupMessage({
       : Number(maxRelayDepth)
   const resolvedMaxRelayDepth = Number.isFinite(parsedRelayDepth) ? Math.max(0, parsedRelayDepth) : 2
 
+  const groupAbortController = new AbortController()
+  let controllerSet = activeGroupControllers.get(group.id)
+  if (!controllerSet) {
+    controllerSet = new Set()
+    activeGroupControllers.set(group.id, controllerSet)
+  }
+  controllerSet.add(groupAbortController)
+
+  const attachmentsPromptBlock = formatAttachmentsPromptBlock(normalizedAttachments)
+
   const replies = []
   let currentLayer = initialTargets.map((botId) => ({
     botId,
@@ -493,196 +748,361 @@ export async function sendBotGroupMessage({
     dispatchedByHub: false,
   }))
 
-  while (currentLayer.length > 0) {
-    // 同一波内去重，防止同一波重复派发给同一个 Bot
-    const seenInWave = new Set()
-    const batch = []
-    for (const item of currentLayer) {
-      if (!item || !item.botId || seenInWave.has(item.botId)) continue
-      seenInWave.add(item.botId)
-      batch.push(item)
-    }
-    if (batch.length === 0) break
+  try {
+    while (currentLayer.length > 0) {
+      if (groupAbortController.signal.aborted) break
 
-    const settled = await Promise.allSettled(
-      batch.map(async (current) => {
-        const expert = group.members.find((m) => m.id === current.botId)
-        const isHub = current.botId === hubBotId
-        const recentRows = listBotGroupMessageRows(group.id, { limit: 50 })
-        const historyRows = selectIncrementalGroupHistory(group.id, current.botId, recentRows)
-        const history = historyRows
-          .map((m) => `${m.senderName || m.senderId}: ${m.content}`)
-          .join('\n')
+      // 同一波内去重，防止同一波重复派发给同一个 Bot
+      const seenInWave = new Set()
+      const batch = []
+      for (const item of currentLayer) {
+        if (!item || !item.botId || seenInWave.has(item.botId)) continue
+        seenInWave.add(item.botId)
+        batch.push(item)
+      }
+      if (batch.length === 0) break
 
-        const botSessionId = group.sessionId
-          ? `${group.sessionId}:group:${group.id}:bot:${current.botId}`
-          : `group:${group.id}:bot:${current.botId}`
-        const roleRules = isHub
-          ? [
-              '2. 你是本群的群主（唯一调度中心），负责拆解任务、通过 `@成员ID` 或 `@成员名` 并发派活给具体干活机器人，并在干活机器人回报后做统一汇总。',
-              '3. 防误 @ 约束：仅在确实需要唤醒对应成员执行任务时才写出 `@成员ID` 或 `@成员名`；做最终汇总或不需要继续派活时，请勿在回复中写出任何 `@成员`。',
-            ]
-          : [
-              `2. 你是本群的执行成员，请只专注完成自己负责的交付并直接向群主（${hubLabel}）汇报结果，不要互相 @ 其他平级机器人，也不要转派任务。`,
-              '3. 完成交付后系统会自动通知群主进行统一汇总，无需在回复中手动 @ 其他成员。',
-            ]
-        const groupContext = [
-          `【多 Bot 群聊：${group.name}】`,
-          `你的身份：${expert?.name || current.botId}（@${current.botId}）${isHub ? '【群主/调度中心】' : '【执行成员】'}`,
-          `本群群主：${hubLabel}`,
-          `群成员：${group.members.map((m) => `@${m.id}(${m.name})`).join('、')}`,
-          '群聊协作要求：',
-          '1. 请严格遵循你的角色设定，直接用中文给出完整、清晰的最终回复。',
-          ...roleRules,
-          '4. 除非当前任务明确要求查询本地文件或调用特定工具，否则不要调用无关的本地仓库探索/命令工具，也不要输出英文思考过程。',
-          `最近聊天记录：\n${history}`,
-        ].join('\n')
+      const settled = await Promise.allSettled(
+        batch.map(async (current) => {
+          if (groupAbortController.signal.aborted) return null
+          const expert = group.members.find((m) => m.id === current.botId)
+          const botName = expert?.name || current.botId
+          const isHub = current.botId === hubBotId
+          const recentRows = listBotGroupMessageRows(group.id, { limit: 50 })
+          const historyRows = selectIncrementalGroupHistory(group.id, current.botId, recentRows)
+          const history = historyRows
+            .map((m) => {
+              const baseLine = `${m.senderName || m.senderId}: ${m.content}`
+              const msgAtts = Array.isArray(m.metadata?.attachments) ? m.metadata.attachments : []
+              if (msgAtts.length === 0) return baseLine
+              const attSummary = msgAtts.map((a) => `${a.filename || a.id}(${a.mimeType || 'file'})`).join(', ')
+              return `${baseLine}\n  [附件: ${attSummary}]`
+            })
+            .join('\n')
 
-        let res
-        try {
-          res = await delegateToBot({
-            botId: current.botId,
-            task: current.triggerText,
-            context: groupContext,
-            sessionId: botSessionId,
-            ...(dshBaseUrl ? { dshBaseUrl } : {}),
-            ...(internalToken ? { internalToken } : {}),
-            ...(fetchImpl ? { fetchImpl } : {}),
-            ...(runTurn ? { runTurn } : {}),
-          })
-        } catch (err) {
-          const baseMsg = err?.message || String(err)
-          const cause = err?.cause
-          const code = cause && typeof cause === 'object' && cause.code ? ` [${cause.code}]` : ''
-          res = { ok: false, error: `${baseMsg}${code}` }
-        }
+          const botSessionId = group.sessionId
+            ? `${group.sessionId}:group:${group.id}:bot:${current.botId}`
+            : `group:${group.id}:bot:${current.botId}`
+          const turnId = `turn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+          const jobId = `gjob_${group.id}_${current.botId}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
 
-        const replyText = res.ok
-          ? String(res.card?.output || res.summary || '').trim() || '（无输出）'
-          : `执行失败：${res.error || '未知错误'}`
-        // 仅群主发言中的 @其他Bot 用于派活；非群主（干活机器人）不解析/转发平级 @
-        const nextMentions = isHub
-          ? extractGroupMentions(replyText, group.members).filter((id) => id !== current.botId)
-          : []
+          const roleRules = isHub
+            ? [
+                '2. 你是本群的群主（唯一调度中心），负责拆解任务、通过 `@成员ID` 或 `@成员名` 并发派活给具体干活机器人，并在干活机器人回报后做统一汇总。',
+                '3. 防误 @ 约束：仅在确实需要唤醒对应成员执行任务时才写出 `@成员ID` 或 `@成员名`；做最终汇总或不需要继续派活时，请勿在回复中写出任何 `@成员`。',
+              ]
+            : [
+                `2. 你是本群的执行成员，请只专注完成自己负责的交付并直接向群主（${hubLabel}）汇报结果，不要互相 @ 其他平级机器人，也不要转派任务。`,
+                '3. 完成交付后系统会自动通知群主进行统一汇总，无需在回复中手动 @ 其他成员。',
+              ]
+          const groupContextParts = [
+            `【多 Bot 群聊：${group.name}】`,
+            `你的身份：${botName}（@${current.botId}）${isHub ? '【群主/调度中心】' : '【执行成员】'}`,
+            `本群群主：${hubLabel}`,
+            `群成员：${group.members.map((m) => `@${m.id}(${m.name})`).join('、')}`,
+            '群聊协作要求：',
+            '1. 请严格遵循你的角色设定，直接用中文给出完整、清晰的最终回复。',
+            ...roleRules,
+            '4. 除非当前任务明确要求查询本地文件或调用特定工具，否则不要调用无关的本地仓库探索/命令工具，也不要输出英文思考过程。',
+            `最近聊天记录：\n${history}`,
+          ]
+          if (attachmentsPromptBlock) {
+            groupContextParts.push(attachmentsPromptBlock)
+          }
+          const groupContext = groupContextParts.join('\n')
 
-        // 每个 Bot 完成后立即落库；若包含实质性交付则自动沉淀为 Artifact 并回写 artifactId
-        let botMsg = insertBotGroupMessage({
-          groupId: group.id,
-          senderKind: 'bot',
-          senderId: current.botId,
-          senderName: expert?.name || current.botId,
-          content: replyText,
-          mentions: nextMentions,
-          relayDepth: current.depth,
-        })
-        groupBotHistoryCursor.set(historyCursorKey(group.id, current.botId), botMsg.id)
+          let collectedReasoning = ''
+          const collectedToolCalls = []
+          const collectedToolCallById = new Map()
 
-        if (res.ok) {
+          let res
           try {
-            const spec = detectDeliverableFromContent(replyText, {
-              senderName: expert?.name || current.botId,
+            res = await delegateToBot({
+              botId: current.botId,
+              task: current.triggerText,
+              context: groupContext,
+              jobId,
+              sessionId: botSessionId,
+              signal: groupAbortController.signal,
+              ...(dshBaseUrl ? { dshBaseUrl } : {}),
+              ...(internalToken ? { internalToken } : {}),
+              ...(fetchImpl ? { fetchImpl } : {}),
+              ...(runTurn ? { runTurn } : {}),
+              onDelta: (delta) => {
+                if (!delta) return
+                publishBotEvent({
+                  eventType: 'group.bot_delta',
+                  sessionId: group.sessionId,
+                  persist: false,
+                  payload: {
+                    groupId: group.id,
+                    botId: current.botId,
+                    botName,
+                    turnId,
+                    delta,
+                  },
+                })
+              },
+              onReasoning: (delta) => {
+                if (!delta) return
+                collectedReasoning += delta
+                publishBotEvent({
+                  eventType: 'group.bot_reasoning',
+                  sessionId: group.sessionId,
+                  persist: false,
+                  payload: {
+                    groupId: group.id,
+                    botId: current.botId,
+                    botName,
+                    turnId,
+                    delta,
+                  },
+                })
+              },
+              onToolCall: (frame) => {
+                const callId = String(frame?.callId || frame?.toolCallId || frame?.id || `tc_${collectedToolCalls.length + 1}`)
+                const toolName = String(frame?.toolName || frame?.name || '')
+                const args = frame?.args ?? frame?.input ?? {}
+                const entry = {
+                  callId,
+                  toolName,
+                  args,
+                  result: undefined,
+                  ok: null,
+                  durationMs: null,
+                  status: 'running',
+                  _startedAt: Date.now(),
+                }
+                collectedToolCalls.push(entry)
+                collectedToolCallById.set(callId, entry)
+                publishBotEvent({
+                  eventType: 'group.bot_tool_call',
+                  sessionId: group.sessionId,
+                  persist: false,
+                  payload: {
+                    groupId: group.id,
+                    botId: current.botId,
+                    botName,
+                    turnId,
+                    callId,
+                    toolName,
+                    args,
+                  },
+                })
+              },
+              onToolResult: (frame) => {
+                const callId = String(frame?.callId || frame?.toolCallId || frame?.id || '')
+                const toolName = String(frame?.toolName || frame?.name || '')
+                const ok = frame?.ok === false || frame?.failed === true ? false : true
+                const status = frame?.status ? String(frame.status) : ok ? 'done' : 'error'
+                const result = frame?.result ?? frame?.output ?? frame?.summary
+                const error = frame?.error ? String(frame.error) : undefined
+                let entry = callId ? collectedToolCallById.get(callId) : null
+                if (!entry) {
+                  entry = {
+                    callId: callId || `tc_${collectedToolCalls.length + 1}`,
+                    toolName,
+                    args: {},
+                    result,
+                    ok,
+                    durationMs: null,
+                    status,
+                    _startedAt: Date.now(),
+                  }
+                  collectedToolCalls.push(entry)
+                  if (callId) collectedToolCallById.set(callId, entry)
+                }
+                if (toolName && !entry.toolName) entry.toolName = toolName
+                entry.ok = ok
+                entry.status = status
+                entry.result = result
+                if (error) entry.error = error
+                const durationMs = Number.isFinite(Number(frame?.durationMs))
+                  ? Number(frame.durationMs)
+                  : Math.max(0, Date.now() - (entry._startedAt || Date.now()))
+                entry.durationMs = durationMs
+
+                publishBotEvent({
+                  eventType: 'group.bot_tool_result',
+                  sessionId: group.sessionId,
+                  persist: false,
+                  payload: {
+                    groupId: group.id,
+                    botId: current.botId,
+                    botName,
+                    turnId,
+                    callId: entry.callId,
+                    toolName: entry.toolName,
+                    ok,
+                    result,
+                    ...(error ? { error } : {}),
+                    durationMs,
+                  },
+                })
+              },
             })
-            if (spec) {
-              const artifact = createBotArtifact({
-                title: spec.title,
-                kind: spec.kind,
-                content: spec.content,
-                summary: spec.summary,
-                metadata: {
-                  source: 'group_chat_auto',
-                  groupId: group.id,
-                  groupName: group.name,
-                  messageId: botMsg.id,
-                  senderId: current.botId,
-                  senderName: expert?.name || current.botId,
-                },
-                sessionId: group.sessionId,
-                groupId: group.id,
-                createdBy: current.botId,
+          } catch (err) {
+            const baseMsg = err?.message || String(err)
+            const cause = err?.cause
+            const code = cause && typeof cause === 'object' && cause.code ? ` [${cause.code}]` : ''
+            res = { ok: false, error: `${baseMsg}${code}` }
+          }
+
+          // 若群已被用户手动停止且当前 Bot 未成功产出，跳过错误消息落库
+          if (groupAbortController.signal.aborted && !res?.ok) {
+            return null
+          }
+
+          const replyText = res.ok
+            ? String(res.card?.output || res.summary || '').trim() || '（无输出）'
+            : `执行失败：${res.error || '未知错误'}`
+          // 仅群主发言中的 @其他Bot 用于派活；非群主（干活机器人）不解析/转发平级 @
+          const nextMentions = isHub
+            ? extractGroupMentions(replyText, group.members).filter((id) => id !== current.botId)
+            : []
+
+          const finalReasoning = String(collectedReasoning || res?.reasoning || res?.card?.reasoning || '')
+          const finalToolCalls =
+            collectedToolCalls.length > 0
+              ? collectedToolCalls.map(({ _startedAt, ...rest }) => rest)
+              : Array.isArray(res?.toolCalls) && res.toolCalls.length > 0
+                ? res.toolCalls
+                : Array.isArray(res?.card?.toolCalls) && res.card.toolCalls.length > 0
+                  ? res.card.toolCalls
+                  : []
+          const botMetadata = {}
+          if (finalReasoning) botMetadata.reasoning = finalReasoning
+          if (finalToolCalls.length > 0) botMetadata.toolCalls = finalToolCalls
+
+          // 每个 Bot 完成后立即落库；若包含实质性交付则自动沉淀为 Artifact 并回写 artifactId
+          let botMsg = insertBotGroupMessage({
+            groupId: group.id,
+            senderKind: 'bot',
+            senderId: current.botId,
+            senderName: botName,
+            content: replyText,
+            mentions: nextMentions,
+            relayDepth: current.depth,
+            metadata: botMetadata,
+          })
+          groupBotHistoryCursor.set(historyCursorKey(group.id, current.botId), botMsg.id)
+
+          if (res.ok) {
+            try {
+              const spec = detectDeliverableFromContent(replyText, {
+                senderName: botName,
               })
-              const linked = linkGroupMessageArtifact(botMsg.id, artifact.id)
-              if (linked) botMsg = linked
+              if (spec) {
+                const artifact = createBotArtifact({
+                  title: spec.title,
+                  kind: spec.kind,
+                  content: spec.content,
+                  summary: spec.summary,
+                  metadata: {
+                    source: 'group_chat_auto',
+                    groupId: group.id,
+                    groupName: group.name,
+                    messageId: botMsg.id,
+                    senderId: current.botId,
+                    senderName: botName,
+                  },
+                  sessionId: group.sessionId,
+                  groupId: group.id,
+                  createdBy: current.botId,
+                })
+                const linked = linkGroupMessageArtifact(botMsg.id, artifact.id)
+                if (linked) botMsg = linked
+              }
+            } catch {
+              // 自动沉淀失败不阻断群消息正常落库与广播
             }
-          } catch {
-            // 自动沉淀失败不阻断群消息正常落库与广播
           }
-        }
 
-        replies.push(botMsg)
+          replies.push(botMsg)
 
-        publishBotEvent({
-          eventType: 'group.message',
-          sessionId: group.sessionId,
-          payload: { groupId: group.id, message: botMsg },
+          publishBotEvent({
+            eventType: 'group.message',
+            sessionId: group.sessionId,
+            payload: { groupId: group.id, message: botMsg },
+          })
+
+          return { current, expert, isHub, res, replyText, nextMentions, botMsg }
         })
+      )
 
-        return { current, expert, isHub, res, replyText, nextMentions, botMsg }
-      })
-    )
+      if (groupAbortController.signal.aborted) break
 
-    // Hub-and-Spoke 调度推进：
-    // - 群主发言中的 @其他Bot -> 同层并发派活给干活机器人（dispatchedByHub: true）
-    // - 群主派出的干活机器人全部落库后 -> 若至少有一条成功产出且未超 maxRelayDepth，自动唤醒群主统一汇总
-    // - 非群主机器人不转发平级 @，也不再触发循环接力告警
-    const nextLayer = []
-    const succeededWorkers = []
-    let maxWorkerDepth = -1
+      // Hub-and-Spoke 调度推进：
+      // - 群主发言中的 @其他Bot -> 同层并发派活给干活机器人（dispatchedByHub: true）
+      // - 群主派出的干活机器人全部落库后 -> 若至少有一条成功产出且未超 maxRelayDepth，自动唤醒群主统一汇总
+      // - 非群主机器人不转发平级 @，也不再触发循环接力告警
+      const nextLayer = []
+      const succeededWorkers = []
+      let maxWorkerDepth = -1
 
-    for (const outcome of settled) {
-      if (outcome.status !== 'fulfilled' || !outcome.value) continue
-      const { current, expert, isHub, res, replyText, nextMentions } = outcome.value
+      for (const outcome of settled) {
+        if (outcome.status !== 'fulfilled' || !outcome.value) continue
+        const { current, expert, isHub, res, replyText, nextMentions } = outcome.value
 
-      if (isHub) {
-        if (res.ok && nextMentions.length > 0 && current.depth < resolvedMaxRelayDepth) {
-          for (const targetBotId of nextMentions) {
-            if (targetBotId === hubBotId) continue
-            nextLayer.push({
-              botId: targetBotId,
-              depth: current.depth + 1,
-              triggerText: replyText,
-              fromName: expert?.name || current.botId,
-              dispatchedByHub: true,
-            })
+        if (isHub) {
+          if (res.ok && nextMentions.length > 0 && current.depth < resolvedMaxRelayDepth) {
+            for (const targetBotId of nextMentions) {
+              if (targetBotId === hubBotId) continue
+              nextLayer.push({
+                botId: targetBotId,
+                depth: current.depth + 1,
+                triggerText: replyText,
+                fromName: expert?.name || current.botId,
+                dispatchedByHub: true,
+              })
+            }
           }
-        }
-      } else if (current.dispatchedByHub && res.ok) {
-        succeededWorkers.push({
-          botId: current.botId,
-          name: expert?.name || current.botId,
-          replyText,
-        })
-        if (current.depth > maxWorkerDepth) {
-          maxWorkerDepth = current.depth
+        } else if (current.dispatchedByHub && res.ok) {
+          succeededWorkers.push({
+            botId: current.botId,
+            name: expert?.name || current.botId,
+            replyText,
+          })
+          if (current.depth > maxWorkerDepth) {
+            maxWorkerDepth = current.depth
+          }
         }
       }
-    }
 
-    if (
-      nextLayer.length === 0 &&
-      hubBotId &&
-      succeededWorkers.length > 0 &&
-      maxWorkerDepth < resolvedMaxRelayDepth
-    ) {
-      const workerNames = succeededWorkers.map((w) => `${w.name}(@${w.botId})`).join('、')
-      const summaryTrigger = [
-        `本轮派活的干活机器人（${workerNames}）已全部完成并在群内提交交付。`,
-        '请作为群主对以上各位成员的交付内容进行统一汇总与结论收敛（若仍需下一波协作再 @ 对应成员；若已完成请直接给出最终汇总，不要再 @ 其他成员）。',
-      ].join('\n')
-      nextLayer.push({
-        botId: hubBotId,
-        depth: maxWorkerDepth + 1,
-        triggerText: summaryTrigger,
-        fromName: '系统汇总通知',
-        dispatchedByHub: false,
-      })
-    }
+      if (
+        nextLayer.length === 0 &&
+        hubBotId &&
+        succeededWorkers.length > 0 &&
+        maxWorkerDepth < resolvedMaxRelayDepth
+      ) {
+        const workerNames = succeededWorkers.map((w) => `${w.name}(@${w.botId})`).join('、')
+        const summaryTrigger = [
+          `本轮派活的干活机器人（${workerNames}）已全部完成并在群内提交交付。`,
+          '请作为群主对以上各位成员的交付内容进行统一汇总与结论收敛（若仍需下一波协作再 @ 对应成员；若已完成请直接给出最终汇总，不要再 @ 其他成员）。',
+        ].join('\n')
+        nextLayer.push({
+          botId: hubBotId,
+          depth: maxWorkerDepth + 1,
+          triggerText: summaryTrigger,
+          fromName: '系统汇总通知',
+          dispatchedByHub: false,
+        })
+      }
 
-    currentLayer = nextLayer
+      currentLayer = nextLayer
+    }
+  } finally {
+    const set = activeGroupControllers.get(group.id)
+    if (set) {
+      set.delete(groupAbortController)
+      if (set.size === 0) activeGroupControllers.delete(group.id)
+    }
   }
 
   return {
     ok: true,
     groupId: group.id,
+    ...(groupAbortController.signal.aborted ? { stopped: true } : {}),
     message: userMessage,
     replies,
   }

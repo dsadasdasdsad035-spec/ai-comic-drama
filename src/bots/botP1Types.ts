@@ -104,6 +104,38 @@ export interface BotGroup {
   members: BotGroupMember[]
 }
 
+export interface GroupMessageAttachment {
+  id: string
+  filename: string
+  mimeType?: string
+  sizeBytes?: number
+  url: string
+  textPreview?: string
+}
+
+export interface GroupToolCallRecord {
+  id?: string
+  toolCallId?: string
+  name: string
+  status: 'running' | 'success' | 'error'
+  args?: unknown
+  input?: unknown
+  result?: unknown
+  output?: unknown
+  error?: string
+  durationMs?: number
+  startedAt?: string
+  finishedAt?: string
+}
+
+export interface BotGroupMessageMetadata {
+  reasoning?: string
+  toolCalls?: GroupToolCallRecord[]
+  attachments?: GroupMessageAttachment[]
+  turnId?: string
+  [key: string]: unknown
+}
+
 export interface BotGroupMessage {
   id: number
   groupId: string
@@ -116,6 +148,7 @@ export interface BotGroupMessage {
   linkedItemId?: number | null
   artifactId?: string
   createdAt: string
+  metadata?: BotGroupMessageMetadata
   /** 前端展示态：若本条消息触发了深度/循环拦截提示 */
   relayWarning?: string
   /** 前端展示态：关联的 Item 标题缓存 */

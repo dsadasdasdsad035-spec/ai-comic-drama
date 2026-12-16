@@ -1,0 +1,266 @@
+/**
+ * P0 群聊后端三项能力自动化自测：
+ * 1. 流式增量推送（group.bot_delta / group.bot_reasoning / group.bot_tool_call / group.bot_tool_result）+ metadata 持久化（reasoning / toolCalls）
+ * 2. 一键停止生成（POST /api/bots/groups/:id/stop 中止同群并发 Bot 与后续接力 + group.stopped 事件）
+ * 3. 群聊附件上传（multipart/form-data + JSON base64）+ GET .../raw（含 Range 206）+ 消息 metadata.attachments 持久化与提示词上下文注入
+ */
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import http from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
+
+const tmpState = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-group-p0-'))
+process.env.SB_STATE_ROOT = tmpState
+process.env.SB_BOTS_DB_PATH = path.join(tmpState, 'bots.sqlite')
+
+const { subscribeBotEvents } = await import('./server/bot-event-bus.mjs')
+const { createBotGroup, listBotGroupMessages, sendBotGroupMessage, stopBotGroup } = await import('./server/bot-group-chat.mjs')
+const { listAllExperts } = await import('./server/experts.mjs')
+const { createAppHandler } = await import('./server-build/app.mjs')
+
+const experts = listAllExperts()
+assert.ok(experts.length >= 2, '至少需要 2 个内置专家用于群聊自测')
+const botA = experts[0].id
+const botB = experts[1].id
+
+function startServer(server) {
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address()
+      resolve(`http://127.0.0.1:${addr.port}`)
+    })
+  })
+}
+
+async function run() {
+  // --------------------------------------------------------------------------
+  // 1. 流式增量推送 + metadata 持久化（真实 NDJSON 模拟 dsh-bots 宿主）
+  // --------------------------------------------------------------------------
+  const mockDshServer = http.createServer((req, res) => {
+    if (req.url === '/internal/dsh-bots/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, ready: true, agentReady: true }))
+      return
+    }
+    if (req.url === '/internal/dsh-bots/cancel') {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, cancelled: true }))
+      return
+    }
+    if (req.url === '/internal/dsh-bots/execute') {
+      res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' })
+      const frames = [
+        { type: 'delta', text: '', reasoning: '先分析需求，', step: 1 },
+        { type: 'delta', text: '', reasoning: '再调用检索工具。', step: 1 },
+        { type: 'tool_call', callId: 'call_1', toolName: 'search_docs', args: { q: '群聊流式' }, step: 1 },
+        { type: 'tool_result', callId: 'call_1', toolName: 'search_docs', ok: true, status: 'done', result: { hits: 2 }, durationMs: 42, step: 1 },
+        { type: 'delta', text: '流式', step: 1 },
+        { type: 'delta', text: '回复完成。', step: 1 },
+        { type: 'done', output: '流式回复完成。', steps: 1 },
+      ]
+      for (const f of frames) {
+        res.write(`${JSON.stringify(f)}\n`)
+      }
+      res.end()
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+  const dshBaseUrl = await startServer(mockDshServer)
+
+  const g1 = createBotGroup({
+    name: 'P0 流式与轨迹测试群',
+    memberBotIds: [botA, botB],
+    defaultBotId: botA,
+    sessionId: 'sess-p0-stream',
+  })
+
+  const busEvents = []
+  const unsub = subscribeBotEvents((ev) => {
+    busEvents.push(ev)
+  })
+
+  const sendRes = await sendBotGroupMessage({
+    groupId: g1.id,
+    content: '请帮我分析一下群聊流式能力',
+    dshBaseUrl,
+    maxRelayDepth: 1,
+  })
+  assert.equal(sendRes.ok, true, 'sendBotGroupMessage 应成功')
+  assert.equal(sendRes.replies.length, 1, '应有 1 条 Bot 回复')
+
+  const deltaEvs = busEvents.filter((e) => e.eventType === 'group.bot_delta' && e.payload?.groupId === g1.id)
+  const reasoningEvs = busEvents.filter((e) => e.eventType === 'group.bot_reasoning' && e.payload?.groupId === g1.id)
+  const toolCallEvs = busEvents.filter((e) => e.eventType === 'group.bot_tool_call' && e.payload?.groupId === g1.id)
+  const toolResultEvs = busEvents.filter((e) => e.eventType === 'group.bot_tool_result' && e.payload?.groupId === g1.id)
+
+  assert.equal(deltaEvs.map((e) => e.payload.delta).join(''), '流式回复完成。', 'group.bot_delta 拼接应完整')
+  assert.equal(reasoningEvs.map((e) => e.payload.delta).join(''), '先分析需求，再调用检索工具。', 'group.bot_reasoning 拼接应完整')
+  assert.equal(toolCallEvs.length, 1, '应推送 1 条 group.bot_tool_call')
+  assert.equal(toolCallEvs[0].payload.callId, 'call_1')
+  assert.equal(toolCallEvs[0].payload.toolName, 'search_docs')
+  assert.deepEqual(toolCallEvs[0].payload.args, { q: '群聊流式' })
+  assert.equal(toolResultEvs.length, 1, '应推送 1 条 group.bot_tool_result')
+  assert.equal(toolResultEvs[0].payload.ok, true)
+  assert.equal(toolResultEvs[0].payload.durationMs, 42)
+  assert.ok(toolCallEvs[0].payload.turnId, '应包含 turnId')
+
+  // 验证刷新页面（重新查库）后 metadata.reasoning 与 metadata.toolCalls 完整回显
+  const persistedMsgs = listBotGroupMessages(g1.id)
+  const botPersisted = persistedMsgs.find((m) => m.senderKind === 'bot')
+  assert.ok(botPersisted, '应查到落库的 Bot 消息')
+  assert.equal(botPersisted.metadata?.reasoning, '先分析需求，再调用检索工具。', 'metadata.reasoning 应持久化')
+  assert.equal(botPersisted.metadata?.toolCalls?.length, 1, 'metadata.toolCalls 应持久化')
+  assert.equal(botPersisted.metadata.toolCalls[0].callId, 'call_1')
+  assert.equal(botPersisted.metadata.toolCalls[0].toolName, 'search_docs')
+  assert.equal(botPersisted.metadata.toolCalls[0].ok, true)
+  assert.equal(botPersisted.metadata.toolCalls[0].status, 'done')
+  assert.equal(botPersisted.metadata.toolCalls[0].durationMs, 42)
+  console.log('  [PASS] 1. 流式增量推送（delta/reasoning/tool_call/tool_result）与 metadata 持久化回显通过')
+
+  // --------------------------------------------------------------------------
+  // 2. 一键停止生成（Stop）
+  // --------------------------------------------------------------------------
+  const g2 = createBotGroup({
+    name: 'P0 停止测试群',
+    memberBotIds: [botA, botB],
+    defaultBotId: botA,
+    sessionId: 'sess-p0-stop',
+  })
+
+  let abortedCount = 0
+  const runningPromise = sendBotGroupMessage({
+    groupId: g2.id,
+    content: `@${botA} @${botB} 同时执行长任务`,
+    runTurn: async ({ signal }) => {
+      return new Promise((resolve, reject) => {
+        const onAbort = () => {
+          abortedCount += 1
+          reject(new Error('任务已取消'))
+        }
+        if (signal?.aborted) {
+          onAbort()
+          return
+        }
+        signal?.addEventListener('abort', onAbort, { once: true })
+      })
+    },
+  })
+
+  await new Promise((r) => setTimeout(r, 40))
+  const stopRes = stopBotGroup(g2.id, { reason: 'user_clicked_stop' })
+  assert.equal(stopRes.ok, true)
+  assert.equal(stopRes.stopped, true, '活跃群聊停止应返回 stopped: true')
+
+  const sendStoppedRes = await runningPromise
+  assert.equal(sendStoppedRes.ok, true)
+  assert.equal(sendStoppedRes.stopped, true)
+  assert.equal(abortedCount, 2, '同群 2 个并发 Bot 应全部收到 abort 信号')
+  const stoppedEv = busEvents.find((e) => e.eventType === 'group.stopped' && e.payload?.groupId === g2.id)
+  assert.ok(stoppedEv, '应推送 group.stopped SSE 事件')
+  assert.equal(stoppedEv.payload.stopped, true)
+  assert.equal(stoppedEv.payload.reason, 'user_clicked_stop')
+  console.log('  [PASS] 2. 一键停止生成：同群多并发 Bot 中止 + group.stopped 事件通过')
+
+  // --------------------------------------------------------------------------
+  // 3. HTTP 路由集成：POST /stop、POST /attachments（JSON + multipart）、GET /raw（200 + Range 206）、上下文注入
+  // --------------------------------------------------------------------------
+  const appServer = http.createServer(createAppHandler({ root: process.cwd() }))
+  const appBaseUrl = await startServer(appServer)
+
+  // 3a. POST /api/bots/groups/:id/stop（空闲群）
+  const httpStop = await fetch(`${appBaseUrl}/api/bots/groups/${encodeURIComponent(g2.id)}/stop`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason: 'manual_stop' }),
+  })
+  assert.equal(httpStop.status, 200)
+  const httpStopJson = await httpStop.json()
+  assert.equal(httpStopJson.ok, true)
+  assert.equal(httpStopJson.stopped, false)
+
+  // 3b. JSON base64 上传文本附件
+  const sampleText = '第一行：角色设定表\n第二行：主角林渊，性格沉稳。'
+  const jsonUploadRes = await fetch(`${appBaseUrl}/api/bots/groups/${encodeURIComponent(g1.id)}/attachments`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      filename: 'notes.md',
+      mimeType: 'text/markdown',
+      contentBase64: Buffer.from(sampleText, 'utf8').toString('base64'),
+    }),
+  })
+  assert.equal(jsonUploadRes.status, 201)
+  const jsonUploadData = await jsonUploadRes.json()
+  assert.equal(jsonUploadData.ok, true)
+  assert.ok(jsonUploadData.attachment?.id)
+  assert.equal(jsonUploadData.attachment.filename, 'notes.md')
+  assert.equal(jsonUploadData.attachment.textPreview, sampleText)
+  assert.equal(jsonUploadData.id, jsonUploadData.attachment.id, '顶层平铺字段兼容')
+
+  // 3c. multipart/form-data 上传二进制附件
+  const boundary = '----WebKitFormBoundaryP0Test1234'
+  const binaryPayload = Buffer.from('0123456789ABCDEFGHIJ', 'utf8')
+  const multipartBody = Buffer.concat([
+    Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="clip.mp4"\r\nContent-Type: video/mp4\r\n\r\n`,
+      'utf8',
+    ),
+    binaryPayload,
+    Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8'),
+  ])
+  const mpUploadRes = await fetch(`${appBaseUrl}/api/bots/groups/${encodeURIComponent(g1.id)}/attachments`, {
+    method: 'POST',
+    headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}` },
+    body: multipartBody,
+  })
+  assert.equal(mpUploadRes.status, 201)
+  const mpUploadData = await mpUploadRes.json()
+  assert.equal(mpUploadData.ok, true)
+  assert.equal(mpUploadData.attachment.filename, 'clip.mp4')
+  assert.equal(mpUploadData.attachment.mimeType, 'video/mp4')
+  assert.equal(mpUploadData.attachment.sizeBytes, binaryPayload.length)
+
+  // 3d. GET /raw 200 与 Range 206
+  const rawFullRes = await fetch(`${appBaseUrl}${mpUploadData.attachment.url}`)
+  assert.equal(rawFullRes.status, 200)
+  assert.equal(rawFullRes.headers.get('content-type'), 'video/mp4')
+  assert.equal(await rawFullRes.text(), '0123456789ABCDEFGHIJ')
+
+  const rawRangeRes = await fetch(`${appBaseUrl}${mpUploadData.attachment.url}`, {
+    headers: { Range: 'bytes=4-9' },
+  })
+  assert.equal(rawRangeRes.status, 206)
+  assert.equal(await rawRangeRes.text(), '456789')
+
+  // 3e. 发送带 attachments 的群消息，校验 metadata.attachments 持久化 + 提示词上下文注入
+  let capturedContext = ''
+  const msgWithAttRes = await sendBotGroupMessage({
+    groupId: g1.id,
+    content: '请阅读附件并总结',
+    attachments: [jsonUploadData.attachment],
+    runTurn: async ({ context }) => {
+      capturedContext = context
+      return { output: '已阅读附件 notes.md，主角是林渊。' }
+    },
+  })
+  assert.equal(msgWithAttRes.ok, true)
+  assert.equal(msgWithAttRes.message.metadata?.attachments?.length, 1)
+  assert.equal(msgWithAttRes.message.metadata.attachments[0].filename, 'notes.md')
+  assert.ok(capturedContext.includes('notes.md'), 'Bot 上下文应包含附件文件名')
+  assert.ok(capturedContext.includes('主角林渊'), 'Bot 上下文应包含文本附件 textPreview')
+  console.log('  [PASS] 3. 附件上传（JSON + multipart）、raw（200 + Range 206）、metadata 持久化与上下文注入通过')
+
+  unsub()
+  mockDshServer.close()
+  appServer.close()
+  fs.rmSync(tmpState, { recursive: true, force: true })
+  console.log('=== verify-group-chat-p0.mjs 全部通过 ===')
+}
+
+run().catch((err) => {
+  console.error(err)
+  process.exit(1)
+})

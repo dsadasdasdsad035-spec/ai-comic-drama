@@ -337,7 +337,7 @@ import { deleteBotTrigger, getBotTrigger, listBotTriggerRuns, listBotTriggers, r
 // @ts-ignore 宿主 .mjs
 import { handleBotWebhook, startBotScheduler } from './bot-scheduler.mjs'
 // @ts-ignore 宿主 .mjs
-import { createBotGroup, deleteBotGroup, getBotGroup, listBotGroupMessages, listBotGroups, promoteGroupMessageToArtifact, promoteGroupMessageToItem, sendBotGroupMessage, updateBotGroupMembers } from './bot-group-chat.mjs'
+import { createBotGroup, deleteBotGroup, getBotGroup, listBotGroupMessages, listBotGroups, promoteGroupMessageToArtifact, promoteGroupMessageToItem, resolveBotGroupAttachmentFile, saveBotGroupAttachment, sendBotGroupMessage, stopBotGroup, updateBotGroupMembers } from './bot-group-chat.mjs'
 // @ts-ignore 宿主 .mjs
 import { cancelBotJob, getBotJob, initBotOrchestrator, listBotJobs, replyToDelegatedTask, retryBotJob, startBotJob } from './bot-orchestrator.mjs'
 // @ts-ignore 宿主 .mjs
@@ -5267,6 +5267,127 @@ export function createAppHandler({ root }: { root: string }) {
               res.end(JSON.stringify(deleted))
               return
             }
+            if (parts.length === 2 && parts[1] === 'stop' && req.method === 'POST') {
+              const body = await readJson(req).catch(() => ({}))
+              const result = stopBotGroup(parts[0], {
+                reason: body?.reason || 'user_stopped',
+              })
+              if (!result.ok) {
+                res.statusCode = result.statusCode || 400
+                res.end(JSON.stringify({ ok: false, message: result.error, error: result.error }))
+                return
+              }
+              res.end(JSON.stringify(result))
+              return
+            }
+            if (parts.length === 2 && parts[1] === 'attachments' && req.method === 'POST') {
+              const contentType = String(req.headers['content-type'] || '')
+              let filename = 'attachment.bin'
+              let mimeType = ''
+              let fileBuf: Buffer = Buffer.alloc(0)
+
+              if (contentType.toLowerCase().includes('multipart/form-data')) {
+                const boundaryMatch = contentType.match(/boundary=(?:"([^"]+)"|([^;\s]+))/i)
+                const boundary = boundaryMatch ? (boundaryMatch[1] || boundaryMatch[2]) : ''
+                if (!boundary) {
+                  res.statusCode = 400
+                  res.end(JSON.stringify({ ok: false, message: 'multipart/form-data 缺少 boundary' }))
+                  return
+                }
+                const rawBuf = await readBody(req, 55 * 1024 * 1024)
+                const delimBuf = Buffer.from(`--${boundary}`)
+                const headerSep = Buffer.from('\r\n\r\n')
+                let offset = rawBuf.indexOf(delimBuf)
+                while (offset >= 0) {
+                  let partStart = offset + delimBuf.length
+                  if (rawBuf[partStart] === 0x2d && rawBuf[partStart + 1] === 0x2d) break // --
+                  if (rawBuf[partStart] === 0x0d && rawBuf[partStart + 1] === 0x0a) partStart += 2
+                  const nextDelim = rawBuf.indexOf(delimBuf, partStart)
+                  if (nextDelim < 0) break
+                  let partEnd = nextDelim
+                  if (partEnd >= 2 && rawBuf[partEnd - 2] === 0x0d && rawBuf[partEnd - 1] === 0x0a) {
+                    partEnd -= 2
+                  }
+                  const sepIdx = rawBuf.indexOf(headerSep, partStart)
+                  if (sepIdx >= 0 && sepIdx < partEnd) {
+                    const headerText = rawBuf.subarray(partStart, sepIdx).toString('utf8')
+                    const bodySlice = rawBuf.subarray(sepIdx + 4, partEnd)
+                    const dispMatch = headerText.match(/content-disposition:[^\r\n]*/i)
+                    const disp = dispMatch ? dispMatch[0] : ''
+                    const fnStarMatch = disp.match(/filename\*=UTF-8''([^;\r\n]+)/i)
+                    const fnMatch = disp.match(/filename="([^"]*)"/i) || disp.match(/filename=([^;\r\n]+)/i)
+                    if (fnStarMatch || fnMatch) {
+                      if (fnStarMatch) {
+                        try {
+                          filename = decodeURIComponent(fnStarMatch[1].trim())
+                        } catch {
+                          filename = fnStarMatch[1].trim()
+                        }
+                      } else if (fnMatch) {
+                        filename = fnMatch[1].trim()
+                      }
+                      const ctMatch = headerText.match(/content-type:\s*([^\r\n;]+)/i)
+                      if (ctMatch) mimeType = ctMatch[1].trim()
+                      fileBuf = Buffer.from(bodySlice)
+                      break
+                    }
+                  }
+                  offset = nextDelim
+                }
+              } else {
+                const rawBuf = await readBody(req, 70 * 1024 * 1024)
+                const body = JSON.parse(rawBuf.toString('utf8') || '{}')
+                filename = String(body?.filename || body?.name || 'attachment.bin').trim() || 'attachment.bin'
+                mimeType = String(body?.mimeType || body?.type || '').trim()
+                const dataUrl = typeof body?.dataUrl === 'string' ? body.dataUrl.trim() : ''
+                if (dataUrl.startsWith('data:')) {
+                  const commaIdx = dataUrl.indexOf(',')
+                  if (commaIdx > 0) {
+                    const metaPart = dataUrl.slice(5, commaIdx)
+                    const dataPart = dataUrl.slice(commaIdx + 1)
+                    if (!mimeType) {
+                      const inferred = metaPart.split(';')[0]?.trim()
+                      if (inferred) mimeType = inferred
+                    }
+                    fileBuf = metaPart.includes(';base64')
+                      ? Buffer.from(dataPart, 'base64')
+                      : Buffer.from(decodeURIComponent(dataPart), 'utf8')
+                  }
+                } else {
+                  const b64 = String(body?.contentBase64 || body?.base64 || body?.dataBase64 || '').trim()
+                  if (b64) {
+                    fileBuf = Buffer.from(b64, 'base64')
+                  } else if (typeof body?.content === 'string') {
+                    fileBuf = Buffer.from(body.content, 'utf8')
+                  }
+                }
+              }
+
+              const result = saveBotGroupAttachment({
+                groupId: parts[0],
+                filename,
+                mimeType,
+                buffer: fileBuf,
+              })
+              if (!result.ok) {
+                res.statusCode = result.statusCode || 400
+                res.end(JSON.stringify({ ok: false, message: result.error, error: result.error }))
+                return
+              }
+              res.statusCode = 201
+              res.end(JSON.stringify(result))
+              return
+            }
+            if (parts.length === 4 && parts[1] === 'attachments' && parts[3] === 'raw' && req.method === 'GET') {
+              const info = resolveBotGroupAttachmentFile(parts[0], parts[2])
+              if (!info || !fs.existsSync(info.filePath)) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: '群聊附件不存在' }))
+                return
+              }
+              serveFile(res, req, info.filePath, info.mimeType)
+              return
+            }
             if (parts.length === 2 && parts[1] === 'messages' && req.method === 'GET') {
               const limit = Number(q.get('limit') || 200)
               res.end(JSON.stringify({ ok: true, messages: listBotGroupMessages(parts[0], { limit }) }))
@@ -5280,6 +5401,7 @@ export function createAppHandler({ root }: { root: string }) {
                 senderId: body?.senderId || 'owner',
                 senderName: body?.senderName || '我',
                 content: body?.content || '',
+                attachments: Array.isArray(body?.attachments) ? body.attachments : [],
                 maxRelayDepth: body?.maxRelayDepth ?? 2,
               })
               res.statusCode = result.ok ? 200 : 400

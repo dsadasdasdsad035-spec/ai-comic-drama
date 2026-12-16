@@ -181,6 +181,7 @@ function initSchema(db) {
       relay_depth     INTEGER NOT NULL DEFAULT 0,
       item_id         INTEGER REFERENCES bot_items(id) ON DELETE SET NULL,
       artifact_id     TEXT NOT NULL DEFAULT '',
+      metadata_json   TEXT NOT NULL DEFAULT '{}',
       created_at      TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_bot_group_messages_group ON bot_group_messages(group_id, id ASC);
@@ -260,6 +261,11 @@ function initSchema(db) {
   }
   try {
     db.exec("ALTER TABLE bot_group_messages ADD COLUMN artifact_id TEXT NOT NULL DEFAULT ''")
+  } catch {
+    // 列已存在时忽略
+  }
+  try {
+    db.exec("ALTER TABLE bot_group_messages ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}'")
   } catch {
     // 列已存在时忽略
   }
@@ -1176,6 +1182,7 @@ function mapGroupMessageRow(row) {
     relayDepth: Number(row.relay_depth || 0),
     itemId: row.item_id != null ? Number(row.item_id) : null,
     artifactId: String(row.artifact_id || ''),
+    metadata: safeJsonParse(row.metadata_json, {}),
     createdAt: row.created_at,
   }
 }
@@ -1190,14 +1197,15 @@ export function insertBotGroupMessage({
   relayDepth = 0,
   itemId = null,
   artifactId = '',
+  metadata = {},
 } = {}) {
   const db = getBotDb()
   const ts = nowIso()
   const info = db
     .prepare(
       `INSERT INTO bot_group_messages (
-        group_id, sender_kind, sender_id, sender_name, content, mentions_json, relay_depth, item_id, artifact_id, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        group_id, sender_kind, sender_id, sender_name, content, mentions_json, relay_depth, item_id, artifact_id, metadata_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       String(groupId),
@@ -1209,6 +1217,7 @@ export function insertBotGroupMessage({
       Number(relayDepth || 0),
       itemId != null ? Number(itemId) : null,
       String(artifactId || ''),
+      JSON.stringify(metadata && typeof metadata === 'object' ? metadata : {}),
       ts,
     )
   db.prepare('UPDATE bot_group_chats SET updated_at = ? WHERE id = ?').run(ts, String(groupId))

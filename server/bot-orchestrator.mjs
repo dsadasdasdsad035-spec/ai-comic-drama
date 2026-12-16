@@ -63,6 +63,10 @@ export async function delegateToBot({
   toolExecutor,
   fetchImpl,
   maxSteps,
+  onDelta,
+  onReasoning,
+  onToolCall,
+  onToolResult,
   runTurn = defaultRunTurn,
 }) {
   ensureDbReady()
@@ -116,6 +120,10 @@ export async function delegateToBot({
       toolExecutor,
       fetchImpl,
       maxSteps,
+      onDelta,
+      onReasoning,
+      onToolCall,
+      onToolResult,
     })
 
     // 支持子 Bot 中途反向追问（对标 Orca ask/reply）
@@ -231,12 +239,16 @@ export async function delegateToBot({
     }
 
     const output = String(res?.output || '').trim()
+    const reasoning = String(res?.reasoning || '')
+    const toolCalls = Array.isArray(res?.toolCalls) ? res.toolCalls : []
     const summary = output.length > 600 ? `${output.slice(0, 600)}…` : output
     return {
       ok: true,
       botId: bot.id,
       botName: bot.name,
       modelUsed: res?.modelUsed || bot.modelId || 'default',
+      reasoning,
+      toolCalls,
       summary: `【子 Bot：${bot.name}】\n${summary}`,
       card: {
         kind: 'bot-delegation',
@@ -248,8 +260,10 @@ export async function delegateToBot({
         status: 'done',
         task: taskText,
         output,
+        reasoning,
         steps: res?.steps || 1,
         toolLogs: res?.toolLogs || [],
+        toolCalls,
         depth: depth + 1,
       },
     }

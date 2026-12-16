@@ -13,6 +13,7 @@ import type {
   BotTriggerRun,
   BotUpsertPayload,
   BotWorkspaceModeOption,
+  GroupMessageAttachment,
   PromoteGroupMessageResult,
   SaveGroupMessageToArtifactResult,
   SendBotGroupMessageResult,
@@ -184,6 +185,7 @@ export async function sendBotGroupMessageApi(
     content: string
     senderName?: string
     maxRelayDepth?: number
+    attachments?: GroupMessageAttachment[]
   },
   signal?: AbortSignal,
 ): Promise<SendBotGroupMessageResult> {
@@ -211,6 +213,48 @@ export async function sendBotGroupMessageApi(
     replies: Array.isArray(j.replies) ? (j.replies as BotGroupMessage[]) : [],
     ...(relayWarning ? { relayWarning } : {}),
     ...(relayWarnings && relayWarnings.length > 0 ? { relayWarnings } : {}),
+  }
+}
+
+export const sendGroupMessageApi = sendBotGroupMessageApi
+
+export async function stopGroupChatApi(
+  groupId: string,
+): Promise<{ ok: boolean; stopped?: boolean; groupId?: string }> {
+  const j = await readJson(
+    await fetch(`/api/bots/groups/${encodeURIComponent(groupId)}/stop`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    }),
+  )
+  return {
+    ok: true,
+    stopped: Boolean(j.stopped ?? true),
+    groupId: typeof j.groupId === 'string' ? j.groupId : groupId,
+  }
+}
+
+export async function uploadGroupAttachmentApi(
+  groupId: string,
+  file: File,
+): Promise<GroupMessageAttachment> {
+  const form = new FormData()
+  form.append('file', file, file.name)
+  const j = await readJson(
+    await fetch(`/api/bots/groups/${encodeURIComponent(groupId)}/attachments`, {
+      method: 'POST',
+      body: form,
+    }),
+  )
+  const raw = (j.attachment && typeof j.attachment === 'object' ? j.attachment : j) as Record<string, unknown>
+  return {
+    id: String(raw.id || `att-${Date.now()}`),
+    filename: String(raw.filename || raw.name || file.name),
+    mimeType: typeof raw.mimeType === 'string' ? raw.mimeType : file.type || undefined,
+    sizeBytes: typeof raw.sizeBytes === 'number' ? raw.sizeBytes : file.size,
+    url: String(raw.url || ''),
+    ...(typeof raw.textPreview === 'string' ? { textPreview: raw.textPreview } : {}),
   }
 }
 

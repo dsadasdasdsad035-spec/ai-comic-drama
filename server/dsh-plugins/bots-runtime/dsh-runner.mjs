@@ -157,8 +157,13 @@ function extractChunkDelta(chunk) {
     const text = String(chunk.delta ?? chunk.text ?? chunk.content ?? '')
     return { text, reasoning: '' }
   }
-  if (chunkType === 'reasoning-delta' || chunkType === 'reasoning') {
-    const reasoning = String(chunk.delta ?? chunk.text ?? chunk.reasoning ?? '')
+  if (
+    chunkType === 'reasoning-delta' ||
+    chunkType === 'reasoning' ||
+    chunkType === 'thinking-delta' ||
+    chunkType === 'thinking'
+  ) {
+    const reasoning = String(chunk.delta ?? chunk.text ?? chunk.reasoning ?? chunk.thinking ?? '')
     return { text: '', reasoning }
   }
   // 显式忽略工具调用参数增量、错误、结束与统计等非正文 chunk，避免污染回复文本
@@ -396,6 +401,7 @@ export class DshBotRunner {
     let needsInputTriggered = false
     let lastTurnError = null
     const listeners = []
+    const toolCallStartTimes = new Map()
 
     const jobEntry = {
       jobId,
@@ -670,12 +676,16 @@ export class DshBotRunner {
             } else if (type === 'tool/call' || type === 'tool_call') {
               const data = event?.data || event
               const callId = String(data?.callId || data?.toolCallId || data?.id || '')
+              const toolName = String(data?.name || data?.toolName || '')
+              if (callId) toolCallStartTimes.set(callId, Date.now())
               emit({
                 type: 'tool_call',
                 callId,
                 toolCallId: callId,
-                name: String(data?.name || data?.toolName || ''),
+                name: toolName,
+                toolName,
                 args: data?.args ?? data?.input ?? {},
+                step: stepCount || 1,
                 jobId,
                 botId,
                 sessionId,
@@ -683,15 +693,31 @@ export class DshBotRunner {
             } else if (type === 'tool/result' || type === 'tool_result') {
               const data = event?.data || event
               const callId = String(data?.callId || data?.toolCallId || data?.id || '')
+              const toolName = String(data?.name || data?.toolName || '')
               const failed = Boolean(data?.failed || data?.isError || data?.ok === false)
+              const startedAt = callId ? toolCallStartTimes.get(callId) : undefined
+              if (callId) toolCallStartTimes.delete(callId)
+              const durationMs = Number.isFinite(Number(data?.durationMs))
+                ? Number(data.durationMs)
+                : startedAt != null
+                  ? Math.max(0, Date.now() - startedAt)
+                  : undefined
+              const errorText = failed
+                ? String(data?.error?.message || data?.error || data?.message || '')
+                : undefined
               emit({
                 type: 'tool_result',
                 callId,
                 toolCallId: callId,
-                name: String(data?.name || data?.toolName || ''),
+                name: toolName,
+                toolName,
                 result: data?.result ?? data?.output ?? data?.summary,
+                ...(errorText ? { error: errorText } : {}),
                 failed,
                 ok: !failed,
+                status: failed ? 'error' : 'done',
+                ...(durationMs !== undefined ? { durationMs } : {}),
+                step: stepCount || 1,
                 jobId,
                 botId,
                 sessionId,
