@@ -92,6 +92,17 @@ export async function deleteBotArtifactApi(id: string): Promise<void> {
   )
 }
 
+export async function clearBotArtifactsApi(): Promise<{ cleared: number }> {
+  const j = await readJson(
+    await fetch('/api/bots/artifacts', {
+      method: 'DELETE',
+    }),
+  )
+  return {
+    cleared: typeof j.cleared === 'number' ? j.cleared : 0,
+  }
+}
+
 export async function getBotArtifactPreviewApi(id: string): Promise<BotArtifactPreview> {
   const j = await readJson(await fetch(`/api/bots/artifacts/${encodeURIComponent(id)}/preview`))
   return j.preview as BotArtifactPreview

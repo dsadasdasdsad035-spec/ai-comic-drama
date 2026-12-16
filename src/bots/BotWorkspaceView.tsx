@@ -51,6 +51,10 @@ export default function BotWorkspaceView() {
 
   useEffect(() => {
     return subscribeBotEventFrames((frame) => {
+      if (frame.eventType === 'artifact.cleared') {
+        setArtifactCount(0)
+        return
+      }
       if (
         frame.eventType === 'artifact.created' ||
         frame.eventType === 'artifact.updated' ||
@@ -205,6 +209,7 @@ export default function BotWorkspaceView() {
       <ArtifactDrawer
         open={artifactDrawerOpen}
         initialArtifactId={selectedArtifactId}
+        onArtifactsChanged={refreshArtifactCount}
         onClose={() => {
           setArtifactDrawerOpen(false)
           setSelectedArtifactId(null)

@@ -1,6 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, FolderOpen, RefreshCw, X } from 'lucide-react'
-import { getBotArtifactApi, listBotArtifactsApi, openBotArtifactFolderApi } from './botP2Api'
+import { ArrowLeft, FolderOpen, RefreshCw, Trash2, X } from 'lucide-react'
+import {
+  clearBotArtifactsApi,
+  deleteBotArtifactApi,
+  getBotArtifactApi,
+  listBotArtifactsApi,
+  openBotArtifactFolderApi,
+} from './botP2Api'
 import type { BotArtifact } from './botP2Types'
 import { formatFileSize, InlineArtifactCard, resolveArtifactMeta } from './InlineArtifactCard'
 import './botP2.css'
@@ -15,7 +21,14 @@ export interface ArtifactDrawerProps {
   initialArtifactId?: string | null
   /** 可选：由外部直接传入列表时优先使用，否则自动拉取后端 */
   artifacts?: BotArtifact[]
+  /** 可选：删除或清空 Artifact 后的回调，用于同步外部计数 */
+  onArtifactsChanged?: () => void
 }
+
+type ConfirmState =
+  | { mode: 'clear' }
+  | { mode: 'delete'; artifact: BotArtifact }
+  | null
 
 type FilterKind = 'all' | 'html' | 'markdown' | 'json_table' | 'chart'
 
@@ -65,6 +78,7 @@ export const ArtifactDrawer: React.FC<ArtifactDrawerProps> = ({
   groupId,
   initialArtifactId,
   artifacts: externalArtifacts,
+  onArtifactsChanged,
 }) => {
   const [items, setItems] = useState<BotArtifact[]>(externalArtifacts || [])
   const [loading, setLoading] = useState(false)
@@ -74,6 +88,9 @@ export const ArtifactDrawer: React.FC<ArtifactDrawerProps> = ({
   const [selected, setSelected] = useState<BotArtifact | null>(null)
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null)
   const [openingRootFolder, setOpeningRootFolder] = useState(false)
+  const [clearing, setClearing] = useState(false)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [confirmState, setConfirmState] = useState<ConfirmState>(null)
   const [drawerNotice, setDrawerNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
   const noticeTimerRef = useRef<number | null>(null)
   const appliedInitialIdRef = useRef<string | null>(null)
@@ -193,17 +210,65 @@ export const ArtifactDrawer: React.FC<ArtifactDrawerProps> = ({
     }
   }, [open, initialArtifactId, loadList, handleSelectArtifact, externalArtifacts])
 
+  const handleConfirmClearAll = useCallback(async () => {
+    if (clearing) return
+    setClearing(true)
+    try {
+      await clearBotArtifactsApi()
+      setItems([])
+      setSelected(null)
+      setSelectedVersion(null)
+      setConfirmState(null)
+      onArtifactsChanged?.()
+      showDrawerNotice('ok', '已清空全部 Artifact 交付物')
+    } catch (err) {
+      showDrawerNotice('err', err instanceof Error ? err.message : '清空交付物失败')
+    } finally {
+      setClearing(false)
+    }
+  }, [clearing, onArtifactsChanged, showDrawerNotice])
+
+  const handleConfirmDeleteOne = useCallback(
+    async (art: BotArtifact) => {
+      if (deletingId) return
+      setDeletingId(art.id)
+      try {
+        await deleteBotArtifactApi(art.id)
+        setItems((prev) => prev.filter((item) => item.id !== art.id))
+        setSelected((prev) => {
+          if (prev && prev.id === art.id) {
+            setSelectedVersion(null)
+            return null
+          }
+          return prev
+        })
+        setConfirmState(null)
+        onArtifactsChanged?.()
+        showDrawerNotice('ok', '已删除交付物')
+      } catch (err) {
+        showDrawerNotice('err', err instanceof Error ? err.message : '删除交付物失败')
+      } finally {
+        setDeletingId(null)
+      }
+    },
+    [deletingId, onArtifactsChanged, showDrawerNotice],
+  )
+
   useEffect(() => {
     if (!open) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault()
+        if (confirmState) {
+          if (!clearing && !deletingId) setConfirmState(null)
+          return
+        }
         onClose()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open, onClose])
+  }, [open, onClose, confirmState, clearing, deletingId])
 
   const filtered = useMemo(() => {
     const q = keyword.trim().toLowerCase()
@@ -276,9 +341,21 @@ export const ArtifactDrawer: React.FC<ArtifactDrawerProps> = ({
             {!externalArtifacts && (
               <button
                 type="button"
+                className="bp2-btn bp2-btn-sm bp2-btn-danger"
+                onClick={() => setConfirmState({ mode: 'clear' })}
+                disabled={items.length === 0 || loading || clearing || Boolean(deletingId)}
+                title="清空全部 Artifact 交付物"
+              >
+                <Trash2 size={13} />
+                <span>{clearing ? '清空中…' : '清空全部'}</span>
+              </button>
+            )}
+            {!externalArtifacts && (
+              <button
+                type="button"
                 className="bp2-btn bp2-btn-sm bp2-btn-ghost"
                 onClick={() => void loadList()}
-                disabled={loading}
+                disabled={loading || clearing}
                 title="刷新列表"
               >
                 <RefreshCw size={13} className={loading ? 'bp2-spin' : ''} />
@@ -336,22 +413,36 @@ export const ArtifactDrawer: React.FC<ArtifactDrawerProps> = ({
                 <span style={{ fontSize: 12, color: 'var(--text-2)' }}>
                   来源：{formatSource(selected)}
                 </span>
-                {selected.versions && selected.versions.length > 1 ? (
-                  <div className="bp2-filter-row">
-                    {selected.versions.map((v) => (
-                      <button
-                        key={v.version}
-                        type="button"
-                        className={`bp2-chip bp2-mono ${selectedVersion === v.version ? 'is-active' : ''}`}
-                        onClick={() => setSelectedVersion(v.version)}
-                      >
-                        v{v.version}
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <span className="bp2-art-version">v{selected.version ?? 1}</span>
-                )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  {selected.versions && selected.versions.length > 1 ? (
+                    <div className="bp2-filter-row">
+                      {selected.versions.map((v) => (
+                        <button
+                          key={v.version}
+                          type="button"
+                          className={`bp2-chip bp2-mono ${selectedVersion === v.version ? 'is-active' : ''}`}
+                          onClick={() => setSelectedVersion(v.version)}
+                        >
+                          v{v.version}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="bp2-art-version">v{selected.version ?? 1}</span>
+                  )}
+                  {!externalArtifacts && (
+                    <button
+                      type="button"
+                      className="bp2-btn bp2-btn-sm bp2-btn-danger"
+                      onClick={() => setConfirmState({ mode: 'delete', artifact: selected })}
+                      disabled={clearing || deletingId === selected.id}
+                      title="删除此交付物"
+                    >
+                      <Trash2 size={12} />
+                      <span>{deletingId === selected.id ? '删除中…' : '删除'}</span>
+                    </button>
+                  )}
+                </div>
               </div>
               <InlineArtifactCard artifact={activeArtifact} defaultHeight={380} />
             </>
@@ -363,19 +454,46 @@ export const ArtifactDrawer: React.FC<ArtifactDrawerProps> = ({
             filtered.map((art) => {
               const resolved = resolveArtifactMeta(art)
               const sizeStr = formatFileSize(resolved.sizeBytes)
+              const isDeletingThis = deletingId === art.id
               return (
-                <button
+                <div
                   key={art.id}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   className="bp2-art-list-item"
                   onClick={() => void handleSelectArtifact(art)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      void handleSelectArtifact(art)
+                    }
+                  }}
                 >
                   <div className="bp2-art-list-top">
                     <span className="bp2-art-badge">
                       {resolved.badgeText || KIND_BADGE[art.kind] || art.kind.toUpperCase()}
                     </span>
-                    <span className="bp2-art-title">{art.title || resolved.filename || '未命名 Artifact'}</span>
+                    <span className="bp2-art-title" style={{ flex: 1, minWidth: 0 }}>
+                      {art.title || resolved.filename || '未命名 Artifact'}
+                    </span>
                     <span className="bp2-art-version">v{art.version ?? 1}</span>
+                    {!externalArtifacts && (
+                      <button
+                        type="button"
+                        className="bp2-btn bp2-btn-sm bp2-btn-ghost"
+                        style={{ color: 'var(--danger)' }}
+                        disabled={clearing || Boolean(deletingId)}
+                        title="删除此交付物"
+                        aria-label={`删除 ${art.title || resolved.filename || 'Artifact'}`}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setConfirmState({ mode: 'delete', artifact: art })
+                        }}
+                      >
+                        <Trash2 size={12} />
+                        <span>{isDeletingThis ? '删除中…' : '删除'}</span>
+                      </button>
+                    )}
                   </div>
                   <div className="bp2-art-list-bottom">
                     <span>
@@ -384,12 +502,90 @@ export const ArtifactDrawer: React.FC<ArtifactDrawerProps> = ({
                     </span>
                     <span className="bp2-mono">{formatTime(art.updatedAt || art.createdAt)}</span>
                   </div>
-                </button>
+                </div>
               )
             })
           )}
         </div>
       </aside>
+
+      {confirmState && (
+        <div
+          className="bp2-modal-backdrop bp2-sd-confirm-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={confirmState.mode === 'clear' ? '确认清空全部交付物' : '确认删除交付物'}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !clearing && !deletingId) {
+              setConfirmState(null)
+            }
+          }}
+        >
+          <div className="bp2-modal" style={{ width: 420 }}>
+            <div className="bp2-modal-header">
+              <strong style={{ fontSize: 14 }}>
+                {confirmState.mode === 'clear' ? '清空全部 Artifact 交付物' : '删除 Artifact 交付物'}
+              </strong>
+              <button
+                type="button"
+                className="bp2-btn bp2-btn-sm bp2-btn-ghost"
+                onClick={() => setConfirmState(null)}
+                disabled={clearing || Boolean(deletingId)}
+                aria-label="关闭确认弹窗"
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div className="bp2-modal-body">
+              {confirmState.mode === 'clear' ? (
+                <p className="bot-confirm-text" style={{ margin: 0 }}>
+                  将清空全部 Artifact 交付物记录及托管文件，不影响外部项目原文件。确定继续吗？
+                </p>
+              ) : (
+                <p className="bot-confirm-text" style={{ margin: 0 }}>
+                  确定要删除交付物{' '}
+                  <strong>
+                    {confirmState.artifact.title ||
+                      resolveArtifactMeta(confirmState.artifact).filename ||
+                      confirmState.artifact.id}
+                  </strong>{' '}
+                  吗？该操作将移除记录及托管文件，不影响外部项目原文件。
+                </p>
+              )}
+            </div>
+            <div className="bp2-modal-footer" style={{ justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="bp2-btn bp2-btn-sm"
+                onClick={() => setConfirmState(null)}
+                disabled={clearing || Boolean(deletingId)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="bp2-btn bp2-btn-sm bp2-btn-danger"
+                disabled={clearing || Boolean(deletingId)}
+                onClick={() => {
+                  if (confirmState.mode === 'clear') {
+                    void handleConfirmClearAll()
+                  } else {
+                    void handleConfirmDeleteOne(confirmState.artifact)
+                  }
+                }}
+              >
+                {confirmState.mode === 'clear'
+                  ? clearing
+                    ? '清空中…'
+                    : '确认清空'
+                  : deletingId
+                    ? '删除中…'
+                    : '确认删除'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

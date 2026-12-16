@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -29,6 +30,8 @@ const {
   MAX_ARTIFACT_BYTES,
   updateBotArtifact,
 } = await import('./server/bot-artifacts.mjs')
+const { replayBotEvents } = await import('./server/bot-event-bus.mjs')
+const { createAppHandler } = await import('./server-build/app.mjs')
 const {
   deleteBotConnector,
   getBotConnector,
@@ -141,6 +144,61 @@ async function run() {
     /大小限制/,
   )
   ok('Artifact MIME/JSON/大小安全校验生效')
+
+  // 一键清空全部 Artifact：清理托管文件、保留外部引用文件、推送 SSE artifact.cleared
+  const tmpExternalDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-p2-ext-'))
+  const extFilePath = path.join(tmpExternalDir, 'project-keep.txt')
+  fs.writeFileSync(extFilePath, 'external project file content', 'utf8')
+  const managedArt = createBotArtifact({
+    title: '托管交付物',
+    kind: 'markdown',
+    content: '# managed',
+    itemId: baseItem.id,
+  })
+  const externalArt = createBotArtifact({
+    title: '外部引用交付物',
+    kind: 'file',
+    metadata: { filePath: extFilePath },
+    itemId: baseItem.id,
+  })
+  assert.equal(fs.existsSync(managedArt.filePath), true)
+  assert.equal(fs.existsSync(extFilePath), true)
+  assert.equal(externalArt.filePath, extFilePath)
+
+  const beforeEvents = replayBotEvents(0, { limit: 500 })
+  const lastSeqBeforeClear = beforeEvents.length > 0 ? beforeEvents[beforeEvents.length - 1].seq : 0
+
+  const middleware = createAppHandler({ root: process.cwd() })
+  const server = http.createServer((req, res) => {
+    middleware(req, res, () => {
+      res.statusCode = 404
+      res.end('not found')
+    })
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+  const baseUrl = `http://127.0.0.1:${port}`
+  try {
+    const clearResp = await fetch(`${baseUrl}/api/bots/artifacts`, { method: 'DELETE' })
+    assert.equal(clearResp.status, 200)
+    const clearJson = await clearResp.json()
+    assert.equal(clearJson.ok, true)
+    assert.ok(clearJson.clearedCount >= 2, `期望至少清空 2 条记录，实际 ${clearJson.clearedCount}`)
+
+    assert.equal(listBotArtifacts().length, 0)
+    assert.equal(fs.existsSync(managedArt.filePath), false)
+    assert.equal(fs.existsSync(extFilePath), true)
+    assert.equal(fs.readFileSync(extFilePath, 'utf8'), 'external project file content')
+
+    const afterEvents = replayBotEvents(lastSeqBeforeClear, { limit: 100 })
+    const clearedEv = afterEvents.find((ev) => ev.eventType === 'artifact.cleared')
+    assert.ok(clearedEv, '应发出 SSE artifact.cleared 事件')
+    assert.equal(clearedEv.payload?.clearedCount, clearJson.clearedCount)
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+    fs.rmSync(tmpExternalDir, { recursive: true, force: true })
+  }
+  ok('DELETE /api/bots/artifacts 一键清空、SSE artifact.cleared 推送与外部文件保护正常')
 
   // --------------------------------------------------------------------------
   // 2. Connector 凭据脱敏、连通性测试、事件归一化与外部审批回调

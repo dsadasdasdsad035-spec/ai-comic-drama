@@ -347,7 +347,7 @@ import { addBotItemComment, createBotItem, getBotItem, listBotDelegations, listB
 // @ts-ignore 宿主 .mjs
 import { formatSseFrame, publishBotEvent, replayBotEvents, subscribeBotEvents } from './bot-event-bus.mjs'
 // @ts-ignore 宿主 .mjs
-import { createBotArtifact, deleteBotArtifact, ensureBotArtifactFile, getBotArtifact, getBotArtifactPreview, getBotArtifactsRoot, listBotArtifacts, updateBotArtifact } from './bot-artifacts.mjs'
+import { clearBotArtifacts, createBotArtifact, deleteBotArtifact, ensureBotArtifactFile, getBotArtifact, getBotArtifactPreview, getBotArtifactsRoot, listBotArtifacts, updateBotArtifact } from './bot-artifacts.mjs'
 // @ts-ignore 宿主 .mjs
 import { deleteBotConnector, getBotConnector, getConnectorOAuthUrl, handleBotConnectorEvent, listBotConnectors, listConnectorProviders, sendBotConnectorNotification, testBotConnectorConnection, upsertBotConnector } from './bot-connectors.mjs'
 // @ts-ignore 宿主 .mjs
@@ -5541,6 +5541,11 @@ export function createAppHandler({ root }: { root: string }) {
               res.end(JSON.stringify({ ok: true, artifact }))
               return
             }
+            if (!subPath && req.method === 'DELETE') {
+              const result = clearBotArtifacts()
+              res.end(JSON.stringify(result))
+              return
+            }
             if (parts.length === 1 && parts[0] === 'open-folder' && req.method === 'POST') {
               const body = await readJson(req).catch(() => ({}))
               const dir = getBotArtifactsRoot()
@@ -5625,7 +5630,7 @@ export function createAppHandler({ root }: { root: string }) {
               return
             }
             res.statusCode = 405
-            res.end(JSON.stringify({ ok: false, message: '支持 GET/POST /api/bots/artifacts, POST /api/bots/artifacts/open-folder, GET/PATCH/DELETE /api/bots/artifacts/<id>, GET /api/bots/artifacts/<id>/preview, GET /api/bots/artifacts/<id>/raw, POST /api/bots/artifacts/<id>/open-folder, POST /api/bots/artifacts/<id>/open-file' }))
+            res.end(JSON.stringify({ ok: false, message: '支持 GET/POST/DELETE /api/bots/artifacts, POST /api/bots/artifacts/open-folder, GET/PATCH/DELETE /api/bots/artifacts/<id>, GET /api/bots/artifacts/<id>/preview, GET /api/bots/artifacts/<id>/raw, POST /api/bots/artifacts/<id>/open-folder, POST /api/bots/artifacts/<id>/open-file' }))
           } catch (e: any) {
             res.statusCode = 400
             res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))

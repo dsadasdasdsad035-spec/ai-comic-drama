@@ -8,6 +8,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
+  clearBotArtifactRows,
   deleteBotArtifactRow,
   getBotArtifactRow,
   insertBotArtifactRow,
@@ -486,9 +487,16 @@ export function deleteBotArtifact(id) {
   const ok = deleteBotArtifactRow(id)
   if (ok) {
     try {
-      const dir = path.resolve(getBotArtifactsRoot(), safeArtifactIdSegment(existing.id))
-      const rel = path.relative(getBotArtifactsRoot(), dir)
-      if (rel && !rel.startsWith('..') && !path.isAbsolute(rel) && fs.existsSync(dir)) {
+      const root = path.resolve(getBotArtifactsRoot())
+      const dir = path.resolve(root, safeArtifactIdSegment(existing.id))
+      const rel = path.relative(root, dir)
+      if (
+        rel &&
+        !rel.startsWith('..') &&
+        !path.isAbsolute(rel) &&
+        dir.startsWith(`${root}${path.sep}`) &&
+        fs.existsSync(dir)
+      ) {
         fs.rmSync(dir, { recursive: true, force: true })
       }
     } catch {
@@ -502,6 +510,29 @@ export function deleteBotArtifact(id) {
     })
   }
   return ok
+}
+
+export function clearBotArtifacts() {
+  const clearedCount = clearBotArtifactRows()
+  try {
+    const root = path.resolve(getBotArtifactsRoot())
+    if (fs.existsSync(root)) {
+      for (const entry of fs.readdirSync(root)) {
+        const target = path.resolve(root, entry)
+        const rel = path.relative(root, target)
+        if (rel && !rel.startsWith('..') && !path.isAbsolute(rel) && target.startsWith(`${root}${path.sep}`)) {
+          fs.rmSync(target, { recursive: true, force: true })
+        }
+      }
+    }
+  } catch {
+    // 忽略清理失败
+  }
+  publishBotEvent({
+    eventType: 'artifact.cleared',
+    payload: { clearedCount },
+  })
+  return { ok: true, clearedCount }
 }
 
 /**

@@ -1593,6 +1593,12 @@ export function deleteBotArtifactRow(id) {
   return Number(res.changes || 0) > 0
 }
 
+export function clearBotArtifactRows() {
+  const db = getBotDb()
+  const res = db.prepare('DELETE FROM bot_artifacts').run()
+  return Number(res.changes || 0)
+}
+
 // ============================================================================
 // P2: bot_connectors CRUD
 // ============================================================================
