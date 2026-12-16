@@ -209,8 +209,17 @@ import {
 import { getApimartFetch, getExternalFetch } from './apimart-network.mjs'
 import { handleBillingHttp, initBilling } from './billing/http.mjs'
 import { parseBearer, parseSessionCookie, sessionFromToken } from './billing/auth.mjs'
-import { billingModeInfo, proxyRemoteBilling, proxyRemoteMedia, shouldProxyRemoteBilling, shouldProxyRemoteMedia } from './remote-billing.mjs'
 import {
+  billingModeInfo,
+  proxyRemoteBilling,
+  proxyRemoteMedia,
+  remoteBillingBase,
+  shouldProxyRemoteBilling,
+  shouldProxyRemoteMedia,
+} from './remote-billing.mjs'
+import * as billingGuard from './billing/guard.mjs'
+import {
+  billingDecision,
   guardApimartText,
   finalizeApimartText,
   releaseApimartHold,
@@ -1702,6 +1711,8 @@ function pickVideoVisionModel(keyOverride?: string): VisionPick {
 function providerKey(p?: Provider): string {
   const own = String(p?.apiKey || '').trim()
   if (own) return own
+  // 桌面端远端计费模式下严禁回落读取本地平台 APIMart/APIB Key，强制走云端中转
+  if (p?.kind === 'apimart' && remoteBillingBase()) return ''
   if (!p || p.kind === 'ark') return readApiKey() || ''
   // 顺序与 providerEnvNames 一致：APIMART_ 是 deploy/.env.example 的主名，APIB_ 是旧名
   const names = providerEnvNames(p)
@@ -8627,6 +8638,186 @@ export function createAppHandler({ root }: { root: string }) {
         }
 
         // ---- 台词配音 ----
+        // ---- Phase 2：参考媒体上传统一收口（/api/uploads/images、/api/uploads/videos）----
+        if (url === '/api/uploads/images' || url === '/api/uploads/videos') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          if (req.method !== 'POST') {
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '只支持 POST' }))
+            return
+          }
+          try {
+            const body = await readJson(req)
+            const settings = getAppSettings()
+            const apimartProvider =
+              settings.providers.find((p) => p.kind === 'apimart' && p.id === String(body.providerId || '')) ||
+              settings.providers.find((p) => p.kind === 'apimart')
+            if (!apimartProvider) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, kind: 'no-provider', message: '未配置 APIMart 渠道' }))
+              return
+            }
+            const decision = billingDecision(apimartProvider, req)
+            if (decision?.error) {
+              res.statusCode = decision.error.status
+              res.end(JSON.stringify({ ok: false, ...decision.error }))
+              return
+            }
+            const apiKey = providerKey(apimartProvider)
+            if (!apiKey) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, kind: 'missing-key', message: missingKeyMessage(apimartProvider) }))
+              return
+            }
+            let bytes: Buffer | null = null
+            let mime = String(body.mimeType || body.mime || '').trim()
+            const filename = String(body.filename || '').trim()
+            if (typeof body.dataUrl === 'string' && body.dataUrl.startsWith('data:')) {
+              const m = body.dataUrl.match(/^data:([^;]+);base64,(.+)$/s)
+              if (m) {
+                mime = mime || m[1]
+                bytes = Buffer.from(m[2], 'base64')
+              }
+            } else if (typeof body.base64 === 'string' && body.base64.trim()) {
+              bytes = Buffer.from(body.base64.trim(), 'base64')
+            } else if (typeof body.ref === 'string' && body.ref.trim()) {
+              const local = mediaPathFromUrl(root, body.ref.trim())
+              if (fs.existsSync(local)) bytes = fs.readFileSync(local)
+            }
+            if (!bytes || !bytes.length) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: '缺少待上传的媒体内容（dataUrl / base64 / ref）' }))
+              return
+            }
+            const baseUrl = String(apimartProvider.baseUrl || 'https://api.apimart.ai/v1').replace(/\/+$/, '')
+            const uploaded =
+              url === '/api/uploads/images'
+                ? await uploadApimartImage({
+                    baseUrl,
+                    apiKey,
+                    buffer: bytes,
+                    mime: mime || 'image/jpeg',
+                    filename: filename || 'image.jpg',
+                  })
+                : await uploadApimartVideo({
+                    baseUrl,
+                    apiKey,
+                    buffer: bytes,
+                    mime: mime || 'video/mp4',
+                    filename: filename || 'video.mp4',
+                  })
+            res.end(JSON.stringify({ ok: true, ...uploaded }))
+          } catch (e) {
+            const err = e as any
+            res.statusCode = err?.status && err.status >= 400 && err.status < 600 ? err.status : 500
+            res.end(JSON.stringify({ ok: false, kind: err?.kind || 'upload', message: err?.message || String(e) }))
+          }
+          return
+        }
+
+        // ---- Phase 2：视频分析统一收口（/api/video/analyze）----
+        if (url === '/api/video/analyze') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          if (req.method !== 'POST') {
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '只支持 POST' }))
+            return
+          }
+          let apimartAnalyzeBill: any = null
+          try {
+            const body = await readJson(req)
+            const prompt = String(body.prompt || '').trim()
+            const messages = Array.isArray(body.messages) ? body.messages : null
+            if (!prompt && (!messages || !messages.length)) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: '缺少分析提示词（prompt 或 messages）' }))
+              return
+            }
+            const reqModelKey = String(body.modelKey || '').trim()
+            let picked = pickModel('videoVision', reqModelKey)
+            if (!picked.provider || !picked.entry) picked = pickModel('vision', reqModelKey)
+            if (!picked.provider || !picked.entry) picked = pickModel('text', reqModelKey)
+            const { provider, entry } = picked
+            if (!provider || !entry) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, kind: 'no-model', message: '未配置可用的视频分析/视觉模型' }))
+              return
+            }
+            const model = entry.model
+            if (provider.kind === 'apimart') {
+              const guardVision = (billingGuard as any).guardApimartVision
+              apimartAnalyzeBill =
+                typeof guardVision === 'function'
+                  ? guardVision({ provider, req, model, body })
+                  : guardApimartText({ provider, req, model, body })
+              if (apimartAnalyzeBill?.error) {
+                res.statusCode = apimartAnalyzeBill.error.status
+                res.end(JSON.stringify({ ok: false, ...apimartAnalyzeBill.error }))
+                return
+              }
+            }
+            const apiKey = providerKey(provider)
+            if (!apiKey) {
+              if (apimartAnalyzeBill && !apimartAnalyzeBill.skipBilling) releaseApimartHold(apimartAnalyzeBill)
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, kind: 'missing-key', message: missingKeyMessage(provider) }))
+              return
+            }
+            const baseUrl = String(provider.baseUrl || 'https://api.apimart.ai/v1').replace(/\/+$/, '')
+            const contentParts: any[] = []
+            if (prompt) contentParts.push({ type: 'text', text: prompt })
+            const frames = Array.isArray(body.frames) ? body.frames : []
+            for (const f of frames) {
+              const imgUrl = typeof f === 'string' ? f : String(f?.url || '')
+              if (imgUrl) contentParts.push({ type: 'image_url', image_url: { url: imgUrl } })
+            }
+            const reqMessages = messages || [{ role: 'user', content: contentParts.length ? contentParts : prompt }]
+            const fetchFn = provider.kind === 'apimart' ? getApimartFetch() : fetch
+            const upstream = await fetchFn(`${baseUrl}/chat/completions`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${apiKey}`,
+              },
+              body: JSON.stringify({
+                model,
+                messages: reqMessages,
+                ...(Number(body.maxTokens) > 0 ? { max_tokens: Math.floor(Number(body.maxTokens)) } : {}),
+                stream: false,
+              }),
+            })
+            const rawText = await upstream.text()
+            if (!upstream.ok) {
+              if (apimartAnalyzeBill && !apimartAnalyzeBill.skipBilling) releaseApimartHold(apimartAnalyzeBill)
+              res.statusCode = upstream.status
+              res.end(JSON.stringify({ ok: false, kind: 'upstream', message: rawText.slice(0, 400) }))
+              return
+            }
+            const parsed = JSON.parse(rawText)
+            const data = parsed?.data && typeof parsed.data === 'object' ? parsed.data : parsed
+            const textOut = String(data?.choices?.[0]?.message?.content || '')
+            const usage = data?.usage || parsed?.usage || null
+            if (apimartAnalyzeBill && !apimartAnalyzeBill.skipBilling) {
+              const finalizeVision = (billingGuard as any).finalizeApimartVision
+              if (typeof finalizeVision === 'function') finalizeVision(apimartAnalyzeBill, usage)
+              else finalizeApimartText(apimartAnalyzeBill, usage)
+              apimartAnalyzeBill = null
+            }
+            res.end(JSON.stringify({ ok: true, text: textOut, model, usage }))
+          } catch (e) {
+            if (apimartAnalyzeBill && !apimartAnalyzeBill.skipBilling) {
+              try {
+                releaseApimartHold(apimartAnalyzeBill)
+              } catch {
+                /* ignore */
+              }
+            }
+            res.statusCode = 500
+            res.end(JSON.stringify({ ok: false, message: (e as Error)?.message || String(e) }))
+          }
+          return
+        }
+
         // provider 目前只有 macOS 内置 say（ElevenLabs 需要 belt CLI + 账号，当前环境没有）。
         // 换引擎只需重写 synthesize()：接 ElevenLabs 时改成
         //   belt app run elevenlabs/text-to-dialogue --input '{"segments":[{"text":...,"voice":...}]}'
@@ -8656,6 +8847,54 @@ export function createAppHandler({ root }: { root: string }) {
             const rate = Math.min(260, Math.max(110, Number(body.rate) || 180))
             const stamp = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
             const sampleProject = String(body.project || '').trim()
+            const lines = Array.isArray(body.lines) ? body.lines.slice(0, 12) : []
+            const fullVoiceText = lines.length
+              ? lines.map((l: any) => String(l?.text || '').trim()).filter(Boolean).join('\n')
+              : text
+            const voiceChars = fullVoiceText.length
+
+            // Phase 2：/api/voice 配音计费守卫（向后兼容调用：优先 guardApimartAudio，否则回退 guardApimartText）
+            const voicePick = pickModel('audio', voiceKey)
+            let apimartVoiceBill: any = null
+            if (voicePick.provider?.kind === 'apimart') {
+              const voiceModel = voicePick.entry?.model || 'gpt-4o-mini-tts'
+              const guardAudio = (billingGuard as any).guardApimartAudio || (billingGuard as any).guardApimartVoice
+              apimartVoiceBill =
+                typeof guardAudio === 'function'
+                  ? guardAudio({
+                      provider: voicePick.provider,
+                      req,
+                      model: voiceModel,
+                      chars: voiceChars,
+                      text: fullVoiceText,
+                    })
+                  : guardApimartText({
+                      provider: voicePick.provider,
+                      req,
+                      model: voiceModel,
+                      body: { prompt: fullVoiceText, maxTokens: Math.max(64, Math.ceil(voiceChars / 2)) },
+                    })
+              if (apimartVoiceBill?.error) {
+                res.statusCode = apimartVoiceBill.error.status
+                res.end(JSON.stringify({ ok: false, ...apimartVoiceBill.error }))
+                return
+              }
+            }
+            const settleVoiceBilling = () => {
+              if (!apimartVoiceBill || apimartVoiceBill.skipBilling) return
+              const finalizeAudio =
+                (billingGuard as any).finalizeApimartAudio || (billingGuard as any).finalizeApimartVoice
+              if (typeof finalizeAudio === 'function') {
+                finalizeAudio(apimartVoiceBill, { chars: voiceChars })
+              } else {
+                finalizeApimartText(apimartVoiceBill, {
+                  prompt_tokens: Math.max(1, Math.ceil(voiceChars / 4)),
+                  completion_tokens: 0,
+                })
+              }
+              apimartVoiceBill = null
+            }
+
             const attachProjectAudio = async (url: string) => {
               if (!sampleProject) return url
               const source = mediaPathFromUrl(root, url)
@@ -8664,44 +8903,74 @@ export function createAppHandler({ root }: { root: string }) {
               return copied.url
             }
 
-            await ensureFf()
-            const t0 = Date.now()
-            const outDir = mediaPath(root, 'voices')
-            fs.mkdirSync(outDir, { recursive: true })
+            try {
+              await ensureFf()
+              const t0 = Date.now()
+              const outDir = mediaPath(root, 'voices')
+              fs.mkdirSync(outDir, { recursive: true })
 
-            // 一镜多说话人：每行各自合成，再拼成一条音轨
-            const lines = Array.isArray(body.lines) ? body.lines.slice(0, 12) : []
-            if (lines.length > 0) {
-              const parts: { file: string; seconds: number; engine: string }[] = []
-              const applied = new Set<string>()
-              const unsupported = new Set<string>()
-              for (let i = 0; i < lines.length; i++) {
-                const t = String(lines[i]?.text || '').trim()
-                if (!t) continue
-                if (t.length > 400) throw new Error(`第 ${i + 1} 句台词过长（上限 400 字）`)
-                const v = String(lines[i]?.voice || voice)
-                const r = Math.min(260, Math.max(110, Number(lines[i]?.rate) || rate))
-                const lineModelKey = String(lines[i]?.modelKey || voiceKey || '').trim()
-                const one = await synthesize(t, v, r, outDir, `${stamp}-${i}`, lineModelKey, lines[i], true)
-                for (const k of one.applied ?? []) applied.add(k)
-                for (const k of one.unsupported ?? []) unsupported.add(k)
-                parts.push({
-                  file: mediaPathFromUrl(root, one.url),
-                  seconds: one.seconds,
-                  engine: one.engine,
-                })
-              }
-              if (parts.length === 0) throw new Error('没有可配音的台词')
+              // 一镜多说话人：每行各自合成，再拼成一条音轨
+              if (lines.length > 0) {
+                const parts: { file: string; seconds: number; engine: string }[] = []
+                const applied = new Set<string>()
+                const unsupported = new Set<string>()
+                for (let i = 0; i < lines.length; i++) {
+                  const t = String(lines[i]?.text || '').trim()
+                  if (!t) continue
+                  if (t.length > 400) throw new Error(`第 ${i + 1} 句台词过长（上限 400 字）`)
+                  const v = String(lines[i]?.voice || voice)
+                  const r = Math.min(260, Math.max(110, Number(lines[i]?.rate) || rate))
+                  const lineModelKey = String(lines[i]?.modelKey || voiceKey || '').trim()
+                  const one = await synthesize(t, v, r, outDir, `${stamp}-${i}`, lineModelKey, lines[i], true)
+                  for (const k of one.applied ?? []) applied.add(k)
+                  for (const k of one.unsupported ?? []) unsupported.add(k)
+                  parts.push({
+                    file: mediaPathFromUrl(root, one.url),
+                    seconds: one.seconds,
+                    engine: one.engine,
+                  })
+                }
+                if (parts.length === 0) throw new Error('没有可配音的台词')
 
-              if (parts.length === 1) {
-                const only = parts[0]
+                if (parts.length === 1) {
+                  const only = parts[0]
+                  settleVoiceBilling()
+                  res.end(
+                    JSON.stringify({
+                      ok: true,
+                      url: `/${path.relative(resolveMediaRoot(root), only.file).split(path.sep).join('/')}`,
+                      engine: only.engine,
+                      seconds: only.seconds,
+                      lines: 1,
+                      applied: [...applied],
+                      unsupported: [...unsupported],
+                      elapsed: Date.now() - t0,
+                    }),
+                  )
+                  return
+                }
+
+                // 重编码拼接：不同 provider 的容器/编码可能不一样，直接 -c copy 会炸
+                const merged = path.join(outDir, `${stamp}-mix.m4a`)
+                const args: string[] = ['-y']
+                for (const pt of parts) args.push('-i', pt.file)
+                const streams = parts.map((_, i) => `[${i}:a]`).join('')
+                args.push(
+                  '-filter_complex',
+                  `${streams}concat=n=${parts.length}:v=0:a=1[a]`,
+                  '-map', '[a]', '-c:a', 'aac', '-b:a', '128k', '-ar', '48000',
+                  merged,
+                )
+                await runFfmpeg(args)
+                const total = await probeDuration(merged)
+                settleVoiceBilling()
                 res.end(
                   JSON.stringify({
                     ok: true,
-                    url: `/${path.relative(resolveMediaRoot(root), only.file).split(path.sep).join('/')}`,
-                    engine: only.engine,
-                    seconds: only.seconds,
-                    lines: 1,
+                    url: `/voices/${path.basename(merged)}`,
+                    engine: parts[0].engine,
+                    seconds: total,
+                    lines: parts.length,
                     applied: [...applied],
                     unsupported: [...unsupported],
                     elapsed: Date.now() - t0,
@@ -8710,47 +8979,30 @@ export function createAppHandler({ root }: { root: string }) {
                 return
               }
 
-              // 重编码拼接：不同 provider 的容器/编码可能不一样，直接 -c copy 会炸
-              const merged = path.join(outDir, `${stamp}-mix.m4a`)
-              const args: string[] = ['-y']
-              for (const pt of parts) args.push('-i', pt.file)
-              const streams = parts.map((_, i) => `[${i}:a]`).join('')
-              args.push(
-                '-filter_complex',
-                `${streams}concat=n=${parts.length}:v=0:a=1[a]`,
-                '-map', '[a]', '-c:a', 'aac', '-b:a', '128k', '-ar', '48000',
-                merged,
-              )
-              await runFfmpeg(args)
-              const total = await probeDuration(merged)
+              const result = await synthesize(text, voice, rate, outDir, stamp, voiceKey, body.performance, true)
+              const finalUrl = await attachProjectAudio(result.url)
+              settleVoiceBilling()
               res.end(
                 JSON.stringify({
                   ok: true,
-                  url: `/voices/${path.basename(merged)}`,
-                  engine: parts[0].engine,
-                  seconds: total,
-                  lines: parts.length,
-                  applied: [...applied],
-                  unsupported: [...unsupported],
+                  url: finalUrl,
+                  engine: result.engine,
+                  seconds: result.seconds,
+                  applied: result.applied ?? [],
+                  unsupported: result.unsupported ?? [],
                   elapsed: Date.now() - t0,
                 }),
               )
-              return
+            } catch (voiceErr) {
+              if (apimartVoiceBill && !apimartVoiceBill.skipBilling) {
+                try {
+                  releaseApimartHold(apimartVoiceBill)
+                } catch {
+                  /* 释放失败不掩盖原错误 */
+                }
+              }
+              throw voiceErr
             }
-
-            const result = await synthesize(text, voice, rate, outDir, stamp, voiceKey, body.performance, true)
-            const finalUrl = await attachProjectAudio(result.url)
-            res.end(
-              JSON.stringify({
-                ok: true,
-                url: finalUrl,
-                engine: result.engine,
-                seconds: result.seconds,
-                applied: result.applied ?? [],
-                unsupported: result.unsupported ?? [],
-                elapsed: Date.now() - t0,
-              }),
-            )
           } catch (e) {
             res.statusCode = 500
             res.end(JSON.stringify({ ok: false, message: (e as Error).message }))

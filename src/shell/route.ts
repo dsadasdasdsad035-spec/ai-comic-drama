@@ -21,6 +21,8 @@ export type Route =
   | { kind: 'knowledge' }
   /** 全局 Bot 协作工作台（多 Bot 群聊 / 触发器 / 分层记忆） */
   | { kind: 'bots' }
+  /** 全局计费费率管理后台（仅 Web 端计费管理员可见） */
+  | { kind: 'billing-admin' }
   | { kind: 'project'; project: string; view: ViewId }
 
 export const ROUTE_EVENT = 'sb-route'
@@ -52,6 +54,11 @@ export function knowledgeHash(): string {
 /** 全局 Bot 协作工作台地址 */
 export function botsHash(): string {
   return '#/bots'
+}
+
+/** 全局计费费率管理后台地址 */
+export function billingAdminHash(): string {
+  return '#/billing-admin'
 }
 
 /**
@@ -108,6 +115,8 @@ export function parseHash(rawHash: string): Route {
   if (rest === 'knowledge') return { kind: 'knowledge' }
   // 全局 Bot 协作工作台
   if (rest === 'bots') return { kind: 'bots' }
+  // 全局计费费率管理后台
+  if (rest === 'billing-admin') return { kind: 'billing-admin' }
   const parts = rest.split('/')
   if (parts[0] !== 'p' || parts.length < 2) return { kind: 'hub' }
   let project = ''
@@ -127,6 +136,7 @@ export function parseHash(rawHash: string): Route {
   if (rawView === 'account') return { kind: 'account' }
   if (rawView === 'knowledge') return { kind: 'knowledge' }
   if (rawView === 'bots') return { kind: 'bots' }
+  if (rawView === 'billing-admin') return { kind: 'billing-admin' }
   const view: ViewId = isViewId(rawView) ? rawView : 'overview'
   return { kind: 'project', project, view }
 }

@@ -57,6 +57,22 @@ export function resolveBaseUrl(baseUrl) {
   return String(baseUrl || DEFAULT_BASE).replace(/\/+$/, '')
 }
 
+/**
+ * 桌面端零上游密钥防呆校验：
+ * 当处于远端计费模式（SB_BILLING_BASE）且未显式提供有效 apiKey 时，禁止直连上游 APIMart。
+ */
+export function assertDirectUpstreamAllowed(apiKey) {
+  const rawBase = String(process.env.SB_BILLING_BASE || '').trim()
+  const isRemote = Boolean(rawBase && !/^(local|off|false|0)$/i.test(rawBase) && /^https?:\/\//i.test(rawBase))
+  if (isRemote && !String(apiKey || '').trim()) {
+    throw new ApimartError('当前处于云端计费中转模式，桌面端禁止本地直连上游 APIMart（零上游密钥隔离）', {
+      kind: 'auth',
+      status: 403,
+      code: 'remote_proxy_required',
+    })
+  }
+}
+
 export function errorFromResponse(text, status) {
   let code = ''
   let message = String(text || '').slice(0, 400)
@@ -436,6 +452,7 @@ export async function uploadImage({
   timeoutMs = UPLOAD_TIMEOUT_MS,
   fetchImpl = defaultFetchImpl,
 }) {
+  assertDirectUpstreamAllowed(apiKey)
   const bytes = buffer ? Buffer.from(buffer) : fs.readFileSync(filePath)
   if (bytes.length > 20 * 1024 * 1024) {
     throw new ApimartError('参考图超过 20MB 上限', { kind: 'bad-request' })
@@ -501,6 +518,7 @@ export async function uploadVideo({
   timeoutMs = UPLOAD_TIMEOUT_MS,
   fetchImpl = defaultFetchImpl,
 }) {
+  assertDirectUpstreamAllowed(apiKey)
   const bytes = buffer ? Buffer.from(buffer) : fs.readFileSync(filePath)
   if (bytes.length > MAX_VIDEO_UPLOAD_BYTES) {
     throw new ApimartError(`参考视频超过 ${MAX_VIDEO_UPLOAD_BYTES / 1024 / 1024}MB 上限`, { kind: 'bad-request' })

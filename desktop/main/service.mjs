@@ -30,6 +30,29 @@ const LOG_TAIL_LINES = 40
  * @property {() => string} logTail
  */
 
+/** 判断是否启用了远端计费中转（非空且非 local/off/false/0 的 http(s) 地址） */
+export function isRemoteBillingConfigured(env) {
+  const raw = String(env?.SB_BILLING_BASE || '').trim()
+  if (!raw) return false
+  const lower = raw.toLowerCase()
+  if (lower === 'local' || lower === 'off' || lower === 'false' || lower === '0') return false
+  return /^https?:\/\//i.test(raw)
+}
+
+/**
+ * 组装子进程环境变量：
+ * 当桌面端启用远端计费中转（SB_BILLING_BASE）时，强制剥离上游平台密钥，
+ * 确保桌面端不依赖、不暴露、不下发本地 APIB_API_KEY / APIMART_API_KEY。
+ */
+export function sanitizeServiceEnv(baseEnv, overrides = {}) {
+  const merged = { ...baseEnv, ...overrides }
+  if (isRemoteBillingConfigured(merged)) {
+    delete merged.APIB_API_KEY
+    delete merged.APIMART_API_KEY
+  }
+  return merged
+}
+
 /**
  * 启动本地服务并等待握手。
  * @param {{ root: string, env?: Record<string,string>, onExit?: (info: {code:number|null, signal:string|null}) => void }} opts
@@ -47,18 +70,19 @@ export function startService(opts) {
   let stopping = false
   let settled = false
 
+  const childEnv = sanitizeServiceEnv(process.env, {
+    ...env,
+    // 端口由系统分配，避免与用户已占用的 5273 冲突
+    SB_PORT: '0',
+    // 子进程据此判断父进程是否还在（强杀场景下由它自己收尸）
+    SB_DESKTOP_PARENT_PID: String(process.pid),
+    // 回退到 Electron 自带 Node 时，必须显式开启该标志才能当普通 node 用
+    ...(isElectronBinary(nodeBin) ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+  })
+
   const child = spawn(nodeBin, [entry], {
     cwd: root,
-    env: {
-      ...process.env,
-      ...env,
-      // 端口由系统分配，避免与用户已占用的 5273 冲突
-      SB_PORT: '0',
-      // 子进程据此判断父进程是否还在（强杀场景下由它自己收尸）
-      SB_DESKTOP_PARENT_PID: String(process.pid),
-      // 回退到 Electron 自带 Node 时，必须显式开启该标志才能当普通 node 用
-      ...(isElectronBinary(nodeBin) ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
-    },
+    env: childEnv,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
 

@@ -1,4 +1,4 @@
-import { creditsFromMicro, microFromCredits } from './constants.mjs'
+import { CREDIT_MICRO, creditsFromMicro, microFromCredits } from './constants.mjs'
 import { getBillingDb, withBillingTxn } from './db.mjs'
 
 /**
@@ -26,11 +26,16 @@ function reclaimStaleHold(d, userId, w) {
   if (hold <= 0) return w
   const since = Number(w.hold_since_ms || 0)
   if (since && Date.now() - since <= HOLD_TTL_MS) return w
-  d.prepare('UPDATE wallets SET hold_micro = 0, hold_since_ms = NULL, updated_at = datetime(\'now\') WHERE user_id = ?').run(
+  d.prepare("UPDATE wallets SET hold_micro = 0, hold_since_ms = NULL, updated_at = datetime('now') WHERE user_id = ?").run(
     userId,
   )
   console.warn(`[billing] 回收悬空冻结 user=${userId} hold=${creditsFromMicro(hold)} credit`)
   return { ...w, hold_micro: 0, hold_since_ms: null }
+}
+
+function normalizeClientType(raw) {
+  const s = String(raw || '').trim().toLowerCase()
+  return s === 'desktop' ? 'desktop' : 'web'
 }
 
 export function getWalletSummary(userId) {
@@ -50,16 +55,27 @@ export function appendLedger(userId, type, amountMicro, refType, refId, meta = {
     const w = walletRow(userId)
     const nextBalance = Number(w.balance_micro) + amountMicro
     if (nextBalance < 0) throw new Error('余额不足')
-    d.prepare('UPDATE wallets SET balance_micro = ?, updated_at = datetime(\'now\') WHERE user_id = ?').run(
+    d.prepare("UPDATE wallets SET balance_micro = ?, updated_at = datetime('now') WHERE user_id = ?").run(
       nextBalance,
       userId,
     )
     const info = d
       .prepare(
-        `INSERT INTO ledger_entries (user_id, type, amount_micro, balance_after_micro, ref_type, ref_id, meta_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO ledger_entries
+         (user_id, type, amount_micro, balance_after_micro, ref_type, ref_id, meta_json, client_type, trace_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(userId, type, amountMicro, nextBalance, refType, refId, JSON.stringify(meta))
+      .run(
+        userId,
+        type,
+        amountMicro,
+        nextBalance,
+        refType,
+        refId,
+        JSON.stringify(meta),
+        normalizeClientType(meta?.client_type),
+        String(meta?.trace_id || ''),
+      )
     return { id: info.lastInsertRowid, balance_after_micro: nextBalance }
   })
 }
@@ -68,80 +84,172 @@ export function creditWallet(userId, credits, type, refType, refId, meta) {
   return appendLedger(userId, type, microFromCredits(credits), refType, refId, meta)
 }
 
+/** 原子预扣：在事务内执行条件更新，防止并发超卖 */
 export function holdCredits(userId, credits) {
-  const micro = microFromCredits(credits)
+  const micro = Math.max(0, microFromCredits(credits))
   return withBillingTxn((d) => {
-    const w = reclaimStaleHold(d, userId, walletRow(userId))
-    const available = Number(w.balance_micro) - Number(w.hold_micro)
-    if (available < micro) throw new Error('user_insufficient_credits')
-    const hold = Number(w.hold_micro) + micro
-    const since = Number(w.hold_micro) > 0 && w.hold_since_ms ? Number(w.hold_since_ms) : Date.now()
-    d.prepare('UPDATE wallets SET hold_micro = ?, hold_since_ms = ?, updated_at = datetime(\'now\') WHERE user_id = ?').run(
-      hold,
-      since,
-      userId,
-    )
+    reclaimStaleHold(d, userId, walletRow(userId))
+    const nowMs = Date.now()
+    const info = d
+      .prepare(
+        `UPDATE wallets
+         SET hold_micro = hold_micro + ?,
+             hold_since_ms = CASE WHEN hold_micro > 0 AND hold_since_ms IS NOT NULL THEN hold_since_ms ELSE ? END,
+             updated_at = datetime('now')
+         WHERE user_id = ? AND (balance_micro - hold_micro) >= ?`,
+      )
+      .run(micro, nowMs, userId, micro)
+    if (!info.changes) throw new Error('user_insufficient_credits')
     return { hold_micro: micro, hold_credits: credits }
   })
 }
 
-export function releaseHold(userId, credits) {
-  const micro = microFromCredits(credits)
+/** 失败自动冲正：全额退还预扣冻结余额 */
+export function releaseHold(userId, credits, refundMeta = null) {
+  const micro = Math.max(0, microFromCredits(credits))
   return withBillingTxn((d) => {
     const w = walletRow(userId)
     const hold = Math.max(0, Number(w.hold_micro) - micro)
-    d.prepare('UPDATE wallets SET hold_micro = ?, hold_since_ms = ?, updated_at = datetime(\'now\') WHERE user_id = ?').run(
+    d.prepare("UPDATE wallets SET hold_micro = ?, hold_since_ms = ?, updated_at = datetime('now') WHERE user_id = ?").run(
       hold,
       hold > 0 ? (w.hold_since_ms ?? null) : null,
       userId,
     )
+    if (refundMeta?.record_refund && refundMeta?.cap) {
+      d.prepare(
+        `INSERT INTO usage_events
+         (user_id, cap, model, spec_key, qty, total_micro, upstream_cost_micro, platform_markup_micro, client_type, project_id, status, trace_id, meta_json)
+         VALUES (?, ?, ?, ?, ?, 0, 0, 0, ?, ?, 'refunded', ?, ?)`,
+      ).run(
+        userId,
+        String(refundMeta.cap),
+        String(refundMeta.model || ''),
+        String(refundMeta.spec_key || 'default'),
+        Number(refundMeta.qty ?? 1),
+        normalizeClientType(refundMeta.client_type),
+        String(refundMeta.project_id || ''),
+        String(refundMeta.trace_id || ''),
+        JSON.stringify(refundMeta),
+      )
+    }
+    return { released_micro: micro, hold_micro: hold }
   })
 }
 
-/** 从冻结中实扣：先减 hold 再减 balance */
-export function settleFromHold(userId, holdCredits, actualCredits, usageMeta) {
-  const holdMicro = microFromCredits(holdCredits)
-  const actualMicro = microFromCredits(actualCredits)
+/** 从冻结中实扣：先减 hold 再减 balance，并拆分记录上游成本、平台毛利与用户实付 */
+export function settleFromHold(userId, holdCreditsVal, actualCredits, usageMeta = {}) {
+  const holdMicro = Math.max(0, microFromCredits(holdCreditsVal))
+  const totalChargeMicro =
+    usageMeta?.total_charge_micro !== undefined && usageMeta?.total_charge_micro !== null
+      ? Math.max(0, Math.round(Number(usageMeta.total_charge_micro)))
+      : Math.max(0, microFromCredits(actualCredits))
+
+  const hasExplicitSplit =
+    usageMeta?.upstream_cost_micro !== undefined ||
+    usageMeta?.platform_markup_micro !== undefined ||
+    usageMeta?.platform_margin_micro !== undefined
+
+  const upstreamCostMicro = hasExplicitSplit
+    ? Math.max(0, Math.round(Number(usageMeta.upstream_cost_micro ?? 0)))
+    : totalChargeMicro
+  const platformMarkupMicro = hasExplicitSplit
+    ? Math.max(
+        0,
+        Math.round(
+          Number(
+            usageMeta.platform_markup_micro ??
+              usageMeta.platform_margin_micro ??
+              Math.max(0, totalChargeMicro - upstreamCostMicro),
+          ),
+        ),
+      )
+    : 0
+  const finalTotalMicro = hasExplicitSplit ? upstreamCostMicro + platformMarkupMicro : totalChargeMicro
+  const clientType = normalizeClientType(usageMeta?.client_type)
+  const projectId = String(usageMeta?.project_id || '')
+  const traceId = String(usageMeta?.trace_id || '')
+
   return withBillingTxn((d) => {
+    // 幂等保护：相同 trace_id 不重复扣款
+    if (traceId) {
+      const dup = d
+        .prepare("SELECT id, balance_after_micro, upstream_cost_micro, platform_markup_micro, total_charge_micro FROM ledger_entries WHERE user_id = ? AND type = 'usage' AND trace_id = ?")
+        .get(userId, traceId)
+      if (dup) {
+        return {
+          ledger_id: dup.id,
+          balance_after_micro: Number(dup.balance_after_micro),
+          upstream_cost_micro: Number(dup.upstream_cost_micro),
+          platform_markup_micro: Number(dup.platform_markup_micro),
+          total_charge_micro: Number(dup.total_charge_micro),
+          idempotent: true,
+        }
+      }
+    }
+
     const w = walletRow(userId)
     const newHold = Math.max(0, Number(w.hold_micro) - holdMicro)
-    const newBalance = Number(w.balance_micro) - actualMicro
+    const newBalance = Number(w.balance_micro) - finalTotalMicro
     if (newBalance < 0 || newHold > newBalance) throw new Error('user_insufficient_credits')
-    d.prepare('UPDATE wallets SET balance_micro = ?, hold_micro = ?, hold_since_ms = ?, updated_at = datetime(\'now\') WHERE user_id = ?').run(
-      newBalance,
-      newHold,
-      newHold > 0 ? (w.hold_since_ms ?? null) : null,
-      userId,
-    )
+    d.prepare(
+      "UPDATE wallets SET balance_micro = ?, hold_micro = ?, hold_since_ms = ?, updated_at = datetime('now') WHERE user_id = ?",
+    ).run(newBalance, newHold, newHold > 0 ? (w.hold_since_ms ?? null) : null, userId)
+
     const entry = d
       .prepare(
-        `INSERT INTO ledger_entries (user_id, type, amount_micro, balance_after_micro, ref_type, ref_id, meta_json)
-         VALUES (?, 'usage', ?, ?, 'usage', ?, ?)`,
+        `INSERT INTO ledger_entries
+         (user_id, type, amount_micro, balance_after_micro, ref_type, ref_id, meta_json, upstream_cost_micro, platform_markup_micro, total_charge_micro, client_type, trace_id)
+         VALUES (?, 'usage', ?, ?, 'usage', ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(userId, -actualMicro, newBalance, String(usageMeta.trace_id || ''), JSON.stringify(usageMeta))
+      .run(
+        userId,
+        -finalTotalMicro,
+        newBalance,
+        traceId,
+        JSON.stringify(usageMeta),
+        upstreamCostMicro,
+        platformMarkupMicro,
+        finalTotalMicro,
+        clientType,
+        traceId,
+      )
+
     if (usageMeta.cap) {
       d.prepare(
-        `INSERT INTO usage_events (user_id, cap, model, spec_key, qty, total_micro, trace_id, meta_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO usage_events
+         (user_id, cap, model, spec_key, qty, total_micro, upstream_cost_micro, platform_markup_micro, client_type, project_id, status, trace_id, meta_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'charged', ?, ?)`,
       ).run(
         userId,
         usageMeta.cap,
         usageMeta.model || '',
         usageMeta.spec_key || 'default',
         usageMeta.qty ?? 1,
-        actualMicro,
-        usageMeta.trace_id || '',
+        finalTotalMicro,
+        upstreamCostMicro,
+        platformMarkupMicro,
+        clientType,
+        projectId,
+        traceId,
         JSON.stringify(usageMeta),
       )
     }
-    return { ledger_id: entry.lastInsertRowid, balance_after_micro: newBalance }
+
+    return {
+      ledger_id: entry.lastInsertRowid,
+      balance_after_micro: newBalance,
+      upstream_cost_micro: upstreamCostMicro,
+      platform_markup_micro: platformMarkupMicro,
+      total_charge_micro: finalTotalMicro,
+    }
   })
 }
 
 export function listLedger(userId, limit = 50, offset = 0) {
   const rows = getBillingDb()
     .prepare(
-      `SELECT id, type, amount_micro, balance_after_micro, ref_type, ref_id, meta_json, created_at
+      `SELECT id, type, amount_micro, balance_after_micro, ref_type, ref_id, meta_json,
+              upstream_cost_micro, platform_markup_micro, total_charge_micro, client_type, trace_id, created_at
        FROM ledger_entries WHERE user_id = ? ORDER BY id DESC LIMIT ? OFFSET ?`,
     )
     .all(userId, limit, offset)
@@ -149,8 +257,117 @@ export function listLedger(userId, limit = 50, offset = 0) {
     ...r,
     amount_credits: creditsFromMicro(r.amount_micro),
     balance_after_credits: creditsFromMicro(r.balance_after_micro),
+    upstream_cost: Number(r.upstream_cost_micro || 0) / CREDIT_MICRO,
+    platform_margin: Number(r.platform_markup_micro || 0) / CREDIT_MICRO,
+    total_charged: Number(r.total_charge_micro || 0) / CREDIT_MICRO,
     meta: safeJson(r.meta_json),
   }))
+}
+
+/** 用户账单明细查询（含成本/毛利/实付，支持按项目/类型/模型/端/状态/时间筛选） */
+export function queryUserBillingDetails(userId, filters = {}) {
+  const d = getBillingDb()
+  const where = ['user_id = ?']
+  const params = [userId]
+
+  const cap = String(filters.capability || filters.cap || '').trim()
+  if (cap) {
+    where.push('cap = ?')
+    params.push(cap)
+  }
+  const model = String(filters.model || '').trim()
+  if (model) {
+    where.push('model = ?')
+    params.push(model)
+  }
+  const clientType = String(filters.client_type || '').trim().toLowerCase()
+  if (clientType === 'web' || clientType === 'desktop') {
+    where.push('client_type = ?')
+    params.push(clientType)
+  }
+  const projectId = String(filters.project_id || '').trim()
+  if (projectId) {
+    where.push('project_id = ?')
+    params.push(projectId)
+  }
+  const status = String(filters.status || '').trim()
+  if (status === 'charged' || status === 'refunded') {
+    where.push('status = ?')
+    params.push(status)
+  }
+  const from = String(filters.from || '').trim()
+  if (from) {
+    where.push('created_at >= ?')
+    params.push(from)
+  }
+  const to = String(filters.to || '').trim()
+  if (to) {
+    where.push('created_at <= ?')
+    params.push(to)
+  }
+
+  const whereSql = where.join(' AND ')
+  const limit = Math.min(200, Math.max(1, Number(filters.limit) || 50))
+  const offset = Math.max(0, Number(filters.offset) || 0)
+
+  const rows = d
+    .prepare(
+      `SELECT id, user_id, cap, model, spec_key, qty, total_micro,
+              upstream_cost_micro, platform_markup_micro, client_type, project_id, status, trace_id, meta_json, created_at
+       FROM usage_events
+       WHERE ${whereSql}
+       ORDER BY id DESC LIMIT ? OFFSET ?`,
+    )
+    .all(...params, limit, offset)
+
+  const agg = d
+    .prepare(
+      `SELECT COUNT(*) AS total_count,
+              COALESCE(SUM(upstream_cost_micro), 0) AS upstream_cost_micro,
+              COALESCE(SUM(platform_markup_micro), 0) AS platform_markup_micro,
+              COALESCE(SUM(total_micro), 0) AS total_charge_micro
+       FROM usage_events
+       WHERE ${whereSql}`,
+    )
+    .get(...params)
+
+  const items = rows.map((r) => ({
+    id: Number(r.id),
+    capability: String(r.cap),
+    cap: String(r.cap),
+    model: String(r.model || ''),
+    spec_key: String(r.spec_key || 'default'),
+    qty: Number(r.qty ?? 1),
+    upstream_cost_micro: Number(r.upstream_cost_micro || 0),
+    platform_markup_micro: Number(r.platform_markup_micro || 0),
+    total_charge_micro: Number(r.total_micro || 0),
+    upstream_cost: Number(r.upstream_cost_micro || 0) / CREDIT_MICRO,
+    platform_margin: Number(r.platform_markup_micro || 0) / CREDIT_MICRO,
+    total_charged: Number(r.total_micro || 0) / CREDIT_MICRO,
+    client_type: String(r.client_type || 'web'),
+    project_id: String(r.project_id || ''),
+    status: String(r.status || 'charged'),
+    trace_id: String(r.trace_id || ''),
+    meta: safeJson(r.meta_json),
+    created_at: String(r.created_at),
+  }))
+
+  const sumUp = Number(agg?.upstream_cost_micro || 0)
+  const sumMargin = Number(agg?.platform_markup_micro || 0)
+  const sumTotal = Number(agg?.total_charge_micro || 0)
+
+  return {
+    items,
+    summary: {
+      total_count: Number(agg?.total_count || 0),
+      upstream_cost_micro: sumUp,
+      platform_markup_micro: sumMargin,
+      total_charge_micro: sumTotal,
+      upstream_cost: sumUp / CREDIT_MICRO,
+      platform_margin: sumMargin / CREDIT_MICRO,
+      total_charged: sumTotal / CREDIT_MICRO,
+    },
+  }
 }
 
 function safeJson(s) {

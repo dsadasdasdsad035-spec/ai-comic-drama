@@ -88,12 +88,47 @@ CREATE TABLE IF NOT EXISTS signup_gifts (
   granted_at TEXT NOT NULL,
   FOREIGN KEY (user_id) REFERENCES users(id)
 );
+CREATE TABLE IF NOT EXISTS price_rules (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  capability TEXT NOT NULL CHECK (capability IN ('text', 'image', 'video', 'audio', 'vision')),
+  model_key TEXT NOT NULL,
+  metric TEXT NOT NULL CHECK (metric IN ('text_in', 'text_out', 'image', 'video_second', 'audio_kchar', 'request')),
+  spec_key TEXT NOT NULL DEFAULT 'default',
+  upstream_unit_micro INTEGER NOT NULL,
+  markup_mode TEXT NOT NULL DEFAULT 'rate_add' CHECK (markup_mode IN ('fixed_add', 'rate_add', 'hybrid')),
+  markup_rate REAL NOT NULL DEFAULT 0.0,
+  markup_fixed_micro INTEGER NOT NULL DEFAULT 0,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  note TEXT NOT NULL DEFAULT '',
+  updated_by TEXT NOT NULL DEFAULT 'system',
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(capability, model_key, metric, spec_key)
+);
+CREATE TABLE IF NOT EXISTS price_audit_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  rule_id INTEGER NOT NULL,
+  operator_user_id TEXT NOT NULL,
+  action TEXT NOT NULL CHECK (action IN ('create', 'update', 'toggle', 'delete')),
+  before_json TEXT NOT NULL DEFAULT '{}',
+  after_json TEXT NOT NULL DEFAULT '{}',
+  reason TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 CREATE INDEX IF NOT EXISTS idx_ledger_user ON ledger_entries(user_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_hash ON user_sessions(token_hash);
+CREATE INDEX IF NOT EXISTS idx_price_rules_lookup ON price_rules(capability, model_key, enabled);
+CREATE INDEX IF NOT EXISTS idx_price_audit_rule ON price_audit_logs(rule_id, id DESC);
 `
 
 let db = null
 let dbFile = ''
+
+function ensureColumn(d, table, col, ddl) {
+  const cols = d.prepare(`PRAGMA table_info(${table})`).all().map((r) => String(r.name))
+  if (!cols.includes(col)) {
+    d.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`)
+  }
+}
 
 /**
  * 老库补列。
@@ -102,10 +137,24 @@ let dbFile = ''
  * 重新建表，所以新增列必须在这里显式补齐（只加列、不改类型，老数据保持可读）。
  */
 function migrateSchema(d) {
-  const cols = d.prepare('PRAGMA table_info(wallets)').all().map((r) => String(r.name))
-  if (!cols.includes('hold_since_ms')) {
-    d.exec('ALTER TABLE wallets ADD COLUMN hold_since_ms INTEGER')
-  }
+  ensureColumn(d, 'wallets', 'hold_since_ms', 'hold_since_ms INTEGER')
+
+  // ledger_entries 成本与毛利拆分列
+  ensureColumn(d, 'ledger_entries', 'upstream_cost_micro', 'upstream_cost_micro INTEGER NOT NULL DEFAULT 0')
+  ensureColumn(d, 'ledger_entries', 'platform_markup_micro', 'platform_markup_micro INTEGER NOT NULL DEFAULT 0')
+  ensureColumn(d, 'ledger_entries', 'total_charge_micro', 'total_charge_micro INTEGER NOT NULL DEFAULT 0')
+  ensureColumn(d, 'ledger_entries', 'client_type', "client_type TEXT NOT NULL DEFAULT 'web'")
+  ensureColumn(d, 'ledger_entries', 'trace_id', "trace_id TEXT NOT NULL DEFAULT ''")
+
+  // usage_events 成本、毛利、端与项目维度扩展列
+  ensureColumn(d, 'usage_events', 'upstream_cost_micro', 'upstream_cost_micro INTEGER NOT NULL DEFAULT 0')
+  ensureColumn(d, 'usage_events', 'platform_markup_micro', 'platform_markup_micro INTEGER NOT NULL DEFAULT 0')
+  ensureColumn(d, 'usage_events', 'client_type', "client_type TEXT NOT NULL DEFAULT 'web'")
+  ensureColumn(d, 'usage_events', 'project_id', "project_id TEXT NOT NULL DEFAULT ''")
+  ensureColumn(d, 'usage_events', 'status', "status TEXT NOT NULL DEFAULT 'charged'")
+
+  d.exec('CREATE INDEX IF NOT EXISTS idx_ledger_trace ON ledger_entries(user_id, trace_id)')
+  d.exec('CREATE INDEX IF NOT EXISTS idx_usage_user_cap ON usage_events(user_id, cap, id DESC)')
 }
 
 export function billingDbPath(appRoot) {

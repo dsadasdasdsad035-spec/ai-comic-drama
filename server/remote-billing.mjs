@@ -30,8 +30,16 @@ import { mediaPath } from './paths.mjs'
 /** 需要转给线上服务的账号与钱包接口前缀 */
 const REMOTE_PREFIXES = ['/api/auth/', '/api/billing/']
 
-/** 会产生积分消费的模型接口：桌面端没有平台 Key 时也要转给线上，才能扣线上积分 */
-const REMOTE_MODEL_ROUTES = ['/api/text', '/api/seedream', '/api/seedance']
+/** 会产生积分消费或依赖云端平台 Key 的模型与媒体接口：桌面端统一转给线上中转 */
+export const REMOTE_MODEL_ROUTES = [
+  '/api/text',
+  '/api/seedream',
+  '/api/seedance',
+  '/api/voice',
+  '/api/video/analyze',
+  '/api/uploads',
+  '/v1/chat/completions',
+]
 
 /**
  * 线上产出的媒体目录。
@@ -40,7 +48,7 @@ const REMOTE_MODEL_ROUTES = ['/api/text', '/api/seedream', '/api/seedance']
  * 而它实际躺在线上磁盘里。做法是「首次访问时回源下载到本机媒体根」，
  * 之后与本地产出一模一样（导出、保存到项目都能直接读文件）。
  */
-const REMOTE_MEDIA_PREFIXES = [
+export const REMOTE_MEDIA_PREFIXES = [
   '/generated/',
   '/videos/',
   '/voices/',
@@ -135,6 +143,8 @@ function forwardedRequestHeaders(req, base, authHeader) {
   if (authHeader) headers.authorization = authHeader
   // 线上若挂了网站在反向代理后面，保留原始客户端信息便于排障
   headers['x-forwarded-host'] = String(req.headers?.host || '')
+  // 标记桌面端来源，便于云端流水区分 client_type
+  if (!headers['x-sb-client-type']) headers['x-sb-client-type'] = 'desktop'
   return headers
 }
 

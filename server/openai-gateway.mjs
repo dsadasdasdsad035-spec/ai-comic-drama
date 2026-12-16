@@ -120,6 +120,13 @@ export function createOpenAIGateway({ baseUrl, getModels, getCreativeMaxTokens, 
     }
 
     const sessionToken = typeof getSessionToken === 'function' ? String(getSessionToken() || '') : ''
+    const incomingCookie = String(req.headers?.cookie || '').trim()
+    const headerSession = String(req.headers?.['x-sb-session'] || '').trim()
+    const effectiveCookie = sessionToken
+      ? `sb_session=${encodeURIComponent(sessionToken)}`
+      : headerSession
+        ? `sb_session=${encodeURIComponent(headerSession)}`
+        : incomingCookie
     const ctrl = new AbortController()
     res.on('close', () => ctrl.abort())
 
@@ -129,7 +136,10 @@ export function createOpenAIGateway({ baseUrl, getModels, getCreativeMaxTokens, 
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(sessionToken ? { cookie: `sb_session=${encodeURIComponent(sessionToken)}` } : {}),
+          ...(effectiveCookie ? { cookie: effectiveCookie } : {}),
+          ...(req.headers?.['x-sb-client-type']
+            ? { 'x-sb-client-type': String(req.headers['x-sb-client-type']) }
+            : {}),
         },
         body: JSON.stringify(upstreamBody),
         signal: ctrl.signal,

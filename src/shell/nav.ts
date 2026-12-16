@@ -5,6 +5,7 @@ import {
   Images,
   LayoutDashboard,
   Library,
+  Receipt,
   Settings as SettingsIcon,
   Sparkles,
   type LucideIcon,
@@ -64,17 +65,41 @@ export const NAV_ITEMS: NavItem[] = [
  * 也会让 `isViewId()` 开始认一个没有项目的视图。
  */
 export type GlobalNavItem = {
-  id: 'knowledge' | 'bots'
+  id: 'knowledge' | 'bots' | 'billing-admin'
   label: string
   icon: LucideIcon
   /** 目标 hash，由外壳直接 navigate */
   hash: string
+  /** 仅 Web 端计费管理员可见 */
+  webAdminOnly?: boolean
 }
 
 export const GLOBAL_NAV_ITEMS: GlobalNavItem[] = [
   { id: 'bots', label: 'Bot 协作', icon: Bot, hash: '#/bots' },
   { id: 'knowledge', label: '知识库', icon: Library, hash: '#/knowledge' },
 ]
+
+export const BILLING_ADMIN_NAV_ITEM: GlobalNavItem = {
+  id: 'billing-admin',
+  label: '费率后台',
+  icon: Receipt,
+  hash: '#/billing-admin',
+  webAdminOnly: true,
+}
+
+/** 检测当前是否运行在 Electron 桌面端 */
+export function isDesktopClient(): boolean {
+  if (typeof window === 'undefined') return false
+  const w = window as unknown as Record<string, unknown>
+  if (w.electron || w.desktop || w.__ELECTRON__) return true
+  return typeof navigator !== 'undefined' && /electron/i.test(navigator.userAgent || '')
+}
+
+export function getVisibleGlobalNavItems(opts: { isAdmin: boolean; isDesktop: boolean }): GlobalNavItem[] {
+  return opts.isAdmin && !opts.isDesktop
+    ? [...GLOBAL_NAV_ITEMS, BILLING_ADMIN_NAV_ITEM]
+    : GLOBAL_NAV_ITEMS
+}
 
 export const VIEW_IDS: ViewId[] = NAV_ITEMS.map((i) => i.id)
 

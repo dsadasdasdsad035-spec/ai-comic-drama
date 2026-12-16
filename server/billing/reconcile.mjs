@@ -17,8 +17,20 @@ export function buildReconciliationReport() {
     .all()
   const usageAgg = d
     .prepare(
-      `SELECT cap, COUNT(*) AS calls, SUM(total_micro) AS credits_micro
-       FROM usage_events GROUP BY cap`,
+      `SELECT cap, COUNT(*) AS calls,
+              SUM(total_micro) AS credits_micro,
+              SUM(upstream_cost_micro) AS upstream_cost_micro,
+              SUM(platform_markup_micro) AS platform_markup_micro
+       FROM usage_events WHERE status = 'charged' GROUP BY cap`,
+    )
+    .all()
+  const usageByClient = d
+    .prepare(
+      `SELECT client_type, COUNT(*) AS calls,
+              SUM(total_micro) AS credits_micro,
+              SUM(upstream_cost_micro) AS upstream_cost_micro,
+              SUM(platform_markup_micro) AS platform_markup_micro
+       FROM usage_events WHERE status = 'charged' GROUP BY client_type`,
     )
     .all()
   const orders = d
@@ -29,7 +41,9 @@ export function buildReconciliationReport() {
     .all()
 
   const ledgerMap = Object.fromEntries(ledgerByType.map((r) => [r.type, r]))
-  const usageMicro = sumMicro('SELECT COALESCE(SUM(total_micro), 0) AS s FROM usage_events')
+  const usageMicro = sumMicro("SELECT COALESCE(SUM(total_micro), 0) AS s FROM usage_events WHERE status = 'charged'")
+  const upstreamMicro = sumMicro("SELECT COALESCE(SUM(upstream_cost_micro), 0) AS s FROM usage_events WHERE status = 'charged'")
+  const marginMicro = sumMicro("SELECT COALESCE(SUM(platform_markup_micro), 0) AS s FROM usage_events WHERE status = 'charged'")
   const usageLedgerMicro = Math.abs(Number(ledgerMap.usage?.s ?? 0))
   const rechargeMicro = Number(ledgerMap.recharge?.s ?? 0)
   const giftMicro = Number(ledgerMap.gift?.s ?? 0)
@@ -68,11 +82,23 @@ export function buildReconciliationReport() {
       cap: r.cap,
       calls: r.c,
       credits: creditsFromMicro(r.credits_micro),
+      upstream_cost: creditsFromMicro(r.upstream_cost_micro ?? 0),
+      platform_margin: creditsFromMicro(r.platform_markup_micro ?? 0),
+      total_charged: creditsFromMicro(r.credits_micro ?? 0),
+    })),
+    usage_by_client: usageByClient.map((r) => ({
+      client_type: r.client_type || 'web',
+      calls: r.calls,
+      upstream_cost: creditsFromMicro(r.upstream_cost_micro ?? 0),
+      platform_margin: creditsFromMicro(r.platform_markup_micro ?? 0),
+      total_charged: creditsFromMicro(r.credits_micro ?? 0),
     })),
     totals: {
       gifted_credits: creditsFromMicro(giftMicro),
       recharged_credits: creditsFromMicro(rechargeMicro),
       consumed_credits: creditsFromMicro(usageMicro),
+      upstream_cost_credits: creditsFromMicro(upstreamMicro),
+      platform_margin_credits: creditsFromMicro(marginMicro),
     },
     payment_orders: orders.map((o) => ({
       status: o.status,

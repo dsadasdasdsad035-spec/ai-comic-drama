@@ -7,14 +7,13 @@ import {
 } from './auth.mjs'
 import { holdCredits, releaseHold, settleFromHold } from './wallet.mjs'
 import {
-  estimateTextCredits,
-  settleTextCredits,
-  estimateImageCredits,
-  estimateVideoCredits,
+  estimateTextBreakdown,
+  settleTextBreakdown,
+  estimateImageBreakdown,
+  estimateVideoBreakdown,
   creditsToMicro,
   seedPriceCatalogIfEmpty,
 } from './price-catalog.mjs'
-import { creditsFromMicro } from './constants.mjs'
 
 export function isPlatformApimartKey(provider) {
   const own = String(provider?.apiKey || '').trim()
@@ -27,6 +26,15 @@ export function sessionFromRequest(req) {
   const bearer = parseBearer(req.headers?.authorization)
   const cookie = parseSessionCookie(req.headers?.cookie)
   return sessionFromToken(bearer || cookie)
+}
+
+function clientTypeFromReq(req) {
+  const raw = String(req?.headers?.['x-client-type'] || req?.headers?.['x-sb-client'] || '').trim().toLowerCase()
+  return raw === 'desktop' ? 'desktop' : 'web'
+}
+
+function projectIdFromReq(req, body) {
+  return String(body?.projectId || body?.project_id || req?.headers?.['x-project-id'] || '').trim()
 }
 
 export function billingDecision(provider, req) {
@@ -56,7 +64,12 @@ export function billingDecision(provider, req) {
       },
     }
   }
-  return { skipBilling: false, session, traceId: crypto.randomBytes(8).toString('hex') }
+  return {
+    skipBilling: false,
+    session,
+    traceId: crypto.randomBytes(8).toString('hex'),
+    clientType: clientTypeFromReq(req),
+  }
 }
 
 export function guardApimartText({ provider, req, model, body }) {
@@ -65,7 +78,8 @@ export function guardApimartText({ provider, req, model, body }) {
   if (base.error) return base
   const promptEst = Math.ceil(String(body?.prompt || JSON.stringify(body?.messages || '')).length / 4)
   const maxOut = Number(body?.maxTokens) || 8192
-  const est = estimateTextCredits(model, promptEst, maxOut)
+  const estBreak = estimateTextBreakdown(model, promptEst, maxOut)
+  const est = estBreak.total_charged
   try {
     holdCredits(base.session.userId, est)
   } catch {
@@ -78,32 +92,46 @@ export function guardApimartText({ provider, req, model, body }) {
       },
     }
   }
-  return { ...base, cap: 'text', model, holdCredits: est, estimateCredits: est }
+  return {
+    ...base,
+    cap: 'text',
+    model,
+    holdCredits: est,
+    estimateCredits: est,
+    estimateBreakdown: estBreak,
+    projectId: projectIdFromReq(req, body),
+  }
 }
 
 export function finalizeApimartText(ctx, usage) {
   if (ctx?.skipBilling || !ctx?.session) return
-  const actual = settleTextCredits(ctx.model, usage)
+  const actualBreak = settleTextBreakdown(ctx.model, usage)
+  const actual = actualBreak.total_charged
   const hold = ctx.holdCredits ?? ctx.estimateCredits ?? actual
   try {
     settleFromHold(ctx.session.userId, hold, actual, {
       cap: 'text',
       model: ctx.model,
       trace_id: ctx.traceId,
+      client_type: ctx.clientType || 'web',
+      project_id: ctx.projectId || '',
+      upstream_cost_micro: actualBreak.upstream_cost_micro,
+      platform_markup_micro: actualBreak.platform_markup_micro,
+      total_charge_micro: actualBreak.total_charge_micro,
       usage,
     })
   } catch (e) {
     releaseHold(ctx.session.userId, hold)
     throw e
   }
-  if (actual < hold) releaseHold(ctx.session.userId, hold - actual)
 }
 
-export function guardApimartImage({ provider, req, model, n = 1, specKey = 'default' }) {
+export function guardApimartImage({ provider, req, model, n = 1, specKey = 'default', projectId = '' }) {
   const base = billingDecision(provider, req)
   if (base.skipBilling) return base
   if (base.error) return base
-  const est = estimateImageCredits(model, n, specKey)
+  const estBreak = estimateImageBreakdown(model, n, specKey)
+  const est = estBreak.total_charged
   try {
     holdCredits(base.session.userId, est)
   } catch {
@@ -116,26 +144,48 @@ export function guardApimartImage({ provider, req, model, n = 1, specKey = 'defa
       },
     }
   }
-  return { ...base, cap: 'image', model, holdCredits: est, estimateCredits: est, qty: n }
+  return {
+    ...base,
+    cap: 'image',
+    model,
+    specKey,
+    holdCredits: est,
+    estimateCredits: est,
+    estimateBreakdown: estBreak,
+    qty: n,
+    projectId: projectId || projectIdFromReq(req),
+  }
 }
 
 export function finalizeApimartImage(ctx, actualCredits = null) {
   if (ctx?.skipBilling || !ctx?.session) return
   const actual = actualCredits ?? ctx.estimateCredits
   const hold = ctx.holdCredits ?? actual
+  const useEstBreak = actualCredits === null && ctx.estimateBreakdown
   settleFromHold(ctx.session.userId, hold, actual, {
     cap: 'image',
     model: ctx.model,
+    spec_key: ctx.specKey || 'default',
     qty: ctx.qty ?? 1,
     trace_id: ctx.traceId,
+    client_type: ctx.clientType || 'web',
+    project_id: ctx.projectId || '',
+    ...(useEstBreak
+      ? {
+          upstream_cost_micro: ctx.estimateBreakdown.upstream_cost_micro,
+          platform_markup_micro: ctx.estimateBreakdown.platform_markup_micro,
+          total_charge_micro: ctx.estimateBreakdown.total_charge_micro,
+        }
+      : {}),
   })
 }
 
-export function guardApimartVideo({ provider, req, model, seconds, res = '480p' }) {
+export function guardApimartVideo({ provider, req, model, seconds, res = '480p', projectId = '' }) {
   const base = billingDecision(provider, req)
   if (base.skipBilling) return base
   if (base.error) return base
-  const est = estimateVideoCredits(model, seconds, res)
+  const estBreak = estimateVideoBreakdown(model, seconds, res)
+  const est = estBreak.total_charged
   try {
     holdCredits(base.session.userId, est)
   } catch {
@@ -148,24 +198,61 @@ export function guardApimartVideo({ provider, req, model, seconds, res = '480p' 
       },
     }
   }
-  return { ...base, cap: 'video', model, holdCredits: est, estimateCredits: est, seconds }
+  return {
+    ...base,
+    cap: 'video',
+    model,
+    specKey: res,
+    holdCredits: est,
+    estimateCredits: est,
+    estimateBreakdown: estBreak,
+    seconds,
+    projectId: projectId || projectIdFromReq(req),
+  }
 }
 
 export function finalizeApimartVideo(ctx, actualCredits = null) {
   if (ctx?.skipBilling || !ctx?.session) return
   const actual = actualCredits ?? ctx.estimateCredits
   const hold = ctx.holdCredits ?? actual
+  const useEstBreak = actualCredits === null && ctx.estimateBreakdown
   settleFromHold(ctx.session.userId, hold, actual, {
     cap: 'video',
     model: ctx.model,
+    spec_key: ctx.specKey || '480p',
     qty: ctx.seconds,
     trace_id: ctx.traceId,
+    client_type: ctx.clientType || 'web',
+    project_id: ctx.projectId || '',
+    ...(useEstBreak
+      ? {
+          upstream_cost_micro: ctx.estimateBreakdown.upstream_cost_micro,
+          platform_markup_micro: ctx.estimateBreakdown.platform_markup_micro,
+          total_charge_micro: ctx.estimateBreakdown.total_charge_micro,
+        }
+      : {}),
   })
 }
 
-export function releaseApimartHold(ctx) {
+export function releaseApimartHold(ctx, reason = '') {
   if (ctx?.skipBilling || !ctx?.session || !ctx.holdCredits) return
-  releaseHold(ctx.session.userId, ctx.holdCredits)
+  releaseHold(
+    ctx.session.userId,
+    ctx.holdCredits,
+    ctx.cap
+      ? {
+          record_refund: true,
+          cap: ctx.cap,
+          model: ctx.model || '',
+          spec_key: ctx.specKey || 'default',
+          qty: ctx.qty ?? ctx.seconds ?? 1,
+          client_type: ctx.clientType || 'web',
+          project_id: ctx.projectId || '',
+          trace_id: ctx.traceId || '',
+          reason,
+        }
+      : null,
+  )
 }
 
 export function upstreamApimartBillingMessage(err) {

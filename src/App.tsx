@@ -37,10 +37,11 @@ import PromptDialog from './PromptDialog'
 import AppShell from './shell/AppShell'
 import ProjectHub from './shell/ProjectHub'
 import OverviewPage from './shell/OverviewPage'
-import { EPISODE_VIEWS, type ViewId } from './shell/nav'
+import { EPISODE_VIEWS, isDesktopClient, type ViewId } from './shell/nav'
 import {
   ROUTE_EVENT,
   accountHash,
+  billingAdminHash,
   clearLastView,
   hubHash,
   botsHash,
@@ -53,6 +54,10 @@ import {
   writeLastView,
   type Route,
 } from './shell/route'
+import AdminPricePanel from './billing/AdminPricePanel'
+import { BalanceBadge } from './billing/BalanceBadge'
+import { UserBillingDrawer } from './billing/UserBillingDrawer'
+import { InsufficientBalanceModal } from './billing/InsufficientBalanceModal'
 import { useRailCollapsed } from './shell/useRail'
 import TaskCenter from './TaskCenter'
 import ToolMenu from './ToolMenu'
@@ -606,6 +611,43 @@ function Shell() {
    * 只探会话与计费开关，不拉充值/流水（见 useSession 的注释）。
    */
   const session = useSession()
+  const isDesktop = useMemo(() => isDesktopClient(), [])
+  const isWebAdmin = !isDesktop && Boolean(session.user?.is_admin)
+  const [billingDrawerOpen, setBillingDrawerOpen] = useState(false)
+  const [insufficientModal, setInsufficientModal] = useState<{
+    open: boolean
+    availableBalance: number
+    estimatedCost: number
+    actionLabel?: string
+    onRetry?: () => Promise<void> | void
+  }>({
+    open: false,
+    availableBalance: 0,
+    estimatedCost: 0,
+  })
+
+  useEffect(() => {
+    const onInsufficientBalance = (ev: Event) => {
+      const detail = (ev as CustomEvent<Record<string, unknown>>)?.detail ?? {}
+      const availableBalance = Number(
+        detail.availableBalance ?? detail.available_credits ?? detail.available ?? 0,
+      )
+      const estimatedCost = Number(
+        detail.estimatedCost ?? detail.estimated_credits ?? detail.required ?? 0,
+      )
+      const actionLabel = typeof detail.actionLabel === 'string' ? detail.actionLabel : undefined
+      const onRetry = typeof detail.onRetry === 'function' ? (detail.onRetry as () => Promise<void> | void) : undefined
+      setInsufficientModal({
+        open: true,
+        availableBalance: Number.isFinite(availableBalance) ? availableBalance : 0,
+        estimatedCost: Number.isFinite(estimatedCost) ? estimatedCost : 0,
+        actionLabel,
+        onRetry,
+      })
+    }
+    window.addEventListener('billing:insufficient-balance', onInsufficientBalance)
+    return () => window.removeEventListener('billing:insufficient-balance', onInsufficientBalance)
+  }, [])
   /**
    * 登录闸门：在路由生效**之前**派生，而不是用 effect 回退。
    *
@@ -4753,6 +4795,23 @@ function Shell() {
             </nav>
             <div className="spacer" />
             <div className="topbar-tools">
+              {isWebAdmin && (
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => navigate(billingAdminHash())}
+                  title="打开 Web 端费率管理后台"
+                >
+                  费率后台
+                </button>
+              )}
+              <BalanceBadge
+                isLoggedIn={session.status === 'authenticated'}
+                userEmail={session.user?.email}
+                onLogin={() => navigate(accountHash())}
+                onRecharge={() => navigate(accountHash())}
+                onOpenLedger={() => setBillingDrawerOpen(true)}
+              />
               <TaskCenter />
               <ThemeToggle />
             </div>
@@ -4782,6 +4841,23 @@ function Shell() {
             </nav>
             <div className="spacer" />
             <div className="topbar-tools">
+              {isWebAdmin && (
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => navigate(billingAdminHash())}
+                  title="打开 Web 端费率管理后台"
+                >
+                  费率后台
+                </button>
+              )}
+              <BalanceBadge
+                isLoggedIn={session.status === 'authenticated'}
+                userEmail={session.user?.email}
+                onLogin={() => navigate(accountHash())}
+                onRecharge={() => navigate(accountHash())}
+                onOpenLedger={() => setBillingDrawerOpen(true)}
+              />
               <ThemeToggle />
             </div>
           </header>
@@ -4793,6 +4869,59 @@ function Shell() {
               }}
               onOpenSettings={() => changeView('settings', { settingsSection: 'knowledge' })}
             />
+          </div>
+        </div>
+      ) : gated.kind === 'billing-admin' ? (
+        <div className="app billing-admin-global" data-billing-admin>
+          <header className="topbar">
+            <nav className="crumbs" aria-label="位置">
+              <button type="button" className="crumb crumb-hub" onClick={replaceWithHub} title="返回项目大厅">
+                项目
+              </button>
+              <span className="crumb-sep" aria-hidden>
+                /
+              </span>
+              <span className="crumb crumb-view" aria-current="page">
+                费率管理后台
+              </span>
+            </nav>
+            <div className="spacer" />
+            <div className="topbar-tools">
+              <BalanceBadge
+                isLoggedIn={session.status === 'authenticated'}
+                userEmail={session.user?.email}
+                onLogin={() => navigate(accountHash())}
+                onRecharge={() => navigate(accountHash())}
+                onOpenLedger={() => setBillingDrawerOpen(true)}
+              />
+              <ThemeToggle />
+            </div>
+          </header>
+          <div className="app-main">
+            {isWebAdmin ? (
+              <AdminPricePanel />
+            ) : (
+              <div style={{ padding: '48px 24px', maxWidth: 520, margin: '0 auto', textAlign: 'center' }}>
+                <h2 style={{ marginBottom: 12 }}>无访问权限</h2>
+                <p style={{ color: 'var(--muted, #888)', marginBottom: 24, lineHeight: 1.6 }}>
+                  {isDesktop
+                    ? '费率管理后台仅限 Web 端计费管理员访问，桌面端暂不开放此入口。'
+                    : session.status === 'authenticated'
+                      ? '当前账号不是计费管理员，无法访问费率管理后台。'
+                      : '请先使用 Web 端计费管理员账号登录。'}
+                </p>
+                <div style={{ display: 'flex', gap: 12, justifyContent: 'center' }}>
+                  <button type="button" className="btn" onClick={replaceWithHub}>
+                    返回项目大厅
+                  </button>
+                  {!isDesktop && session.status !== 'authenticated' && (
+                    <button type="button" className="btn-primary" onClick={() => navigate(accountHash())}>
+                      前往登录
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       ) : gated.kind === 'account' ? (
@@ -4841,6 +4970,23 @@ function Shell() {
                 未配置密钥
               </span>
             )}
+            {isWebAdmin && (
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => navigate(billingAdminHash())}
+                title="打开 Web 端费率管理后台"
+              >
+                费率后台
+              </button>
+            )}
+            <BalanceBadge
+              isLoggedIn={session.status === 'authenticated'}
+              userEmail={session.user?.email}
+              onLogin={() => navigate(accountHash())}
+              onRecharge={() => navigate(accountHash())}
+              onOpenLedger={() => setBillingDrawerOpen(true)}
+            />
             <TaskCenter />
           </>
         }
@@ -5549,6 +5695,30 @@ function Shell() {
           validate={(v) => v.trim().toUpperCase() === formatEpisodeLabel(epNo)}
           onCancel={() => setClearPromptOpen(false)}
           onConfirm={confirmClearCanvas}
+        />
+        <UserBillingDrawer
+          open={billingDrawerOpen}
+          onClose={() => setBillingDrawerOpen(false)}
+          onRecharge={() => {
+            setBillingDrawerOpen(false)
+            navigate(accountHash())
+          }}
+        />
+
+        <InsufficientBalanceModal
+          open={insufficientModal.open}
+          availableBalance={insufficientModal.availableBalance}
+          estimatedCost={insufficientModal.estimatedCost}
+          actionLabel={insufficientModal.actionLabel}
+          onClose={() => setInsufficientModal((prev) => ({ ...prev, open: false }))}
+          onRecharge={() => navigate(accountHash())}
+          onRetry={async () => {
+            const retryFn = insufficientModal.onRetry
+            setInsufficientModal((prev) => ({ ...prev, open: false }))
+            if (retryFn) {
+              await retryFn()
+            }
+          }}
         />
     </CanvasCtx.Provider>
   )

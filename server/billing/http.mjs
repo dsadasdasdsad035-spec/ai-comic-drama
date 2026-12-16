@@ -25,6 +25,9 @@ import { getBillingDb, withBillingTxn } from './db.mjs'
 import { seedPriceCatalogIfEmpty } from './price-catalog.mjs'
 import { buildReconciliationReport, simulatePaymentPaid } from './reconcile.mjs'
 import { sendTestEmail, resolveEmailConfig, resetEmailTransport } from './email.mjs'
+import { handleBillingAdminHttp, registerBillingAdminRoutes } from './admin-routes.mjs'
+
+export { handleBillingAdminHttp, registerBillingAdminRoutes }
 
 let billingRoot = ''
 
@@ -120,6 +123,11 @@ export async function handleBillingHttp(req, res, url, readJson, appRoot) {
 
   try {
     initBilling(appRoot || billingRoot || process.cwd())
+
+    // 管理员费率管理与用户账单明细路由
+    if (await handleBillingAdminHttp(req, res, url, readJson)) {
+      return true
+    }
 
     if (url === '/api/auth/register' && req.method === 'POST') {
       const body = await readJson(req)

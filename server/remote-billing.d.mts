@@ -1,5 +1,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
+/** 会转发至线上中转的模型与媒体路由列表 */
+export const REMOTE_MODEL_ROUTES: string[]
+/** 线上产出媒体回源前缀列表 */
+export const REMOTE_MEDIA_PREFIXES: string[]
 /** 线上计费服务地址；空串表示使用本机账本 */
 export function remoteBillingBase(): string
 /** 转发时附带的 Basic Auth 头；未配置返回空串 */

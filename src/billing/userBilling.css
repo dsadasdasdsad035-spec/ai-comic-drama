@@ -1,0 +1,879 @@
+/* ==========================================================================
+   User Billing Components — Cinema Dark Token 体系
+   独立样式文件，供 BalanceBadge / UserBillingDrawer /
+   InsufficientBalanceModal / CostEstimateBanner 共用
+   ========================================================================== */
+
+.ub-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.ub-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---------- 通用按钮 ---------- */
+.ub-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--r-sm, 5px);
+  border: 1px solid var(--line-2);
+  background: var(--panel-2);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--fs-sm, 12px);
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--dur-fast, 150ms) var(--ease, ease),
+    border-color var(--dur-fast, 150ms) var(--ease, ease),
+    color var(--dur-fast, 150ms) var(--ease, ease),
+    opacity var(--dur-fast, 150ms) var(--ease, ease);
+}
+
+.ub-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--chrome-1);
+}
+
+.ub-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.ub-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ub-btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.ub-btn-primary:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  filter: brightness(1.08);
+}
+
+.ub-btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-2);
+}
+
+.ub-btn-ghost:hover:not(:disabled) {
+  background: var(--panel-2);
+  border-color: var(--line);
+  color: var(--text);
+}
+
+.ub-btn-icon {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+
+@keyframes ub-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.ub-spin {
+  animation: ub-spin 0.9s linear infinite;
+}
+
+/* ==========================================================================
+   1. BalanceBadge — 顶栏常驻余额徽标与快捷下拉卡片
+   ========================================================================== */
+.ub-badge-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--font-sans);
+}
+
+.ub-badge-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: var(--panel-2);
+  border: 1px solid var(--line-2);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color var(--dur-fast, 150ms) var(--ease, ease),
+    background var(--dur-fast, 150ms) var(--ease, ease),
+    color var(--dur-fast, 150ms) var(--ease, ease);
+}
+
+.ub-badge-trigger:hover {
+  border-color: var(--accent);
+  background: var(--chrome-1);
+}
+
+.ub-badge-trigger:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.ub-badge-trigger.is-low {
+  border-color: rgba(251, 191, 36, 0.5);
+  background: rgba(251, 191, 36, 0.08);
+  color: var(--warn);
+}
+
+.ub-badge-trigger.is-low:hover {
+  border-color: var(--warn);
+}
+
+.ub-badge-trigger.is-guest {
+  border-color: rgba(56, 189, 248, 0.5);
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.ub-badge-trigger.is-guest:hover {
+  border-color: var(--accent);
+}
+
+.ub-badge-amount {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.ub-badge-low-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: var(--r-full, 999px);
+  background: rgba(251, 191, 36, 0.16);
+  color: var(--warn);
+}
+
+.ub-badge-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 280px;
+  z-index: var(--z-dropdown, 40);
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg, 10px);
+  padding: 14px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+  color: var(--text);
+}
+
+.ub-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.ub-popover-label {
+  font-size: var(--fs-xs, 11px);
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ub-popover-balance {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+
+.ub-popover-balance.is-low {
+  color: var(--warn);
+}
+
+.ub-popover-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-xs, 11px);
+  color: var(--muted);
+}
+
+.ub-popover-meta-val {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+
+.ub-popover-warn {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: var(--r-sm, 5px);
+  background: rgba(251, 191, 36, 0.1);
+  border: 1px solid rgba(251, 191, 36, 0.3);
+  color: var(--warn);
+  font-size: var(--fs-xs, 11px);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ub-popover-error {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: var(--r-sm, 5px);
+  background: rgba(248, 113, 113, 0.1);
+  border: 1px solid rgba(248, 113, 113, 0.3);
+  color: var(--danger);
+  font-size: var(--fs-xs, 11px);
+}
+
+.ub-popover-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+/* ==========================================================================
+   2. UserBillingDrawer — 右侧消费明细账单抽屉
+   ========================================================================== */
+.ub-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal, 60);
+  background: rgba(4, 8, 14, 0.65);
+  display: flex;
+  justify-content: flex-end;
+  font-family: var(--font-sans);
+}
+
+.ub-drawer {
+  width: min(760px, 94vw);
+  height: 100%;
+  background: var(--bg-2);
+  border-left: 1px solid var(--line-2);
+  display: flex;
+  flex-direction: column;
+  color: var(--text);
+  box-shadow: -16px 0 40px rgba(0, 0, 0, 0.5);
+}
+
+.ub-drawer-header {
+  height: 52px;
+  padding: 0 20px;
+  background: var(--chrome-2);
+  border-bottom: 1px solid var(--chrome-line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.ub-drawer-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ub-drawer-title {
+  margin: 0;
+  font-size: var(--fs-lg, 15px);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ub-drawer-subtitle {
+  font-size: var(--fs-xs, 11px);
+  color: var(--muted);
+}
+
+.ub-drawer-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 顶部 3 项等宽汇总卡 */
+.ub-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding: 14px 20px 10px;
+  flex-shrink: 0;
+}
+
+.ub-summary-card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md, 7px);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ub-summary-label {
+  font-size: var(--fs-xs, 11px);
+  color: var(--muted);
+}
+
+.ub-summary-value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.25;
+}
+
+.ub-summary-value.is-ok {
+  color: var(--ok);
+}
+
+.ub-summary-value.is-warn {
+  color: var(--warn);
+}
+
+.ub-summary-value.is-muted {
+  color: var(--muted);
+}
+
+.ub-summary-sub {
+  font-size: var(--fs-2xs, 10px);
+  color: var(--muted);
+}
+
+/* 多维筛选栏 */
+.ub-filter-bar {
+  padding: 8px 20px 12px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ub-filter-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ub-seg-group {
+  display: inline-flex;
+  align-items: center;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm, 5px);
+  padding: 2px;
+  gap: 2px;
+}
+
+.ub-seg-btn {
+  height: 24px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs, 11px);
+  cursor: pointer;
+  transition: background var(--dur-fast, 150ms) var(--ease, ease),
+    color var(--dur-fast, 150ms) var(--ease, ease);
+}
+
+.ub-seg-btn:hover {
+  color: var(--text);
+}
+
+.ub-seg-btn.is-active {
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.ub-seg-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.ub-select,
+.ub-input {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: var(--r-sm, 5px);
+  border: 1px solid var(--line-2);
+  background: var(--panel);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--fs-sm, 12px);
+}
+
+.ub-select:focus,
+.ub-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+.ub-search-wrap {
+  position: relative;
+  flex: 1 1 180px;
+  min-width: 160px;
+  display: flex;
+  align-items: center;
+}
+
+.ub-search-icon {
+  position: absolute;
+  left: 8px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.ub-search-input {
+  width: 100%;
+  padding-left: 28px;
+}
+
+/* 账单明细表 */
+.ub-drawer-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 20px 20px;
+}
+
+.ub-table-wrap {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md, 7px);
+  overflow-x: auto;
+}
+
+.ub-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm, 12px);
+}
+
+.ub-table th {
+  text-align: left;
+  padding: 9px 10px;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.ub-table th.is-right,
+.ub-table td.is-right {
+  text-align: right;
+}
+
+.ub-table td {
+  padding: 10px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+  color: var(--text);
+}
+
+.ub-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.ub-table tbody tr:hover {
+  background: var(--panel-2);
+}
+
+.ub-cell-time {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.ub-cell-primary {
+  font-weight: 500;
+  color: var(--text);
+  line-height: 1.3;
+}
+
+.ub-cell-sub {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.ub-cell-amount {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ub-cell-amount.is-credit {
+  color: var(--ok);
+}
+
+.ub-cell-amount.is-refunded {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+/* 轻胶囊与双通道状态徽章 */
+.ub-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--r-full, 999px);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--text-2);
+}
+
+.ub-pill-cap {
+  background: var(--accent-dim);
+  border-color: rgba(56, 189, 248, 0.28);
+  color: var(--accent);
+}
+
+.ub-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--r-full, 999px);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ub-status-badge.is-charged {
+  background: rgba(74, 222, 128, 0.12);
+  border: 1px solid rgba(74, 222, 128, 0.3);
+  color: var(--ok);
+}
+
+.ub-status-badge.is-refunded {
+  background: rgba(125, 147, 171, 0.12);
+  border: 1px solid rgba(125, 147, 171, 0.28);
+  color: var(--muted);
+}
+
+.ub-status-badge.is-recharge {
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  color: var(--accent);
+}
+
+.ub-state-box {
+  padding: 36px 20px;
+  text-align: center;
+  color: var(--muted);
+  font-size: var(--fs-md, 13px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.ub-drawer-footer {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: var(--fs-xs, 11px);
+  color: var(--muted);
+}
+
+/* ==========================================================================
+   3. InsufficientBalanceModal — 余额不足拦截弹窗
+   ========================================================================== */
+.ub-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-toast, 80);
+  background: rgba(4, 8, 14, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  font-family: var(--font-sans);
+}
+
+.ub-modal {
+  width: min(420px, 100%);
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg, 10px);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.58);
+  color: var(--text);
+  overflow: hidden;
+}
+
+.ub-modal-head {
+  padding: 16px 18px 12px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ub-modal-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ub-modal-danger-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-md, 7px);
+  background: rgba(248, 113, 113, 0.14);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  color: var(--danger);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ub-modal-ok-icon {
+  background: rgba(74, 222, 128, 0.14);
+  border-color: rgba(74, 222, 128, 0.35);
+  color: var(--ok);
+}
+
+.ub-modal-title {
+  margin: 0;
+  font-size: var(--fs-lg, 15px);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ub-modal-desc {
+  margin: 4px 0 0;
+  font-size: var(--fs-sm, 12px);
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.ub-modal-body {
+  padding: 4px 18px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ub-compare-box {
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ub-compare-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--fs-sm, 12px);
+}
+
+.ub-compare-label {
+  color: var(--text-2);
+}
+
+.ub-compare-val {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.ub-compare-val.is-danger {
+  color: var(--danger);
+}
+
+.ub-compare-val.is-ok {
+  color: var(--ok);
+}
+
+.ub-compare-val.is-warn {
+  color: var(--warn);
+}
+
+.ub-compare-divider {
+  height: 1px;
+  background: var(--line);
+}
+
+.ub-modal-hint {
+  font-size: var(--fs-xs, 11px);
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ub-modal-hint.is-ok {
+  color: var(--ok);
+}
+
+.ub-modal-foot {
+  padding: 12px 18px;
+  background: var(--bg-2);
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ==========================================================================
+   4. CostEstimateBanner — 高消耗操作费用预估提示条
+   ========================================================================== */
+.ub-estimate-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-radius: var(--r-md, 7px);
+  background: rgba(251, 191, 36, 0.08);
+  border: 1px solid rgba(251, 191, 36, 0.28);
+  color: var(--text-2);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.ub-estimate-banner.is-compact {
+  display: inline-flex;
+  padding: 4px 10px;
+  border-radius: var(--r-full, 999px);
+  font-size: 11.5px;
+}
+
+.ub-estimate-banner.is-insufficient {
+  background: rgba(248, 113, 113, 0.09);
+  border-color: rgba(248, 113, 113, 0.34);
+}
+
+.ub-estimate-main {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ub-estimate-icon {
+  color: var(--warn);
+  flex-shrink: 0;
+}
+
+.ub-estimate-banner.is-insufficient .ub-estimate-icon {
+  color: var(--danger);
+}
+
+.ub-estimate-cost {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: var(--warn);
+}
+
+.ub-estimate-banner.is-insufficient .ub-estimate-cost {
+  color: var(--danger);
+}
+
+.ub-estimate-formula {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ub-estimate-refund {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ub-estimate-balance-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+}
+
+.ub-estimate-balance-status.is-ok {
+  color: var(--ok);
+}
+
+.ub-estimate-balance-status.is-insufficient {
+  color: var(--danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ub-spin {
+    animation: none;
+  }
+  .ub-btn,
+  .ub-badge-trigger,
+  .ub-seg-btn {
+    transition: none;
+  }
+}
