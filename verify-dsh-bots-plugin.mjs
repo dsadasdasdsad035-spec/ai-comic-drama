@@ -832,6 +832,61 @@ try {
       assert.ok(sp4.includes('SECRET_MEMORY_TOKEN_2026'), 'memoryEnabled 恢复为 true 后应重新注入最新记忆')
 
       ok('动态生效（免重启）：SOUL/model/memoryEnabled/knowledgeBaseIds/skills/mcpServers/workspaceMode 实时生效且缓存自动刷新')
+
+      // 4g. session already exists 根治回归：
+      // (a) 同一逻辑 sessionId 按 模型 A -> 模型 B -> 切回模型 A 连续 3 轮调用均成功
+      // (b) 模拟进程重启（新建 runner 实例清空内存 Map，但底层 registeredSessions 仍有同名 session）后继续调用仍成功，0 报错
+      const switchSessionId = 'sess-aba-switch-and-restart'
+      const roundA1 = await executeDshBot({
+        botId: dynBotId,
+        botConfig: { name: '切模测试员', modelOverride: 'model-A' },
+        task: '第1轮 模型A',
+        sessionId: switchSessionId,
+      })
+      assert.ok(roundA1.output.includes('联调成功'), 'A->B->A 第1轮(模型A)应成功')
+
+      const roundB = await executeDshBot({
+        botId: dynBotId,
+        botConfig: { name: '切模测试员', modelOverride: 'model-B' },
+        task: '第2轮 模型B',
+        sessionId: switchSessionId,
+      })
+      assert.ok(roundB.output.includes('联调成功'), 'A->B->A 第2轮(模型B)应成功')
+
+      const roundA2 = await executeDshBot({
+        botId: dynBotId,
+        botConfig: { name: '切模测试员', modelOverride: 'model-A' },
+        task: '第3轮 切回模型A',
+        sessionId: switchSessionId,
+      })
+      assert.ok(roundA2.output.includes('联调成功'), 'A->B->A 第3轮(切回模型A)应成功且不报 already exists')
+      const recA2 = createdAgents[createdAgents.length - 1]
+      assert.ok(
+        recA2.sessionId.startsWith(`${switchSessionId}::`),
+        '切回模型A后兜底创建的 dshSessionId 应保留原前缀并追加唯一后缀',
+      )
+
+      // (b) 模拟进程重启：新建 DshBotRunner 实例（内存 sessionHandles 为空），但底层 fakeCordisCtx 的 registeredSessions 仍保留历史同名 session
+      const restartedRunner = new DshBotRunner(fakeCordisCtx)
+      const restartEvents = []
+      await restartedRunner.execute(
+        {
+          botId: dynBotId,
+          botConfig: { name: '切模测试员', modelOverride: 'model-A' },
+          task: '重启后继续发消息（底层持久化库已有同名 session）',
+          sessionId: switchSessionId,
+        },
+        (ev) => restartEvents.push(ev),
+      )
+      assert.ok(
+        !restartEvents.some((ev) => ev.type === 'error'),
+        `重启后继续发消息不应出现 error 事件，实际: ${JSON.stringify(restartEvents)}`,
+      )
+      const restartDone = restartEvents.find((ev) => ev.type === 'done')
+      assert.ok(restartDone && String(restartDone.output || '').includes('联调成功'), '重启后应拿到正常 done 回复')
+      await restartedRunner.dispose()
+
+      ok('session 冲突根治回归：A->B->A 切回模型与模拟重启后复用/兜底后缀均 0 报错通过')
     } finally {
       try {
         deleteCustomExpert(dynBotId)

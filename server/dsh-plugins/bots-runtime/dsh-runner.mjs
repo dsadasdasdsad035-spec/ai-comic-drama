@@ -529,6 +529,8 @@ export class DshBotRunner {
     this.sessionHandles = new Map()
     /** @type {Map<string, (payload: any) => void>} sessionId -> needsInput handler */
     this.sessionNeedsInputHandlers = new Map()
+    /** @type {number} 用于 session 冲突兜底后缀的自增序号 */
+    this._sessionSeq = 0
   }
 
   /** 返回插件就绪状态与已加载的 dsh 原生服务列表 */
@@ -550,6 +552,88 @@ export class DshBotRunner {
       loadedServices: loaded,
       activeJobs: this.activeJobs.size,
       cachedSessions: this.sessionHandles.size,
+    }
+  }
+
+  /**
+   * 安全尝试从底层 dsh sessions 获取已有 session 对象。
+   * @param {string} dshSessionId
+   */
+  async tryGetDshSession(dshSessionId) {
+    const id = String(dshSessionId || '').trim()
+    if (!id) return null
+    const sessions = this.ctx?.sessions
+    if (!sessions || typeof sessions.get !== 'function') return null
+    try {
+      const existing = await sessions.get(id)
+      return existing || null
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * 创建或复用 dsh agent handle，彻底避免 `session "..." already exists` 冲突：
+   * 1. 先尝试 `sessions.get(dshSessionId)`，若命中则直接复用该 session 对象；
+   * 2. 否则调用 `agents.create({ sessionId, ... })`；
+   * 3. 若仍抛出 `/already exists/i`（并发创建或持久化残留），先重试 `sessions.get`，
+   *    仍不可复用则追加短唯一后缀 `${dshSessionId}::${Date.now().toString(36)}-${seq++}` 创建新 session，
+   *    并返回实际生效的 `dshSessionId`。
+   */
+  async createAgentHandleSafely({ dshSessionId, agentOptions, signal, meta, setup }) {
+    const isAlreadyExistsError = (err) => /already exists/i.test(String(err?.message || err || ''))
+    const baseOpts = { agentOptions, signal, meta, setup }
+
+    // 1. 先尝试复用已有 session
+    const existingSession = await this.tryGetDshSession(dshSessionId)
+    if (existingSession) {
+      try {
+        const handle = await this.ctx.agents.create({
+          ...baseOpts,
+          session: existingSession,
+        })
+        const resolvedId = String(handle?.agent?.session?.id || existingSession?.id || dshSessionId)
+        return { handle, dshSessionId: resolvedId }
+      } catch (err) {
+        if (!isAlreadyExistsError(err)) throw err
+      }
+    }
+
+    // 2. 常规按 dshSessionId 创建
+    try {
+      const handle = await this.ctx.agents.create({
+        ...baseOpts,
+        sessionId: dshSessionId,
+      })
+      const resolvedId = String(handle?.agent?.session?.id || dshSessionId)
+      return { handle, dshSessionId: resolvedId }
+    } catch (err) {
+      if (!isAlreadyExistsError(err)) throw err
+
+      // 3. 捕获 already exists：先重试 sessions.get
+      const retrySession = await this.tryGetDshSession(dshSessionId)
+      if (retrySession) {
+        try {
+          const handle = await this.ctx.agents.create({
+            ...baseOpts,
+            session: retrySession,
+          })
+          const resolvedId = String(handle?.agent?.session?.id || retrySession?.id || dshSessionId)
+          return { handle, dshSessionId: resolvedId }
+        } catch (retryErr) {
+          if (!isAlreadyExistsError(retryErr)) throw retryErr
+        }
+      }
+
+      // 4. 仍不可复用：追加短唯一后缀创建新 session
+      this._sessionSeq += 1
+      const fallbackSessionId = `${dshSessionId}::${Date.now().toString(36)}-${this._sessionSeq}`
+      const handle = await this.ctx.agents.create({
+        ...baseOpts,
+        sessionId: fallbackSessionId,
+      })
+      const resolvedId = String(handle?.agent?.session?.id || fallbackSessionId)
+      return { handle, dshSessionId: resolvedId }
     }
   }
 
@@ -697,6 +781,7 @@ export class DshBotRunner {
     const systemSectionText = buildBotSystemSections(botId, botConfig, params?.context)
     const configHash = computeBotConfigHash(botConfig, systemSectionText)
     const dshSessionId = `${sessionId}::${configHash.slice(0, 8)}`
+    let activeDshSessionId = dshSessionId
     const sessionCacheKey = `${botId}::${sessionId}`
     let registeredNeedsInputKeys = []
 
@@ -704,6 +789,7 @@ export class DshBotRunner {
       const existing = this.sessionHandles.get(sessionCacheKey)
       if (existing && existing.handle?.agent && existing.configHash === configHash) {
         handle = existing.handle
+        activeDshSessionId = existing.dshSessionId || dshSessionId
         if (existing.state) {
           existing.state.systemSectionText = systemSectionText
         }
@@ -739,8 +825,8 @@ export class DshBotRunner {
         const skillIds = normalizeConfigList(botConfig?.skillIds ?? botConfig?.skills)
         const mcpServerIds = normalizeConfigList(botConfig?.mcpServerIds ?? botConfig?.mcpServers)
 
-        handle = await this.ctx.agents.create({
-          sessionId: dshSessionId,
+        const created = await this.createAgentHandleSafely({
+          dshSessionId,
           agentOptions,
           signal: abortController.signal,
           meta: {
@@ -804,6 +890,8 @@ export class DshBotRunner {
             }
           },
         })
+        handle = created.handle
+        activeDshSessionId = created.dshSessionId
 
         // 有显式 sessionId 时按 botId::sessionId 缓存以便多轮复用，配置指纹变化时自动重建
         if (params?.sessionId) {
@@ -811,7 +899,7 @@ export class DshBotRunner {
             handle,
             botId,
             configHash,
-            dshSessionId,
+            dshSessionId: activeDshSessionId,
             state: sessionState,
             lastUsedAt: Date.now(),
           })
@@ -822,7 +910,7 @@ export class DshBotRunner {
 
       const agent = handle.agent
       const scopeCtx = agent?.ctx || this.ctx
-      const targetSessionId = String(agent?.session?.id || dshSessionId)
+      const targetSessionId = String(agent?.session?.id || activeDshSessionId)
       const targetAgentId = String(agent?.id || targetSessionId)
 
       /** 严格校验流式事件是否属于当前 session/agent，防止并发执行时串台 */
@@ -925,7 +1013,7 @@ export class DshBotRunner {
           /* ignore */
         }
       }
-      registeredNeedsInputKeys = [...new Set([sessionId, targetSessionId, dshSessionId].filter(Boolean))]
+      registeredNeedsInputKeys = [...new Set([sessionId, targetSessionId, activeDshSessionId].filter(Boolean))]
       for (const key of registeredNeedsInputKeys) {
         this.sessionNeedsInputHandlers.set(key, needsInputHandler)
       }
@@ -1130,7 +1218,7 @@ export class DshBotRunner {
         } catch {
           /* ignore */
         }
-        await this.releaseDshSession(dshSessionId)
+        await this.releaseDshSession(activeDshSessionId)
       }
     }
   }
