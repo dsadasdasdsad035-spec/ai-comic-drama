@@ -4,7 +4,7 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 
-// 使用独立临时目录隔离 SQLite
+// 使用独立临时目录隔离 SQLite 与测试交付文件
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-group-artifacts-'))
 process.env.SB_STATE_ROOT = tmpDir
 
@@ -13,7 +13,7 @@ const {
   listBotGroupMessages,
   promoteGroupMessageToArtifact,
   sendBotGroupMessage,
-  detectDeliverableFromContent,
+  extractLocalFileDeliverables,
 } = await import('./server/bot-group-chat.mjs')
 const { getBotArtifact, listBotArtifacts } = await import('./server/bot-artifacts.mjs')
 const { subscribeBotEvents } = await import('./server/bot-event-bus.mjs')
@@ -26,29 +26,6 @@ const unsub = subscribeBotEvents((frame) => {
 
 console.log('=== verify-bot-group-artifacts.mjs 开始验收 ===')
 
-// 1. 纯函数检测：HTML 代码块、Markdown 报告、短回复
-{
-  const htmlSpec = detectDeliverableFromContent(
-    '这是预览页：\n```html\n<!doctype html><html><head><title>分镜看板</title></head><body><h1>看板</h1></body></html>\n```',
-    { senderName: '前端Bot' },
-  )
-  assert.equal(htmlSpec?.kind, 'html')
-  assert.equal(htmlSpec?.title, '分镜看板')
-  assert.ok(htmlSpec?.content.includes('<h1>看板</h1>'))
-
-  const mdSpec = detectDeliverableFromContent(
-    '# 项目复盘报告\n\n| 指标 | 数值 |\n| --- | --- |\n| 完成率 | 98% |\n',
-    { senderName: '产品Bot' },
-  )
-  assert.equal(mdSpec?.kind, 'markdown')
-  assert.equal(mdSpec?.title, '项目复盘报告')
-
-  const shortSpec = detectDeliverableFromContent('好的，收到！', { senderName: '助手' })
-  assert.equal(shortSpec, null)
-  console.log('  [PASS] detectDeliverableFromContent：HTML/Markdown/短回复判定正确')
-}
-
-// 2. 群聊自动沉淀 + artifactId 回写 + artifact.created / group.message 事件
 const group = createBotGroup({
   name: '交付测试群',
   memberBotIds: ['expert-omni', 'expert-blender'],
@@ -56,42 +33,136 @@ const group = createBotGroup({
   sessionId: 'sess-art-test',
 })
 
+// 1. 普通长文本 / Markdown（≥ 500 字含标题与表格）及 HTML 代码块聊天回复：绝不自动生成 Artifact
 {
   events.length = 0
-  const htmlReply =
-    '已为你生成交互原型：\n```html\n<!doctype html><html><head><title>角色设定页</title></head><body><div>主角设定</div></body></html>\n```'
+  const longMarkdownReply = [
+    '# 项目复盘与分镜排期方案',
+    '',
+    '| 阶段 | 负责人 | 状态 | 备注 |',
+    '| --- | --- | --- | --- |',
+    '| 分镜拆解 | 导演Bot | 完成 | 已确认 24 个镜头 |',
+    '| 视觉设定 | 美术Bot | 进行中 | 主角三视图已定稿 |',
+    '',
+    '## 详细说明',
+    '这是一段用于验证不会自动沉淀为 Artifact 的长文本回复。'.repeat(25),
+    '',
+    '```html',
+    '<!doctype html><html><head><title>内联预览</title></head><body><h1>纯聊天 HTML 块</h1></body></html>',
+    '```',
+  ].join('\n')
+  assert.ok(longMarkdownReply.length >= 500, '测试样本应 ≥ 500 字')
+
   const res = await sendBotGroupMessage({
     groupId: group.id,
-    content: '@expert-omni 帮我画个角色设定 HTML 页',
+    content: '@expert-omni 给我一份详细的复盘报告和预览代码',
     maxRelayDepth: 0,
-    runTurn: async () => ({ output: htmlReply }),
+    runTurn: async () => ({ output: longMarkdownReply }),
   })
   assert.equal(res.ok, true)
   assert.equal(res.replies.length, 1)
   const botMsg = res.replies[0]
-  assert.ok(botMsg.artifactId, '子 Bot HTML 交付应自动关联 artifactId')
-
-  const art = getBotArtifact(botMsg.artifactId)
-  assert.ok(art, '应能在 Artifact 表查到自动沉淀记录')
-  assert.equal(art.kind, 'html')
-  assert.equal(art.title, '角色设定页')
-  assert.equal(art.groupId, group.id)
-  assert.equal(art.createdBy, 'expert-omni')
-  assert.equal(art.metadata?.messageId, botMsg.id)
-
-  const persisted = listBotGroupMessages(group.id).find((m) => m.id === botMsg.id)
-  assert.equal(persisted?.artifactId, art.id, 'artifactId 应持久化到 bot_group_messages')
-
-  const createdEv = events.find((e) => e.eventType === 'artifact.created' && e.payload?.artifactId === art.id)
-  assert.ok(createdEv, '应推送 artifact.created 事件')
-  assert.equal(createdEv.payload.groupId, group.id)
-
-  const msgEv = events.find((e) => e.eventType === 'group.message' && e.payload?.message?.id === botMsg.id)
-  assert.equal(msgEv?.payload?.message?.artifactId, art.id, 'group.message SSE 事件应携带 artifactId')
-  console.log('  [PASS] 群聊自动沉淀：HTML 自动创建 Artifact、回写 artifactId 并推送 SSE 事件')
+  assert.equal(botMsg.artifactId, '', '普通长文本/Markdown/HTML 聊天回复绝不应自动生成 Artifact')
+  assert.equal(listBotArtifacts({ groupId: group.id }).length, 0, '群内 Artifact 列表应仍为空')
+  assert.equal(
+    events.some((e) => e.eventType === 'artifact.created'),
+    false,
+    '不应推送 artifact.created 事件',
+  )
+  console.log('  [PASS] 普通长文本 / Markdown（≥ 500 字含标题表格）/ HTML 代码块回复绝不自动生成 Artifact')
 }
 
-// 3. 短回复不自动沉淀，随后手动 to-artifact（含幂等 & 404）
+// 2. 回复正文与工具结果包含真实存在的本地文件（.md / .pdf / .mp4）时，自动登记为指向真实 filePath 的 Artifact，且同路径去重
+{
+  const deliverablesDir = path.join(tmpDir, 'deliverables')
+  fs.mkdirSync(deliverablesDir, { recursive: true })
+  const mdFile = path.join(deliverablesDir, 'storyboard-plan.md')
+  const pdfFile = path.join(deliverablesDir, 'shoot-report.pdf')
+  const mp4File = path.join(deliverablesDir, 'preview-cut.mp4')
+  const fakeFile = path.join(deliverablesDir, 'not-exist.pdf')
+
+  fs.writeFileSync(mdFile, '# 真实分镜文档\n内容正文', 'utf8')
+  fs.writeFileSync(pdfFile, '%PDF-1.4\n%fake-pdf-bytes\n', 'utf8')
+  fs.writeFileSync(mp4File, Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]))
+
+  // 纯函数校验：存在的文件被提取，不存在的文件被忽略
+  const extracted = extractLocalFileDeliverables({
+    content: `已生成 [分镜文档](file://${mdFile}) 和不存在的文件 ${fakeFile}`,
+    metadata: {
+      toolCalls: [{ name: 'export_video', result: { outputPath: mp4File } }],
+      attachments: [{ filePath: pdfFile }],
+    },
+  })
+  assert.deepEqual(
+    extracted.map((f) => f.filePath),
+    [path.resolve(mdFile), path.resolve(pdfFile), path.resolve(mp4File)],
+  )
+
+  events.length = 0
+  const replyWithFiles = `已为你生成交付文件：\n- 分镜文档：file://${mdFile}\n- 不存在路径：${fakeFile}`
+  const res = await sendBotGroupMessage({
+    groupId: group.id,
+    content: '@expert-omni 导出分镜文档、PDF 报告和预览视频',
+    maxRelayDepth: 0,
+    runTurn: async () => ({
+      output: replyWithFiles,
+      attachments: [{ filePath: pdfFile }],
+      toolCalls: [{ name: 'render_preview', result: `渲染完成：${mp4File}` }],
+    }),
+  })
+  assert.equal(res.ok, true)
+  const botMsg = res.replies[0]
+  assert.ok(botMsg.artifactId, '包含真实本地交付文件时应在群消息上挂上 artifactId')
+
+  const arts = listBotArtifacts({ groupId: group.id })
+  assert.equal(arts.length, 3, '应恰好登记 3 个真实存在的本地文件 Artifact（.md / .pdf / .mp4）')
+
+  const byPath = new Map(arts.map((a) => [path.resolve(a.filePath), a]))
+  const mdArt = byPath.get(path.resolve(mdFile))
+  const pdfArt = byPath.get(path.resolve(pdfFile))
+  const mp4Art = byPath.get(path.resolve(mp4File))
+  assert.ok(mdArt && pdfArt && mp4Art, '三个真实文件均应登记成功')
+
+  assert.equal(mdArt.filename, 'storyboard-plan.md')
+  assert.equal(mdArt.sizeBytes, fs.statSync(mdFile).size)
+  assert.equal(getBotArtifact(mdArt.id).content, '', '不应把聊天正文塞进文件 Artifact 的 content')
+
+  assert.equal(pdfArt.filename, 'shoot-report.pdf')
+  assert.equal(pdfArt.mimeType, 'application/pdf')
+  assert.equal(pdfArt.sizeBytes, fs.statSync(pdfFile).size)
+
+  assert.equal(mp4Art.filename, 'preview-cut.mp4')
+  assert.equal(mp4Art.mimeType, 'video/mp4')
+  assert.equal(mp4Art.sizeBytes, fs.statSync(mp4File).size)
+
+  const persisted = listBotGroupMessages(group.id).find((m) => m.id === botMsg.id)
+  assert.equal(persisted?.artifactId, mdArt.id, 'artifactId 应持久化到 bot_group_messages')
+
+  const createdEvents = events.filter((e) => e.eventType === 'artifact.created')
+  assert.equal(createdEvents.length, 3, '应为 3 个新文件各推送一次 artifact.created 事件')
+
+  // 去重校验：再次提及同一文件路径，不应重复创建 Artifact
+  events.length = 0
+  const dupRes = await sendBotGroupMessage({
+    groupId: group.id,
+    content: '@expert-omni 再发一遍刚才的文件路径',
+    maxRelayDepth: 0,
+    runTurn: async () => ({
+      output: `还是这个文件：${mdFile}`,
+    }),
+  })
+  assert.equal(dupRes.ok, true)
+  assert.equal(dupRes.replies[0].artifactId, mdArt.id, '重复提及同一文件应复用已有 artifactId')
+  assert.equal(listBotArtifacts({ groupId: group.id }).length, 3, '同群同文件路径不应重复创建 Artifact')
+  assert.equal(
+    events.some((e) => e.eventType === 'artifact.created'),
+    false,
+    '去重命中时不应重复推送 artifact.created',
+  )
+  console.log('  [PASS] 真实本地文件产物提取（.md/.pdf/.mp4）、事件推送与同路径去重全部通过')
+}
+
+// 3. 手动 to-artifact 幂等接口与 404 检查
 {
   events.length = 0
   const res = await sendBotGroupMessage({
@@ -102,7 +173,7 @@ const group = createBotGroup({
   })
   assert.equal(res.ok, true)
   const shortMsg = res.replies[0]
-  assert.equal(shortMsg.artifactId, '', '短回复不应自动沉淀')
+  assert.equal(shortMsg.artifactId, '', '普通文本回复不应自动沉淀')
 
   // 手动沉淀
   events.length = 0
@@ -147,7 +218,7 @@ const group = createBotGroup({
   assert.equal(notFoundMsg.statusCode, 404)
 
   const allArts = listBotArtifacts({ groupId: group.id })
-  assert.equal(allArts.length, 2, '该群应恰好有 2 条 Artifact（1 自动 + 1 手动）')
+  assert.equal(allArts.length, 4, '该群应恰好有 4 条 Artifact（3 真实文件 + 1 手动）')
   console.log('  [PASS] 手动 to-artifact：首次创建、事件推送、幂等复用与 404 校验全部通过')
 }
 

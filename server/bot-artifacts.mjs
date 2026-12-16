@@ -99,6 +99,36 @@ function normalizeMimeBase(mime) {
     .toLowerCase()
 }
 
+export const DELIVERABLE_FILE_EXTS = new Set(Object.keys(MIME_BY_EXT))
+
+export function isDeliverableFileExt(extOrPath) {
+  const raw = String(extOrPath || '').trim()
+  if (!raw) return false
+  const ext = raw.includes('.') ? path.extname(raw).slice(1).toLowerCase() : raw.replace(/^\./, '').toLowerCase()
+  return Boolean(ext && DELIVERABLE_FILE_EXTS.has(ext))
+}
+
+export function inferArtifactKindForFile(filePath) {
+  const ext = path.extname(String(filePath || '')).slice(1).toLowerCase()
+  if (ext === 'html' || ext === 'htm') return 'html'
+  if (ext === 'md' || ext === 'markdown') return 'markdown'
+  if (ext === 'json') return 'json'
+  return 'file'
+}
+
+export function findBotArtifactByFilePath({ groupId = '', filePath = '' } = {}) {
+  const target = String(filePath || '').trim()
+  if (!target) return null
+  const normalizedTarget = path.resolve(target)
+  const rows = listBotArtifacts({ groupId, includeContent: false, limit: 500 })
+  return (
+    rows.find((a) => {
+      const candidate = String(a?.metadata?.filePath || a?.filePath || '').trim()
+      return candidate && path.resolve(candidate) === normalizedTarget
+    }) || null
+  )
+}
+
 export function mimeTypeForExt(extOrPath, fallback = 'application/octet-stream') {
   const raw = String(extOrPath || '').trim()
   if (!raw) return fallback

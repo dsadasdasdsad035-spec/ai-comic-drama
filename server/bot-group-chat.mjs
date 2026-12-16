@@ -9,7 +9,9 @@
  */
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { listAllExperts } from './experts.mjs'
 import {
   createBotGroupRow,
@@ -24,7 +26,14 @@ import {
   listBotGroupRows,
   updateBotGroupRow,
 } from './bot-db.mjs'
-import { createBotArtifact, getBotArtifact, MIME_BY_EXT } from './bot-artifacts.mjs'
+import {
+  createBotArtifact,
+  findBotArtifactByFilePath,
+  getBotArtifact,
+  inferArtifactKindForFile,
+  isDeliverableFileExt,
+  MIME_BY_EXT,
+} from './bot-artifacts.mjs'
 import { publishBotEvent } from './bot-event-bus.mjs'
 import { delegateToBot, emitGroupDispatchActivity } from './bot-orchestrator.mjs'
 import { resolveStateRoot } from './paths.mjs'
@@ -153,6 +162,141 @@ export function detectDeliverableFromContent(content, { senderName = '' } = {}) 
     content: text,
     summary: extractSummarySnippet(text, 120) || title,
   }
+}
+
+function cleanCandidatePathToken(raw) {
+  let s = String(raw || '').trim()
+  if (!s) return ''
+  // 去掉包裹引号、尖括号、反引号
+  s = s.replace(/^[`'"<(\[]+/, '').replace(/[`'">)\],;。，、：；）\]】》]+$/, '').trim()
+  // 去掉行号/锚点/查询参数（如 #L1-L10 或 ?t=1）
+  if (s.startsWith('file://')) {
+    const hashIdx = s.indexOf('#')
+    if (hashIdx !== -1) s = s.slice(0, hashIdx)
+    const qIdx = s.indexOf('?')
+    if (qIdx !== -1) s = s.slice(0, qIdx)
+    try {
+      s = fileURLToPath(s)
+    } catch {
+      try {
+        s = decodeURIComponent(s.replace(/^file:\/\//i, ''))
+      } catch {
+        s = s.replace(/^file:\/\//i, '')
+      }
+    }
+  } else {
+    s = s.replace(/#L\d+(?:-L\d+)?$/i, '')
+  }
+  if (s.startsWith('~/')) {
+    s = path.join(os.homedir(), s.slice(2))
+  }
+  return s.trim()
+}
+
+function resolveExistingDeliverableFile(rawCandidate, baseDirs) {
+  const cleaned = cleanCandidatePathToken(rawCandidate)
+  if (!cleaned || /^https?:\/\//i.test(cleaned) || /^data:/i.test(cleaned)) return null
+
+  const candidates = path.isAbsolute(cleaned)
+    ? [path.resolve(cleaned)]
+    : baseDirs.map((dir) => path.resolve(dir, cleaned))
+
+  for (const resolved of candidates) {
+    if (!isDeliverableFileExt(resolved)) continue
+    try {
+      if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
+        return resolved
+      }
+    } catch {
+      // 忽略无权限或非法路径
+    }
+  }
+  return null
+}
+
+function collectPathCandidatesFromText(text, out) {
+  const src = String(text || '')
+  if (!src) return
+
+  // 1. file:// 链接
+  const fileUrlRe = /file:\/\/[^\s"'`<>)\]]+/gi
+  let m
+  while ((m = fileUrlRe.exec(src)) !== null) {
+    out.push(m[0])
+  }
+
+  // 2. Markdown 链接 [label](target)
+  const mdLinkRe = /\[[^\]]*\]\(([^)\s]+)\)/g
+  while ((m = mdLinkRe.exec(src)) !== null) {
+    out.push(m[1])
+  }
+
+  // 3. 反引号内路径
+  const backtickRe = /`([^`\r\n]{2,500})`/g
+  while ((m = backtickRe.exec(src)) !== null) {
+    out.push(m[1])
+  }
+
+  // 4. 文本中直接出现的绝对路径或带扩展名的相对路径
+  const pathTokenRe = /(?:^|[\s"'(\[:：,，、])((?:\/|~\/|\.\.?\/|[A-Za-z0-9._-]+\/)[A-Za-z0-9._\-\/\u4e00-\u9fa5 ]+?\.[A-Za-z0-9]{1,8})(?=$|[\s"'`)\].,;!?。，、：；）\]】》])/gm
+  while ((m = pathTokenRe.exec(src)) !== null) {
+    out.push(m[1])
+  }
+}
+
+function collectPathCandidatesFromValue(val, out, depth = 0) {
+  if (val == null || depth > 5) return
+  if (typeof val === 'string') {
+    out.push(val)
+    collectPathCandidatesFromText(val, out)
+    return
+  }
+  if (Array.isArray(val)) {
+    for (const item of val) {
+      collectPathCandidatesFromValue(item, out, depth + 1)
+    }
+    return
+  }
+  if (typeof val === 'object') {
+    for (const key of ['filePath', 'path', 'localPath', 'url', 'outputPath', 'output', 'result', 'summary', 'args', 'input']) {
+      if (val[key] !== undefined) {
+        collectPathCandidatesFromValue(val[key], out, depth + 1)
+      }
+    }
+  }
+}
+
+/**
+ * 仅提取真实存在的本地交付文件产物（从回复正文、metadata.attachments、metadata.toolCalls 中提取）。
+ * 必须满足 fs.existsSync && stat.isFile() 且扩展名属于交付文件类型；按规范绝对路径去重。
+ */
+export function extractLocalFileDeliverables({ content = '', metadata = {}, baseDirs = [] } = {}) {
+  const dirs = Array.isArray(baseDirs) && baseDirs.length > 0 ? baseDirs : [process.cwd()]
+  const rawCandidates = []
+
+  collectPathCandidatesFromText(content, rawCandidates)
+  if (metadata && typeof metadata === 'object') {
+    if (Array.isArray(metadata.attachments)) {
+      collectPathCandidatesFromValue(metadata.attachments, rawCandidates, 0)
+    }
+    if (Array.isArray(metadata.toolCalls)) {
+      collectPathCandidatesFromValue(metadata.toolCalls, rawCandidates, 0)
+    }
+  }
+
+  const seen = new Set()
+  const files = []
+  for (const raw of rawCandidates) {
+    const resolved = resolveExistingDeliverableFile(raw, dirs)
+    if (!resolved || seen.has(resolved)) continue
+    seen.add(resolved)
+    files.push({
+      filePath: resolved,
+      filename: path.basename(resolved),
+      kind: inferArtifactKindForFile(resolved),
+    })
+  }
+  return files
 }
 
 function buildArtifactSpecFromMessage(msg, { title = '', kind = '' } = {}) {
@@ -980,11 +1124,18 @@ export async function sendBotGroupMessage({
                 : Array.isArray(res?.card?.toolCalls) && res.card.toolCalls.length > 0
                   ? res.card.toolCalls
                   : []
+          const finalAttachments =
+            Array.isArray(res?.attachments) && res.attachments.length > 0
+              ? res.attachments
+              : Array.isArray(res?.card?.attachments) && res.card.attachments.length > 0
+                ? res.card.attachments
+                : []
           const botMetadata = {}
           if (finalReasoning) botMetadata.reasoning = finalReasoning
           if (finalToolCalls.length > 0) botMetadata.toolCalls = finalToolCalls
+          if (finalAttachments.length > 0) botMetadata.attachments = finalAttachments
 
-          // 每个 Bot 完成后立即落库；若包含实质性交付则自动沉淀为 Artifact 并回写 artifactId
+          // 每个 Bot 完成后立即落库；仅当回复/附件/工具结果包含真实存在的本地交付文件时才登记为 Artifact
           let botMsg = insertBotGroupMessage({
             groupId: group.id,
             senderKind: 'bot',
@@ -999,32 +1150,47 @@ export async function sendBotGroupMessage({
 
           if (res.ok) {
             try {
-              const spec = detectDeliverableFromContent(replyText, {
-                senderName: botName,
+              const fileDeliverables = extractLocalFileDeliverables({
+                content: replyText,
+                metadata: botMetadata,
               })
-              if (spec) {
-                const artifact = createBotArtifact({
-                  title: spec.title,
-                  kind: spec.kind,
-                  content: spec.content,
-                  summary: spec.summary,
-                  metadata: {
-                    source: 'group_chat_auto',
-                    groupId: group.id,
-                    groupName: group.name,
-                    messageId: botMsg.id,
-                    senderId: current.botId,
-                    senderName: botName,
-                  },
-                  sessionId: group.sessionId,
+              let primaryArtifactId = ''
+              for (const item of fileDeliverables) {
+                const existing = findBotArtifactByFilePath({
                   groupId: group.id,
-                  createdBy: current.botId,
+                  filePath: item.filePath,
                 })
-                const linked = linkGroupMessageArtifact(botMsg.id, artifact.id)
+                const artifact =
+                  existing ||
+                  createBotArtifact({
+                    title: item.filename,
+                    kind: item.kind,
+                    content: '',
+                    summary: `${botName} 交付文件：${item.filename}`,
+                    metadata: {
+                      source: 'group_chat_file',
+                      filePath: item.filePath,
+                      filename: item.filename,
+                      groupId: group.id,
+                      groupName: group.name,
+                      messageId: botMsg.id,
+                      senderId: current.botId,
+                      senderName: botName,
+                    },
+                    sessionId: group.sessionId,
+                    groupId: group.id,
+                    createdBy: current.botId,
+                  })
+                if (!primaryArtifactId && artifact?.id) {
+                  primaryArtifactId = artifact.id
+                }
+              }
+              if (primaryArtifactId) {
+                const linked = linkGroupMessageArtifact(botMsg.id, primaryArtifactId)
                 if (linked) botMsg = linked
               }
             } catch {
-              // 自动沉淀失败不阻断群消息正常落库与广播
+              // 自动登记本地文件产物失败不阻断群消息正常落库与广播
             }
           }
 

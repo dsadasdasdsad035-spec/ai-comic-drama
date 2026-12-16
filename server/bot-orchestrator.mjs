@@ -416,6 +416,7 @@ export async function delegateToBot({
     const output = String(res?.output || '').trim()
     const reasoning = String(res?.reasoning || '')
     const toolCalls = Array.isArray(res?.toolCalls) ? res.toolCalls : []
+    const attachments = Array.isArray(res?.attachments) ? res.attachments : []
     const summary = output.length > 600 ? `${output.slice(0, 600)}…` : output
     const doneResult = {
       ok: true,
@@ -427,6 +428,7 @@ export async function delegateToBot({
       output,
       reasoning,
       toolCalls,
+      ...(attachments.length > 0 ? { attachments } : {}),
       summary: `【子 Bot：${bot.name}】\n${summary}`,
       card: {
         kind: 'bot-delegation',
@@ -442,6 +444,7 @@ export async function delegateToBot({
         steps: res?.steps || 1,
         toolLogs: res?.toolLogs || [],
         toolCalls,
+        ...(attachments.length > 0 ? { attachments } : {}),
         depth: depth + 1,
       },
     }
