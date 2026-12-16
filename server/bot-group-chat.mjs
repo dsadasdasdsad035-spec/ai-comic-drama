@@ -181,28 +181,205 @@ function resolveMemberExperts(memberBotIds) {
   return memberBotIds.map((id) => byId.get(id) || { id, name: id, description: '' })
 }
 
-/**
- * 解析文本中 `@` 点名的群内成员 Bot ID 列表（按出现顺序去重）。
- */
-export function extractGroupMentions(content, memberExperts) {
-  const text = String(content || '')
-  if (!text || !Array.isArray(memberExperts) || memberExperts.length === 0) return []
-  const matches = []
-  for (const expert of memberExperts) {
-    const candidates = [expert.id, expert.name].filter(Boolean)
-    let earliest = -1
-    for (const token of candidates) {
-      const idx = text.indexOf(`@${token}`)
-      if (idx >= 0 && (earliest < 0 || idx < earliest)) {
-        earliest = idx
-      }
-    }
-    if (earliest >= 0) {
-      matches.push({ id: expert.id, pos: earliest })
+// 按 groupId:botId 维护增量历史游标（值为该 Bot 上次发言落库的消息 id）
+const groupBotHistoryCursor = new Map()
+
+function historyCursorKey(groupId, botId) {
+  return `${groupId}:${botId}`
+}
+
+function clearGroupHistoryCursors(groupId) {
+  const prefix = `${groupId}:`
+  for (const key of groupBotHistoryCursor.keys()) {
+    if (key.startsWith(prefix)) groupBotHistoryCursor.delete(key)
+  }
+}
+
+function blankRangePreservingNewlines(chars, start, end) {
+  for (let i = start; i < end && i < chars.length; i += 1) {
+    if (chars[i] !== '\n' && chars[i] !== '\r') {
+      chars[i] = ' '
     }
   }
-  matches.sort((a, b) => a.pos - b.pos)
-  return matches.map((m) => m.id)
+}
+
+/**
+ * 解析 @Bot 前先抹空非正文区域（原地替换为空格，保持字符偏移量不变）：
+ * - <quoted_room_history>...</quoted_room_history>
+ * - fenced 代码块（```...``` / ~~~...~~~）
+ * - 引用块（行首 > ...）
+ * - 行内代码（`...`）
+ * - 中英文引号内容（"..." / “...”）
+ * - @path/file 文件路径（如 @src/App.tsx、@server/app.ts、@./foo.js）
+ */
+export function maskNonMentionRegions(content) {
+  const text = String(content || '')
+  if (!text) return ''
+  const chars = Array.from(text)
+
+  // 1. <quoted_room_history>...</quoted_room_history>
+  const quotedRoomRe = /<quoted_room_history\b[^>]*>[\s\S]*?<\/quoted_room_history>/gi
+  let m
+  while ((m = quotedRoomRe.exec(text)) !== null) {
+    blankRangePreservingNewlines(chars, m.index, m.index + m[0].length)
+  }
+
+  // 2. fenced 代码块（``` / ~~~）与 3. 行首引用块（> ...）
+  let pos = 0
+  let activeFenceChar = ''
+  let activeFenceLen = 0
+  while (pos < chars.length) {
+    let lineEnd = pos
+    while (lineEnd < chars.length && chars[lineEnd] !== '\n') lineEnd += 1
+    const lineStr = chars.slice(pos, lineEnd).join('')
+
+    if (activeFenceChar) {
+      blankRangePreservingNewlines(chars, pos, lineEnd)
+      const closeMatch = lineStr.match(/^\s{0,3}(`{3,}|~{3,})\s*$/)
+      if (closeMatch && closeMatch[1][0] === activeFenceChar && closeMatch[1].length >= activeFenceLen) {
+        activeFenceChar = ''
+        activeFenceLen = 0
+      }
+    } else {
+      const openMatch = lineStr.match(/^\s{0,3}(`{3,}|~{3,})/)
+      if (openMatch) {
+        activeFenceChar = openMatch[1][0]
+        activeFenceLen = openMatch[1].length
+        blankRangePreservingNewlines(chars, pos, lineEnd)
+      } else if (/^\s*>/.test(lineStr)) {
+        blankRangePreservingNewlines(chars, pos, lineEnd)
+      }
+    }
+
+    pos = lineEnd < chars.length ? lineEnd + 1 : lineEnd
+  }
+
+  // 4. 行内代码（支持单反引号与多反引号）
+  const afterBlock = chars.join('')
+  const inlineCodeRe = /(`+)([^\n`]|`(?!\1))*?\1/g
+  while ((m = inlineCodeRe.exec(afterBlock)) !== null) {
+    blankRangePreservingNewlines(chars, m.index, m.index + m[0].length)
+  }
+
+  // 5. 中英文引号内容（"..." / “...”）
+  const afterInline = chars.join('')
+  const quoteRe = /"(?:\\.|[^"\\\r\n])*"|“[^”\r\n]*”/g
+  while ((m = quoteRe.exec(afterInline)) !== null) {
+    blankRangePreservingNewlines(chars, m.index, m.index + m[0].length)
+  }
+
+  // 6. @path/file 文件路径（含斜杠或 ./ / ../ 路径前缀的 token）
+  const afterQuote = chars.join('')
+  const atPathRe = /(?<![A-Za-z0-9_.+-])@(?:[A-Za-z0-9_.\-\/]+\/[A-Za-z0-9_.\-\/]*|\.\.?\/[A-Za-z0-9_.\-\/]*)/g
+  while ((m = atPathRe.exec(afterQuote)) !== null) {
+    blankRangePreservingNewlines(chars, m.index, m.index + m[0].length)
+  }
+
+  return chars.join('')
+}
+
+/**
+ * 解析文本中 `@` 点名的群内成员 Bot ID 列表（按出现顺序去重）：
+ * - 先抹空非正文区域，避免代码块/引用/引号/@path 误唤醒；
+ * - 按候选名称（botId 与 displayName）长度降序匹配，并标记已消耗区间，防止短名误命中长名；
+ * - 严格检查前后边界，避免邮箱（user@bot）或前缀/后缀粘连误匹配。
+ */
+export function extractGroupMentions(content, memberExperts) {
+  const raw = String(content || '')
+  if (!raw || !Array.isArray(memberExperts) || memberExperts.length === 0) return []
+
+  const masked = maskNonMentionRegions(raw)
+  const working = Array.from(masked)
+
+  // 收集所有候选（botId + displayName），按长度降序排列
+  const candidates = []
+  for (const expert of memberExperts) {
+    if (!expert || !expert.id) continue
+    const seenTokens = new Set()
+    for (const token of [expert.id, expert.name]) {
+      const clean = String(token || '').trim()
+      if (!clean || seenTokens.has(clean)) continue
+      seenTokens.add(clean)
+      candidates.push({ id: expert.id, token: clean })
+    }
+  }
+  candidates.sort((a, b) => b.token.length - a.token.length || a.id.localeCompare(b.id))
+
+  const earliestById = new Map()
+
+  for (const { id, token } of candidates) {
+    const needle = `@${token}`
+    const currentText = working.join('')
+    let searchFrom = 0
+    while (searchFrom < currentText.length) {
+      const idx = currentText.indexOf(needle, searchFrom)
+      if (idx < 0) break
+      const end = idx + needle.length
+      searchFrom = idx + 1
+
+      // 前边界：避免邮箱（user@bot）或标识符粘连
+      const prevChar = idx > 0 ? currentText[idx - 1] : ''
+      if (prevChar && /[A-Za-z0-9_.+-]/.test(prevChar)) continue
+
+      // 后边界：避免 @bot 误匹配 @bot2 或 @前端开发 误匹配 @前端开发部
+      const nextChar = end < currentText.length ? currentText[end] : ''
+      if (nextChar && /[A-Za-z0-9_\u4e00-\u9fff]/.test(nextChar)) continue
+
+      // 命中：记录该 Bot 的最早出现位置，并将已匹配区间原地置空，防止短名重复命中
+      const prevPos = earliestById.get(id)
+      if (prevPos === undefined || idx < prevPos) {
+        earliestById.set(id, idx)
+      }
+      blankRangePreservingNewlines(working, idx, end)
+      searchFrom = end
+    }
+  }
+
+  return [...earliestById.entries()]
+    .sort((a, b) => a[1] - b[1])
+    .map(([id]) => id)
+}
+
+/**
+ * 为指定群聊中的某个 Bot 选取增量历史消息：
+ * - 优先使用内存游标；若内存无记录（如重启后），兜底取该 Bot 上次在群里发言的消息 id；
+ * - 首次发言返回完整近期上下文（最多 20 条）；
+ * - 后续发言仅返回上次发言之后的增量消息（若增量为空则保留最后一条触发消息）。
+ */
+function selectIncrementalGroupHistory(groupId, botId, recentRows) {
+  if (!Array.isArray(recentRows) || recentRows.length === 0) return []
+  const key = historyCursorKey(groupId, botId)
+  let cursorId = groupBotHistoryCursor.get(key)
+
+  if (cursorId === undefined || cursorId === null) {
+    for (let i = recentRows.length - 1; i >= 0; i -= 1) {
+      const row = recentRows[i]
+      if (row.senderKind === 'bot' && row.senderId === botId) {
+        cursorId = row.id
+        break
+      }
+    }
+  }
+
+  if (cursorId === undefined || cursorId === null) {
+    return recentRows.slice(-20)
+  }
+
+  const cursorIdx = recentRows.findIndex((r) => r.id === cursorId)
+  let delta
+  if (cursorIdx >= 0) {
+    delta = recentRows.slice(cursorIdx + 1)
+  } else {
+    const numericCursor = Number(cursorId)
+    delta = Number.isFinite(numericCursor)
+      ? recentRows.filter((r) => Number(r.id) > numericCursor)
+      : recentRows.slice(-20)
+  }
+
+  if (delta.length === 0) {
+    return recentRows.slice(-1)
+  }
+  return delta.slice(-20)
 }
 
 export function createBotGroup({ id, name, memberBotIds = [], defaultBotId = '', sessionId = '' } = {}) {
@@ -238,6 +415,7 @@ export function updateBotGroupMembers(groupId, { name, memberBotIds, defaultBotI
 export function deleteBotGroup(groupId) {
   const deleted = deleteBotGroupRow(groupId)
   if (!deleted) return null
+  clearGroupHistoryCursors(deleted.id)
   publishBotEvent({
     eventType: 'group.deleted',
     sessionId: deleted.sessionId,
@@ -330,7 +508,9 @@ export async function sendBotGroupMessage({
       batch.map(async (current) => {
         const expert = group.members.find((m) => m.id === current.botId)
         const isHub = current.botId === hubBotId
-        const history = listBotGroupMessageRows(group.id, { limit: 20 })
+        const recentRows = listBotGroupMessageRows(group.id, { limit: 50 })
+        const historyRows = selectIncrementalGroupHistory(group.id, current.botId, recentRows)
+        const history = historyRows
           .map((m) => `${m.senderName || m.senderId}: ${m.content}`)
           .join('\n')
 
@@ -395,6 +575,7 @@ export async function sendBotGroupMessage({
           mentions: nextMentions,
           relayDepth: current.depth,
         })
+        groupBotHistoryCursor.set(historyCursorKey(group.id, current.botId), botMsg.id)
 
         if (res.ok) {
           try {

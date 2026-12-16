@@ -14,7 +14,7 @@ const tmpState = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-bots-crud-'))
 process.env.SB_STATE_ROOT = tmpState
 
 const { createAppHandler } = await import('./server-build/app.mjs')
-const { createBotGroup, listBotGroupMessages, sendBotGroupMessage } = await import('./server/bot-group-chat.mjs')
+const { createBotGroup, extractGroupMentions, listBotGroupMessages, sendBotGroupMessage } = await import('./server/bot-group-chat.mjs')
 const { listBotEventsAfter } = await import('./server/bot-db.mjs')
 const { readBotMemory, botMemoryPath } = await import('./server/bot-memory.mjs')
 
@@ -256,7 +256,101 @@ try {
   }
   console.log('  [PASS] Hub-and-Spoke 群主并发派活、屏蔽平级互转与自动汇总通过')
 
-  console.log('=== verify-bots-crud-and-group-ops.mjs 全部通过（5 组断言）===')
+  // 5. Orca 级群聊机制：非正文区域抹空、最长成员名优先匹配、增量历史游标
+  const mockMembers = [
+    { id: 'fe-dev', name: '前端开发' },
+    { id: 'fe-dev-2', name: '前端开发 2' },
+    { id: 'src', name: 'src' },
+    { id: 'qa-bot', name: '质检Bot' },
+  ]
+
+  // (a) 代码块 / 行内代码 / 引用块 / 中英文引号 / <quoted_room_history> / @path 不触发唤醒
+  const nonBodySample = [
+    '```ts',
+    '// fenced backticks: @fe-dev @qa-bot',
+    '```',
+    '~~~md',
+    'fenced tilde: @前端开发',
+    '~~~',
+    '行内代码 `@fe-dev` 与 ``@qa-bot`` 不应唤醒',
+    '> 引用块里的 @fe-dev 和 @前端开发 2 也不应唤醒',
+    '英文引号 "@fe-dev 请看下" 与中文引号 “@qa-bot 辛苦了” 不应唤醒',
+    '<quoted_room_history>',
+    '旧记录: @fe-dev 请处理',
+    '</quoted_room_history>',
+    '请查看文件路径 @src/App.tsx、@server/app.ts 与 @./fe-dev/index.ts',
+    '邮箱联系 user@fe-dev.com 和前缀粘连 abc@qa-bot 不应唤醒',
+  ].join('\n')
+  assert.deepEqual(
+    extractGroupMentions(nonBodySample, mockMembers),
+    [],
+    '非正文区域、@path 与邮箱中的 @Bot 不应触发任何唤醒',
+  )
+
+  // (b) 最长成员名优先匹配：@前端开发 2 仅精确匹配「前端开发 2」，不误匹配「前端开发」
+  assert.deepEqual(
+    extractGroupMentions('请 @前端开发 2 负责这个页面，不要打扰别人', mockMembers),
+    ['fe-dev-2'],
+    '@前端开发 2 应仅精确匹配 fe-dev-2，不误匹配 fe-dev',
+  )
+  assert.deepEqual(
+    extractGroupMentions('先请 @前端开发 2 写布局，再请 @前端开发 联调，并抄送 @前端开发 2', mockMembers),
+    ['fe-dev-2', 'fe-dev'],
+    '同时出现长短成员名时应按出现顺序精确匹配并去重',
+  )
+  assert.deepEqual(
+    extractGroupMentions('不要匹配后缀粘连 @前端开发部 或 @fe-dev2', mockMembers),
+    [],
+    '后缀粘连不应误匹配',
+  )
+
+  // (c) 同一 Bot 二次发言时上下文仅包含其上次发言后的增量消息（不重复喂入旧历史）
+  const grpCursor = createBotGroup({
+    id: 'grp-incremental-cursor',
+    name: '增量历史游标测试群',
+    memberBotIds: [botA.id, botB.id],
+    defaultBotId: botA.id,
+    sessionId: 'sess-incremental-cursor',
+  })
+  const capturedContexts = []
+  const turn1 = await sendBotGroupMessage({
+    groupId: grpCursor.id,
+    content: `@${botA.id} 第一轮历史标记_ROUND_1`,
+    maxRelayDepth: 0,
+    runTurn: async ({ context }) => {
+      capturedContexts.push(context)
+      return { output: '第一轮回复_REPLY_1' }
+    },
+  })
+  assert.equal(turn1.ok, true)
+  assert.equal(capturedContexts.length, 1)
+  assert.ok(capturedContexts[0].includes('第一轮历史标记_ROUND_1'), '首次发言应包含完整近期上下文')
+
+  const turn2 = await sendBotGroupMessage({
+    groupId: grpCursor.id,
+    content: `@${botA.id} 第二轮新增消息_ROUND_2`,
+    maxRelayDepth: 0,
+    runTurn: async ({ context }) => {
+      capturedContexts.push(context)
+      return { output: '第二轮回复_REPLY_2' }
+    },
+  })
+  assert.equal(turn2.ok, true)
+  assert.equal(capturedContexts.length, 2)
+  assert.ok(capturedContexts[1].includes('第二轮新增消息_ROUND_2'), '二次发言上下文应包含增量新消息')
+  assert.equal(
+    capturedContexts[1].includes('第一轮历史标记_ROUND_1'),
+    false,
+    '二次发言上下文不应重复喂入上次发言前的旧消息',
+  )
+  assert.equal(
+    capturedContexts[1].includes('第一轮回复_REPLY_1'),
+    false,
+    '二次发言上下文不应重复喂入自己上次的回复',
+  )
+  console.log('  [PASS] 非正文抹空、最长成员名优先匹配与增量历史游标断言通过')
+
+  console.log('=== verify-bots-crud-and-group-ops.mjs 全部通过（6 组断言）===')
 } finally {
   server.close()
   fs.rmSync(tmpState, { recursive: true, force: true })
