@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   Copy,
+  Eraser,
   FileText,
   FolderOpen,
   ListPlus,
@@ -25,9 +26,11 @@ import {
 } from 'lucide-react'
 import type { CreativeExpert } from '../creative/expertTypes'
 import {
+  clearGroupMessagesApi,
   createBotApi,
   createBotGroupApi,
   deleteBotGroupApi,
+  fetchBotSessionsApi,
   isOwnerSenderKind,
   listBotGroupMessagesApi,
   listBotGroupsApi,
@@ -47,6 +50,7 @@ import type {
   BotGroupMessage,
   BotGroupRelayWarningEvent,
   BotProfile,
+  BotSessionSummary,
   GroupMessageAttachment,
   GroupToolCallRecord,
 } from './botP1Types'
@@ -59,6 +63,36 @@ import { useGroupBotActivity, type GroupBotActivity } from './useGroupBotActivit
 import './botP2.css'
 
 const MAX_RELAY_DEPTH = 3
+const MEMBER_SESSIONS_CACHE_TTL_MS = 15_000
+
+interface MemberSessionStats {
+  botId: string
+  sessionCount: number
+  lastActiveAt: string
+  lastActiveMs: number
+  summary: string
+}
+
+function summarizeBotSessions(botId: string, list: BotSessionSummary[]): MemberSessionStats {
+  let latest: BotSessionSummary | null = null
+  let latestMs = 0
+  for (const s of list) {
+    const ms = s.updatedAt ? Date.parse(s.updatedAt) : 0
+    const safeMs = Number.isFinite(ms) ? ms : 0
+    if (!latest || safeMs > latestMs) {
+      latest = s
+      latestMs = safeMs
+    }
+  }
+  const rawSummary = latest?.lastReply || latest?.lastAsk || latest?.title || ''
+  return {
+    botId,
+    sessionCount: list.length,
+    lastActiveAt: latest?.updatedAt || '',
+    lastActiveMs: latestMs,
+    summary: String(rawSummary).replace(/\s+/g, ' ').trim(),
+  }
+}
 
 interface StreamingDraft {
   key: string
@@ -183,6 +217,11 @@ export default function BotGroupChat({
   const [deletingGroup, setDeletingGroup] = useState(false)
   const [deleteGroupError, setDeleteGroupError] = useState('')
 
+  // 清空群消息确认弹窗（禁止 window.confirm）
+  const [clearGroupTarget, setClearGroupTarget] = useState<BotGroup | null>(null)
+  const [clearingGroup, setClearingGroup] = useState(false)
+  const [clearGroupError, setClearGroupError] = useState('')
+
   // 转为 Item 轻量确认弹窗
   const [promoteTarget, setPromoteTarget] = useState<BotGroupMessage | null>(null)
   const [promoteTitle, setPromoteTitle] = useState('')
@@ -197,6 +236,14 @@ export default function BotGroupChat({
   const [highlightedStreamingBotId, setHighlightedStreamingBotId] = useState<string | null>(null)
   const tasksPopoverRef = useRef<HTMLDivElement | null>(null)
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  // 左侧「群成员会话」聚合状态与轻量缓存
+  const [memberSessionsByBotId, setMemberSessionsByBotId] = useState<Record<string, MemberSessionStats>>({})
+  const [loadingMemberSessions, setLoadingMemberSessions] = useState(false)
+  const memberSessionsCacheRef = useRef<Record<string, { stats: MemberSessionStats; fetchedAt: number }>>({})
+  const memberSessionsReqIdRef = useRef(0)
+  const memberSessionsRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const scheduleRefreshMemberSessionsRef = useRef<() => void>(() => {})
 
   const openItemDetail = useCallback(
     (itemId: number) => {
@@ -379,6 +426,39 @@ export default function BotGroupChat({
       }
       if (eventType === 'group.deleted') {
         handleGroupDeletedPayload(payload as { groupId?: string })
+        return
+      }
+      if (eventType === 'group.cleared') {
+        const clearedId = evGroupId || String(payload.id || '').trim()
+        if (!clearedId) return
+        setStreamingDrafts((prev) => {
+          const next = { ...prev }
+          let changed = false
+          for (const [k, d] of Object.entries(next)) {
+            if (d.groupId === clearedId) {
+              delete next[k]
+              changed = true
+            }
+          }
+          return changed ? next : prev
+        })
+        if (clearedId === activeGroupIdRef.current) {
+          setMessages([])
+          setBusyBotIds([])
+          setRelayWarningBanner('')
+          setRelayWarningsByMsgId({})
+          setInterruptBanner('')
+          scheduleRefreshMemberSessionsRef.current()
+        }
+        return
+      }
+
+      if (eventType === 'bot.home_message') {
+        const evBotId = String(payload.botId || payload.bot_id || '').trim()
+        const curGroup = groupsRef.current.find((g) => g.id === activeGroupIdRef.current)
+        if (curGroup && (!evBotId || curGroup.members.some((m) => m.id === evBotId))) {
+          scheduleRefreshMemberSessionsRef.current()
+        }
         return
       }
 
@@ -582,6 +662,9 @@ export default function BotGroupChat({
         if (msgGroupId === activeGroupIdRef.current && normalizedMsg.id > 0) {
           setMessages((prev) => mergeBotGroupMessages(prev, [normalizedMsg]))
         }
+        if (eventType === 'group.message' && msgGroupId === activeGroupIdRef.current) {
+          scheduleRefreshMemberSessionsRef.current()
+        }
         return
       }
 
@@ -619,6 +702,129 @@ export default function BotGroupChat({
     needsYouCount,
     streamingByJobId,
   } = useGroupBotActivity(activeGroup, messages, activeStreamingDrafts, busyBotIds)
+
+  const activeGroupMemberIdsKey = useMemo(
+    () => (activeGroup ? activeGroup.members.map((m) => m.id).join(',') : ''),
+    [activeGroup],
+  )
+
+  const loadMemberSessions = useCallback(
+    async (members: BotGroupMember[], force = false) => {
+      const reqId = ++memberSessionsReqIdRef.current
+      if (!members.length) {
+        setMemberSessionsByBotId({})
+        setLoadingMemberSessions(false)
+        return
+      }
+      const now = Date.now()
+      const initial: Record<string, MemberSessionStats> = {}
+      const toFetch: BotGroupMember[] = []
+      for (const m of members) {
+        const cached = memberSessionsCacheRef.current[m.id]
+        if (cached) {
+          initial[m.id] = cached.stats
+        }
+        if (force || !cached || now - cached.fetchedAt > MEMBER_SESSIONS_CACHE_TTL_MS) {
+          toFetch.push(m)
+        }
+      }
+      setMemberSessionsByBotId(initial)
+      if (toFetch.length === 0) {
+        setLoadingMemberSessions(false)
+        return
+      }
+      setLoadingMemberSessions(true)
+      try {
+        const results = await Promise.allSettled(
+          toFetch.map(async (m) => {
+            const list = await fetchBotSessionsApi(m.id)
+            return summarizeBotSessions(m.id, list)
+          }),
+        )
+        if (memberSessionsReqIdRef.current !== reqId) return
+        const fetchedAt = Date.now()
+        const updates: Record<string, MemberSessionStats> = {}
+        results.forEach((res) => {
+          if (res.status === 'fulfilled') {
+            memberSessionsCacheRef.current[res.value.botId] = {
+              stats: res.value,
+              fetchedAt,
+            }
+            updates[res.value.botId] = res.value
+          }
+        })
+        if (Object.keys(updates).length > 0) {
+          setMemberSessionsByBotId((prev) => ({ ...prev, ...updates }))
+        }
+      } finally {
+        if (memberSessionsReqIdRef.current === reqId) {
+          setLoadingMemberSessions(false)
+        }
+      }
+    },
+    [],
+  )
+
+  useEffect(() => {
+    if (!activeGroup) {
+      setMemberSessionsByBotId({})
+      setLoadingMemberSessions(false)
+      return
+    }
+    void loadMemberSessions(activeGroup.members, false)
+  }, [activeGroup?.id, activeGroupMemberIdsKey, loadMemberSessions])
+
+  useEffect(() => {
+    scheduleRefreshMemberSessionsRef.current = () => {
+      if (memberSessionsRefreshTimerRef.current) {
+        clearTimeout(memberSessionsRefreshTimerRef.current)
+      }
+      memberSessionsRefreshTimerRef.current = setTimeout(() => {
+        memberSessionsRefreshTimerRef.current = null
+        const grp = groupsRef.current.find((g) => g.id === activeGroupIdRef.current)
+        if (grp && grp.members.length > 0) {
+          void loadMemberSessions(grp.members, true)
+        }
+      }, 600)
+    }
+  }, [loadMemberSessions])
+
+  useEffect(() => {
+    return () => {
+      if (memberSessionsRefreshTimerRef.current) {
+        clearTimeout(memberSessionsRefreshTimerRef.current)
+        memberSessionsRefreshTimerRef.current = null
+      }
+    }
+  }, [])
+
+  const sortedMemberSessions = useMemo(() => {
+    if (!activeGroup) return []
+    const members = activeGroup.members
+    const orderMap = new Map<string, number>()
+    members.forEach((m, idx) => orderMap.set(m.id, idx))
+
+    return [...members].sort((a, b) => {
+      const sa = memberSessionsByBotId[a.id]
+      const sb = memberSessionsByBotId[b.id]
+      const msA = sa?.lastActiveMs || 0
+      const msB = sb?.lastActiveMs || 0
+      if (msA > 0 || msB > 0) {
+        if (msA !== msB) return msB - msA
+      }
+      const aDefault = activeGroup.defaultBotId === a.id ? 1 : 0
+      const bDefault = activeGroup.defaultBotId === b.id ? 1 : 0
+      if (aDefault !== bDefault) return bDefault - aDefault
+
+      const actA = activityByBotId[a.id]?.kind || (busyBotIds.includes(a.id) ? 'streaming' : 'idle')
+      const actB = activityByBotId[b.id]?.kind || (busyBotIds.includes(b.id) ? 'streaming' : 'idle')
+      const activeA = actA !== 'idle' ? 1 : 0
+      const activeB = actB !== 'idle' ? 1 : 0
+      if (activeA !== activeB) return activeB - activeA
+
+      return (orderMap.get(a.id) ?? 0) - (orderMap.get(b.id) ?? 0)
+    })
+  }, [activeGroup, memberSessionsByBotId, activityByBotId, busyBotIds])
 
   // 点击浮层外部关闭本群活跃任务浮层
   useEffect(() => {
@@ -672,6 +878,10 @@ export default function BotGroupChat({
         setMentionOpen(false)
         return
       }
+      if (clearGroupTarget && !clearingGroup) {
+        setClearGroupTarget(null)
+        return
+      }
       if (deleteGroupTarget && !deletingGroup) {
         setDeleteGroupTarget(null)
         return
@@ -694,7 +904,7 @@ export default function BotGroupChat({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [lightboxImage, tasksPopoverOpen, mentionOpen, deleteGroupTarget, deletingGroup, quickBotOpen, quickBotSaving, promoteTarget, groupModalMode, membersDrawerOpen])
+  }, [lightboxImage, tasksPopoverOpen, mentionOpen, clearGroupTarget, clearingGroup, deleteGroupTarget, deletingGroup, quickBotOpen, quickBotSaving, promoteTarget, groupModalMode, membersDrawerOpen])
 
   // 计算过滤后的 @Bot 候选
   const mentionCandidates = useMemo(() => {
@@ -1132,6 +1342,39 @@ export default function BotGroupChat({
     }
   }
 
+  const handleConfirmClearGroup = async () => {
+    if (!clearGroupTarget || clearingGroup) return
+    setClearingGroup(true)
+    setClearGroupError('')
+    try {
+      const targetId = clearGroupTarget.id
+      await clearGroupMessagesApi(targetId)
+      setStreamingDrafts((prev) => {
+        const next = { ...prev }
+        let changed = false
+        for (const [k, d] of Object.entries(next)) {
+          if (d.groupId === targetId) {
+            delete next[k]
+            changed = true
+          }
+        }
+        return changed ? next : prev
+      })
+      if (activeGroupIdRef.current === targetId) {
+        setMessages([])
+        setBusyBotIds([])
+        setRelayWarningBanner('')
+        setRelayWarningsByMsgId({})
+        setInterruptBanner('')
+      }
+      setClearGroupTarget(null)
+    } catch (e: unknown) {
+      setClearGroupError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setClearingGroup(false)
+    }
+  }
+
   const handleConfirmDeleteGroup = async () => {
     if (!deleteGroupTarget) return
     setDeletingGroup(true)
@@ -1301,65 +1544,132 @@ export default function BotGroupChat({
 
   return (
     <div className="bot-group-chat">
-      {/* 左侧群列表 240px */}
-      <aside className={`bot-gc-sidebar ${groupListOpen ? 'is-open' : ''}`} aria-label="群聊列表">
-        <div className="bot-gc-sidebar-head">
-          <button type="button" className="bot-gc-new-btn" onClick={openCreateModal}>
-            <MessageSquarePlus size={15} />
-            <span>+ 新建群聊</span>
-          </button>
-        </div>
-        <div className="bot-gc-list">
-          {loadingGroups && groups.length === 0 ? (
-            <div className="bot-gc-empty">正在加载群聊…</div>
-          ) : groups.length === 0 ? (
-            <div className="bot-gc-empty">暂无多 Bot 群聊，点击上方按钮新建</div>
-          ) : (
-            groups.map((g) => {
-              const active = g.id === activeGroupId
-              return (
-                <div
-                  key={g.id}
-                  className={`bot-gc-item ${active ? 'is-active' : ''}`}
-                  role="button"
-                  tabIndex={0}
-                  aria-current={active ? 'page' : undefined}
-                  onClick={() => {
-                    setActiveGroupId(g.id)
-                    setGroupListOpen(false)
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
+      {/* 左侧会话列表栏 240px（上区：群聊；下区：群成员会话） */}
+      <aside className={`bot-gc-sidebar ${groupListOpen ? 'is-open' : ''}`} aria-label="群聊与成员会话列表">
+        <div className="bot-gc-sidebar-section is-groups">
+          <div className="bot-gc-sidebar-head">
+            <button type="button" className="bot-gc-new-btn" onClick={openCreateModal}>
+              <MessageSquarePlus size={15} />
+              <span>+ 新建群聊</span>
+            </button>
+          </div>
+          <div className="bot-gc-sidebar-section-head">
+            <span className="bot-gc-sidebar-section-title">群聊</span>
+            <span className="bot-gc-sidebar-badge bp2-mono">{groups.length}</span>
+          </div>
+          <div className="bot-gc-list">
+            {loadingGroups && groups.length === 0 ? (
+              <div className="bot-gc-empty">正在加载群聊…</div>
+            ) : groups.length === 0 ? (
+              <div className="bot-gc-empty">暂无多 Bot 群聊，点击上方按钮新建</div>
+            ) : (
+              groups.map((g) => {
+                const active = g.id === activeGroupId
+                return (
+                  <div
+                    key={g.id}
+                    className={`bot-gc-item ${active ? 'is-active' : ''}`}
+                    role="button"
+                    tabIndex={0}
+                    aria-current={active ? 'page' : undefined}
+                    onClick={() => {
                       setActiveGroupId(g.id)
                       setGroupListOpen(false)
-                    }
-                  }}
-                >
-                  <div className="bot-gc-item-top">
-                    <span className="bot-gc-item-name">{g.name}</span>
-                    <span className="bot-gc-item-time">{formatShortTime(g.updatedAt || g.createdAt)}</span>
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        setActiveGroupId(g.id)
+                        setGroupListOpen(false)
+                      }
+                    }}
+                  >
+                    <div className="bot-gc-item-top">
+                      <span className="bot-gc-item-name">{g.name}</span>
+                      <span className="bot-gc-item-time">{formatShortTime(g.updatedAt || g.createdAt)}</span>
+                    </div>
+                    <div className="bot-gc-item-meta">
+                      <span className="bot-gc-count-pill">{g.memberBotIds.length} Bots</span>
+                      <button
+                        type="button"
+                        className="bot-gc-item-del"
+                        title={`删除群聊「${g.name}」`}
+                        aria-label={`删除群聊 ${g.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setDeleteGroupError('')
+                          setDeleteGroupTarget(g)
+                        }}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
                   </div>
-                  <div className="bot-gc-item-meta">
-                    <span className="bot-gc-count-pill">{g.memberBotIds.length} Bots</span>
-                    <button
-                      type="button"
-                      className="bot-gc-item-del"
-                      title={`删除群聊「${g.name}」`}
-                      aria-label={`删除群聊 ${g.name}`}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        setDeleteGroupError('')
-                        setDeleteGroupTarget(g)
-                      }}
-                    >
-                      <Trash2 size={12} />
-                    </button>
-                  </div>
-                </div>
-              )
-            })
-          )}
+                )
+              })
+            )}
+          </div>
+        </div>
+
+        <div className="bot-gc-sidebar-section is-member-sessions" aria-label="群成员会话">
+          <div className="bot-gc-sidebar-section-head">
+            <span className="bot-gc-sidebar-section-title">群成员会话</span>
+            <span className="bot-gc-sidebar-badge bp2-mono">
+              {activeGroup ? activeGroup.members.length : 0}
+            </span>
+          </div>
+          <div className="bot-gc-member-sessions-list">
+            {!activeGroup ? (
+              <div className="bot-gc-empty">选择群聊后查看成员会话</div>
+            ) : sortedMemberSessions.length === 0 ? (
+              <div className="bot-gc-empty">当前群聊暂无成员</div>
+            ) : (
+              sortedMemberSessions.map((m) => {
+                const isDefault = activeGroup.defaultBotId === m.id
+                const stats = memberSessionsByBotId[m.id]
+                const activity: GroupBotActivity = activityByBotId[m.id] || {
+                  botId: m.id,
+                  kind: busyBotIds.includes(m.id) ? 'streaming' : 'idle',
+                  label: busyBotIds.includes(m.id) ? '群聊思考中' : '空闲',
+                  detail: busyBotIds.includes(m.id) ? '群聊思考中' : '空闲',
+                }
+                const sessionCount = stats?.sessionCount ?? 0
+                const subText =
+                  activity.kind !== 'idle'
+                    ? activity.detail
+                    : stats?.summary || (loadingMemberSessions && !stats ? '正在同步会话…' : m.description || '点击打开 1v1 私聊')
+                const activeTime = stats?.lastActiveAt ? formatShortTime(stats.lastActiveAt) : ''
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className={`bot-gc-ms-item is-act-${activity.kind}`}
+                    title={`打开「${m.name}」的全部会话与 1v1 私聊`}
+                    onClick={() => {
+                      handleOpenActivitySession(m.id, m.name)
+                      setGroupListOpen(false)
+                    }}
+                  >
+                    <div className="bot-gc-ms-top">
+                      <span
+                        className={`bot-gc-act-dot is-${activity.kind}`}
+                        aria-hidden="true"
+                      />
+                      <span className="bot-gc-ms-name">{m.name}</span>
+                      {isDefault && <span className="bot-gc-default-tag">主</span>}
+                      <span className="bot-gc-ms-count bp2-mono">
+                        {sessionCount} 会话
+                      </span>
+                    </div>
+                    <div className="bot-gc-ms-bottom">
+                      <span className={`bot-gc-ms-summary is-${activity.kind}`}>{subText}</span>
+                      {activeTime && <span className="bot-gc-ms-time bp2-mono">{activeTime}</span>}
+                    </div>
+                  </button>
+                )
+              })
+            )}
+          </div>
         </div>
       </aside>
 
@@ -1499,6 +1809,18 @@ export default function BotGroupChat({
                     </div>
                   )}
                 </div>
+                <button
+                  type="button"
+                  className="bot-gc-clear-btn"
+                  onClick={() => {
+                    setClearGroupError('')
+                    setClearGroupTarget(activeGroup)
+                  }}
+                  title="清空当前群聊的全部历史消息"
+                >
+                  <Eraser size={14} />
+                  <span>清空消息</span>
+                </button>
                 <button
                   type="button"
                   className="bot-gc-delete-btn"
@@ -2416,6 +2738,64 @@ export default function BotGroupChat({
                 onClick={() => void handleQuickCreateBot()}
               >
                 {quickBotSaving ? '创建中…' : '创建并加入候选'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 清空群消息确认弹窗 */}
+      {clearGroupTarget && (
+        <div
+          className="bot-modal-backdrop"
+          role="presentation"
+          onClick={() => {
+            if (!clearingGroup) setClearGroupTarget(null)
+          }}
+        >
+          <div
+            className="bot-modal"
+            style={{ width: 420 }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="确认清空群消息"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bot-modal-head">
+              <h3>确认清空群消息</h3>
+              <button
+                type="button"
+                className="bot-icon-btn"
+                disabled={clearingGroup}
+                onClick={() => setClearGroupTarget(null)}
+                aria-label="关闭"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="bot-modal-body">
+              <p className="bot-confirm-text">
+                将清空当前群聊 <strong>{clearGroupTarget.name}</strong> 的全部历史消息并重置群上下文，保留群与成员配置。此操作不可撤销。
+              </p>
+              {clearGroupError && <div className="bot-form-error">{clearGroupError}</div>}
+            </div>
+            <div className="bot-modal-foot">
+              <button
+                type="button"
+                className="bot-btn-ghost"
+                disabled={clearingGroup}
+                onClick={() => setClearGroupTarget(null)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="bp2-btn bp2-btn-danger"
+                disabled={clearingGroup}
+                onClick={() => void handleConfirmClearGroup()}
+              >
+                {clearingGroup ? <Loader2 size={13} className="bp2-spin" /> : <Eraser size={13} />}
+                <span>{clearingGroup ? '清空中…' : '确认清空'}</span>
               </button>
             </div>
           </div>

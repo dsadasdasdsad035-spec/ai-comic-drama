@@ -17,11 +17,18 @@ const {
 const { listAllExperts } = await import('./server/experts.mjs')
 const { subscribeBotEvents } = await import('./server/bot-event-bus.mjs')
 const {
+  clearAllBotSessions,
+  deleteBotSession,
   listBotSessionMessages,
   listBotSessions,
   sendBotHomeMessage,
   startNewBotHomeChat,
 } = await import('./server/bot-direct-chat.mjs')
+const {
+  clearBotGroupMessages,
+  getBotGroup,
+  listBotGroupMessages,
+} = await import('./server/bot-group-chat.mjs')
 const { delegateToBot, runBotDag } = await import('./server/bot-orchestrator.mjs')
 
 try {
@@ -262,6 +269,114 @@ try {
   assert.equal(dagNode2Msgs.messages[0].content, 'DAG 节点2：细化对白')
   assert.equal(dagNode2Msgs.messages[1].content, '已完成：DAG 节点2：细化对白')
   assert.equal(dagNode2Msgs.messages[1].metadata.reasoning, '思考：DAG 节点2：细化对白')
+
+  // 7. 回归：DELETE /api/bots/groups/:id/messages（清空群聊消息 + 重置 sessionId epoch + 推送 group.cleared SSE）
+  assert.equal(clearBotGroupMessages('grp_not_exists'), null, '不存在的群聊应返回 null')
+  const groupBeforeClear = getBotGroup(group.id)
+  assert.ok(groupBeforeClear)
+  assert.equal(listBotGroupMessages(group.id).length, 2)
+
+  const clearEvents = []
+  const unsubClear = subscribeBotEvents((frame) => {
+    clearEvents.push(frame)
+  })
+  const clearGroupRes = clearBotGroupMessages(group.id)
+  unsubClear()
+
+  assert.equal(clearGroupRes.ok, true)
+  assert.equal(clearGroupRes.groupId, group.id)
+  assert.equal(clearGroupRes.clearedCount, 2)
+  assert.equal(listBotGroupMessages(group.id).length, 0, '清空后群消息应归零')
+  const groupAfterClear = getBotGroup(group.id)
+  assert.ok(groupAfterClear, '清空消息应保留群本身')
+  assert.deepEqual(groupAfterClear.memberBotIds, groupBeforeClear.memberBotIds, '清空消息应保留成员配置')
+  assert.notEqual(groupAfterClear.sessionId, groupBeforeClear.sessionId, '清空消息应更新群 sessionId epoch 后缀')
+
+  const clearedEvt = clearEvents.find((e) => e.eventType === 'group.cleared')
+  assert.ok(clearedEvt, '应推送 group.cleared SSE 事件')
+  assert.equal(clearedEvt.payload.groupId, group.id)
+  assert.equal(clearedEvt.payload.clearedCount, 2)
+  assert.ok(typeof clearedEvt.payload.clearedAt === 'string' && clearedEvt.payload.clearedAt.length > 0)
+
+  // 8. 回归：DELETE /api/bots/:botId/sessions/:sessionId（Home Chat / 委派 / 群聊子会话）
+  assert.equal(deleteBotSession(botId, 'home:not-exists:123'), null, '不存在的会话应返回 null')
+
+  // 8a. 删除已归档 Home Chat
+  const delArchivedRes = deleteBotSession(botId, res1.sessionId)
+  assert.equal(delArchivedRes.ok, true)
+  assert.equal(delArchivedRes.botId, botId)
+  assert.equal(delArchivedRes.sessionId, res1.sessionId)
+  assert.equal(delArchivedRes.deleted, true)
+  assert.equal(delArchivedRes.activeHomeSessionId, undefined)
+  assert.ok(!listBotSessions(botId).some((s) => s.sessionId === res1.sessionId), '已删除的归档 Home Chat 不应再出现')
+
+  // 8b. 删除当前活跃 Home Chat -> 自动新建干净活跃 Home Chat
+  const delActiveRes = deleteBotSession(botId, res2.sessionId)
+  assert.equal(delActiveRes.ok, true)
+  assert.equal(delActiveRes.deleted, true)
+  assert.ok(delActiveRes.activeHomeSessionId, '删除活跃 Home Chat 后应返回新创建的 activeHomeSessionId')
+  assert.notEqual(delActiveRes.activeHomeSessionId, res2.sessionId)
+  const newActiveMsgs = listBotSessionMessages(botId, delActiveRes.activeHomeSessionId)
+  assert.equal(newActiveMsgs.messages.length, 0, '新创建的活跃 Home Chat 应为空')
+
+  // 8c. 删除委派会话（job & delegation）
+  const delJobRes = deleteBotSession(botId, 'delegation:job_del_1')
+  assert.equal(delJobRes.ok, true)
+  assert.equal(delJobRes.deleted, true)
+  const delTaskRes = deleteBotSession(botId, 'delegation:task:del_task_1')
+  assert.equal(delTaskRes.ok, true)
+  assert.equal(delTaskRes.deleted, true)
+  assert.equal(
+    listBotSessions(botId).filter((s) => s.kind === 'delegation').length,
+    0,
+    '删除 job 与 delegation 后，该 Bot 委派会话应归零',
+  )
+
+  // 8d. 删除群聊子会话 -> 仅清理该 Bot 在该群的发言消息，保留其他消息
+  insertBotGroupMessage({
+    groupId: group.id,
+    senderKind: 'owner',
+    senderId: 'owner',
+    senderName: '我',
+    content: '新一轮讨论开始',
+  })
+  insertBotGroupMessage({
+    groupId: group.id,
+    senderKind: 'bot',
+    senderId: botId,
+    senderName: '导演',
+    content: '导演的新一轮回复',
+  })
+  assert.equal(listBotGroupMessages(group.id).length, 2)
+  const delGroupSubRes = deleteBotSession(botId, `group:${group.id}:bot:${botId}`)
+  assert.equal(delGroupSubRes.ok, true)
+  assert.equal(delGroupSubRes.deleted, true)
+  const remainGroupMsgs = listBotGroupMessages(group.id)
+  assert.equal(remainGroupMsgs.length, 1, '删除群聊子会话应清理该 Bot 在该群的发言')
+  assert.equal(remainGroupMsgs[0].senderKind, 'owner')
+
+  // 9. 回归：DELETE /api/bots/:botId/sessions（一键清空全部历史会话并重置新 Home Chat）
+  insertBotJob({
+    jobId: 'job_del_clear_all',
+    sessionId: 'delegation:job_del_clear_all',
+    kind: 'single',
+    botId,
+    task: '待清空任务',
+    status: 'done',
+  })
+  const clearAllRes = clearAllBotSessions(botId)
+  assert.equal(clearAllRes.ok, true)
+  assert.equal(clearAllRes.botId, botId)
+  assert.ok(clearAllRes.clearedSessions >= 2, '应清空全部 Home Chat 与委派会话')
+  assert.ok(clearAllRes.activeHomeSessionId.startsWith(`home:${botId}:`))
+  assert.notEqual(clearAllRes.activeHomeSessionId, delActiveRes.activeHomeSessionId)
+  const sessionsAfterClearAll = listBotSessions(botId)
+  const homeAfterClearAll = sessionsAfterClearAll.filter((s) => s.kind === 'home')
+  assert.equal(homeAfterClearAll.length, 1, '清空全部后应仅剩 1 个全新活跃 Home Chat')
+  assert.equal(homeAfterClearAll[0].sessionId, clearAllRes.activeHomeSessionId)
+  assert.equal(homeAfterClearAll[0].active, true)
+  assert.equal(homeAfterClearAll[0].messageCount, 0)
+  assert.equal(sessionsAfterClearAll.filter((s) => s.kind === 'delegation').length, 0)
 
   console.log('verify-bot-sessions: ALL PASSED')
 } finally {

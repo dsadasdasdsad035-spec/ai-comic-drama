@@ -1199,6 +1199,37 @@ export function deleteBotGroupRow(groupId) {
   return existing
 }
 
+export function clearBotGroupMessagesRow(groupId) {
+  const gid = String(groupId || '').trim()
+  if (!gid) return null
+  const existing = getBotGroupRow(gid)
+  if (!existing) return null
+  const db = getBotDb()
+  const info = db.prepare('DELETE FROM bot_group_messages WHERE group_id = ?').run(gid)
+  const clearedCount = Number(info.changes || 0)
+  const ts = nowIso()
+  const baseSessionId = String(existing.sessionId || `group:${gid}`).replace(/:r[a-z0-9-]+$/i, '')
+  const epochSuffix = `r${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+  const nextSessionId = `${baseSessionId}:${epochSuffix}`
+  db.prepare('UPDATE bot_group_chats SET session_id = ?, updated_at = ? WHERE id = ?').run(nextSessionId, ts, gid)
+  return {
+    group: getBotGroupRow(gid),
+    clearedCount,
+    clearedAt: ts,
+  }
+}
+
+export function deleteBotGroupMessagesByBot(groupId, botId) {
+  const gid = String(groupId || '').trim()
+  const bid = String(botId || '').trim()
+  if (!gid || !bid) return 0
+  const db = getBotDb()
+  const info = db
+    .prepare("DELETE FROM bot_group_messages WHERE group_id = ? AND sender_kind = 'bot' AND sender_id = ?")
+    .run(gid, bid)
+  return Number(info.changes || 0)
+}
+
 function mapGroupMessageRow(row) {
   if (!row) return null
   return {
@@ -1877,4 +1908,56 @@ export function listBotDirectMessages(sessionId, { limit = 200 } = {}) {
     .prepare('SELECT * FROM bot_direct_messages WHERE session_id = ? ORDER BY id DESC LIMIT ?')
     .all(sid, lim)
   return rows.reverse().map(mapDirectMessageRow)
+}
+
+export function deleteBotDirectSession(sessionId) {
+  const sid = String(sessionId || '').trim()
+  if (!sid) return null
+  const existing = getBotDirectSession(sid)
+  if (!existing) return null
+  const db = getBotDb()
+  db.prepare('DELETE FROM bot_direct_messages WHERE session_id = ?').run(sid)
+  db.prepare('DELETE FROM bot_direct_sessions WHERE session_id = ?').run(sid)
+  return existing
+}
+
+export function deleteBotDirectSessionsByBot(botId) {
+  const bid = String(botId || '').trim()
+  if (!bid) return 0
+  const db = getBotDb()
+  db.prepare('DELETE FROM bot_direct_messages WHERE bot_id = ?').run(bid)
+  const info = db.prepare('DELETE FROM bot_direct_sessions WHERE bot_id = ?').run(bid)
+  return Number(info.changes || 0)
+}
+
+export function deleteBotJobRow(jobId) {
+  const jid = String(jobId || '').trim()
+  if (!jid) return false
+  const db = getBotDb()
+  const info = db.prepare('DELETE FROM bot_jobs WHERE job_id = ?').run(jid)
+  return Number(info.changes || 0) > 0
+}
+
+export function deleteBotJobsByBot(botId) {
+  const bid = String(botId || '').trim()
+  if (!bid) return 0
+  const db = getBotDb()
+  const info = db.prepare('DELETE FROM bot_jobs WHERE bot_id = ?').run(bid)
+  return Number(info.changes || 0)
+}
+
+export function deleteBotDelegation(taskId) {
+  const tid = String(taskId || '').trim()
+  if (!tid) return false
+  const db = getBotDb()
+  const info = db.prepare('DELETE FROM bot_delegations WHERE task_id = ?').run(tid)
+  return Number(info.changes || 0) > 0
+}
+
+export function deleteBotDelegationsByBot(botId) {
+  const bid = String(botId || '').trim()
+  if (!bid) return 0
+  const db = getBotDb()
+  const info = db.prepare('DELETE FROM bot_delegations WHERE bot_id = ?').run(bid)
+  return Number(info.changes || 0)
 }

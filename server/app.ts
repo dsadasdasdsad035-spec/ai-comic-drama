@@ -337,8 +337,9 @@ import { deleteBotTrigger, getBotTrigger, listBotTriggerRuns, listBotTriggers, r
 // @ts-ignore 宿主 .mjs
 import { handleBotWebhook, startBotScheduler } from './bot-scheduler.mjs'
 // @ts-ignore 宿主 .mjs
-import { createBotGroup, deleteBotGroup, getBotGroup, listBotGroupMessages, listBotGroups, promoteGroupMessageToArtifact, promoteGroupMessageToItem, resolveBotGroupAttachmentFile, saveBotGroupAttachment, sendBotGroupMessage, stopBotGroup, updateBotGroupMembers } from './bot-group-chat.mjs'
-import { listBotSessionMessages, listBotSessions, sendBotHomeMessage, startNewBotHomeChat } from './bot-direct-chat.mjs'
+import { clearBotGroupMessages, createBotGroup, deleteBotGroup, getBotGroup, listBotGroupMessages, listBotGroups, promoteGroupMessageToArtifact, promoteGroupMessageToItem, resolveBotGroupAttachmentFile, saveBotGroupAttachment, sendBotGroupMessage, stopBotGroup, updateBotGroupMembers } from './bot-group-chat.mjs'
+// @ts-ignore 宿主 .mjs
+import { clearAllBotSessions, deleteBotSession, listBotSessionMessages, listBotSessions, sendBotHomeMessage, startNewBotHomeChat } from './bot-direct-chat.mjs'
 // @ts-ignore 宿主 .mjs
 import { cancelBotJob, getBotJob, initBotOrchestrator, listBotJobs, replyToDelegatedTask, retryBotJob, startBotJob } from './bot-orchestrator.mjs'
 // @ts-ignore 宿主 .mjs
@@ -5394,6 +5395,16 @@ export function createAppHandler({ root }: { root: string }) {
               res.end(JSON.stringify({ ok: true, messages: listBotGroupMessages(parts[0], { limit }) }))
               return
             }
+            if (parts.length === 2 && parts[1] === 'messages' && req.method === 'DELETE') {
+              const result = clearBotGroupMessages(parts[0])
+              if (!result) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: '群聊不存在' }))
+                return
+              }
+              res.end(JSON.stringify(result))
+              return
+            }
             if (parts.length === 2 && parts[1] === 'messages' && req.method === 'POST') {
               const body = await readJson(req)
               const result = await sendBotGroupMessage({
@@ -5974,6 +5985,21 @@ export function createAppHandler({ root }: { root: string }) {
             if (parts.length === 2 && parts[1] === 'sessions' && req.method === 'GET') {
               const sessions = listBotSessions(parts[0])
               res.end(JSON.stringify({ ok: true, botId: parts[0], sessions }))
+              return
+            }
+            if (parts.length === 2 && parts[1] === 'sessions' && req.method === 'DELETE') {
+              const result = clearAllBotSessions(parts[0])
+              res.end(JSON.stringify(result))
+              return
+            }
+            if (parts.length === 3 && parts[1] === 'sessions' && req.method === 'DELETE') {
+              const result = deleteBotSession(parts[0], parts[2])
+              if (!result) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: '会话不存在' }))
+                return
+              }
+              res.end(JSON.stringify(result))
               return
             }
             if (parts.length === 4 && parts[1] === 'sessions' && parts[3] === 'messages' && req.method === 'GET') {

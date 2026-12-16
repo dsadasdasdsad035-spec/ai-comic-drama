@@ -13,6 +13,13 @@ import { listAllExperts } from './experts.mjs'
 import {
   archiveBotDirectSession,
   createBotDirectSession,
+  deleteBotDelegation,
+  deleteBotDelegationsByBot,
+  deleteBotDirectSession,
+  deleteBotDirectSessionsByBot,
+  deleteBotGroupMessagesByBot,
+  deleteBotJobRow,
+  deleteBotJobsByBot,
   getActiveBotDirectSession,
   getBotDelegation,
   getBotDirectSession,
@@ -26,6 +33,7 @@ import {
   listBotJobRows,
   updateBotDirectSessionMeta,
 } from './bot-db.mjs'
+import { clearBotGroupHistoryCursorForBot } from './bot-group-chat.mjs'
 import { publishBotEvent } from './bot-event-bus.mjs'
 import { delegateToBot } from './bot-orchestrator.mjs'
 
@@ -41,11 +49,11 @@ function makeGroupBotSessionId(groupId, botId) {
 function extractGroupIdFromSessionId(sid) {
   const clean = String(sid || '').trim()
   if (!clean) return ''
-  // 兼容 group:<groupId>:bot:<botId> 以及存量 <prefix>:group:<groupId>:bot:<botId>
-  const withBot = clean.match(/(?:^|:)group:([^:]+):bot:[^:]+$/)
+  // 兼容 group:<groupId>:bot:<botId>、带 epoch 后缀以及存量 <prefix>:group:<groupId>:bot:<botId>
+  const withBot = clean.match(/(?:^|:)group:([^:]+):bot:[^:]+(?:$|:)/)
   if (withBot?.[1]) return withBot[1]
-  // 兼容 group:<groupId>
-  const plainGroup = clean.match(/^group:([^:]+)$/)
+  // 兼容 group:<groupId> 与 group:<groupId>:r<epoch>
+  const plainGroup = clean.match(/^group:([^:]+)(?:$|:r[a-z0-9-]+$)/i)
   if (plainGroup?.[1]) return plainGroup[1]
   return ''
 }
@@ -681,5 +689,122 @@ export function listBotSessionMessages(botId, sessionId, { limit = 200 } = {}) {
     sessionId: sid,
     kind: 'home',
     messages: [],
+  }
+}
+
+/**
+ * 删除/清空指定 Bot 的单条会话：
+ * - Home Chat（home:...）：删除该会话及其消息（若删除的是当前活跃 Home Chat，则自动新建一个干净活跃 Home Chat）；
+ * - 群聊子会话（group:<groupId>:bot:<botId> 或 group:<groupId>）：清理该 Bot 在该群的发言消息与增量游标；
+ * - 委派会话（delegation / job）：删除对应 bot_jobs / bot_delegations 记录。
+ */
+export function deleteBotSession(botId, sessionId) {
+  const bid = String(botId || '').trim()
+  const sid = String(sessionId || '').trim()
+  if (!bid) throw new Error('缺少 botId')
+  if (!sid) throw new Error('缺少 sessionId')
+
+  // 1) Home Chat 会话
+  const directSession = getBotDirectSession(sid)
+  if (directSession) {
+    if (directSession.botId !== bid) {
+      throw new Error(`会话 ${sid} 不属于 Bot ${bid}`)
+    }
+    const wasActive = Boolean(directSession.active)
+    deleteBotDirectSession(sid)
+    let activeHomeSessionId
+    if (wasActive) {
+      const nextActive = ensureActiveHomeSession(bid)
+      activeHomeSessionId = nextActive.sessionId
+    }
+    return {
+      ok: true,
+      botId: bid,
+      sessionId: sid,
+      deleted: true,
+      ...(activeHomeSessionId ? { activeHomeSessionId } : {}),
+    }
+  }
+
+  // 2) 群聊子会话
+  const groups = listBotGroupRows()
+  const parsedGroupId = extractGroupIdFromSessionId(sid)
+  const matchedGroup = groups.find(
+    (g) =>
+      (parsedGroupId && g.id === parsedGroupId) ||
+      g.sessionId === sid ||
+      `group:${g.id}` === sid ||
+      g.id === sid,
+  )
+  if (matchedGroup) {
+    deleteBotGroupMessagesByBot(matchedGroup.id, bid)
+    clearBotGroupHistoryCursorForBot(bid, matchedGroup.id)
+    return {
+      ok: true,
+      botId: bid,
+      sessionId: sid,
+      deleted: true,
+    }
+  }
+
+  // 3) 后台委派 / Job 会话
+  let job = null
+  if (sid.startsWith('delegation:job:')) {
+    job = getBotJobRow(sid.slice('delegation:job:'.length))
+  } else if (!sid.startsWith('delegation:task:')) {
+    const bySession = listBotJobRows({ botId: bid, sessionId: sid, limit: 1 })
+    job = bySession[0] || getBotJobRow(sid)
+  }
+  if (job && (!job.botId || job.botId === bid)) {
+    deleteBotJobRow(job.jobId)
+    const relatedDelegations = listBotDelegations({ botId: bid, limit: 200 }).filter((d) => d.jobId === job.jobId)
+    for (const d of relatedDelegations) {
+      deleteBotDelegation(d.taskId)
+    }
+    return {
+      ok: true,
+      botId: bid,
+      sessionId: sid,
+      deleted: true,
+    }
+  }
+
+  const taskId = sid.startsWith('delegation:task:') ? sid.slice('delegation:task:'.length) : sid
+  const del = getBotDelegation(taskId)
+  if (del && (!del.botId || del.botId === bid)) {
+    deleteBotDelegation(del.taskId)
+    if (del.jobId) {
+      deleteBotJobRow(del.jobId)
+    }
+    return {
+      ok: true,
+      botId: bid,
+      sessionId: sid,
+      deleted: true,
+    }
+  }
+
+  return null
+}
+
+/**
+ * 一键清空指定 Bot 的全部历史会话（Home Chat + 委派会话 + 群聊增量游标），
+ * 并自动重置创建一个全新干净的 1v1 Home Chat。
+ */
+export function clearAllBotSessions(botId) {
+  const bid = String(botId || '').trim()
+  if (!bid) throw new Error('缺少 botId')
+
+  const directCleared = deleteBotDirectSessionsByBot(bid)
+  const jobsCleared = deleteBotJobsByBot(bid)
+  const delegationsCleared = deleteBotDelegationsByBot(bid)
+  clearBotGroupHistoryCursorForBot(bid)
+
+  const active = ensureActiveHomeSession(bid)
+  return {
+    ok: true,
+    botId: bid,
+    clearedSessions: directCleared + jobsCleared + delegationsCleared,
+    activeHomeSessionId: active.sessionId,
   }
 }

@@ -14,6 +14,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { listAllExperts } from './experts.mjs'
 import {
+  clearBotGroupMessagesRow,
   createBotGroupRow,
   createBotItem,
   deleteBotGroupRow,
@@ -323,8 +324,13 @@ function buildArtifactSpecFromMessage(msg, { title = '', kind = '' } = {}) {
   }
 }
 
-function makeGroupBotSessionId(groupId, botId) {
-  return `group:${groupId}:bot:${botId}`
+function makeGroupBotSessionId(groupOrId, botId) {
+  const isObj = groupOrId && typeof groupOrId === 'object'
+  const groupId = String(isObj ? groupOrId.id : groupOrId || '').trim()
+  const sessionId = isObj ? String(groupOrId.sessionId || '').trim() : ''
+  const epochMatch = sessionId.match(/:(r[a-z0-9-]+)$/i)
+  const base = `group:${groupId}:bot:${botId}`
+  return epochMatch?.[1] ? `${base}:${epochMatch[1]}` : base
 }
 
 function resolveMemberExperts(memberBotIds) {
@@ -577,10 +583,24 @@ function historyCursorKey(groupId, botId) {
   return `${groupId}:${botId}`
 }
 
-function clearGroupHistoryCursors(groupId) {
+export function clearGroupHistoryCursors(groupId) {
   const prefix = `${groupId}:`
   for (const key of groupBotHistoryCursor.keys()) {
     if (key.startsWith(prefix)) groupBotHistoryCursor.delete(key)
+  }
+}
+
+export function clearBotGroupHistoryCursorForBot(botId, groupId = '') {
+  const bid = String(botId || '').trim()
+  if (!bid) return
+  const gid = String(groupId || '').trim()
+  if (gid) {
+    groupBotHistoryCursor.delete(historyCursorKey(gid, bid))
+    return
+  }
+  const suffix = `:${bid}`
+  for (const key of groupBotHistoryCursor.keys()) {
+    if (key.endsWith(suffix)) groupBotHistoryCursor.delete(key)
   }
 }
 
@@ -820,6 +840,28 @@ export function deleteBotGroup(groupId) {
   return { ok: true, deleted: true, id: deleted.id }
 }
 
+export function clearBotGroupMessages(groupId) {
+  const result = clearBotGroupMessagesRow(groupId)
+  if (!result) return null
+  const { group, clearedCount, clearedAt } = result
+  clearGroupHistoryCursors(group.id)
+  publishBotEvent({
+    eventType: 'group.cleared',
+    sessionId: group.sessionId,
+    persist: true,
+    payload: {
+      groupId: group.id,
+      clearedCount,
+      clearedAt,
+    },
+  })
+  return {
+    ok: true,
+    groupId: group.id,
+    clearedCount,
+  }
+}
+
 export function listBotGroupMessages(groupId, { limit = 200 } = {}) {
   return listBotGroupMessageRows(groupId, { limit })
 }
@@ -935,7 +977,7 @@ export async function sendBotGroupMessage({
             })
             .join('\n')
 
-          const botSessionId = makeGroupBotSessionId(group.id, current.botId)
+          const botSessionId = makeGroupBotSessionId(group, current.botId)
           const turnId = `turn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
           const jobId = `gjob_${group.id}_${current.botId}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
 
@@ -1226,7 +1268,7 @@ export async function sendBotGroupMessage({
             for (const targetBotId of nextMentions) {
               if (targetBotId === hubBotId) continue
               const targetExpert = group.members.find((m) => m.id === targetBotId)
-              const targetSessionId = makeGroupBotSessionId(group.id, targetBotId)
+              const targetSessionId = makeGroupBotSessionId(group, targetBotId)
               dispatchedTargets.push({
                 botId: targetBotId,
                 botName: targetExpert?.name || targetBotId,

@@ -10,10 +10,13 @@ import {
   MessageSquarePlus,
   RefreshCw,
   Send,
+  Trash2,
   Users,
   X,
 } from 'lucide-react'
 import {
+  clearBotSessionsApi,
+  deleteBotSessionApi,
   fetchBotSessionMessagesApi,
   fetchBotSessionsApi,
   resetBotHomeChatApi,
@@ -129,6 +132,14 @@ export const BotSessionDrawer: React.FC<BotSessionDrawerProps> = ({
 
   // 图片灯箱预览
   const [lightboxImage, setLightboxImage] = useState<PreviewImagePayload | null>(null)
+
+  // 清空全部会话 / 删除单条会话二次确认弹窗（禁止 window.confirm）
+  const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false)
+  const [clearingAllSessions, setClearingAllSessions] = useState(false)
+  const [clearAllError, setClearAllError] = useState('')
+  const [deleteSessionTarget, setDeleteSessionTarget] = useState<BotSessionSummary | null>(null)
+  const [deletingSession, setDeletingSession] = useState(false)
+  const [deleteSessionError, setDeleteSessionError] = useState('')
 
   const homeEndRef = useRef<HTMLDivElement | null>(null)
   const homeSessionIdRef = useRef<string>('')
@@ -278,11 +289,19 @@ export const BotSessionDrawer: React.FC<BotSessionDrawerProps> = ({
     }
   }, [bot, initialSessionId, loadSessions])
 
-  // Esc 关闭抽屉 / 灯箱
+  // Esc 关闭确认弹窗 / 灯箱 / 抽屉
   useEffect(() => {
     if (!bot) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (deleteSessionTarget) {
+          if (!deletingSession) setDeleteSessionTarget(null)
+          return
+        }
+        if (confirmClearAllOpen) {
+          if (!clearingAllSessions) setConfirmClearAllOpen(false)
+          return
+        }
         if (lightboxImage) {
           setLightboxImage(null)
           return
@@ -292,7 +311,15 @@ export const BotSessionDrawer: React.FC<BotSessionDrawerProps> = ({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [bot, lightboxImage, onClose])
+  }, [
+    bot,
+    clearingAllSessions,
+    confirmClearAllOpen,
+    deleteSessionTarget,
+    deletingSession,
+    lightboxImage,
+    onClose,
+  ])
 
   // 订阅 SSE bot.home_* 流式事件
   useEffect(() => {
@@ -505,6 +532,63 @@ export const BotSessionDrawer: React.FC<BotSessionDrawerProps> = ({
     }
   }, [bot, loadSessions, resetting, sending])
 
+  const handleConfirmClearAllSessions = useCallback(async () => {
+    if (!bot || clearingAllSessions) return
+    setClearingAllSessions(true)
+    setClearAllError('')
+    try {
+      const res = await clearBotSessionsApi(bot.id)
+      if (botIdRef.current !== bot.id) return
+      setStreamingDraft(null)
+      setHomeMessages([])
+      setInspectSession(null)
+      setInspectMessages([])
+      setInspectError('')
+      setHomeSessionId(res.sessionId || '')
+      setConfirmClearAllOpen(false)
+      await loadSessions(bot.id, { silent: false, reloadHome: true })
+    } catch (err) {
+      if (botIdRef.current !== bot.id) return
+      setClearAllError(err instanceof Error ? err.message : '清空全部会话失败')
+    } finally {
+      if (botIdRef.current === bot.id) {
+        setClearingAllSessions(false)
+      }
+    }
+  }, [bot, clearingAllSessions, loadSessions])
+
+  const handleConfirmDeleteSession = useCallback(async () => {
+    if (!bot || !deleteSessionTarget || deletingSession) return
+    setDeletingSession(true)
+    setDeleteSessionError('')
+    try {
+      const targetId = deleteSessionTarget.sessionId
+      await deleteBotSessionApi(bot.id, targetId)
+      if (botIdRef.current !== bot.id) return
+      const deletedIsInspect = inspectSession?.sessionId === targetId
+      const deletedIsHome = homeSessionIdRef.current === targetId
+      if (deletedIsInspect) {
+        setInspectSession(null)
+        setInspectMessages([])
+        setInspectError('')
+      }
+      if (deletedIsHome) {
+        setStreamingDraft(null)
+        setHomeMessages([])
+        setHomeSessionId('')
+      }
+      setDeleteSessionTarget(null)
+      await loadSessions(bot.id, { silent: false, reloadHome: deletedIsHome })
+    } catch (err) {
+      if (botIdRef.current !== bot.id) return
+      setDeleteSessionError(err instanceof Error ? err.message : '删除会话失败')
+    } finally {
+      if (botIdRef.current === bot.id) {
+        setDeletingSession(false)
+      }
+    }
+  }, [bot, deleteSessionTarget, deletingSession, inspectSession, loadSessions])
+
   const handleSendHomeMessage = useCallback(async () => {
     if (!bot || sending) return
     const text = inputText.trim()
@@ -599,11 +683,24 @@ export const BotSessionDrawer: React.FC<BotSessionDrawerProps> = ({
               type="button"
               className="bp2-btn bp2-btn-sm bp2-btn-primary"
               onClick={() => void handleResetHomeChat()}
-              disabled={resetting || sending}
+              disabled={resetting || sending || clearingAllSessions}
               title="归档当前 1v1 私聊并开启全新对话"
             >
               {resetting ? <Loader2 size={13} className="bp2-spin" /> : <MessageSquarePlus size={13} />}
               <span>+ 新建私聊</span>
+            </button>
+            <button
+              type="button"
+              className="bp2-btn bp2-btn-sm bp2-btn-danger"
+              onClick={() => {
+                setClearAllError('')
+                setConfirmClearAllOpen(true)
+              }}
+              disabled={clearingAllSessions || sending || resetting}
+              title="清空该 Bot 全部历史会话并重置 1v1 私聊"
+            >
+              <Trash2 size={13} />
+              <span>清空全部会话</span>
             </button>
             <button
               type="button"
@@ -877,11 +974,18 @@ export const BotSessionDrawer: React.FC<BotSessionDrawerProps> = ({
                   sessions.map((s) => {
                     const meta = sessionKindMeta(s.kind)
                     return (
-                      <button
+                      <div
                         key={s.sessionId}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         className={`bp2-sd-session-card ${s.active ? 'is-active' : ''}`}
                         onClick={() => void handleOpenInspectSession(s)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            void handleOpenInspectSession(s)
+                          }
+                        }}
                       >
                         <div className="bp2-sd-session-card-top">
                           <span className={`bp2-sd-kind-badge ${meta.cls}`}>
@@ -912,10 +1016,26 @@ export const BotSessionDrawer: React.FC<BotSessionDrawerProps> = ({
                           </div>
                         )}
                         <div className="bp2-sd-session-foot bp2-mono">
-                          <span>{s.messageCount} 条消息</span>
-                          <span>ID: {s.sessionId.slice(0, 14)}</span>
+                          <span className="bp2-sd-session-foot-meta">
+                            <span>{s.messageCount} 条消息</span>
+                            <span>ID: {s.sessionId.slice(0, 14)}</span>
+                          </span>
+                          <button
+                            type="button"
+                            className="bp2-sd-session-delete-btn"
+                            title="删除该会话"
+                            aria-label={`删除会话 ${s.title}`}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              setDeleteSessionError('')
+                              setDeleteSessionTarget(s)
+                            }}
+                          >
+                            <Trash2 size={12} />
+                            <span>删除</span>
+                          </button>
                         </div>
-                      </button>
+                      </div>
                     )
                   })
                 )}
@@ -924,6 +1044,122 @@ export const BotSessionDrawer: React.FC<BotSessionDrawerProps> = ({
           </div>
         )}
       </aside>
+
+      {/* 清空全部会话确认弹窗 */}
+      {confirmClearAllOpen && (
+        <div
+          className="bot-modal-backdrop bp2-sd-confirm-backdrop"
+          role="presentation"
+          onClick={() => {
+            if (!clearingAllSessions) setConfirmClearAllOpen(false)
+          }}
+        >
+          <div
+            className="bot-modal"
+            style={{ width: 420 }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="确认清空全部会话"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bot-modal-head">
+              <h3>确认清空全部会话</h3>
+              <button
+                type="button"
+                className="bot-icon-btn"
+                disabled={clearingAllSessions}
+                onClick={() => setConfirmClearAllOpen(false)}
+                aria-label="关闭"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="bot-modal-body">
+              <p className="bot-confirm-text">
+                确定要清空 <strong>{bot.name}</strong> 的全部历史会话并重置一个全新的 1v1 私聊吗？此操作不可撤销。
+              </p>
+              {clearAllError && <div className="bot-form-error">{clearAllError}</div>}
+            </div>
+            <div className="bot-modal-foot">
+              <button
+                type="button"
+                className="bot-btn-ghost"
+                disabled={clearingAllSessions}
+                onClick={() => setConfirmClearAllOpen(false)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="bp2-btn bp2-btn-danger"
+                disabled={clearingAllSessions}
+                onClick={() => void handleConfirmClearAllSessions()}
+              >
+                {clearingAllSessions ? <Loader2 size={13} className="bp2-spin" /> : <Trash2 size={13} />}
+                <span>{clearingAllSessions ? '清空中…' : '确认清空'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 删除单条会话确认弹窗 */}
+      {deleteSessionTarget && (
+        <div
+          className="bot-modal-backdrop bp2-sd-confirm-backdrop"
+          role="presentation"
+          onClick={() => {
+            if (!deletingSession) setDeleteSessionTarget(null)
+          }}
+        >
+          <div
+            className="bot-modal"
+            style={{ width: 420 }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="确认删除会话"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bot-modal-head">
+              <h3>确认删除会话</h3>
+              <button
+                type="button"
+                className="bot-icon-btn"
+                disabled={deletingSession}
+                onClick={() => setDeleteSessionTarget(null)}
+                aria-label="关闭"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="bot-modal-body">
+              <p className="bot-confirm-text">
+                确定要删除会话 <strong>{deleteSessionTarget.title}</strong>（{deleteSessionTarget.messageCount} 条消息）吗？此操作不可撤销。
+              </p>
+              {deleteSessionError && <div className="bot-form-error">{deleteSessionError}</div>}
+            </div>
+            <div className="bot-modal-foot">
+              <button
+                type="button"
+                className="bot-btn-ghost"
+                disabled={deletingSession}
+                onClick={() => setDeleteSessionTarget(null)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="bp2-btn bp2-btn-danger"
+                disabled={deletingSession}
+                onClick={() => void handleConfirmDeleteSession()}
+              >
+                {deletingSession ? <Loader2 size={13} className="bp2-spin" /> : <Trash2 size={13} />}
+                <span>{deletingSession ? '删除中…' : '确认删除'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {lightboxImage && (
         <div

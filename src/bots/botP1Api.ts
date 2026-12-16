@@ -176,6 +176,22 @@ export async function deleteBotGroupApi(
   }
 }
 
+export async function clearGroupMessagesApi(
+  groupId: string,
+): Promise<{ ok: boolean; cleared?: boolean; deletedCount?: number; groupId?: string }> {
+  const j = await readJson(
+    await fetch(`/api/bots/groups/${encodeURIComponent(groupId)}/messages`, {
+      method: 'DELETE',
+    }),
+  )
+  return {
+    ok: true,
+    cleared: Boolean(j.cleared ?? true),
+    ...(typeof j.deletedCount === 'number' ? { deletedCount: j.deletedCount } : {}),
+    groupId: typeof j.groupId === 'string' ? j.groupId : groupId,
+  }
+}
+
 function safeParseJson<T>(raw: unknown, fallback: T): T {
   if (typeof raw !== 'string') return fallback
   const trimmed = raw.trim()
@@ -841,5 +857,47 @@ export async function resetBotHomeChatApi(botId: string): Promise<ResetBotHomeCh
     ...(sessionId ? { sessionId } : {}),
     ...(session ? { session } : {}),
     raw: j,
+  }
+}
+
+export async function deleteBotSessionApi(
+  botId: string,
+  sessionId: string,
+): Promise<{ ok: boolean; deleted?: boolean; sessionId?: string }> {
+  const j = await readJson(
+    await fetch(
+      `/api/bots/${encodeURIComponent(botId)}/sessions/${encodeURIComponent(sessionId)}`,
+      {
+        method: 'DELETE',
+      },
+    ),
+  )
+  return {
+    ok: true,
+    deleted: Boolean(j.deleted ?? true),
+    sessionId: typeof j.sessionId === 'string' ? j.sessionId : sessionId,
+  }
+}
+
+export async function clearBotSessionsApi(
+  botId: string,
+): Promise<{ ok: boolean; cleared?: boolean; deletedCount?: number; sessionId?: string; session?: BotSessionSummary }> {
+  const j = await readJson(
+    await fetch(`/api/bots/${encodeURIComponent(botId)}/sessions`, {
+      method: 'DELETE',
+    }),
+  )
+  const session = normalizeSessionSummary(j.session) || undefined
+  const sessionId =
+    (typeof j.sessionId === 'string' && j.sessionId) ||
+    (typeof j.session_id === 'string' && j.session_id) ||
+    session?.sessionId ||
+    undefined
+  return {
+    ok: true,
+    cleared: Boolean(j.cleared ?? true),
+    ...(typeof j.deletedCount === 'number' ? { deletedCount: j.deletedCount } : {}),
+    ...(sessionId ? { sessionId } : {}),
+    ...(session ? { session } : {}),
   }
 }
