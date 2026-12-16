@@ -39,7 +39,54 @@ function resolveDefaultModelSelection(ctx) {
   return null
 }
 
-/** 从 botConfig 与执行上下文拼装 Bot 专属系统提示词（soul + 分层 memory + 上下文） */
+function normalizeConfigList(val) {
+  if (!Array.isArray(val)) return []
+  return [...new Set(val.map((v) => String(v || '').trim()).filter(Boolean))]
+}
+
+function resolveConfiguredModel(botConfig = {}) {
+  const raw = String(botConfig?.model || '').trim()
+  if (raw && raw !== 'default') return raw
+  const modelId = String(botConfig?.modelId || '').trim()
+  if (modelId && modelId !== 'default') return modelId
+  return ''
+}
+
+function resolveConfiguredKnowledgeBaseIds(botConfig = {}) {
+  const list = normalizeConfigList(botConfig?.knowledgeBaseIds)
+  const defaultKb = String(botConfig?.defaultKbId || '').trim()
+  if (defaultKb && !list.includes(defaultKb)) {
+    list.unshift(defaultKb)
+  }
+  return list
+}
+
+function resolveConfiguredWorkspaceMode(botConfig = {}) {
+  const mode = String(botConfig?.workspaceMode || 'inherit').trim()
+  return mode || 'inherit'
+}
+
+/** 计算 Bot 运行时配置指纹，任一关键字段变更时触发 session 缓存失效并重建 */
+export function computeBotConfigHash(botConfig = {}, systemSectionText = '') {
+  const payload = {
+    name: String(botConfig?.name || ''),
+    provider: String(botConfig?.provider || ''),
+    model: resolveConfiguredModel(botConfig),
+    maxTokens: Number.isFinite(Number(botConfig?.maxTokens)) ? Number(botConfig.maxTokens) : null,
+    reasoningEffort: String(botConfig?.reasoningEffort || ''),
+    toolIds: normalizeConfigList(botConfig?.toolIds ?? botConfig?.allowedTools),
+    skillIds: normalizeConfigList(botConfig?.skillIds ?? botConfig?.skills),
+    mcpServerIds: normalizeConfigList(botConfig?.mcpServerIds ?? botConfig?.mcpServers),
+    knowledgeBaseIds: resolveConfiguredKnowledgeBaseIds(botConfig),
+    workspaceMode: resolveConfiguredWorkspaceMode(botConfig),
+    memoryEnabled: botConfig?.memoryEnabled !== false,
+    systemPrompt: String(botConfig?.systemPrompt || botConfig?.soul || botConfig?.prompt || ''),
+    systemSectionText: String(systemSectionText || ''),
+  }
+  return crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex')
+}
+
+/** 从 botConfig 与执行上下文拼装 Bot 专属系统提示词（soul + 分层 memory + 知识库 + 上下文） */
 function buildBotSystemSections(botId, botConfig = {}, context = null) {
   const parts = []
   const displayName = String(botConfig?.name || botId || 'Bot')
@@ -49,8 +96,15 @@ function buildBotSystemSections(botId, botConfig = {}, context = null) {
   const soul = String(botConfig?.systemPrompt || botConfig?.soul || botConfig?.prompt || '').trim()
   if (soul) parts.push(`## 角色设定\n${soul}`)
 
-  const memory = String(botConfig?.memory || botConfig?.memoryText || '').trim()
-  if (memory) parts.push(`## 记忆上下文\n${memory}`)
+  if (botConfig?.memoryEnabled !== false) {
+    const memory = String(botConfig?.memory || botConfig?.memoryText || '').trim()
+    if (memory) parts.push(`## 记忆上下文\n${memory}`)
+  }
+
+  const kbIds = resolveConfiguredKnowledgeBaseIds(botConfig)
+  if (kbIds.length > 0 && !soul.includes('## 绑定知识库')) {
+    parts.push(`## 绑定知识库\n${kbIds.join(', ')}`)
+  }
 
   if (context && typeof context === 'object') {
     const summary = String(context.summary || context.groupContext || context.extraSystemPrompt || '').trim()
@@ -194,7 +248,7 @@ export class DshBotRunner {
     this.config = config
     /** @type {Map<string, { jobId: string, botId: string, sessionId: string, abortController: AbortController, cancelAgent: () => void, emit: (ev: any) => void, needsInputTriggered: boolean }>} */
     this.activeJobs = new Map()
-    /** @type {Map<string, { handle: any, botId: string, lastUsedAt: number }>} */
+    /** @type {Map<string, { handle: any, botId: string, configHash: string, dshSessionId: string, state: any, lastUsedAt: number }>} */
     this.sessionHandles = new Map()
     /** @type {Map<string, (payload: any) => void>} sessionId -> needsInput handler */
     this.sessionNeedsInputHandlers = new Map()
@@ -219,6 +273,27 @@ export class DshBotRunner {
       loadedServices: loaded,
       activeJobs: this.activeJobs.size,
       cachedSessions: this.sessionHandles.size,
+    }
+  }
+
+  /**
+   * 尝试释放底层 dsh session（兼容 delete / remove / close 等不同宿主实现）。
+   * @param {string} dshSessionId
+   */
+  async releaseDshSession(dshSessionId) {
+    const id = String(dshSessionId || '').trim()
+    if (!id) return
+    const sessions = this.ctx?.sessions
+    if (!sessions || typeof sessions !== 'object') return
+    for (const method of ['delete', 'remove', 'close']) {
+      if (typeof sessions[method] === 'function') {
+        try {
+          await sessions[method](id)
+          return
+        } catch {
+          /* ignore */
+        }
+      }
     }
   }
 
@@ -340,17 +415,31 @@ export class DshBotRunner {
     this.activeJobs.set(jobId, jobEntry)
 
     const systemSectionText = buildBotSystemSections(botId, botConfig, params?.context)
+    const configHash = computeBotConfigHash(botConfig, systemSectionText)
+    const dshSessionId = `${sessionId}::${configHash.slice(0, 8)}`
     const sessionCacheKey = `${botId}::${sessionId}`
+    let registeredNeedsInputKeys = []
 
     try {
       const existing = this.sessionHandles.get(sessionCacheKey)
-      if (existing && existing.handle?.agent) {
+      if (existing && existing.handle?.agent && existing.configHash === configHash) {
         handle = existing.handle
         if (existing.state) {
           existing.state.systemSectionText = systemSectionText
         }
         existing.lastUsedAt = Date.now()
       } else {
+        if (existing) {
+          this.sessionHandles.delete(sessionCacheKey)
+          try {
+            await existing.handle?.dispose?.()
+          } catch {
+            /* ignore */
+          }
+          if (existing.dshSessionId) {
+            await this.releaseDshSession(existing.dshSessionId)
+          }
+        }
         const sessionState = { systemSectionText }
         const agentOptions = {}
         const defaultSelection = resolveDefaultModelSelection(this.ctx)
@@ -359,7 +448,8 @@ export class DshBotRunner {
         if (defaultSelection?.reasoningEffort) agentOptions.reasoningEffort = defaultSelection.reasoningEffort
 
         if (botConfig.provider) agentOptions.provider = String(botConfig.provider)
-        if (botConfig.model) agentOptions.model = String(botConfig.model)
+        const configuredModel = resolveConfiguredModel(botConfig)
+        if (configuredModel) agentOptions.model = configuredModel
         if (Number.isFinite(Number(botConfig.maxTokens)) && Number(botConfig.maxTokens) > 0) {
           agentOptions.maxTokens = Number(botConfig.maxTokens)
         }
@@ -367,13 +457,22 @@ export class DshBotRunner {
           agentOptions.reasoningEffort = botConfig.reasoningEffort
         }
 
+        const workspaceMode = resolveConfiguredWorkspaceMode(botConfig)
+        const knowledgeBaseIds = resolveConfiguredKnowledgeBaseIds(botConfig)
+        const skillIds = normalizeConfigList(botConfig?.skillIds ?? botConfig?.skills)
+        const mcpServerIds = normalizeConfigList(botConfig?.mcpServerIds ?? botConfig?.mcpServers)
+
         handle = await this.ctx.agents.create({
-          sessionId,
+          sessionId: dshSessionId,
           agentOptions,
           signal: abortController.signal,
           meta: {
             origin: 'subagent',
             cwd: typeof params?.context?.cwd === 'string' ? params.context.cwd : undefined,
+            workspaceMode,
+            knowledgeBaseIds,
+            skillIds,
+            mcpServerIds,
           },
           setup: (agentCtx) => {
             if (sessionState.systemSectionText && agentCtx?.systemPrompt) {
@@ -429,9 +528,16 @@ export class DshBotRunner {
           },
         })
 
-        // 有显式 sessionId 时按 botId::sessionId 缓存以便多轮复用，临时会话执行后释放
+        // 有显式 sessionId 时按 botId::sessionId 缓存以便多轮复用，配置指纹变化时自动重建
         if (params?.sessionId) {
-          this.sessionHandles.set(sessionCacheKey, { handle, botId, state: sessionState, lastUsedAt: Date.now() })
+          this.sessionHandles.set(sessionCacheKey, {
+            handle,
+            botId,
+            configHash,
+            dshSessionId,
+            state: sessionState,
+            lastUsedAt: Date.now(),
+          })
         } else {
           ownedTemporaryHandle = true
         }
@@ -439,7 +545,7 @@ export class DshBotRunner {
 
       const agent = handle.agent
       const scopeCtx = agent?.ctx || this.ctx
-      const targetSessionId = String(agent?.session?.id || sessionId)
+      const targetSessionId = String(agent?.session?.id || dshSessionId)
       const targetAgentId = String(agent?.id || targetSessionId)
 
       /** 严格校验流式事件是否属于当前 session/agent，防止并发执行时串台 */
@@ -511,8 +617,8 @@ export class DshBotRunner {
         }
       }
 
-      // 注册 ask_owner 挂起回调
-      this.sessionNeedsInputHandlers.set(sessionId, (payload) => {
+      // 注册 ask_owner 挂起回调（同时索引逻辑 sessionId 与底层 dshSessionId）
+      const needsInputHandler = (payload) => {
         if (needsInputTriggered) return
         needsInputTriggered = true
         jobEntry.needsInputTriggered = true
@@ -535,7 +641,11 @@ export class DshBotRunner {
         } catch {
           /* ignore */
         }
-      })
+      }
+      registeredNeedsInputKeys = [...new Set([sessionId, targetSessionId, dshSessionId].filter(Boolean))]
+      for (const key of registeredNeedsInputKeys) {
+        this.sessionNeedsInputHandlers.set(key, needsInputHandler)
+      }
 
       // 订阅流式文本增量（同时兼容 dsh 原生 agent/assistant-stream 与旧版/测试 agent/stream）
       if (typeof scopeCtx?.on === 'function') {
@@ -687,7 +797,9 @@ export class DshBotRunner {
         })
       }
     } finally {
-      this.sessionNeedsInputHandlers.delete(sessionId)
+      for (const key of registeredNeedsInputKeys) {
+        this.sessionNeedsInputHandlers.delete(key)
+      }
       this.activeJobs.delete(jobId)
       if (externalSignal) {
         externalSignal.removeEventListener('abort', onExternalAbort)
@@ -705,6 +817,7 @@ export class DshBotRunner {
         } catch {
           /* ignore */
         }
+        await this.releaseDshSession(dshSessionId)
       }
     }
   }
@@ -723,6 +836,9 @@ export class DshBotRunner {
         await item.handle?.dispose?.()
       } catch {
         /* ignore */
+      }
+      if (item.dshSessionId) {
+        await this.releaseDshSession(item.dshSessionId)
       }
     }
   }

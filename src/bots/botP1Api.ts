@@ -1,12 +1,18 @@
 import type {
   BotGroup,
   BotGroupMessage,
+  BotKnowledgeBaseOption,
+  BotMcpServerOption,
   BotMemoryOverview,
   BotMemorySearchHit,
+  BotModelOption,
+  BotOptionsResponse,
   BotProfile,
+  BotSkillOption,
   BotTrigger,
   BotTriggerRun,
   BotUpsertPayload,
+  BotWorkspaceModeOption,
   PromoteGroupMessageResult,
   SaveGroupMessageToArtifactResult,
   SendBotGroupMessageResult,
@@ -22,8 +28,54 @@ async function readJson(res: Response): Promise<Record<string, unknown>> {
 }
 
 // ============================================================================
-// 机器人花名册（Bots CRUD）
+// 机器人花名册（Bots CRUD & 表单选项）
 // ============================================================================
+
+export const DEFAULT_BOT_WORKSPACE_MODES: BotWorkspaceModeOption[] = [
+  { id: 'inherit', label: '跟随主工作区 (inherit)' },
+  { id: 'sandbox_dir', label: '独立沙箱目录 (sandbox_dir)' },
+  { id: 'git_worktree', label: '独立 Git Worktree (git_worktree)' },
+]
+
+export function getFallbackBotOptions(): BotOptionsResponse {
+  return {
+    models: [],
+    skills: [],
+    mcpServers: [],
+    knowledgeBases: [],
+    workspaceModes: DEFAULT_BOT_WORKSPACE_MODES,
+  }
+}
+
+export async function fetchBotOptionsApi(): Promise<BotOptionsResponse> {
+  try {
+    const res = await fetch('/api/bots/options')
+    const j = (await res.json().catch(() => ({}))) as Record<string, unknown>
+    if (!res.ok || j.ok === false) {
+      return getFallbackBotOptions()
+    }
+    const models = Array.isArray(j.models) ? (j.models as BotModelOption[]) : []
+    const skills = Array.isArray(j.skills) ? (j.skills as BotSkillOption[]) : []
+    const mcpServers = Array.isArray(j.mcpServers) ? (j.mcpServers as BotMcpServerOption[]) : []
+    const knowledgeBases = Array.isArray(j.knowledgeBases)
+      ? (j.knowledgeBases as BotKnowledgeBaseOption[])
+      : []
+    const rawModes = Array.isArray(j.workspaceModes)
+      ? (j.workspaceModes as BotWorkspaceModeOption[]).filter(
+          (m) => m && (m.id === 'inherit' || m.id === 'sandbox_dir' || m.id === 'git_worktree'),
+        )
+      : []
+    return {
+      models,
+      skills,
+      mcpServers,
+      knowledgeBases,
+      workspaceModes: rawModes.length > 0 ? rawModes : DEFAULT_BOT_WORKSPACE_MODES,
+    }
+  } catch {
+    return getFallbackBotOptions()
+  }
+}
 
 export async function listBotsApi(): Promise<BotProfile[]> {
   const j = await readJson(await fetch('/api/bots'))

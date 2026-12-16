@@ -14,6 +14,9 @@ export type ExpertRow = {
   mcpServerIds?: string[]
   templateId?: string
   canDelegateTo?: string[]
+  memoryEnabled?: boolean
+  knowledgeBaseIds?: string[]
+  workspaceMode?: 'inherit' | 'sandbox_dir' | 'git_worktree'
   source: 'builtin' | 'custom'
 }
 

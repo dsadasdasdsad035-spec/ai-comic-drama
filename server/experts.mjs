@@ -61,6 +61,18 @@ function normalizeOptionalId(val, maxLen = 120) {
   return s ? s.slice(0, maxLen) : ''
 }
 
+const WORKSPACE_MODES = new Set(['inherit', 'sandbox_dir', 'git_worktree'])
+
+function normalizeWorkspaceMode(val) {
+  const s = String(val || '').trim()
+  return WORKSPACE_MODES.has(s) ? s : 'inherit'
+}
+
+function normalizeMemoryEnabled(val) {
+  if (val === undefined || val === null) return true
+  return Boolean(val)
+}
+
 function readBuiltinExpert(dir, id) {
   const manifestPath = path.join(dir, 'manifest.json')
   const soulPath = path.join(dir, 'soul.md')
@@ -73,6 +85,9 @@ function readBuiltinExpert(dir, id) {
   const defaultKbId = normalizeOptionalId(manifest.defaultKbId, 160)
   const mcpServerIds = normalizeStringList(manifest.mcpServerIds)
   const canDelegateTo = normalizeStringList(manifest.canDelegateTo)
+  const memoryEnabled = normalizeMemoryEnabled(manifest.memoryEnabled)
+  const knowledgeBaseIds = normalizeStringList(manifest.knowledgeBaseIds)
+  const workspaceMode = normalizeWorkspaceMode(manifest.workspaceMode)
   return {
     id: expertId,
     name: String(manifest.name || expertId),
@@ -86,6 +101,9 @@ function readBuiltinExpert(dir, id) {
     ...(defaultKbId ? { defaultKbId } : {}),
     ...(mcpServerIds.length ? { mcpServerIds } : {}),
     ...(canDelegateTo.length ? { canDelegateTo } : {}),
+    memoryEnabled,
+    knowledgeBaseIds,
+    workspaceMode,
     source: 'builtin',
   }
 }
@@ -152,6 +170,9 @@ function writeExpertFiles(expert) {
   const templateId = normalizeOptionalId(expert.templateId, 80)
   const mcpServerIds = normalizeStringList(expert.mcpServerIds)
   const canDelegateTo = normalizeStringList(expert.canDelegateTo)
+  const memoryEnabled = normalizeMemoryEnabled(expert.memoryEnabled)
+  const knowledgeBaseIds = normalizeStringList(expert.knowledgeBaseIds)
+  const workspaceMode = normalizeWorkspaceMode(expert.workspaceMode)
   const iconUrl = String(expert.iconUrl || '').trim().slice(0, 2000)
   const imageDescription = String(expert.imageDescription || '').slice(0, 500)
   const manifest = {
@@ -167,6 +188,9 @@ function writeExpertFiles(expert) {
     ...(mcpServerIds.length ? { mcpServerIds } : {}),
     ...(templateId ? { templateId } : {}),
     ...(canDelegateTo.length ? { canDelegateTo } : {}),
+    memoryEnabled,
+    knowledgeBaseIds,
+    workspaceMode,
     source: 'custom',
   }
   fs.writeFileSync(path.join(dir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
@@ -204,6 +228,9 @@ function readCustomExperts() {
     const templateId = normalizeOptionalId(manifest.templateId, 80)
     const mcpServerIds = normalizeStringList(manifest.mcpServerIds)
     const canDelegateTo = normalizeStringList(manifest.canDelegateTo)
+    const memoryEnabled = normalizeMemoryEnabled(manifest.memoryEnabled)
+    const knowledgeBaseIds = normalizeStringList(manifest.knowledgeBaseIds)
+    const workspaceMode = normalizeWorkspaceMode(manifest.workspaceMode)
     out.push({
       id,
       name: String(manifest.name || id),
@@ -218,6 +245,9 @@ function readCustomExperts() {
       ...(mcpServerIds.length ? { mcpServerIds } : {}),
       ...(templateId ? { templateId } : {}),
       ...(canDelegateTo.length ? { canDelegateTo } : {}),
+      memoryEnabled,
+      knowledgeBaseIds,
+      workspaceMode,
       source: 'custom',
     })
   }
@@ -248,6 +278,9 @@ function normalizeCustomRow(row, builtinIds) {
   const templateId = normalizeOptionalId(row.templateId, 80)
   const mcpServerIds = normalizeStringList(row.mcpServerIds ?? row.mcpServers)
   const canDelegateTo = normalizeStringList(row.canDelegateTo)
+  const memoryEnabled = normalizeMemoryEnabled(row.memoryEnabled)
+  const knowledgeBaseIds = normalizeStringList(row.knowledgeBaseIds)
+  const workspaceMode = normalizeWorkspaceMode(row.workspaceMode)
   const skillIds = Array.isArray(row.skillIds ?? row.skills) ? (row.skillIds ?? row.skills).map(String) : []
   const toolIds = Array.isArray(row.toolIds ?? row.allowedTools) ? (row.toolIds ?? row.allowedTools).map(String) : []
   const soul = String(row.soul ?? row.systemPrompt ?? '')
@@ -265,6 +298,9 @@ function normalizeCustomRow(row, builtinIds) {
     ...(mcpServerIds.length ? { mcpServerIds } : {}),
     ...(templateId ? { templateId } : {}),
     ...(canDelegateTo.length ? { canDelegateTo } : {}),
+    memoryEnabled,
+    knowledgeBaseIds,
+    workspaceMode,
   }
 }
 
@@ -337,6 +373,9 @@ export function updateCustomExpert(id, patch = {}) {
       : {}),
     ...(patch.templateId !== undefined ? { templateId: patch.templateId } : {}),
     ...(patch.canDelegateTo !== undefined ? { canDelegateTo: patch.canDelegateTo } : {}),
+    ...(patch.memoryEnabled !== undefined ? { memoryEnabled: patch.memoryEnabled } : {}),
+    ...(patch.knowledgeBaseIds !== undefined ? { knowledgeBaseIds: patch.knowledgeBaseIds } : {}),
+    ...(patch.workspaceMode !== undefined ? { workspaceMode: patch.workspaceMode } : {}),
     id: safe,
   }
   const next = normalizeCustomRow(merged, builtinIds)
@@ -429,6 +468,9 @@ export function deriveBotFromTemplate(templateId, { id, name } = {}) {
     ...(tpl.defaultKbId ? { defaultKbId: tpl.defaultKbId } : {}),
     ...(tpl.mcpServerIds?.length ? { mcpServerIds: [...tpl.mcpServerIds] } : {}),
     ...(tpl.canDelegateTo?.length ? { canDelegateTo: [...tpl.canDelegateTo] } : {}),
+    memoryEnabled: normalizeMemoryEnabled(tpl.memoryEnabled),
+    knowledgeBaseIds: normalizeStringList(tpl.knowledgeBaseIds),
+    workspaceMode: normalizeWorkspaceMode(tpl.workspaceMode),
     templateId: tpl.id,
     source: 'custom',
   }

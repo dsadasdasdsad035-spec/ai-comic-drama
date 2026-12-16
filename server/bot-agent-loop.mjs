@@ -45,15 +45,41 @@ export const ASK_OWNER_TOOL_SCHEMA = {
   },
 }
 
+function normalizeIdList(val) {
+  if (!Array.isArray(val)) return []
+  return [...new Set(val.map((v) => String(v || '').trim()).filter(Boolean))]
+}
+
+function resolveKnowledgeBaseIds(bot) {
+  const list = normalizeIdList(bot?.knowledgeBaseIds)
+  const defaultKb = String(bot?.defaultKbId || '').trim()
+  if (defaultKb && !list.includes(defaultKb)) {
+    list.unshift(defaultKb)
+  }
+  return list
+}
+
 export function buildBotSystemPrompt(bot) {
   const base = bot?.soul || `你是 ${bot?.name || bot?.id || 'Bot'}。`
   const parts = [base]
-  const memory = bot?.id ? readBotMemory(bot.id).trim() : ''
-  if (memory) {
-    parts.push(`## 长期记忆（Memory Journal）\n${memory}`)
+  const memoryEnabled = bot?.memoryEnabled !== false
+  if (memoryEnabled) {
+    const memory = bot?.id ? readBotMemory(bot.id).trim() : ''
+    if (memory) {
+      parts.push(`## 长期记忆（Memory Journal）\n${memory}`)
+    }
   }
-  if (Array.isArray(bot?.skillIds) && bot.skillIds.length > 0 && !bot.skillIds.includes('*')) {
-    parts.push(`## 绑定技能\n${bot.skillIds.join(', ')}`)
+  const skillIds = normalizeIdList(bot?.skillIds ?? bot?.skills)
+  if (skillIds.length > 0 && !skillIds.includes('*')) {
+    parts.push(`## 绑定技能\n${skillIds.join(', ')}`)
+  }
+  const mcpServerIds = normalizeIdList(bot?.mcpServerIds ?? bot?.mcpServers)
+  if (mcpServerIds.length > 0) {
+    parts.push(`## 绑定 MCP 服务\n${mcpServerIds.join(', ')}`)
+  }
+  const knowledgeBaseIds = resolveKnowledgeBaseIds(bot)
+  if (knowledgeBaseIds.length > 0) {
+    parts.push(`## 绑定知识库\n${knowledgeBaseIds.join(', ')}`)
   }
   return parts.join('\n\n')
 }
@@ -113,16 +139,28 @@ export async function runBotAgentLoop({
       ? compactMessagesIfNeeded(initialMessages, maxContextChars)
       : null
 
+  const resolvedModelId = String(bot?.modelId ?? bot?.model ?? '').trim()
+  const resolvedSkillIds = normalizeIdList(bot?.skillIds ?? bot?.skills)
+  const resolvedMcpServerIds = normalizeIdList(bot?.mcpServerIds ?? bot?.mcpServers)
+  const resolvedToolIds = normalizeIdList(bot?.toolIds ?? bot?.allowedTools)
+  const resolvedKnowledgeBaseIds = resolveKnowledgeBaseIds(bot)
+  const resolvedWorkspaceMode = String(bot?.workspaceMode || 'inherit').trim() || 'inherit'
+  const resolvedMemoryEnabled = bot?.memoryEnabled !== false
+
   const botConfig = {
     id: String(bot?.id || ''),
     name: String(bot?.name || bot?.id || ''),
-    modelId: String(bot?.modelId || 'default'),
+    modelId: resolvedModelId || 'default',
+    ...(resolvedModelId && resolvedModelId !== 'default' ? { model: resolvedModelId } : {}),
     soul: String(bot?.soul || ''),
     systemPrompt: buildBotSystemPrompt(bot),
-    toolIds: Array.isArray(bot?.toolIds) ? bot.toolIds : [],
-    skillIds: Array.isArray(bot?.skillIds) ? bot.skillIds : [],
-    mcpServerIds: Array.isArray(bot?.mcpServerIds) ? bot.mcpServerIds : [],
+    toolIds: resolvedToolIds,
+    skillIds: resolvedSkillIds,
+    mcpServerIds: resolvedMcpServerIds,
     defaultKbId: String(bot?.defaultKbId || ''),
+    knowledgeBaseIds: resolvedKnowledgeBaseIds,
+    memoryEnabled: resolvedMemoryEnabled,
+    workspaceMode: resolvedWorkspaceMode,
   }
 
   return executeDshBot({

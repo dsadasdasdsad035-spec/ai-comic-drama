@@ -5619,6 +5619,113 @@ export function createAppHandler({ root }: { root: string }) {
           return
         }
 
+        if (url === '/api/bots/options' && req.method === 'GET') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          const rootDir = resolveRoot(root)
+          let models: Array<{ id: string; label: string; provider?: string; isDefault?: boolean }> = []
+          let skills: Array<{ id: string; name: string; description?: string }> = []
+          let mcpServers: Array<{ id: string; name: string; transport?: string; status?: string }> = []
+          let knowledgeBases: Array<{ id: string; name: string; docCount?: number }> = []
+          const workspaceModes = [
+            { id: 'inherit', label: '继承默认工作区' },
+            { id: 'sandbox_dir', label: '独立沙箱目录' },
+            { id: 'git_worktree', label: 'Git Worktree 隔离' },
+          ]
+
+          try {
+            dbPath(rootDir)
+            const s = getAppSettings()
+            const providerLabelById = new Map((s.providers || []).map((p) => [p.id, String(p.label || p.id)]))
+            const runnableText = (s.models || []).filter((m) => hasTextCap(m) && isRunnableModel(m))
+            const candidates = runnableText.length ? runnableText : (s.models || []).filter((m) => hasTextCap(m))
+            const candidateKeys = new Set(candidates.map((m) => m.key))
+            const creativeKey = String(s.stageModels?.creative || '').trim()
+            const defaultTextKey = String(s.defaults?.text || '').trim()
+            const defaultKey = candidateKeys.has(creativeKey)
+              ? creativeKey
+              : candidateKeys.has(defaultTextKey)
+                ? defaultTextKey
+                : candidates[0]?.key || ''
+            models = candidates.map((m) => {
+              const providerId = String(m.provider || '').trim()
+              const provider = providerId ? providerLabelById.get(providerId) || providerId : ''
+              return {
+                id: m.key,
+                label: String(m.label || m.model || m.key),
+                ...(provider ? { provider } : {}),
+                isDefault: m.key === defaultKey,
+              }
+            })
+          } catch {
+            models = []
+          }
+
+          try {
+            dbPath(rootDir)
+            const installs = listSkillInstalls()
+            const disk = listSkillFiles(root)
+            const catalog = mergeSkillCatalog(disk.skills, installs)
+            skills = catalog.map((entry: { id: string; text: string }) => {
+              let name = entry.id
+              let description = ''
+              try {
+                const parsed = parseSkillText(entry.id, entry.text || '')
+                if (parsed?.manifest?.name) name = String(parsed.manifest.name).trim() || entry.id
+                if (parsed?.manifest?.description) description = String(parsed.manifest.description).trim()
+              } catch {
+                /* ignore parse failure */
+              }
+              return {
+                id: entry.id,
+                name,
+                ...(description ? { description } : {}),
+              }
+            })
+          } catch {
+            skills = []
+          }
+
+          try {
+            mcpServers = listMcpServers().map((srv: any) => ({
+              id: String(srv.id),
+              name: String(srv.name || srv.id),
+              ...(srv.transport ? { transport: String(srv.transport) } : {}),
+              status: srv.enabled === false ? 'disabled' : 'enabled',
+            }))
+          } catch {
+            mcpServers = []
+          }
+
+          try {
+            const db = openDatabase(rootDir)
+            const bases = listKnowledgeBases(db)
+            knowledgeBases = await Promise.all(
+              bases.map(async (base: any) => {
+                const slug = baseSlugOf(base)
+                let docCount: number | undefined
+                if (slug) {
+                  try {
+                    const detail = await kbClient.listDocs(slug)
+                    docCount = Number(detail?.docCount) || 0
+                  } catch {
+                    docCount = undefined
+                  }
+                }
+                return {
+                  id: String(base.id || slug || ''),
+                  name: String(base.name || base.id || slug || ''),
+                  ...(docCount !== undefined ? { docCount } : {}),
+                }
+              }),
+            )
+          } catch {
+            knowledgeBases = []
+          }
+
+          res.end(JSON.stringify({ ok: true, models, skills, mcpServers, knowledgeBases, workspaceModes }))
+          return
+        }
+
         if (url === '/api/bots/templates' && req.method === 'GET') {
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           try {
@@ -5720,6 +5827,9 @@ export function createAppHandler({ root }: { root: string }) {
             if (parts.length === 0 && req.method === 'POST') {
               const body = await readJson(req)
               const bot = createCustomExpert(body || {})
+              if (typeof body?.initialMemory === 'string' && body.initialMemory.trim()) {
+                writeBotMemory(bot.id, body.initialMemory)
+              }
               notifySettingsChanged('experts')
               res.statusCode = 201
               res.end(JSON.stringify({ ok: true, bot }))

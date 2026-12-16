@@ -2,7 +2,52 @@ import type { BotItem } from './botTaskTypes'
 import type { BotArtifact } from './botP2Types'
 import type { CreativeExpert } from '../creative/expertTypes'
 
-export type BotProfile = CreativeExpert
+export type BotWorkspaceMode = 'inherit' | 'sandbox_dir' | 'git_worktree'
+
+export interface BotModelOption {
+  id: string
+  label: string
+  provider?: string
+  isDefault?: boolean
+}
+
+export interface BotSkillOption {
+  id: string
+  name: string
+  description?: string
+}
+
+export interface BotMcpServerOption {
+  id: string
+  name: string
+  transport?: string
+  status?: string
+}
+
+export interface BotKnowledgeBaseOption {
+  id: string
+  name: string
+  docCount?: number
+}
+
+export interface BotWorkspaceModeOption {
+  id: BotWorkspaceMode
+  label: string
+}
+
+export interface BotOptionsResponse {
+  models: BotModelOption[]
+  skills: BotSkillOption[]
+  mcpServers: BotMcpServerOption[]
+  knowledgeBases: BotKnowledgeBaseOption[]
+  workspaceModes: BotWorkspaceModeOption[]
+}
+
+export type BotProfile = CreativeExpert & {
+  memoryEnabled?: boolean
+  knowledgeBaseIds?: string[]
+  workspaceMode?: BotWorkspaceMode
+}
 
 export interface BotUpsertPayload {
   id?: string
@@ -14,6 +59,10 @@ export interface BotUpsertPayload {
   mcpServerIds?: string[]
   toolIds?: string[]
   defaultKbId?: string
+  knowledgeBaseIds?: string[]
+  memoryEnabled?: boolean
+  workspaceMode?: BotWorkspaceMode
+  initialMemory?: string
   iconUrl?: string
   imageDescription?: string
   canDelegateTo?: string[]

@@ -16,6 +16,7 @@ process.env.SB_STATE_ROOT = tmpState
 const { createAppHandler } = await import('./server-build/app.mjs')
 const { createBotGroup, listBotGroupMessages, sendBotGroupMessage } = await import('./server/bot-group-chat.mjs')
 const { listBotEventsAfter } = await import('./server/bot-db.mjs')
+const { readBotMemory, botMemoryPath } = await import('./server/bot-memory.mjs')
 
 const app = createAppHandler({ root: process.cwd() })
 const server = http.createServer(app)
@@ -36,6 +37,27 @@ async function reqJson(method, urlPath, body) {
 try {
   console.log('=== verify-bots-crud-and-group-ops.mjs 开始验收 ===')
 
+  // 0. GET /api/bots/options 选项聚合接口
+  const optsRes = await reqJson('GET', '/api/bots/options')
+  assert.equal(optsRes.status, 200, 'GET /api/bots/options 应返回 200')
+  assert.equal(optsRes.data.ok, true)
+  assert.ok(Array.isArray(optsRes.data.models), 'options.models 应为数组')
+  assert.ok(Array.isArray(optsRes.data.skills), 'options.skills 应为数组')
+  assert.ok(Array.isArray(optsRes.data.mcpServers), 'options.mcpServers 应为数组')
+  assert.ok(Array.isArray(optsRes.data.knowledgeBases), 'options.knowledgeBases 应为数组')
+  assert.deepEqual(optsRes.data.workspaceModes, [
+    { id: 'inherit', label: '继承默认工作区' },
+    { id: 'sandbox_dir', label: '独立沙箱目录' },
+    { id: 'git_worktree', label: 'Git Worktree 隔离' },
+  ])
+  for (const m of optsRes.data.models) {
+    assert.ok(typeof m.id === 'string' && m.id.length > 0 && typeof m.label === 'string')
+  }
+  for (const s of optsRes.data.skills) {
+    assert.ok(typeof s.id === 'string' && s.id.length > 0 && typeof s.name === 'string')
+  }
+  console.log('  [PASS] GET /api/bots/options 返回结构断言通过')
+
   // 1. /api/bots 列表与内置 Bot 保护
   const list1 = await reqJson('GET', '/api/bots')
   assert.equal(list1.status, 200)
@@ -53,7 +75,7 @@ try {
   assert.equal(patchBuiltin.status, 403, '直接修改内置 Bot 应返回 403')
   console.log('  [PASS] 内置 Bot 列表与 403 删除/修改保护通过')
 
-  // 2. 创建、查询、PATCH/PUT 修改、删除自定义 Bot（含字段别名兼容）
+  // 2. 创建、查询、PATCH/PUT 修改、删除自定义 Bot（含字段别名兼容、新字段持久化与 initialMemory 写入）
   const created = await reqJson('POST', '/api/bots', {
     id: 'qa-bot-alpha',
     name: '测试审查官',
@@ -63,6 +85,10 @@ try {
     skills: ['skill-qa', 'skill-review'],
     mcpServers: ['mcp-git'],
     allowedTools: ['read_file', 'run_command'],
+    memoryEnabled: false,
+    knowledgeBaseIds: ['kb-alpha', 'kb-beta'],
+    workspaceMode: 'sandbox_dir',
+    initialMemory: '# 核心记忆\n- 严格检查边界条件\n- 输出中文结论',
   })
   assert.equal(created.status, 201)
   assert.equal(created.data.ok, true)
@@ -72,23 +98,50 @@ try {
   assert.deepEqual(created.data.bot.skillIds, ['skill-qa', 'skill-review'])
   assert.deepEqual(created.data.bot.mcpServerIds, ['mcp-git'])
   assert.deepEqual(created.data.bot.toolIds, ['read_file', 'run_command'])
+  assert.equal(created.data.bot.memoryEnabled, false)
+  assert.deepEqual(created.data.bot.knowledgeBaseIds, ['kb-alpha', 'kb-beta'])
+  assert.equal(created.data.bot.workspaceMode, 'sandbox_dir')
   assert.equal(created.data.bot.source, 'custom')
+
+  // 校验 initialMemory 已自动写入 MEMORY.md
+  assert.ok(fs.existsSync(botMemoryPath('qa-bot-alpha')), '传入 initialMemory 后应生成 MEMORY.md')
+  assert.equal(readBotMemory('qa-bot-alpha'), '# 核心记忆\n- 严格检查边界条件\n- 输出中文结论')
+
+  // 校验默认新字段（未传时 memoryEnabled=true, knowledgeBaseIds=[], workspaceMode='inherit'）
+  const createdDefault = await reqJson('POST', '/api/bots', {
+    id: 'qa-bot-defaults',
+    name: '默认配置 Bot',
+  })
+  assert.equal(createdDefault.status, 201)
+  assert.equal(createdDefault.data.bot.memoryEnabled, true)
+  assert.deepEqual(createdDefault.data.bot.knowledgeBaseIds, [])
+  assert.equal(createdDefault.data.bot.workspaceMode, 'inherit')
+  await reqJson('DELETE', '/api/bots/qa-bot-defaults')
 
   // 兼容 /api/experts/:id 立即生效
   const viaExperts = await reqJson('GET', '/api/experts/qa-bot-alpha')
   assert.equal(viaExperts.status, 200)
   assert.equal(viaExperts.data.expert.name, '测试审查官')
+  assert.equal(viaExperts.data.expert.memoryEnabled, false)
+  assert.deepEqual(viaExperts.data.expert.knowledgeBaseIds, ['kb-alpha', 'kb-beta'])
+  assert.equal(viaExperts.data.expert.workspaceMode, 'sandbox_dir')
 
   // PATCH 部分更新
   const patched = await reqJson('PATCH', '/api/bots/qa-bot-alpha', {
     name: '高级审查官',
     model: 'claude-3-7-sonnet',
     mcpServers: ['mcp-git', 'mcp-db'],
+    memoryEnabled: true,
+    knowledgeBaseIds: ['kb-gamma'],
+    workspaceMode: 'git_worktree',
   })
   assert.equal(patched.status, 200)
   assert.equal(patched.data.bot.name, '高级审查官')
   assert.equal(patched.data.bot.modelId, 'claude-3-7-sonnet')
   assert.deepEqual(patched.data.bot.mcpServerIds, ['mcp-git', 'mcp-db'])
+  assert.equal(patched.data.bot.memoryEnabled, true)
+  assert.deepEqual(patched.data.bot.knowledgeBaseIds, ['kb-gamma'])
+  assert.equal(patched.data.bot.workspaceMode, 'git_worktree')
   assert.equal(patched.data.bot.soul, '你是严格的 QA 审查官。', '未传字段应保持原值')
 
   // PUT 更新
@@ -180,7 +233,7 @@ try {
   assert.ok(warnEvent.payload?.relayWarning?.includes('循环接力'))
   console.log('  [PASS] 群聊循环接力拦截与 relayWarning（响应体 + reply + SSE 事件）透传通过')
 
-  console.log('=== verify-bots-crud-and-group-ops.mjs 全部通过（4 组断言）===')
+  console.log('=== verify-bots-crud-and-group-ops.mjs 全部通过（5 组断言）===')
 } finally {
   server.close()
   fs.rmSync(tmpState, { recursive: true, force: true })

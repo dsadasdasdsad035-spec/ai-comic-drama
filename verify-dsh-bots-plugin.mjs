@@ -39,7 +39,8 @@ const {
 } = await import('./server/bot-orchestrator.mjs')
 const { createBotGroup, sendBotGroupMessage } = await import('./server/bot-group-chat.mjs')
 const { subscribeBotEvents } = await import('./server/bot-event-bus.mjs')
-const { listAllExperts } = await import('./server/experts.mjs')
+const { listAllExperts, createCustomExpert, updateCustomExpert, deleteCustomExpert } = await import('./server/experts.mjs')
+const { writeBotMemory } = await import('./server/bot-memory.mjs')
 const { DshBotRunner } = await import('./server/dsh-plugins/bots-runtime/dsh-runner.mjs')
 const { registerInternalBotRoutes } = await import('./server/dsh-plugins/bots-runtime/internal-routes.mjs')
 
@@ -329,6 +330,10 @@ try {
   const emitCtxEvent = (name, ...args) => {
     for (const fn of eventListeners.get(name) || []) fn(...args)
   }
+  const createdAgents = []
+  const registeredSessions = new Set()
+  const deletedSessionIds = []
+  let disposedAgentsCount = 0
   const fakeCordisCtx = {
     webServer: {
       register(route) {
@@ -342,12 +347,46 @@ try {
       return () => eventListeners.get(name)?.delete(fn)
     },
     tools: {},
-    sessions: {},
+    sessions: {
+      delete(id) {
+        deletedSessionIds.push(String(id))
+        // 模拟真实 dsh 即使调用 delete 仍可能保留历史 session 记录（或异步清理）的情况：
+        // 只要不从 registeredSessions 中移除，复用相同 sessionId 依然会抛出 already exists
+      },
+    },
     agentLoop: {},
     systemPrompt: {},
     agents: {
       async create(opts) {
         const agentId = opts?.sessionId || opts?.session?.id || 'agent-real-1'
+        if (registeredSessions.has(agentId)) {
+          throw new Error(`session "${agentId}" already exists`)
+        }
+        registeredSessions.add(agentId)
+        let capturedSystemPromptFn = null
+        let capturedAllowedTools = null
+        if (typeof opts?.setup === 'function') {
+          opts.setup({
+            systemPrompt: {
+              section(def) {
+                capturedSystemPromptFn = def?.text || null
+              },
+            },
+            tools: {
+              restrict(def) {
+                capturedAllowedTools = def?.allow || null
+              },
+            },
+          })
+        }
+        const record = {
+          sessionId: agentId,
+          agentOptions: { ...(opts?.agentOptions || {}) },
+          meta: { ...(opts?.meta || {}) },
+          getSystemPrompt: () => (typeof capturedSystemPromptFn === 'function' ? capturedSystemPromptFn() : ''),
+          allowedTools: capturedAllowedTools,
+        }
+        createdAgents.push(record)
         let idleResolve = null
         let cancelled = false
         let pendingTimer = null
@@ -423,7 +462,12 @@ try {
             })
           },
         }
-        return { agent, dispose: async () => {} }
+        return {
+          agent,
+          dispose: async () => {
+            disposedAgentsCount += 1
+          },
+        }
       },
     },
   }
@@ -499,6 +543,121 @@ try {
     assert.equal(cancelResReal.cancelled, false)
 
     ok('真实轨道 A 插件联调：health / 401 鉴权 / execute NDJSON / needs_input / cancel 全部通过')
+
+    // 4f. 动态生效（免重启）：修改 SOUL / model / memoryEnabled / knowledgeBaseIds / skills / mcpServers / workspaceMode
+    const dynBotId = 'dyn-hot-reload-bot'
+    createCustomExpert({
+      id: dynBotId,
+      name: '动态配置测试员V1',
+      soul: '你是初版审核员 SOUL_V1。',
+      model: 'model-v1',
+      skills: ['skill-v1'],
+      mcpServers: ['mcp-v1'],
+      allowedTools: ['read_file'],
+      knowledgeBaseIds: ['kb-v1'],
+      workspaceMode: 'sandbox_dir',
+      memoryEnabled: true,
+    })
+    writeBotMemory(dynBotId, 'SECRET_MEMORY_TOKEN_2026')
+    try {
+      const baseCreatedLen = createdAgents.length
+      const baseDisposed = disposedAgentsCount
+      const dynSessionId = 'sess-dyn-hot-reload'
+
+      // 第 1 次调用：创建 session 并缓存
+      const r1 = await delegateToBot({
+        botId: dynBotId,
+        task: '第一次任务',
+        sessionId: dynSessionId,
+      })
+      assert.equal(r1.ok, true)
+      assert.equal(createdAgents.length, baseCreatedLen + 1, '首次调用应创建 1 个 agent/session')
+      assert.equal(disposedAgentsCount, baseDisposed)
+      const rec1 = createdAgents[createdAgents.length - 1]
+      assert.ok(rec1.sessionId.startsWith(`${dynSessionId}::`), '底层 dshSessionId 应拼接 configHash 短前缀')
+      assert.equal(rec1.agentOptions.model, 'model-v1')
+      assert.equal(rec1.meta.workspaceMode, 'sandbox_dir')
+      assert.deepEqual(rec1.meta.knowledgeBaseIds, ['kb-v1'])
+      assert.deepEqual(rec1.meta.skillIds, ['skill-v1'])
+      assert.deepEqual(rec1.meta.mcpServerIds, ['mcp-v1'])
+      assert.deepEqual(rec1.allowedTools, ['read_file'])
+      const sp1 = rec1.getSystemPrompt()
+      assert.ok(sp1.includes('动态配置测试员V1'))
+      assert.ok(sp1.includes('SOUL_V1'))
+      assert.ok(sp1.includes('SECRET_MEMORY_TOKEN_2026'), 'memoryEnabled=true 时应注入 MEMORY.md')
+      assert.ok(sp1.includes('kb-v1'))
+      assert.ok(sp1.includes('skill-v1'))
+      assert.ok(sp1.includes('mcp-v1'))
+
+      // 第 2 次调用：配置未变，应命中缓存
+      const r2 = await delegateToBot({
+        botId: dynBotId,
+        task: '第二次任务（配置未变）',
+        sessionId: dynSessionId,
+      })
+      assert.equal(r2.ok, true)
+      assert.equal(createdAgents.length, baseCreatedLen + 1, '配置未变时应复用 session 缓存')
+      assert.equal(disposedAgentsCount, baseDisposed)
+
+      // 修改全部关键字段（含 memoryEnabled=false），不重启，立即执行第 3 次
+      updateCustomExpert(dynBotId, {
+        name: '动态配置测试员V2',
+        soul: '你是新版审核员 SOUL_V2。',
+        model: 'model-v2',
+        skills: ['skill-v2'],
+        mcpServers: ['mcp-v2'],
+        allowedTools: ['read_file', 'run_command'],
+        knowledgeBaseIds: ['kb-v2'],
+        workspaceMode: 'git_worktree',
+        memoryEnabled: false,
+      })
+
+      const r3 = await delegateToBot({
+        botId: dynBotId,
+        task: '第三次任务（全量修改后）',
+        sessionId: dynSessionId,
+      })
+      assert.equal(r3.ok, true)
+      assert.equal(createdAgents.length, baseCreatedLen + 2, '配置变更后应自动失效旧缓存并重建 agent/session')
+      assert.equal(disposedAgentsCount, baseDisposed + 1, '旧缓存 handle 应被 dispose')
+      const rec3 = createdAgents[createdAgents.length - 1]
+      assert.ok(rec3.sessionId.startsWith(`${dynSessionId}::`), '重建后的底层 dshSessionId 应拼接新 configHash 短前缀')
+      assert.notEqual(rec3.sessionId, rec1.sessionId, '配置变更后底层 dshSessionId 应变化以避免 already exists')
+      assert.ok(deletedSessionIds.includes(rec1.sessionId), '配置变更后应尝试清理/释放旧 dsh session')
+      assert.equal(rec3.agentOptions.model, 'model-v2')
+      assert.equal(rec3.meta.workspaceMode, 'git_worktree')
+      assert.deepEqual(rec3.meta.knowledgeBaseIds, ['kb-v2'])
+      assert.deepEqual(rec3.meta.skillIds, ['skill-v2'])
+      assert.deepEqual(rec3.meta.mcpServerIds, ['mcp-v2'])
+      assert.deepEqual(rec3.allowedTools, ['read_file', 'run_command'])
+      const sp3 = rec3.getSystemPrompt()
+      assert.ok(sp3.includes('动态配置测试员V2'))
+      assert.ok(sp3.includes('SOUL_V2'))
+      assert.ok(!sp3.includes('SOUL_V1'), '不应残留旧 SOUL')
+      assert.ok(!sp3.includes('SECRET_MEMORY_TOKEN_2026'), 'memoryEnabled=false 时不得注入 MEMORY.md')
+      assert.ok(sp3.includes('kb-v2'))
+      assert.ok(sp3.includes('skill-v2'))
+      assert.ok(sp3.includes('mcp-v2'))
+
+      // 重新开启 memoryEnabled=true，确认缓存再次刷新并恢复注入记忆
+      updateCustomExpert(dynBotId, { memoryEnabled: true })
+      const r4 = await delegateToBot({
+        botId: dynBotId,
+        task: '第四次任务（恢复记忆）',
+        sessionId: dynSessionId,
+      })
+      assert.equal(r4.ok, true)
+      assert.equal(createdAgents.length, baseCreatedLen + 3)
+      assert.equal(disposedAgentsCount, baseDisposed + 2)
+      const sp4 = createdAgents[createdAgents.length - 1].getSystemPrompt()
+      assert.ok(sp4.includes('SECRET_MEMORY_TOKEN_2026'), 'memoryEnabled 恢复为 true 后应重新注入最新记忆')
+
+      ok('动态生效（免重启）：SOUL/model/memoryEnabled/knowledgeBaseIds/skills/mcpServers/workspaceMode 实时生效且缓存自动刷新')
+    } finally {
+      try {
+        deleteCustomExpert(dynBotId)
+      } catch {}
+    }
   } finally {
     clearDshBotsHostResolver()
     disposeRealRoutes()

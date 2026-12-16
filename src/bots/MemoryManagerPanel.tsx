@@ -74,10 +74,12 @@ function formatKb(bytes: number): string {
 
 export interface MemoryManagerPanelProps {
   experts: CreativeExpert[]
+  /** 外部跳转传入的初始选中 Bot ID */
+  initialBotId?: string
 }
 
-export default function MemoryManagerPanel({ experts }: MemoryManagerPanelProps) {
-  const [botId, setBotId] = useState<string>(() => experts[0]?.id || 'director')
+export default function MemoryManagerPanel({ experts, initialBotId }: MemoryManagerPanelProps) {
+  const [botId, setBotId] = useState<string>(() => initialBotId || experts[0]?.id || 'director')
   const [overview, setOverview] = useState<BotMemoryOverview | null>(null)
   const [activeTab, setActiveTab] = useState<LayerTab>('core')
   const [selectedTopic, setSelectedTopic] = useState('')
@@ -134,6 +136,14 @@ export default function MemoryManagerPanel({ experts }: MemoryManagerPanelProps)
       setLoading(false)
     }
   }, [])
+
+  useEffect(() => {
+    if (initialBotId && initialBotId !== botId) {
+      setBotId(initialBotId)
+      setSearchQuery('')
+      setSearchHits(null)
+    }
+  }, [initialBotId])
 
   useEffect(() => {
     void loadOverview(botId)

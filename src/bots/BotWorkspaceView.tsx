@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Bot, Brain, Clock, FolderOpen, MessagesSquare, Plug, Radar } from 'lucide-react'
-import type { CreativeExpert } from '../creative/expertTypes'
+import type { BotProfile } from './botP1Types'
 import { listBotsApi } from './botP1Api'
 import { listBotArtifactsApi } from './botP2Api'
 import { subscribeBotEventFrames, useBotTaskStore } from './botTaskApi'
@@ -18,7 +18,8 @@ type BotTabKey = 'groups' | 'roster' | 'triggers' | 'memory' | 'connectors' | 'l
 
 export default function BotWorkspaceView() {
   const [activeTab, setActiveTab] = useState<BotTabKey>('groups')
-  const [experts, setExperts] = useState<CreativeExpert[]>([])
+  const [experts, setExperts] = useState<BotProfile[]>([])
+  const [memoryTargetBotId, setMemoryTargetBotId] = useState<string | null>(null)
   const [selectedItemId, setSelectedItemId] = useState<number | null>(null)
   const [artifactDrawerOpen, setArtifactDrawerOpen] = useState(false)
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null)
@@ -60,6 +61,11 @@ export default function BotWorkspaceView() {
   const handleOpenArtifact = useCallback((artifactId: string) => {
     setSelectedArtifactId(artifactId)
     setArtifactDrawerOpen(true)
+  }, [])
+
+  const handleOpenMemory = useCallback((botId: string) => {
+    setMemoryTargetBotId(botId)
+    setActiveTab('memory')
   }, [])
 
   return (
@@ -159,10 +165,19 @@ export default function BotWorkspaceView() {
           />
         )}
         {activeTab === 'roster' && (
-          <BotRosterPanel bots={experts} onBotsChanged={refreshBots} />
+          <BotRosterPanel
+            bots={experts}
+            onBotsChanged={refreshBots}
+            onOpenMemory={handleOpenMemory}
+          />
         )}
         {activeTab === 'triggers' && <TriggerManagerPanel experts={experts} />}
-        {activeTab === 'memory' && <MemoryManagerPanel experts={experts} />}
+        {activeTab === 'memory' && (
+          <MemoryManagerPanel
+            experts={experts}
+            initialBotId={memoryTargetBotId || undefined}
+          />
+        )}
         {activeTab === 'connectors' && <ConnectorManagerPanel />}
         {activeTab === 'look-around' && (
           <LookAroundPanel onOpenItem={(id) => setSelectedItemId(id)} />
