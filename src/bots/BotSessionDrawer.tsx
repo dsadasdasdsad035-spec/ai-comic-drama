@@ -41,6 +41,15 @@ export interface BotSessionDrawerProps {
   onOpenArtifact?: (artifactId: string) => void
 }
 
+export interface BotSessionViewProps {
+  bot: BotProfile
+  initialSessionId?: string | null
+  mode?: 'drawer' | 'inline'
+  onClose?: () => void
+  onOpenArtifact?: (artifactId: string) => void
+  onToggleSidebar?: () => void
+}
+
 type DrawerTabKey = 'home' | 'sessions'
 
 interface HomeStreamingDraft {
@@ -103,11 +112,13 @@ function pickActiveHomeSession(list: BotSessionSummary[]): BotSessionSummary | n
   )[0]
 }
 
-export const BotSessionDrawer: React.FC<BotSessionDrawerProps> = ({
+export const BotSessionView: React.FC<BotSessionViewProps> = ({
   bot,
   initialSessionId,
+  mode = 'drawer',
   onClose,
   onOpenArtifact,
+  onToggleSidebar,
 }) => {
   const [activeTab, setActiveTab] = useState<DrawerTabKey>('home')
   const [sessions, setSessions] = useState<BotSessionSummary[]>([])
@@ -306,7 +317,9 @@ export const BotSessionDrawer: React.FC<BotSessionDrawerProps> = ({
           setLightboxImage(null)
           return
         }
-        onClose()
+        if (mode === 'drawer' && onClose) {
+          onClose()
+        }
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -318,6 +331,7 @@ export const BotSessionDrawer: React.FC<BotSessionDrawerProps> = ({
     deleteSessionTarget,
     deletingSession,
     lightboxImage,
+    mode,
     onClose,
   ])
 
@@ -641,77 +655,76 @@ export const BotSessionDrawer: React.FC<BotSessionDrawerProps> = ({
     }
   }
 
-  if (!bot) return null
+  const isInline = mode === 'inline'
 
-  return (
-    <div
-      className="bp2-drawer-backdrop"
-      role="presentation"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose()
-      }}
-    >
-      <aside
-        className="bp2-drawer bp2-session-drawer"
-        role="dialog"
-        aria-modal="true"
-        aria-label={`${bot.name} 专属会话与 1v1 私聊`}
-      >
-        {/* 顶栏：Bot 名称 + SOUL 摘要 + 新建私聊 + 关闭 */}
-        <header className="bp2-drawer-head bp2-sd-head">
-          <div className="bp2-sd-head-main">
-            <span className="bp2-sd-avatar" aria-hidden="true">
-              {bot.iconUrl ? (
-                <img src={bot.iconUrl} alt={bot.name} />
-              ) : (
-                avatarChar(bot.name, bot.id)
-              )}
-            </span>
-            <div className="bp2-sd-head-info">
-              <div className="bp2-sd-title-row">
-                <h2 className="bp2-drawer-title">{bot.name}</h2>
-                <span className="bp2-sd-bot-id bp2-mono">{bot.id}</span>
-              </div>
-              <p className="bp2-sd-soul" title={bot.soul || bot.description || ''}>
-                {soulSummary}
-              </p>
+  const innerContent = (
+    <>
+      {/* 顶栏：Bot 名称 + SOUL 摘要 + 新建私聊 + 清空全部会话 + 刷新 (+ 关闭) */}
+      <header className={`bp2-drawer-head bp2-sd-head ${isInline ? 'is-inline' : ''}`}>
+        <div className="bp2-sd-head-main">
+          {isInline && onToggleSidebar && (
+            <button
+              type="button"
+              className="bot-gc-mobile-toggle"
+              onClick={onToggleSidebar}
+              aria-label="切换会话列表"
+            >
+              会话列表
+            </button>
+          )}
+          <span className="bp2-sd-avatar" aria-hidden="true">
+            {bot.iconUrl ? (
+              <img src={bot.iconUrl} alt={bot.name} />
+            ) : (
+              avatarChar(bot.name, bot.id)
+            )}
+          </span>
+          <div className="bp2-sd-head-info">
+            <div className="bp2-sd-title-row">
+              <h2 className="bp2-drawer-title">{bot.name}</h2>
+              <span className="bp2-sd-bot-id bp2-mono">{bot.id}</span>
             </div>
+            <p className="bp2-sd-soul" title={bot.soul || bot.description || ''}>
+              {soulSummary}
+            </p>
           </div>
+        </div>
 
-          <div className="bp2-sd-head-actions">
-            <button
-              type="button"
-              className="bp2-btn bp2-btn-sm bp2-btn-primary"
-              onClick={() => void handleResetHomeChat()}
-              disabled={resetting || sending || clearingAllSessions}
-              title="归档当前 1v1 私聊并开启全新对话"
-            >
-              {resetting ? <Loader2 size={13} className="bp2-spin" /> : <MessageSquarePlus size={13} />}
-              <span>+ 新建私聊</span>
-            </button>
-            <button
-              type="button"
-              className="bp2-btn bp2-btn-sm bp2-btn-danger"
-              onClick={() => {
-                setClearAllError('')
-                setConfirmClearAllOpen(true)
-              }}
-              disabled={clearingAllSessions || sending || resetting}
-              title="清空该 Bot 全部历史会话并重置 1v1 私聊"
-            >
-              <Trash2 size={13} />
-              <span>清空全部会话</span>
-            </button>
-            <button
-              type="button"
-              className="bp2-btn bp2-btn-sm bp2-btn-ghost"
-              onClick={() => void loadSessions(bot.id)}
-              disabled={loadingSessions}
-              title="刷新会话与消息"
-              aria-label="刷新会话"
-            >
-              <RefreshCw size={13} className={loadingSessions ? 'bp2-spin' : ''} />
-            </button>
+        <div className="bp2-sd-head-actions">
+          <button
+            type="button"
+            className="bp2-btn bp2-btn-sm bp2-btn-primary"
+            onClick={() => void handleResetHomeChat()}
+            disabled={resetting || sending || clearingAllSessions}
+            title="归档当前 1v1 私聊并开启全新对话"
+          >
+            {resetting ? <Loader2 size={13} className="bp2-spin" /> : <MessageSquarePlus size={13} />}
+            <span>+ 新建私聊</span>
+          </button>
+          <button
+            type="button"
+            className="bp2-btn bp2-btn-sm bp2-btn-danger"
+            onClick={() => {
+              setClearAllError('')
+              setConfirmClearAllOpen(true)
+            }}
+            disabled={clearingAllSessions || sending || resetting}
+            title="清空该 Bot 全部历史会话并重置 1v1 私聊"
+          >
+            <Trash2 size={13} />
+            <span>清空全部会话</span>
+          </button>
+          <button
+            type="button"
+            className="bp2-btn bp2-btn-sm bp2-btn-ghost"
+            onClick={() => void loadSessions(bot.id)}
+            disabled={loadingSessions}
+            title="刷新会话与消息"
+            aria-label="刷新会话"
+          >
+            <RefreshCw size={13} className={loadingSessions ? 'bp2-spin' : ''} />
+          </button>
+          {!isInline && onClose && (
             <button
               type="button"
               className="bp2-btn bp2-btn-sm bp2-btn-ghost"
@@ -721,8 +734,9 @@ export const BotSessionDrawer: React.FC<BotSessionDrawerProps> = ({
             >
               <X size={15} />
             </button>
-          </div>
-        </header>
+          )}
+        </div>
+      </header>
 
         {/* 顶部视图切换 Tab */}
         <div className="bp2-sd-tabs" role="tablist" aria-label="会话视图切换">
@@ -1043,8 +1057,11 @@ export const BotSessionDrawer: React.FC<BotSessionDrawerProps> = ({
             )}
           </div>
         )}
-      </aside>
+      </>
+    )
 
+  const overlays = (
+    <>
       {/* 清空全部会话确认弹窗 */}
       {confirmClearAllOpen && (
         <div
@@ -1185,7 +1202,57 @@ export const BotSessionDrawer: React.FC<BotSessionDrawerProps> = ({
           />
         </div>
       )}
+    </>
+  )
+
+  if (isInline) {
+    return (
+      <div
+        className="bp2-session-inline"
+        aria-label={`${bot.name} 专属会话与 1v1 私聊`}
+      >
+        {innerContent}
+        {overlays}
+      </div>
+    )
+  }
+
+  return (
+    <div
+      className="bp2-drawer-backdrop"
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && onClose) onClose()
+      }}
+    >
+      <aside
+        className="bp2-drawer bp2-session-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`${bot.name} 专属会话与 1v1 私聊`}
+      >
+        {innerContent}
+      </aside>
+      {overlays}
     </div>
+  )
+}
+
+export const BotSessionDrawer: React.FC<BotSessionDrawerProps> = ({
+  bot,
+  initialSessionId,
+  onClose,
+  onOpenArtifact,
+}) => {
+  if (!bot) return null
+  return (
+    <BotSessionView
+      bot={bot}
+      initialSessionId={initialSessionId}
+      mode="drawer"
+      onClose={onClose}
+      onOpenArtifact={onOpenArtifact}
+    />
   )
 }
 

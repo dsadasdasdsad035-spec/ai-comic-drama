@@ -56,6 +56,7 @@ import type {
 } from './botP1Types'
 import { subscribeBotEventFrames } from './botTaskApi'
 import { BotMessageRichContent, type PreviewImagePayload } from './BotMessageRichContent'
+import { BotSessionView } from './BotSessionDrawer'
 import { BotTrajectoryBlock } from './BotTrajectoryBlock'
 import { formatFileSize } from './InlineArtifactCard'
 import ItemDetailDrawer, { ITEM_STATUS_META } from './ItemDetailDrawer'
@@ -64,6 +65,10 @@ import './botP2.css'
 
 const MAX_RELAY_DEPTH = 3
 const MEMBER_SESSIONS_CACHE_TTL_MS = 15_000
+
+type ActiveConversation =
+  | { kind: 'group'; groupId: string }
+  | { kind: 'bot'; botId: string; initialSessionId?: string }
 
 interface MemberSessionStats {
   botId: string
@@ -152,7 +157,8 @@ export default function BotGroupChat({
 }: BotGroupChatProps) {
   const [groups, setGroups] = useState<BotGroup[]>([])
   const [loadingGroups, setLoadingGroups] = useState(true)
-  const [activeGroupId, setActiveGroupId] = useState<string>('')
+  const [activeConversation, setActiveConversation] = useState<ActiveConversation | null>(null)
+  const activeGroupId = activeConversation?.kind === 'group' ? activeConversation.groupId : ''
   const [messages, setMessages] = useState<BotGroupMessage[]>([])
   const [loadingMessages, setLoadingMessages] = useState(false)
   const [error, setError] = useState('')
@@ -275,36 +281,58 @@ export default function BotGroupChat({
     [groups, activeGroupId],
   )
 
+  const allBots = useMemo<BotProfile[]>(() => {
+    const map = new Map<string, BotProfile>()
+    for (const ex of experts) {
+      map.set(ex.id, ex as BotProfile)
+    }
+    for (const grp of groups) {
+      for (const m of grp.members) {
+        if (!map.has(m.id)) {
+          map.set(m.id, {
+            id: m.id,
+            name: m.name,
+            description: m.description || '',
+            soul: '',
+            skillIds: [],
+            toolIds: [],
+            source: 'custom',
+            iconUrl: m.iconUrl,
+          })
+        }
+      }
+    }
+    return Array.from(map.values())
+  }, [experts, groups])
+
+  const activeBotProfile = useMemo<BotProfile | null>(() => {
+    if (activeConversation?.kind !== 'bot') return null
+    const botId = activeConversation.botId
+    const found = allBots.find((b) => b.id === botId)
+    if (found) return found
+    return {
+      id: botId,
+      name: botId,
+      description: '',
+      soul: '',
+      skillIds: [],
+      toolIds: [],
+      source: 'custom',
+    }
+  }, [activeConversation, allBots])
+
   const handleOpenActivitySession = useCallback(
-    (botId: string, botName?: string, sessionId?: string) => {
-      if (!onOpenBotSession || !botId) return
-      const fromExperts = experts.find((e) => e.id === botId)
-      if (fromExperts) {
-        onOpenBotSession(fromExperts, sessionId)
-        return
-      }
-      const fromMembers = activeGroup?.members.find((m) => m.id === botId)
-      if (fromMembers) {
-        onOpenBotSession(
-          {
-            id: fromMembers.id,
-            name: fromMembers.name,
-            description: fromMembers.description || '',
-            iconUrl: fromMembers.iconUrl,
-          } as BotProfile,
-          sessionId,
-        )
-        return
-      }
-      onOpenBotSession(
-        {
-          id: botId,
-          name: botName || botId,
-        } as BotProfile,
-        sessionId,
-      )
+    (botId: string, _botName?: string, sessionId?: string) => {
+      if (!botId) return
+      setActiveConversation({
+        kind: 'bot',
+        botId,
+        ...(sessionId ? { initialSessionId: sessionId } : {}),
+      })
+      setMembersDrawerOpen(false)
+      setGroupListOpen(false)
     },
-    [activeGroup, experts, onOpenBotSession],
+    [],
   )
 
   const loadGroups = useCallback(async () => {
@@ -312,7 +340,11 @@ export default function BotGroupChat({
     try {
       const list = await listBotGroupsApi()
       setGroups(list)
-      setActiveGroupId((prev) => (prev && list.some((g) => g.id === prev) ? prev : list[0]?.id || ''))
+      setActiveConversation((prev) => {
+        if (prev?.kind === 'bot') return prev
+        if (prev?.kind === 'group' && list.some((g) => g.id === prev.groupId)) return prev
+        return list[0]?.id ? { kind: 'group', groupId: list[0].id } : null
+      })
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -409,7 +441,7 @@ export default function BotGroupChat({
       setGroups((prev) => {
         const next = prev.filter((g) => g.id !== removedId)
         if (activeGroupIdRef.current === removedId) {
-          setActiveGroupId(next[0]?.id || '')
+          setActiveConversation(next[0]?.id ? { kind: 'group', groupId: next[0].id } : null)
         }
         return next
       })
@@ -454,11 +486,7 @@ export default function BotGroupChat({
       }
 
       if (eventType === 'bot.home_message') {
-        const evBotId = String(payload.botId || payload.bot_id || '').trim()
-        const curGroup = groupsRef.current.find((g) => g.id === activeGroupIdRef.current)
-        if (curGroup && (!evBotId || curGroup.members.some((m) => m.id === evBotId))) {
-          scheduleRefreshMemberSessionsRef.current()
-        }
+        scheduleRefreshMemberSessionsRef.current()
         return
       }
 
@@ -703,23 +731,26 @@ export default function BotGroupChat({
     streamingByJobId,
   } = useGroupBotActivity(activeGroup, messages, activeStreamingDrafts, busyBotIds)
 
-  const activeGroupMemberIdsKey = useMemo(
-    () => (activeGroup ? activeGroup.members.map((m) => m.id).join(',') : ''),
-    [activeGroup],
+  const allBotsRef = useRef<BotProfile[]>(allBots)
+  allBotsRef.current = allBots
+
+  const allBotIdsKey = useMemo(
+    () => allBots.map((b) => b.id).join(','),
+    [allBots],
   )
 
   const loadMemberSessions = useCallback(
-    async (members: BotGroupMember[], force = false) => {
+    async (bots: Pick<BotProfile, 'id'>[], force = false) => {
       const reqId = ++memberSessionsReqIdRef.current
-      if (!members.length) {
+      if (!bots.length) {
         setMemberSessionsByBotId({})
         setLoadingMemberSessions(false)
         return
       }
       const now = Date.now()
       const initial: Record<string, MemberSessionStats> = {}
-      const toFetch: BotGroupMember[] = []
-      for (const m of members) {
+      const toFetch: Pick<BotProfile, 'id'>[] = []
+      for (const m of bots) {
         const cached = memberSessionsCacheRef.current[m.id]
         if (cached) {
           initial[m.id] = cached.stats
@@ -766,13 +797,13 @@ export default function BotGroupChat({
   )
 
   useEffect(() => {
-    if (!activeGroup) {
+    if (allBots.length === 0) {
       setMemberSessionsByBotId({})
       setLoadingMemberSessions(false)
       return
     }
-    void loadMemberSessions(activeGroup.members, false)
-  }, [activeGroup?.id, activeGroupMemberIdsKey, loadMemberSessions])
+    void loadMemberSessions(allBots, false)
+  }, [allBotIdsKey, loadMemberSessions])
 
   useEffect(() => {
     scheduleRefreshMemberSessionsRef.current = () => {
@@ -781,9 +812,8 @@ export default function BotGroupChat({
       }
       memberSessionsRefreshTimerRef.current = setTimeout(() => {
         memberSessionsRefreshTimerRef.current = null
-        const grp = groupsRef.current.find((g) => g.id === activeGroupIdRef.current)
-        if (grp && grp.members.length > 0) {
-          void loadMemberSessions(grp.members, true)
+        if (allBotsRef.current.length > 0) {
+          void loadMemberSessions(allBotsRef.current, true)
         }
       }, 600)
     }
@@ -798,13 +828,17 @@ export default function BotGroupChat({
     }
   }, [])
 
-  const sortedMemberSessions = useMemo(() => {
-    if (!activeGroup) return []
-    const members = activeGroup.members
+  const sortedBotSessions = useMemo(() => {
     const orderMap = new Map<string, number>()
-    members.forEach((m, idx) => orderMap.set(m.id, idx))
+    allBots.forEach((b, idx) => orderMap.set(b.id, idx))
 
-    return [...members].sort((a, b) => {
+    return [...allBots].sort((a, b) => {
+      const actA = activityByBotId[a.id]?.kind || (busyBotIds.includes(a.id) ? 'streaming' : 'idle')
+      const actB = activityByBotId[b.id]?.kind || (busyBotIds.includes(b.id) ? 'streaming' : 'idle')
+      const activeA = actA !== 'idle' ? 1 : 0
+      const activeB = actB !== 'idle' ? 1 : 0
+      if (activeA !== activeB) return activeB - activeA
+
       const sa = memberSessionsByBotId[a.id]
       const sb = memberSessionsByBotId[b.id]
       const msA = sa?.lastActiveMs || 0
@@ -812,19 +846,10 @@ export default function BotGroupChat({
       if (msA > 0 || msB > 0) {
         if (msA !== msB) return msB - msA
       }
-      const aDefault = activeGroup.defaultBotId === a.id ? 1 : 0
-      const bDefault = activeGroup.defaultBotId === b.id ? 1 : 0
-      if (aDefault !== bDefault) return bDefault - aDefault
-
-      const actA = activityByBotId[a.id]?.kind || (busyBotIds.includes(a.id) ? 'streaming' : 'idle')
-      const actB = activityByBotId[b.id]?.kind || (busyBotIds.includes(b.id) ? 'streaming' : 'idle')
-      const activeA = actA !== 'idle' ? 1 : 0
-      const activeB = actB !== 'idle' ? 1 : 0
-      if (activeA !== activeB) return activeB - activeA
 
       return (orderMap.get(a.id) ?? 0) - (orderMap.get(b.id) ?? 0)
     })
-  }, [activeGroup, memberSessionsByBotId, activityByBotId, busyBotIds])
+  }, [allBots, memberSessionsByBotId, activityByBotId, busyBotIds])
 
   // 点击浮层外部关闭本群活跃任务浮层
   useEffect(() => {
@@ -1297,7 +1322,7 @@ export default function BotGroupChat({
           defaultBotId: modalDefaultBotId || modalMemberIds[0],
         })
         setGroups((prev) => [created, ...prev])
-        setActiveGroupId(created.id)
+        setActiveConversation({ kind: 'group', groupId: created.id })
       } else if (activeGroup) {
         const updated = await updateBotGroupApi(activeGroup.id, {
           name,
@@ -1385,7 +1410,7 @@ export default function BotGroupChat({
       setGroups((prev) => {
         const next = prev.filter((g) => g.id !== targetId)
         if (activeGroupId === targetId) {
-          setActiveGroupId(next[0]?.id || '')
+          setActiveConversation(next[0]?.id ? { kind: 'group', groupId: next[0].id } : null)
           if (next.length === 0) setMessages([])
         }
         return next
@@ -1542,49 +1567,50 @@ export default function BotGroupChat({
     })
   }, [messages, relayWarningsByMsgId, resolveMessageSenderName])
 
+  void onOpenBotSession
+  const isBotMode = activeConversation?.kind === 'bot' && Boolean(activeBotProfile)
+
   return (
-    <div className="bot-group-chat">
-      {/* 左侧会话列表栏 240px（上区：群聊；下区：群成员会话） */}
+    <div className={`bot-group-chat ${isBotMode ? 'is-bot-session-mode' : ''}`}>
+      {/* 左侧 240px 单一统一会话列表（群聊会话 + 成员会话 Bot） */}
       <aside className={`bot-gc-sidebar ${groupListOpen ? 'is-open' : ''}`} aria-label="群聊与成员会话列表">
-        <div className="bot-gc-sidebar-section is-groups">
-          <div className="bot-gc-sidebar-head">
-            <button type="button" className="bot-gc-new-btn" onClick={openCreateModal}>
-              <MessageSquarePlus size={15} />
-              <span>+ 新建群聊</span>
-            </button>
-          </div>
-          <div className="bot-gc-sidebar-section-head">
-            <span className="bot-gc-sidebar-section-title">群聊</span>
-            <span className="bot-gc-sidebar-badge bp2-mono">{groups.length}</span>
-          </div>
-          <div className="bot-gc-list">
-            {loadingGroups && groups.length === 0 ? (
-              <div className="bot-gc-empty">正在加载群聊…</div>
-            ) : groups.length === 0 ? (
-              <div className="bot-gc-empty">暂无多 Bot 群聊，点击上方按钮新建</div>
-            ) : (
-              groups.map((g) => {
-                const active = g.id === activeGroupId
+        <div className="bot-gc-sidebar-head">
+          <button type="button" className="bot-gc-new-btn" onClick={openCreateModal}>
+            <MessageSquarePlus size={15} />
+            <span>+ 新建群聊</span>
+          </button>
+        </div>
+        <div className="bot-gc-list is-unified">
+          {loadingGroups && groups.length === 0 && sortedBotSessions.length === 0 ? (
+            <div className="bot-gc-empty">正在加载会话列表…</div>
+          ) : groups.length === 0 && sortedBotSessions.length === 0 ? (
+            <div className="bot-gc-empty">暂无群聊或成员会话，点击上方按钮新建群聊</div>
+          ) : (
+            <>
+              {groups.map((g) => {
+                const active =
+                  activeConversation?.kind === 'group' && activeConversation.groupId === g.id
                 return (
                   <div
-                    key={g.id}
-                    className={`bot-gc-item ${active ? 'is-active' : ''}`}
+                    key={`group:${g.id}`}
+                    className={`bot-gc-item is-group-item ${active ? 'is-active' : ''}`}
                     role="button"
                     tabIndex={0}
                     aria-current={active ? 'page' : undefined}
                     onClick={() => {
-                      setActiveGroupId(g.id)
+                      setActiveConversation({ kind: 'group', groupId: g.id })
                       setGroupListOpen(false)
                     }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault()
-                        setActiveGroupId(g.id)
+                        setActiveConversation({ kind: 'group', groupId: g.id })
                         setGroupListOpen(false)
                       }
                     }}
                   >
                     <div className="bot-gc-item-top">
+                      <span className="bot-gc-type-badge is-group">群</span>
                       <span className="bot-gc-item-name">{g.name}</span>
                       <span className="bot-gc-item-time">{formatShortTime(g.updatedAt || g.createdAt)}</span>
                     </div>
@@ -1606,57 +1632,43 @@ export default function BotGroupChat({
                     </div>
                   </div>
                 )
-              })
-            )}
-          </div>
-        </div>
+              })}
 
-        <div className="bot-gc-sidebar-section is-member-sessions" aria-label="群成员会话">
-          <div className="bot-gc-sidebar-section-head">
-            <span className="bot-gc-sidebar-section-title">群成员会话</span>
-            <span className="bot-gc-sidebar-badge bp2-mono">
-              {activeGroup ? activeGroup.members.length : 0}
-            </span>
-          </div>
-          <div className="bot-gc-member-sessions-list">
-            {!activeGroup ? (
-              <div className="bot-gc-empty">选择群聊后查看成员会话</div>
-            ) : sortedMemberSessions.length === 0 ? (
-              <div className="bot-gc-empty">当前群聊暂无成员</div>
-            ) : (
-              sortedMemberSessions.map((m) => {
-                const isDefault = activeGroup.defaultBotId === m.id
-                const stats = memberSessionsByBotId[m.id]
-                const activity: GroupBotActivity = activityByBotId[m.id] || {
-                  botId: m.id,
-                  kind: busyBotIds.includes(m.id) ? 'streaming' : 'idle',
-                  label: busyBotIds.includes(m.id) ? '群聊思考中' : '空闲',
-                  detail: busyBotIds.includes(m.id) ? '群聊思考中' : '空闲',
+              {sortedBotSessions.map((b) => {
+                const active =
+                  activeConversation?.kind === 'bot' && activeConversation.botId === b.id
+                const stats = memberSessionsByBotId[b.id]
+                const activity: GroupBotActivity = activityByBotId[b.id] || {
+                  botId: b.id,
+                  kind: busyBotIds.includes(b.id) ? 'streaming' : 'idle',
+                  label: busyBotIds.includes(b.id) ? '群聊思考中' : '空闲',
+                  detail: busyBotIds.includes(b.id) ? '群聊思考中' : '空闲',
                 }
                 const sessionCount = stats?.sessionCount ?? 0
                 const subText =
                   activity.kind !== 'idle'
                     ? activity.detail
-                    : stats?.summary || (loadingMemberSessions && !stats ? '正在同步会话…' : m.description || '点击打开 1v1 私聊')
+                    : stats?.summary || (loadingMemberSessions && !stats ? '正在同步会话…' : b.description || '点击打开 1v1 私聊')
                 const activeTime = stats?.lastActiveAt ? formatShortTime(stats.lastActiveAt) : ''
                 return (
                   <button
-                    key={m.id}
+                    key={`bot:${b.id}`}
                     type="button"
-                    className={`bot-gc-ms-item is-act-${activity.kind}`}
-                    title={`打开「${m.name}」的全部会话与 1v1 私聊`}
+                    className={`bot-gc-item is-bot-item is-act-${activity.kind} ${active ? 'is-active' : ''}`}
+                    aria-current={active ? 'page' : undefined}
+                    title={`打开「${b.name}」的 1v1 私聊与全部会话`}
                     onClick={() => {
-                      handleOpenActivitySession(m.id, m.name)
+                      setActiveConversation({ kind: 'bot', botId: b.id })
                       setGroupListOpen(false)
                     }}
                   >
                     <div className="bot-gc-ms-top">
+                      <span className="bot-gc-type-badge is-bot">Bot</span>
                       <span
                         className={`bot-gc-act-dot is-${activity.kind}`}
                         aria-hidden="true"
                       />
-                      <span className="bot-gc-ms-name">{m.name}</span>
-                      {isDefault && <span className="bot-gc-default-tag">主</span>}
+                      <span className="bot-gc-ms-name">{b.name}</span>
                       <span className="bot-gc-ms-count bp2-mono">
                         {sessionCount} 会话
                       </span>
@@ -1667,14 +1679,24 @@ export default function BotGroupChat({
                     </div>
                   </button>
                 )
-              })
-            )}
-          </div>
+              })}
+            </>
+          )}
         </div>
       </aside>
 
-      {/* 中间主聊天区 */}
+      {/* 中间主聊天区：按统一选中态动态切换为「群聊视图」或「Bot 会话主视图」 */}
       <section className="bot-gc-main">
+        {isBotMode && activeBotProfile ? (
+          <BotSessionView
+            bot={activeBotProfile}
+            initialSessionId={activeConversation?.kind === 'bot' ? activeConversation.initialSessionId : undefined}
+            mode="inline"
+            onOpenArtifact={onOpenArtifact}
+            onToggleSidebar={() => setGroupListOpen((v) => !v)}
+          />
+        ) : (
+          <>
         <header className="bot-gc-header">
           <div className="bot-gc-header-left">
             <button
@@ -2354,9 +2376,12 @@ export default function BotGroupChat({
             </div>
           </div>
         </div>
+          </>
+        )}
       </section>
 
-      {/* 右侧成员与职责栏 260px（窄屏收为抽屉） */}
+      {/* 右侧成员与职责栏 260px（仅群聊视图展示，单 Bot 会话时隐藏） */}
+      {!isBotMode && (
       <aside className={`bot-gc-members ${membersDrawerOpen ? 'is-open' : ''}`} aria-label="群成员与职责">
         <div className="bot-gc-members-head">
           <span>群成员与职责</span>
@@ -2429,33 +2454,18 @@ export default function BotGroupChat({
                     <div className="bot-gc-member-top">
                       <span className="bot-gc-member-name">{m.name}</span>
                       {isDefault && <span className="bot-gc-default-tag">主</span>}
-                      {onOpenBotSession && (
-                        <button
-                          type="button"
-                          className="bot-gc-member-session-btn"
-                          title={`打开「${m.name}」的 1v1 私聊与全部会话`}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            const matched = experts.find((ex) => ex.id === m.id)
-                            const targetBot: BotProfile = matched
-                              ? (matched as BotProfile)
-                              : {
-                                  id: m.id,
-                                  name: m.name,
-                                  description: m.description || '',
-                                  soul: '',
-                                  skillIds: [],
-                                  toolIds: [],
-                                  source: 'custom',
-                                  iconUrl: m.iconUrl,
-                                }
-                            onOpenBotSession(targetBot)
-                          }}
-                        >
-                          <MessageSquare size={11} />
-                          <span>会话 / 私聊</span>
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        className="bot-gc-member-session-btn"
+                        title={`打开「${m.name}」的 1v1 私聊与全部会话`}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          handleOpenActivitySession(m.id, m.name)
+                        }}
+                      >
+                        <MessageSquare size={11} />
+                        <span>会话 / 私聊</span>
+                      </button>
                       {canDrill && (
                         <ArrowUpRight
                           size={12}
@@ -2488,6 +2498,7 @@ export default function BotGroupChat({
           )}
         </div>
       </aside>
+      )}
 
       {/* 拉群 / 成员管理弹窗 */}
       {groupModalMode && (
