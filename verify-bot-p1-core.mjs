@@ -343,7 +343,7 @@ try {
   clearBotMemory('qa-bot')
 
   // =========================================================================
-  // 7. 多 Bot 群聊（@Bot 路由、接力发言与转 Item）
+  // 7. 多 Bot 群聊（Hub-and-Spoke：群主并发派活、禁止平级互转、自动汇总与转 Item）
   // =========================================================================
   const group = createBotGroup({
     name: '漫剧创作群',
@@ -353,27 +353,38 @@ try {
   })
   assert.equal(group.memberBotIds.length, 3)
 
+  let writerCallCount = 0
   const chatRes = await sendBotGroupMessage({
     groupId: group.id,
-    content: '@writer-bot 请写一段赛博朋克开场，写完请 @director-bot 拆分镜',
+    content: '@writer-bot 请写一段赛博朋克开场，并安排导演拆分镜',
     maxRelayDepth: 2,
-    runTurn: async ({ bot }) => {
+    runTurn: async ({ bot, context }) => {
       if (bot.id === 'writer-bot') {
-        return { output: '开场大纲已完成，请 @director-bot 接力拆解 3 个镜头。' }
+        writerCallCount += 1
+        assert.match(context, /群主/, '群主 Prompt 应明确其群主身份与派活/汇总职责')
+        if (writerCallCount === 1) {
+          return { output: '开场大纲已完成，请 @director-bot 接力拆解 3 个镜头。' }
+        }
+        return { output: '【群主汇总】已收齐导演分镜稿，本轮开场创作完成。' }
       }
       if (bot.id === 'director-bot') {
-        return { output: '已收到大纲，拆解为 3 个赛博霓虹镜头。' }
+        assert.match(context, /不要互相 @/, '干活机器人 Prompt 应引导不要互相 @ 平级成员')
+        // 即使干活 Bot 回复中误写了 @qa-bot，也不应转发给 qa-bot 或刷循环告警
+        return { output: '已收到大纲，拆解为 3 个赛博霓虹镜头（备注：顺便提一下 @qa-bot）。' }
       }
       return { output: '不应被唤醒' }
     },
   })
   assert.equal(chatRes.ok, true)
-  assert.equal(chatRes.replies.length, 2, '应仅唤醒 writer-bot 并接力唤醒 director-bot，不唤醒 qa-bot')
+  assert.equal(chatRes.replies.length, 3, '应完成 群主派活 -> director-bot 交付 -> 群主统一汇总，且不转发给 qa-bot')
   assert.equal(chatRes.replies[0].senderId, 'writer-bot')
   assert.equal(chatRes.replies[1].senderId, 'director-bot')
+  assert.equal(chatRes.replies[2].senderId, 'writer-bot')
+  assert.match(chatRes.replies[2].content, /群主汇总/)
+  assert.equal(chatRes.relayWarning, undefined, 'Hub-and-Spoke 模式下不应触发循环接力告警')
 
   const msgs = listBotGroupMessages(group.id)
-  assert.equal(msgs.length, 3)
+  assert.equal(msgs.length, 4)
 
   const promoted = promoteGroupMessageToItem({
     groupId: group.id,
@@ -384,6 +395,72 @@ try {
   assert.equal(promoted.ok, true)
   assert.ok(promoted.item.id > 0)
   assert.equal(getBotItem(promoted.item.id).ownerBotId, 'director-bot')
+
+  // 7b. 群主 @ 多个干活 Bot -> 同层并发执行 -> 平级 @ 不转发不告警 -> 全部完成后自动回报群主汇总
+  const concurrentStarted = []
+  let activeWorkers = 0
+  let peakWorkers = 0
+  let hubRound2Calls = 0
+  const multiRes = await sendBotGroupMessage({
+    groupId: group.id,
+    content: '请同时拆解分镜并做质检',
+    maxRelayDepth: 2,
+    runTurn: async ({ bot }) => {
+      if (bot.id === 'writer-bot') {
+        hubRound2Calls += 1
+        if (hubRound2Calls === 1) {
+          return { output: '任务拆解：请 @director-bot 拆解分镜，同时请 @qa-bot 制定质检清单。' }
+        }
+        return { output: '【群主最终汇总】分镜与质检清单均已齐备。' }
+      }
+      concurrentStarted.push(bot.id)
+      activeWorkers += 1
+      peakWorkers = Math.max(peakWorkers, activeWorkers)
+      await sleep(40)
+      activeWorkers -= 1
+      if (bot.id === 'director-bot') {
+        return { output: '分镜已完成，顺便 @qa-bot 和 @writer-bot 看一下' }
+      }
+      if (bot.id === 'qa-bot') {
+        return { output: '质检清单已完成，顺便 @director-bot 同步一下' }
+      }
+      return { output: 'ok' }
+    },
+  })
+  assert.equal(multiRes.ok, true)
+  assert.equal(peakWorkers, 2, '群主派出的多个干活 Bot 应同层并发执行')
+  assert.equal(multiRes.replies.length, 4, '应为：群主派活 + 2 个干活 Bot 交付 + 群主最终汇总')
+  assert.equal(multiRes.replies[0].senderId, 'writer-bot')
+  assert.equal(multiRes.replies[3].senderId, 'writer-bot')
+  assert.match(multiRes.replies[3].content, /群主最终汇总/)
+  assert.equal(multiRes.relayWarning, undefined, '干活 Bot 平级互 @ 不应触发循环接力告警')
+
+  // 7c. maxRelayDepth=0 禁用接力：群主不派活
+  const noRelayRes = await sendBotGroupMessage({
+    groupId: group.id,
+    content: '单轮测试',
+    maxRelayDepth: 0,
+    runTurn: async ({ bot }) => {
+      if (bot.id === 'writer-bot') return { output: '尝试 @director-bot 但不应触发' }
+      throw new Error('maxRelayDepth=0 时不应唤醒其他 Bot')
+    },
+  })
+  assert.equal(noRelayRes.ok, true)
+  assert.equal(noRelayRes.replies.length, 1)
+
+  // 7d. 用户直接 @ 非群主机器人：正常执行回复，不触发平级互转也不自动唤醒群主
+  const directWorkerRes = await sendBotGroupMessage({
+    groupId: group.id,
+    content: '@director-bot 直接给我一个镜头建议',
+    maxRelayDepth: 2,
+    runTurn: async ({ bot }) => {
+      if (bot.id === 'director-bot') return { output: '建议用低机位推镜头，顺便提一下 @qa-bot' }
+      throw new Error(`用户直接 @ 非群主时不应转发唤醒 ${bot.id}`)
+    },
+  })
+  assert.equal(directWorkerRes.ok, true)
+  assert.equal(directWorkerRes.replies.length, 1)
+  assert.equal(directWorkerRes.replies[0].senderId, 'director-bot')
 
   console.log('verify-bot-p1-core: ALL PASSED')
 } finally {

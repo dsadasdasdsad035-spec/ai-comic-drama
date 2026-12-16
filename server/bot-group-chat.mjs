@@ -287,13 +287,18 @@ export async function sendBotGroupMessage({
     payload: { groupId: group.id, message: userMessage },
   })
 
-  // 决定首轮唤醒的 Bot 列表：有 @ 则仅唤醒被 @ 的 Bot；否则唤醒默认主 Bot
+  // 1. 明确群主机器人（Hub）：作为本群唯一调度中心
+  const hubBotId = group.defaultBotId || group.memberBotIds[0] || ''
+  const hubExpert = group.members.find((m) => m.id === hubBotId)
+  const hubLabel = hubExpert?.name ? `${hubExpert.name}（@${hubBotId}）` : `@${hubBotId}`
+
+  // 决定首轮唤醒的 Bot 列表：有 @ 则仅唤醒被 @ 的 Bot；否则唤醒群主（Hub）
   const initialTargets =
     mentions.length > 0
       ? mentions
-      : group.defaultBotId
-        ? [group.defaultBotId]
-        : group.memberBotIds.slice(0, 1)
+      : hubBotId
+        ? [hubBotId]
+        : []
 
   const parsedRelayDepth =
     maxRelayDepth === undefined || maxRelayDepth === null || maxRelayDepth === ''
@@ -302,21 +307,21 @@ export async function sendBotGroupMessage({
   const resolvedMaxRelayDepth = Number.isFinite(parsedRelayDepth) ? Math.max(0, parsedRelayDepth) : 2
 
   const replies = []
-  const relayWarnings = []
   let currentLayer = initialTargets.map((botId) => ({
     botId,
     depth: 0,
     triggerText: text,
     fromName: senderName,
+    dispatchedByHub: false,
   }))
-  const spokenInRound = new Set()
 
   while (currentLayer.length > 0) {
-    // 同一层统一去重并校验 spokenInRound，提前标记本层发言者
+    // 同一波内去重，防止同一波重复派发给同一个 Bot
+    const seenInWave = new Set()
     const batch = []
     for (const item of currentLayer) {
-      if (!item || spokenInRound.has(item.botId)) continue
-      spokenInRound.add(item.botId)
+      if (!item || !item.botId || seenInWave.has(item.botId)) continue
+      seenInWave.add(item.botId)
       batch.push(item)
     }
     if (batch.length === 0) break
@@ -324,6 +329,7 @@ export async function sendBotGroupMessage({
     const settled = await Promise.allSettled(
       batch.map(async (current) => {
         const expert = group.members.find((m) => m.id === current.botId)
+        const isHub = current.botId === hubBotId
         const history = listBotGroupMessageRows(group.id, { limit: 20 })
           .map((m) => `${m.senderName || m.senderId}: ${m.content}`)
           .join('\n')
@@ -331,14 +337,24 @@ export async function sendBotGroupMessage({
         const botSessionId = group.sessionId
           ? `${group.sessionId}:group:${group.id}:bot:${current.botId}`
           : `group:${group.id}:bot:${current.botId}`
+        const roleRules = isHub
+          ? [
+              '2. 你是本群的群主（唯一调度中心），负责拆解任务、通过 `@成员ID` 或 `@成员名` 并发派活给具体干活机器人，并在干活机器人回报后做统一汇总。',
+              '3. 防误 @ 约束：仅在确实需要唤醒对应成员执行任务时才写出 `@成员ID` 或 `@成员名`；做最终汇总或不需要继续派活时，请勿在回复中写出任何 `@成员`。',
+            ]
+          : [
+              `2. 你是本群的执行成员，请只专注完成自己负责的交付并直接向群主（${hubLabel}）汇报结果，不要互相 @ 其他平级机器人，也不要转派任务。`,
+              '3. 完成交付后系统会自动通知群主进行统一汇总，无需在回复中手动 @ 其他成员。',
+            ]
         const groupContext = [
           `【多 Bot 群聊：${group.name}】`,
-          `你的身份：${expert?.name || current.botId}（@${current.botId}）`,
+          `你的身份：${expert?.name || current.botId}（@${current.botId}）${isHub ? '【群主/调度中心】' : '【执行成员】'}`,
+          `本群群主：${hubLabel}`,
           `群成员：${group.members.map((m) => `@${m.id}(${m.name})`).join('、')}`,
           '群聊协作要求：',
           '1. 请严格遵循你的角色设定，直接用中文给出完整、清晰的最终回复。',
-          '2. 如需在群内点名其他成员接力协作，请在最终回复中直接使用 `@成员ID` 或 `@成员名`。',
-          '3. 除非当前任务明确要求查询本地文件或调用特定工具，否则不要调用无关的本地仓库探索/命令工具，也不要输出英文思考过程。',
+          ...roleRules,
+          '4. 除非当前任务明确要求查询本地文件或调用特定工具，否则不要调用无关的本地仓库探索/命令工具，也不要输出英文思考过程。',
           `最近聊天记录：\n${history}`,
         ].join('\n')
 
@@ -364,7 +380,10 @@ export async function sendBotGroupMessage({
         const replyText = res.ok
           ? String(res.card?.output || res.summary || '').trim() || '（无输出）'
           : `执行失败：${res.error || '未知错误'}`
-        const nextMentions = extractGroupMentions(replyText, group.members).filter((id) => id !== current.botId)
+        // 仅群主发言中的 @其他Bot 用于派活；非群主（干活机器人）不解析/转发平级 @
+        const nextMentions = isHub
+          ? extractGroupMentions(replyText, group.members).filter((id) => id !== current.botId)
+          : []
 
         // 每个 Bot 完成后立即落库；若包含实质性交付则自动沉淀为 Artifact 并回写 artifactId
         let botMsg = insertBotGroupMessage({
@@ -416,50 +435,65 @@ export async function sendBotGroupMessage({
           payload: { groupId: group.id, message: botMsg },
         })
 
-        return { current, expert, res, replyText, nextMentions, botMsg }
+        return { current, expert, isHub, res, replyText, nextMentions, botMsg }
       })
     )
 
-    // 等本层全部并发任务 settle 后，汇总本层所有成功回复中解析出的下一层 @ 接力目标（按 depth + 1）
+    // Hub-and-Spoke 调度推进：
+    // - 群主发言中的 @其他Bot -> 同层并发派活给干活机器人（dispatchedByHub: true）
+    // - 群主派出的干活机器人全部落库后 -> 若至少有一条成功产出且未超 maxRelayDepth，自动唤醒群主统一汇总
+    // - 非群主机器人不转发平级 @，也不再触发循环接力告警
     const nextLayer = []
+    const succeededWorkers = []
+    let maxWorkerDepth = -1
+
     for (const outcome of settled) {
       if (outcome.status !== 'fulfilled' || !outcome.value) continue
-      const { current, expert, res, replyText, nextMentions, botMsg } = outcome.value
-      const msgWarnings = []
-      if (res.ok && nextMentions.length > 0 && current.depth < resolvedMaxRelayDepth) {
-        for (const targetBotId of nextMentions) {
-          if (!spokenInRound.has(targetBotId)) {
+      const { current, expert, isHub, res, replyText, nextMentions } = outcome.value
+
+      if (isHub) {
+        if (res.ok && nextMentions.length > 0 && current.depth < resolvedMaxRelayDepth) {
+          for (const targetBotId of nextMentions) {
+            if (targetBotId === hubBotId) continue
             nextLayer.push({
               botId: targetBotId,
               depth: current.depth + 1,
               triggerText: replyText,
               fromName: expert?.name || current.botId,
-            })
-          } else {
-            const targetExpert = group.members.find((m) => m.id === targetBotId)
-            const targetLabel = targetExpert?.name ? `${targetExpert.name}(@${targetBotId})` : `@${targetBotId}`
-            const fromLabel = expert?.name || current.botId
-            const warning = `检测到循环接力：${fromLabel} 再次 @${targetLabel}，但 ${targetLabel} 本轮已发言，已自动拦截以防死循环。`
-            msgWarnings.push(warning)
-            relayWarnings.push(warning)
-            publishBotEvent({
-              eventType: 'group.relay_warning',
-              sessionId: group.sessionId,
-              payload: {
-                groupId: group.id,
-                messageId: botMsg.id,
-                fromBotId: current.botId,
-                targetBotId,
-                depth: current.depth,
-                relayWarning: warning,
-              },
+              dispatchedByHub: true,
             })
           }
         }
+      } else if (current.dispatchedByHub && res.ok) {
+        succeededWorkers.push({
+          botId: current.botId,
+          name: expert?.name || current.botId,
+          replyText,
+        })
+        if (current.depth > maxWorkerDepth) {
+          maxWorkerDepth = current.depth
+        }
       }
-      if (msgWarnings.length > 0) {
-        botMsg.relayWarning = msgWarnings.join('；')
-      }
+    }
+
+    if (
+      nextLayer.length === 0 &&
+      hubBotId &&
+      succeededWorkers.length > 0 &&
+      maxWorkerDepth < resolvedMaxRelayDepth
+    ) {
+      const workerNames = succeededWorkers.map((w) => `${w.name}(@${w.botId})`).join('、')
+      const summaryTrigger = [
+        `本轮派活的干活机器人（${workerNames}）已全部完成并在群内提交交付。`,
+        '请作为群主对以上各位成员的交付内容进行统一汇总与结论收敛（若仍需下一波协作再 @ 对应成员；若已完成请直接给出最终汇总，不要再 @ 其他成员）。',
+      ].join('\n')
+      nextLayer.push({
+        botId: hubBotId,
+        depth: maxWorkerDepth + 1,
+        triggerText: summaryTrigger,
+        fromName: '系统汇总通知',
+        dispatchedByHub: false,
+      })
     }
 
     currentLayer = nextLayer
@@ -470,7 +504,6 @@ export async function sendBotGroupMessage({
     groupId: group.id,
     message: userMessage,
     replies,
-    ...(relayWarnings.length > 0 ? { relayWarning: relayWarnings.join('；'), relayWarnings } : {}),
   }
 }
 

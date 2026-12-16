@@ -11,6 +11,7 @@ import {
   settleTextBreakdown,
   estimateImageBreakdown,
   estimateVideoBreakdown,
+  estimateAudioBreakdown,
   creditsToMicro,
   seedPriceCatalogIfEmpty,
 } from './price-catalog.mjs'
@@ -25,7 +26,7 @@ export function isPlatformApimartKey(provider) {
 export function sessionFromRequest(req) {
   const bearer = parseBearer(req.headers?.authorization)
   const cookie = parseSessionCookie(req.headers?.cookie)
-  return sessionFromToken(bearer || cookie)
+  return (bearer ? sessionFromToken(bearer) : null) || (cookie ? sessionFromToken(cookie) : null)
 }
 
 function clientTypeFromReq(req) {
@@ -157,24 +158,76 @@ export function guardApimartImage({ provider, req, model, n = 1, specKey = 'defa
   }
 }
 
-export function finalizeApimartImage(ctx, actualCredits = null) {
+export function finalizeApimartImage(ctx, actualCreditsOrOpts = null) {
   if (ctx?.skipBilling || !ctx?.session) return
-  const actual = actualCredits ?? ctx.estimateCredits
+  const opts =
+    actualCreditsOrOpts && typeof actualCreditsOrOpts === 'object' ? actualCreditsOrOpts : null
+  const produced =
+    opts && Number.isFinite(Number(opts.produced)) && Number(opts.produced) > 0
+      ? Math.max(1, Math.round(Number(opts.produced)))
+      : null
+  const rawActualCredits = opts ? opts.actualCredits ?? null : actualCreditsOrOpts
+
+  let actualBreak = null
+  let actual = ctx.estimateCredits
+  let qty = ctx.qty ?? 1
+
+  if (produced !== null) {
+    qty = produced
+    actualBreak = estimateImageBreakdown(ctx.model, produced, ctx.specKey || 'default')
+    actual = rawActualCredits !== null && rawActualCredits !== undefined ? Number(rawActualCredits) : actualBreak.total_charged
+    if (rawActualCredits !== null && rawActualCredits !== undefined) {
+      const actualMicro = creditsToMicro(actual)
+      if (actualBreak.total_charge_micro > 0 && actualMicro !== actualBreak.total_charge_micro) {
+        const upstreamMicro = Math.round(
+          (actualBreak.upstream_cost_micro * actualMicro) / actualBreak.total_charge_micro,
+        )
+        actualBreak = {
+          upstream_cost_micro: upstreamMicro,
+          platform_markup_micro: actualMicro - upstreamMicro,
+          total_charge_micro: actualMicro,
+        }
+      }
+    }
+  } else if (rawActualCredits === null || rawActualCredits === undefined) {
+    actual = ctx.estimateCredits
+    actualBreak = ctx.estimateBreakdown || estimateImageBreakdown(ctx.model, qty, ctx.specKey || 'default')
+  } else {
+    actual = Number(rawActualCredits)
+    const actualMicro = creditsToMicro(actual)
+    const estBreak = ctx.estimateBreakdown || estimateImageBreakdown(ctx.model, qty, ctx.specKey || 'default')
+    if (estBreak && estBreak.total_charge_micro > 0) {
+      if (actualMicro === estBreak.total_charge_micro) {
+        actualBreak = {
+          upstream_cost_micro: estBreak.upstream_cost_micro,
+          platform_markup_micro: estBreak.platform_markup_micro,
+          total_charge_micro: estBreak.total_charge_micro,
+        }
+      } else {
+        const upstreamMicro = Math.round((estBreak.upstream_cost_micro * actualMicro) / estBreak.total_charge_micro)
+        actualBreak = {
+          upstream_cost_micro: upstreamMicro,
+          platform_markup_micro: actualMicro - upstreamMicro,
+          total_charge_micro: actualMicro,
+        }
+      }
+    }
+  }
+
   const hold = ctx.holdCredits ?? actual
-  const useEstBreak = actualCredits === null && ctx.estimateBreakdown
   settleFromHold(ctx.session.userId, hold, actual, {
     cap: 'image',
     model: ctx.model,
     spec_key: ctx.specKey || 'default',
-    qty: ctx.qty ?? 1,
+    qty,
     trace_id: ctx.traceId,
     client_type: ctx.clientType || 'web',
     project_id: ctx.projectId || '',
-    ...(useEstBreak
+    ...(actualBreak
       ? {
-          upstream_cost_micro: ctx.estimateBreakdown.upstream_cost_micro,
-          platform_markup_micro: ctx.estimateBreakdown.platform_markup_micro,
-          total_charge_micro: ctx.estimateBreakdown.total_charge_micro,
+          upstream_cost_micro: actualBreak.upstream_cost_micro,
+          platform_markup_micro: actualBreak.platform_markup_micro,
+          total_charge_micro: actualBreak.total_charge_micro,
         }
       : {}),
   })
@@ -232,6 +285,78 @@ export function finalizeApimartVideo(ctx, actualCredits = null) {
         }
       : {}),
   })
+}
+
+export function guardApimartAudio({
+  provider,
+  req,
+  model = 'gpt-4o-mini-tts',
+  chars = 0,
+  text = '',
+  specKey = 'default',
+  projectId = '',
+}) {
+  const base = billingDecision(provider, req)
+  if (base.skipBilling) return base
+  if (base.error) return base
+  const charCount = Math.max(1, Math.round(Number(chars) || String(text || '').length || 1))
+  const estBreak = estimateAudioBreakdown(model, charCount, specKey)
+  const est = estBreak.total_charged
+  try {
+    holdCredits(base.session.userId, est)
+  } catch {
+    return {
+      error: {
+        status: 402,
+        kind: 'billing',
+        code: 'user_insufficient_credits',
+        message: '平台积分不足，请充值后再试',
+      },
+    }
+  }
+  return {
+    ...base,
+    cap: 'audio',
+    model,
+    specKey,
+    holdCredits: est,
+    estimateCredits: est,
+    estimateBreakdown: estBreak,
+    chars: charCount,
+    qty: charCount,
+    projectId: projectId || projectIdFromReq(req),
+  }
+}
+
+export function finalizeApimartAudio(ctx, usageOrChars = null) {
+  if (ctx?.skipBilling || !ctx?.session) return
+  const actualChars =
+    usageOrChars && typeof usageOrChars === 'object'
+      ? Math.max(1, Math.round(Number(usageOrChars.chars ?? ctx.chars ?? ctx.qty ?? 1) || 1))
+      : usageOrChars !== null && usageOrChars !== undefined
+        ? Math.max(1, Math.round(Number(usageOrChars) || 1))
+        : Math.max(1, Math.round(Number(ctx.chars ?? ctx.qty ?? 1) || 1))
+  const actualBreak = estimateAudioBreakdown(ctx.model, actualChars, ctx.specKey || 'default')
+  const actual = actualBreak.total_charged
+  const hold = ctx.holdCredits ?? ctx.estimateCredits ?? actual
+  try {
+    settleFromHold(ctx.session.userId, hold, actual, {
+      cap: 'audio',
+      model: ctx.model,
+      spec_key: ctx.specKey || 'default',
+      qty: actualChars,
+      trace_id: ctx.traceId,
+      client_type: ctx.clientType || 'web',
+      project_id: ctx.projectId || '',
+      upstream_cost_micro: actualBreak.upstream_cost_micro,
+      platform_markup_micro: actualBreak.platform_markup_micro,
+      total_charge_micro: actualBreak.total_charge_micro,
+      usage: { chars: actualChars },
+    })
+  } catch (e) {
+    releaseHold(ctx.session.userId, hold)
+    throw e
+  }
 }
 
 export function releaseApimartHold(ctx, reason = '') {

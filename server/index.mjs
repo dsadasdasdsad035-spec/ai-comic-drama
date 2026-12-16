@@ -493,6 +493,7 @@ function setupStudio(actualPort) {
     // 创意环节的输出上限同理：设置页改完，下一轮请求就带上新值
     getCreativeMaxTokens: () => studioCreativeMaxTokens(),
     getSessionToken: () => studioSessionToken,
+    studioKey: STUDIO_GATEWAY_KEY,
     log: (line) => console.log(line),
   })
   // 设置页保存后立即同步，模型选择器不必等下一次宿主启动。

@@ -92,7 +92,7 @@ CREATE TABLE IF NOT EXISTS price_rules (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   capability TEXT NOT NULL CHECK (capability IN ('text', 'image', 'video', 'audio', 'vision')),
   model_key TEXT NOT NULL,
-  metric TEXT NOT NULL CHECK (metric IN ('text_in', 'text_out', 'image', 'video_second', 'audio_kchar', 'request')),
+  metric TEXT NOT NULL CHECK (metric IN ('text_in', 'text_out', 'image', 'video_second', 'audio_char', 'audio_kchar', 'request')),
   spec_key TEXT NOT NULL DEFAULT 'default',
   upstream_unit_micro INTEGER NOT NULL,
   markup_mode TEXT NOT NULL DEFAULT 'rate_add' CHECK (markup_mode IN ('fixed_add', 'rate_add', 'hybrid')),

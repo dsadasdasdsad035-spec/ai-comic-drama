@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { openBillingDbFile } from './server/billing/db.mjs'
+import { openBillingDbFile, getBillingDb } from './server/billing/db.mjs'
 import {
   seedPriceCatalogIfEmpty,
   calculateRuleCharge,
@@ -29,6 +29,14 @@ import {
 } from './server/billing/wallet.mjs'
 import { buildReconciliationReport } from './server/billing/reconcile.mjs'
 import { registerBillingAdminRoutes } from './server/billing/admin-routes.mjs'
+import { patchBillingSettings } from './server/billing/settings.mjs'
+import {
+  guardApimartImage,
+  finalizeApimartImage,
+  guardApimartAudio,
+  finalizeApimartAudio,
+  releaseApimartHold,
+} from './server/billing/guard.mjs'
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-billing-pricing-'))
 const dbPath = path.join(tmpDir, 'billing.sqlite')
@@ -271,8 +279,9 @@ try {
       await handleAdmin(ctx.req, ctx.res, ctx.req.url, ctx.readJson)
       const r = ctx.result()
       assert.equal(r.status, 200)
-      assert.equal(r.json.rules.length, 1)
-      assert.equal(r.json.rules[0].model_key, 'tts-1')
+      assert.equal(r.json.rules.length, 2)
+      assert.ok(r.json.rules.some((x) => x.model_key === 'gpt-4o-mini-tts' && x.metric === 'audio_char'))
+      assert.ok(r.json.rules.some((x) => x.model_key === 'tts-1' && x.metric === 'audio_kchar'))
     }
 
     // 管理员 PATCH 启停与修改
@@ -341,6 +350,116 @@ try {
       assert.equal(r.json.items[0].platform_margin, 0.1)
       assert.equal(r.json.items[0].total_charged, 0.46)
       assert.equal(r.json.summary.total_charged, 0.46)
+    }
+
+    // 7. 回归验证：生图 finalizeApimartImage 传入 actualCredits / { produced } 精确拆分成本与毛利
+    //    以及音频 audio/audio_char 独立计费与 guardApimartAudio / finalizeApimartAudio
+    {
+      const prevApibKey = process.env.APIB_API_KEY
+      process.env.APIB_API_KEY = 'sk-test-platform-key'
+      patchBillingSettings({ billing_enabled: true })
+      try {
+        const provider = { kind: 'apimart', apiKey: '' }
+        const req = {
+          headers: {
+            authorization: `Bearer ${userLogin.token}`,
+            'x-client-type': 'desktop',
+            'x-project-id': 'proj-reconcile',
+          },
+        }
+        // 标记邮箱已验证并充值足够余额
+        getBillingDb().prepare(`UPDATE users SET email_verified_at = datetime('now') WHERE id = ?`).run(userReg.userId)
+        creditWallet(userReg.userId, 10.0, 'recharge', 'test', 'reconcile-topup', { client_type: 'desktop' })
+
+        // 7a. 生图：预扣 1 张（0.36 上游 + 0.10 加价 = 0.46），传入 actualCredits=0.46 仍精确拆分
+        const imgCtx1 = guardApimartImage({
+          provider,
+          req,
+          model: 'seedream-5-0-pro',
+          n: 1,
+          specKey: 'default',
+          projectId: 'proj-reconcile',
+        })
+        assert.equal(imgCtx1.skipBilling, false)
+        assert.equal(imgCtx1.estimateBreakdown.upstream_cost_micro, 360_000)
+        assert.equal(imgCtx1.estimateBreakdown.platform_markup_micro, 100_000)
+        finalizeApimartImage(imgCtx1, 0.46)
+
+        // 7b. 生图：预扣 2 张，实际产出 { produced: 1 }，精确按 1 张拆算成本与毛利
+        const imgCtx2 = guardApimartImage({
+          provider,
+          req,
+          model: 'seedream-5-0-pro',
+          n: 2,
+          specKey: 'default',
+          projectId: 'proj-reconcile',
+        })
+        finalizeApimartImage(imgCtx2, { produced: 1 })
+
+        const imgLedger = listLedger(userReg.userId, 20, 0).filter(
+          (l) => l.type === 'usage' && l.meta?.project_id === 'proj-reconcile' && l.meta?.cap === 'image',
+        )
+        assert.equal(imgLedger.length, 2)
+        for (const row of imgLedger) {
+          assert.equal(row.upstream_cost_micro, 360_000, '生图上游成本应为 360,000 micro')
+          assert.equal(row.platform_markup_micro, 100_000, '生图平台毛利应为 100,000 micro，不得归零')
+          assert.equal(row.total_charge_micro, 460_000, '生图实付应为 460,000 micro')
+        }
+
+        // 7c. 音频：管理员创建 audio / audio_char 规则并验证 guardApimartAudio / finalizeApimartAudio
+        const audioRule = createPriceRule(
+          {
+            capability: 'audio',
+            model_key: 'tts-audio-test',
+            metric: 'audio_char',
+            spec_key: 'default',
+            upstream_unit_micro: 100,
+            markup_mode: 'rate_add',
+            markup_rate: 0.25,
+          },
+          adminReg.userId,
+          '新增音频按字符计费规则',
+        )
+        assert.equal(audioRule.capability, 'audio')
+        assert.equal(audioRule.metric, 'audio_char')
+
+        const audioCtx = guardApimartAudio({
+          provider,
+          req,
+          model: 'tts-audio-test',
+          chars: 200,
+          projectId: 'proj-reconcile',
+        })
+        assert.equal(audioCtx.skipBilling, false)
+        assert.equal(audioCtx.cap, 'audio')
+        finalizeApimartAudio(audioCtx, { chars: 200 })
+
+        const audioLedger = listLedger(userReg.userId, 20, 0).filter(
+          (l) => l.type === 'usage' && l.meta?.project_id === 'proj-reconcile' && l.meta?.cap === 'audio',
+        )
+        assert.equal(audioLedger.length, 1)
+        assert.equal(audioLedger[0].upstream_cost_micro, 20_000)
+        assert.equal(audioLedger[0].platform_markup_micro, 5_000)
+        assert.equal(audioLedger[0].total_charge_micro, 25_000)
+
+        // 7d. 音频失败自动冲正
+        const beforeHold = getWalletSummary(userReg.userId)
+        const failAudioCtx = guardApimartAudio({
+          provider,
+          req,
+          model: 'tts-audio-test',
+          chars: 100,
+          projectId: 'proj-reconcile',
+        })
+        releaseApimartHold(failAudioCtx, 'tts_failed')
+        const afterRelease = getWalletSummary(userReg.userId)
+        assert.equal(afterRelease.balance_micro, beforeHold.balance_micro)
+        assert.equal(afterRelease.frozen_micro, beforeHold.frozen_micro)
+      } finally {
+        patchBillingSettings({ billing_enabled: false })
+        if (prevApibKey === undefined) delete process.env.APIB_API_KEY
+        else process.env.APIB_API_KEY = prevApibKey
+      }
     }
   }
 

@@ -39,14 +39,31 @@ export function guardApimartImage(args: {
   n?: number
   specKey?: string
 }): ApimartBillingCtx
-export function finalizeApimartImage(ctx: ApimartBillingCtx | null | undefined, actualCredits?: number | null): void
+export function finalizeApimartImage(
+  ctx: ApimartBillingCtx | null | undefined,
+  actualCreditsOrOpts?: number | { produced?: number; actualCredits?: number | null } | null,
+): void
 export function guardApimartVideo(args: {
   provider?: { apiKey?: string; kind?: string }
   req: IncomingMessage
   model: string
   seconds: number
   res?: string
+  projectId?: string
 }): ApimartBillingCtx
 export function finalizeApimartVideo(ctx: ApimartBillingCtx | null | undefined, actualCredits?: number | null): void
-export function releaseApimartHold(ctx: ApimartBillingCtx | null | undefined): void
+export function guardApimartAudio(args: {
+  provider?: { apiKey?: string; kind?: string }
+  req: IncomingMessage
+  model?: string
+  chars?: number
+  text?: string
+  specKey?: string
+  projectId?: string
+}): ApimartBillingCtx
+export function finalizeApimartAudio(
+  ctx: ApimartBillingCtx | null | undefined,
+  usageOrChars?: number | { chars?: number } | null,
+): void
+export function releaseApimartHold(ctx: ApimartBillingCtx | null | undefined, reason?: string): void
 export function upstreamApimartBillingMessage(err: Error): BillingGuardError & { kind: string }

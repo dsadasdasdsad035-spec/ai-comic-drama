@@ -3,7 +3,7 @@ import { getBillingSettings } from './settings.mjs'
 import { CREDIT_MICRO, creditsFromMicro, microFromCredits } from './constants.mjs'
 
 export const VALID_CAPABILITIES = new Set(['text', 'image', 'video', 'audio', 'vision'])
-export const VALID_METRICS = new Set(['text_in', 'text_out', 'image', 'video_second', 'audio_kchar', 'request'])
+export const VALID_METRICS = new Set(['text_in', 'text_out', 'image', 'video_second', 'audio_char', 'audio_kchar', 'request'])
 export const VALID_MARKUP_MODES = new Set(['fixed_add', 'rate_add', 'hybrid'])
 
 const SCALE = 1_000_000n
@@ -19,6 +19,7 @@ export const SEED_ROWS = [
   { capability: 'text', model_key: 'gpt-5.1', metric: 'text_out', spec_key: 'default', credits_per_unit: 0.000024 },
   { capability: 'video', model_key: 'seedance', metric: 'video_second', spec_key: '480p', credits_per_unit: 0.08 },
   { capability: 'video', model_key: 'seedance', metric: 'video_second', spec_key: '720p', credits_per_unit: 0.15 },
+  { capability: 'audio', model_key: 'gpt-4o-mini-tts', metric: 'audio_char', spec_key: 'default', credits_per_unit: 0.00005 },
 ]
 
 /** 内存缓存：绑定当前 DB 实例引用，避免测试切换独立 DB 文件时读到旧缓存 */
@@ -46,7 +47,7 @@ function capabilityForMetric(metric) {
   if (metric === 'text_in' || metric === 'text_out') return 'text'
   if (metric === 'image') return 'image'
   if (metric === 'video_second') return 'video'
-  if (metric === 'audio_kchar') return 'audio'
+  if (metric === 'audio_char' || metric === 'audio_kchar') return 'audio'
   return 'text'
 }
 
@@ -297,10 +298,19 @@ export function estimateVideoBreakdown(model, seconds, res = '480p') {
   return calculateRuleCharge(rule, Math.max(1, Number(seconds) || 5))
 }
 
-export function estimateAudioBreakdown(model, kchars = 1, specKey = 'default') {
+export function estimateAudioBreakdown(model, chars = 1, specKey = 'default') {
   const key = modelKeyFromId(model)
-  const rule = resolveRuleOrFallback('audio', key, 'audio_kchar', specKey, null, 0.05)
-  return calculateRuleCharge(rule, Math.max(0, Number(kchars) || 0))
+  const count = Math.max(0, Number(chars) || 0)
+  const charRule =
+    lookupPriceRule('audio', key, 'audio_char', specKey) ||
+    lookupPriceRule('audio', 'gpt-4o-mini-tts', 'audio_char', specKey)
+  if (charRule) return calculateRuleCharge(charRule, count)
+  const kcharRule =
+    lookupPriceRule('audio', key, 'audio_kchar', specKey) ||
+    lookupPriceRule('audio', 'gpt-4o-mini-tts', 'audio_kchar', specKey)
+  if (kcharRule) return calculateRuleCharge(kcharRule, count / 1000)
+  const fallback = resolveRuleOrFallback('audio', key, 'audio_char', specKey, 'gpt-4o-mini-tts', 0.00005)
+  return calculateRuleCharge(fallback, count)
 }
 
 // ---------- 向后兼容的既有导出函数 ----------
@@ -652,7 +662,7 @@ export function simulatePrice(input = {}) {
   }
 
   // 单维度试算
-  const metric = String(input.metric || (capability === 'image' ? 'image' : capability === 'video' ? 'video_second' : capability === 'audio' ? 'audio_kchar' : 'request'))
+  const metric = String(input.metric || (capability === 'image' ? 'image' : capability === 'video' ? 'video_second' : capability === 'audio' ? 'audio_char' : 'request'))
   const cap = capability || capabilityForMetric(metric)
   const qty = Math.max(0, Number(input.qty ?? 1) || 0)
 

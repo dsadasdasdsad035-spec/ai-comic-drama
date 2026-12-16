@@ -8853,27 +8853,19 @@ export function createAppHandler({ root }: { root: string }) {
               : text
             const voiceChars = fullVoiceText.length
 
-            // Phase 2：/api/voice 配音计费守卫（向后兼容调用：优先 guardApimartAudio，否则回退 guardApimartText）
+            // /api/voice 配音计费守卫：独立 audio / audio_char 计费维度
             const voicePick = pickModel('audio', voiceKey)
             let apimartVoiceBill: any = null
             if (voicePick.provider?.kind === 'apimart') {
               const voiceModel = voicePick.entry?.model || 'gpt-4o-mini-tts'
-              const guardAudio = (billingGuard as any).guardApimartAudio || (billingGuard as any).guardApimartVoice
-              apimartVoiceBill =
-                typeof guardAudio === 'function'
-                  ? guardAudio({
-                      provider: voicePick.provider,
-                      req,
-                      model: voiceModel,
-                      chars: voiceChars,
-                      text: fullVoiceText,
-                    })
-                  : guardApimartText({
-                      provider: voicePick.provider,
-                      req,
-                      model: voiceModel,
-                      body: { prompt: fullVoiceText, maxTokens: Math.max(64, Math.ceil(voiceChars / 2)) },
-                    })
+              apimartVoiceBill = billingGuard.guardApimartAudio({
+                provider: voicePick.provider,
+                req,
+                model: voiceModel,
+                chars: voiceChars,
+                text: fullVoiceText,
+                projectId: sampleProject,
+              })
               if (apimartVoiceBill?.error) {
                 res.statusCode = apimartVoiceBill.error.status
                 res.end(JSON.stringify({ ok: false, ...apimartVoiceBill.error }))
@@ -8882,16 +8874,7 @@ export function createAppHandler({ root }: { root: string }) {
             }
             const settleVoiceBilling = () => {
               if (!apimartVoiceBill || apimartVoiceBill.skipBilling) return
-              const finalizeAudio =
-                (billingGuard as any).finalizeApimartAudio || (billingGuard as any).finalizeApimartVoice
-              if (typeof finalizeAudio === 'function') {
-                finalizeAudio(apimartVoiceBill, { chars: voiceChars })
-              } else {
-                finalizeApimartText(apimartVoiceBill, {
-                  prompt_tokens: Math.max(1, Math.ceil(voiceChars / 4)),
-                  completion_tokens: 0,
-                })
-              }
+              billingGuard.finalizeApimartAudio(apimartVoiceBill, { chars: voiceChars })
               apimartVoiceBill = null
             }
 
@@ -10459,8 +10442,7 @@ export function createAppHandler({ root }: { root: string }) {
             try {
               const produced = fulfilled.reduce((acc, s) => acc + (s.value?.length || 0), 0)
               if (apimartImgBill && !apimartImgBill.skipBilling) {
-                const per = (apimartImgBill.estimateCredits ?? 0) / Math.max(1, n)
-                finalizeApimartImage(apimartImgBill, per * Math.max(1, produced))
+                finalizeApimartImage(apimartImgBill, { produced: Math.max(1, produced) })
               }
             } catch (billErr: any) {
               res.statusCode = 402

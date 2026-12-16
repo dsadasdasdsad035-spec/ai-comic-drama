@@ -197,41 +197,64 @@ try {
   assert.equal(delMissingGrp.status, 404)
   console.log('  [PASS] DELETE /api/bots/groups/:id 级联清理与 404 语义通过')
 
-  // 4. 循环接力拦截与 relayWarning 透传
+  // 4. Hub-and-Spoke 群聊调度：群主并发派活 -> 干活 Bot 平级 @ 不转发不告警 -> 自动回报群主汇总
   const botA = list1.data.bots[0]
   const botB = list1.data.bots[1]
-  assert.ok(botA && botB, '至少需要 2 个 Bot 用于循环接力测试')
-  const grpLoop = createBotGroup({
-    id: 'grp-loop-warn',
-    name: '循环接力测试群',
-    memberBotIds: [botA.id, botB.id],
+  let botC = list1.data.bots[2]
+  let createdBotC = false
+  if (!botC) {
+    const resC = await reqJson('POST', '/api/bots', {
+      id: 'hub-worker-c',
+      name: '并发执行成员C',
+      description: '用于 Hub-and-Spoke 并发派活测试',
+    })
+    assert.equal(resC.status, 201)
+    botC = resC.data.bot
+    createdBotC = true
+  }
+  assert.ok(botA && botB && botC, '至少需要 3 个 Bot 用于 Hub-and-Spoke 群聊调度测试')
+  const grpHub = createBotGroup({
+    id: 'grp-hub-spoke',
+    name: '群主中心调度测试群',
+    memberBotIds: [botA.id, botB.id, botC.id],
     defaultBotId: botA.id,
-    sessionId: 'sess-loop-warn',
+    sessionId: 'sess-hub-spoke',
   })
-  const beforeEvents = listBotEventsAfter(0, { sessionId: 'sess-loop-warn' })
+  const beforeEvents = listBotEventsAfter(0, { sessionId: 'sess-hub-spoke' })
   const lastSeq = beforeEvents.length ? beforeEvents[beforeEvents.length - 1].seq : 0
 
-  const loopRes = await sendBotGroupMessage({
-    groupId: grpLoop.id,
-    content: `@${botA.id} 开始讨论`,
+  let hubCalls = 0
+  const hubRes = await sendBotGroupMessage({
+    groupId: grpHub.id,
+    content: `@${botA.id} 请拆解任务并安排两位成员并发执行`,
     maxRelayDepth: 3,
     runTurn: async ({ bot }) => {
-      if (bot.id === botA.id) return { output: `请 @${botB.id} 补充意见` }
-      if (bot.id === botB.id) return { output: `我补充完了，再请 @${botA.id} 确认` }
+      if (bot.id === botA.id) {
+        hubCalls += 1
+        if (hubCalls === 1) return { output: `请 @${botB.id} 和 @${botC.id} 并发补充各自方案` }
+        return { output: '【群主统一汇总】已收到两位成员的交付，最终结论已收敛。' }
+      }
+      if (bot.id === botB.id) return { output: `成员B交付完成（顺便提一下 @${botC.id} 和 @${botA.id}）` }
+      if (bot.id === botC.id) return { output: `成员C交付完成（顺便提一下 @${botB.id}）` }
       return { output: 'ok' }
     },
   })
-  assert.equal(loopRes.ok, true)
-  assert.equal(loopRes.replies.length, 2, '循环接力应被 spokenInRound 拦截，仅 2 条回复')
-  assert.ok(typeof loopRes.relayWarning === 'string' && loopRes.relayWarning.includes('循环接力'), '响应体应透出中文 relayWarning')
-  assert.ok(Array.isArray(loopRes.relayWarnings) && loopRes.relayWarnings.length === 1)
-  assert.ok(loopRes.replies[1].relayWarning && loopRes.replies[1].relayWarning.includes('循环接力'), '触发拦截的 reply 应携带 relayWarning')
+  assert.equal(hubRes.ok, true)
+  assert.equal(hubRes.replies.length, 4, '应为：群主派活 + 成员B/C 并发交付 + 群主统一汇总（共 4 条）')
+  assert.equal(hubRes.replies[0].senderId, botA.id)
+  assert.equal(hubRes.replies[3].senderId, botA.id)
+  assert.match(hubRes.replies[3].content, /群主统一汇总/)
+  assert.equal(hubRes.relayWarning, undefined, '禁止平级互转后不应产生循环接力 relayWarning')
+  assert.equal(hubRes.relayWarnings, undefined)
+  assert.ok(hubRes.replies.every((r) => !r.relayWarning), '每条 reply 都不应携带循环接力告警')
 
-  const afterEvents = listBotEventsAfter(lastSeq, { sessionId: 'sess-loop-warn' })
+  const afterEvents = listBotEventsAfter(lastSeq, { sessionId: 'sess-hub-spoke' })
   const warnEvent = afterEvents.find((e) => e.eventType === 'group.relay_warning')
-  assert.ok(warnEvent, '应向 bot-event-bus 发布 group.relay_warning 事件')
-  assert.ok(warnEvent.payload?.relayWarning?.includes('循环接力'))
-  console.log('  [PASS] 群聊循环接力拦截与 relayWarning（响应体 + reply + SSE 事件）透传通过')
+  assert.equal(warnEvent, undefined, '不应向 bot-event-bus 发布 group.relay_warning 刷屏事件')
+  if (createdBotC) {
+    await reqJson('DELETE', `/api/bots/${encodeURIComponent(botC.id)}`)
+  }
+  console.log('  [PASS] Hub-and-Spoke 群主并发派活、屏蔽平级互转与自动汇总通过')
 
   console.log('=== verify-bots-crud-and-group-ops.mjs 全部通过（5 组断言）===')
 } finally {

@@ -42,7 +42,7 @@ function errorBody(message, type = 'invalid_request_error', code = '') {
  * `getSessionToken` 返回当前操作员的会话令牌（账号模式下用于把账记到人头上），
  * `getCreativeMaxTokens` 返回本轮输出上限（`undefined` = 不带 `max_tokens`）。
  */
-export function createOpenAIGateway({ baseUrl, getModels, getCreativeMaxTokens, getSessionToken, log = () => {} }) {
+export function createOpenAIGateway({ baseUrl, getModels, getCreativeMaxTokens, getSessionToken, studioKey = '', log = () => {} }) {
   function models() {
     try {
       return getModels() || []
@@ -122,24 +122,33 @@ export function createOpenAIGateway({ baseUrl, getModels, getCreativeMaxTokens, 
     const sessionToken = typeof getSessionToken === 'function' ? String(getSessionToken() || '') : ''
     const incomingCookie = String(req.headers?.cookie || '').trim()
     const headerSession = String(req.headers?.['x-sb-session'] || '').trim()
+    const incomingAuth = String(req.headers?.authorization || '').trim()
+    const incomingBearer = incomingAuth.replace(/^Bearer\s+/i, '').trim()
+    const isStudioKeyAuth = Boolean(studioKey && incomingBearer === studioKey)
     const effectiveCookie = sessionToken
       ? `sb_session=${encodeURIComponent(sessionToken)}`
       : headerSession
         ? `sb_session=${encodeURIComponent(headerSession)}`
         : incomingCookie
+    const shouldForwardAuth = Boolean(!sessionToken && incomingAuth && !(effectiveCookie && isStudioKeyAuth))
+    const clientType = String(
+      req.headers?.['x-client-type'] || req.headers?.['x-sb-client-type'] || req.headers?.['x-sb-client'] || '',
+    ).trim()
+    const projectId = String(req.headers?.['x-project-id'] || body?.projectId || body?.project_id || '').trim()
     const ctrl = new AbortController()
     res.on('close', () => ctrl.abort())
 
     let upstream
     try {
+      // 统一转发给 /api/text（由 /api/text 的 guardApimartText 执行唯一一次预扣/实扣/冲正，避免双扣）
       upstream = await fetch(`${baseUrl}/api/text`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           ...(effectiveCookie ? { cookie: effectiveCookie } : {}),
-          ...(req.headers?.['x-sb-client-type']
-            ? { 'x-sb-client-type': String(req.headers['x-sb-client-type']) }
-            : {}),
+          ...(shouldForwardAuth ? { authorization: incomingAuth } : {}),
+          ...(clientType ? { 'x-client-type': clientType, 'x-sb-client-type': clientType } : {}),
+          ...(projectId ? { 'x-project-id': projectId } : {}),
         },
         body: JSON.stringify(upstreamBody),
         signal: ctrl.signal,
@@ -157,13 +166,17 @@ export function createOpenAIGateway({ baseUrl, getModels, getCreativeMaxTokens, 
         /* 忽略 */
       }
       let message = detail.slice(0, 400)
+      let code = 'upstream_error'
       try {
         const parsed = JSON.parse(detail)
         message = String(parsed?.message || message)
+        if (parsed?.code) code = String(parsed.code)
       } catch {
         /* 保留原文 */
       }
-      sendJson(res, upstream.status === 401 || upstream.status === 402 ? upstream.status : 502, errorBody(message, 'api_error', 'upstream_error'))
+      const passthroughStatus =
+        upstream.status === 401 || upstream.status === 402 || upstream.status === 403 ? upstream.status : 502
+      sendJson(res, passthroughStatus, errorBody(message, 'api_error', code))
       return
     }
 

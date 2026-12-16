@@ -22,6 +22,9 @@ import {
   proxyRemoteMedia,
 } from './server/remote-billing.mjs'
 import { createOpenAIGateway } from './server/openai-gateway.mjs'
+import { sessionFromRequest } from './server/billing/guard.mjs'
+import { registerUser, loginUser } from './server/billing/auth.mjs'
+import { openBillingDbFile } from './server/billing/db.mjs'
 import { assertDirectUpstreamAllowed, ApimartError } from './server/apimart.mjs'
 import { sanitizeServiceEnv, isRemoteBillingConfigured } from './desktop/main/service.mjs'
 
@@ -211,9 +214,157 @@ async function main() {
         assert.equal(j.choices?.[0]?.message?.content, 'phase2-ok')
         assert.equal(capturedHeaders?.cookie, 'sb_session=bot-cookie-token')
         assert.equal(capturedHeaders?.['x-sb-client-type'], 'desktop')
+        assert.equal(capturedHeaders?.['x-client-type'], 'desktop')
+
+        // Bearer token 与 project-id 透传，且仅转发一次到 /api/text（避免双扣）
+        let textCallCount = 0
+        let capturedAuth = ''
+        let capturedProject = ''
+        const mockBillingText = await listenServer(async (req, res) => {
+          textCallCount++
+          capturedAuth = String(req.headers.authorization || '')
+          capturedProject = String(req.headers['x-project-id'] || '')
+          if (capturedAuth === 'Bearer unverified-token') {
+            res.statusCode = 403
+            res.setHeader('Content-Type', 'application/json')
+            res.end(JSON.stringify({ ok: false, code: 'email_unverified', message: '请先验证邮箱' }))
+            return
+          }
+          res.statusCode = 200
+          res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+          res.write(`data: ${JSON.stringify({ type: 'text_delta', delta: 'billed-once' })}\n\n`)
+          res.write(
+            `data: ${JSON.stringify({
+              type: 'done',
+              text: 'billed-once',
+              usage: { prompt_tokens: 10, completion_tokens: 5 },
+            })}\n\n`,
+          )
+          res.end()
+        })
+        const gw2 = createOpenAIGateway({
+          baseUrl: mockBillingText.base,
+          getModels: () => [{ id: 'sb/demo', key: 'demo' }],
+        })
+        const gwServer2 = await listenServer((req, res) => gw2.handle(req, res))
+        try {
+          const okRes = await fetch(`${gwServer2.base}/v1/chat/completions`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              authorization: 'Bearer user-bearer-token',
+              'x-project-id': 'proj-gw-1',
+            },
+            body: JSON.stringify({ model: 'sb/demo', messages: [{ role: 'user', content: 'hi' }], stream: false }),
+          })
+          assert.equal(okRes.status, 200)
+          assert.equal(textCallCount, 1, '/v1/chat/completions 应仅转发一次 /api/text，绝不双扣')
+          assert.equal(capturedAuth, 'Bearer user-bearer-token')
+          assert.equal(capturedProject, 'proj-gw-1')
+
+          // 403 email_unverified 应原样透传状态码与 code
+          const errRes = await fetch(`${gwServer2.base}/v1/chat/completions`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              authorization: 'Bearer unverified-token',
+            },
+            body: JSON.stringify({ model: 'sb/demo', messages: [{ role: 'user', content: 'hi' }], stream: false }),
+          })
+          assert.equal(errRes.status, 403)
+          const errJson = await errRes.json()
+          assert.equal(errJson.error?.code, 'email_unverified')
+        } finally {
+          await closeServer(gwServer2.server)
+          await closeServer(mockBillingText.server)
+        }
       } finally {
         await closeServer(gwServer.server)
         await closeServer(mockTextServer.server)
+      }
+    })
+
+    await test('同时携带 studioKey 与 Cookie 调用 /v1/chat/completions 时不透传 studioKey 且能通过计费守卫鉴权', async () => {
+      const tmpDbDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-guard-fallback-'))
+      const origStateRoot = process.env.SB_STATE_ROOT
+      process.env.SB_STATE_ROOT = tmpDbDir
+      let capturedHeaders = null
+      let mockText = null
+      let gwServer = null
+      let db = null
+      try {
+        db = openBillingDbFile(path.join(tmpDbDir, 'billing.sqlite'))
+        const { userId } = registerUser('studio@example.com', 'pass123456')
+        db.prepare(`UPDATE users SET email_verified_at = datetime('now') WHERE id = ?`).run(userId)
+        const { token: validCookieToken } = loginUser('studio@example.com', 'pass123456')
+        const studioKey = 'sb-studio-key-test-123'
+
+        // 1. 直接验证 guard.mjs sessionFromRequest：Bearer 无效（如 studioKey）时回退查 Cookie
+        const fallbackSession = sessionFromRequest({
+          headers: {
+            authorization: `Bearer ${studioKey}`,
+            cookie: `sb_session=${validCookieToken}`,
+          },
+        })
+        assert.ok(fallbackSession, 'Bearer 无效时应回退解析 Cookie 中的 session')
+        assert.equal(fallbackSession.userId, userId)
+
+        // 2. 端到端验证 /v1/chat/completions 同时携带 studioKey + Cookie 时，不透传 studioKey 且鉴权通过
+        mockText = await listenServer(async (req, res) => {
+          if (req.url === '/api/text') {
+            capturedHeaders = req.headers
+            const sess = sessionFromRequest(req)
+            if (!sess) {
+              res.statusCode = 401
+              res.setHeader('Content-Type', 'application/json')
+              res.end(JSON.stringify({ ok: false, code: 'login_required', message: '平台代调用需要先登录' }))
+              return
+            }
+            res.statusCode = 200
+            res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+            res.end(
+              `data: ${JSON.stringify({ type: 'done', text: `ok:${sess.userId}`, usage: { prompt_tokens: 4, completion_tokens: 2 } })}\n\n`,
+            )
+            return
+          }
+          res.statusCode = 404
+          res.end()
+        })
+        const gw = createOpenAIGateway({
+          baseUrl: mockText.base,
+          getModels: () => [{ key: 'demo', id: 'sb/demo' }],
+          getSessionToken: () => '',
+          studioKey,
+        })
+        gwServer = await listenServer((req, res) => {
+          void gw.handle(req, res)
+        })
+
+        const r = await fetch(`${gwServer.base}/v1/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            authorization: `Bearer ${studioKey}`,
+            cookie: `sb_session=${validCookieToken}`,
+          },
+          body: JSON.stringify({
+            model: 'sb/demo',
+            messages: [{ role: 'user', content: 'hello' }],
+            stream: false,
+          }),
+        })
+        assert.equal(r.status, 200, '同时携带 studioKey 与有效 Cookie 不应返回 401')
+        const j = await r.json()
+        assert.equal(j.choices?.[0]?.message?.content, `ok:${userId}`)
+        assert.equal(capturedHeaders?.authorization, undefined, '存在 effectiveCookie 且 Authorization 为 studioKey 时不应透传 Authorization')
+        assert.equal(capturedHeaders?.cookie, `sb_session=${validCookieToken}`)
+      } finally {
+        if (gwServer) await closeServer(gwServer.server)
+        if (mockText) await closeServer(mockText.server)
+        if (db) db.close()
+        if (origStateRoot === undefined) delete process.env.SB_STATE_ROOT
+        else process.env.SB_STATE_ROOT = origStateRoot
+        fs.rmSync(tmpDbDir, { recursive: true, force: true })
       }
     })
 
