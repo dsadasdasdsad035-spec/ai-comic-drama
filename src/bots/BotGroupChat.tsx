@@ -12,7 +12,6 @@ import {
   FolderOpen,
   ListPlus,
   Loader2,
-  MessageSquare,
   MessageSquarePlus,
   Paperclip,
   Plus,
@@ -2454,18 +2453,6 @@ export default function BotGroupChat({
                     <div className="bot-gc-member-top">
                       <span className="bot-gc-member-name">{m.name}</span>
                       {isDefault && <span className="bot-gc-default-tag">主</span>}
-                      <button
-                        type="button"
-                        className="bot-gc-member-session-btn"
-                        title={`打开「${m.name}」的 1v1 私聊与全部会话`}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          handleOpenActivitySession(m.id, m.name)
-                        }}
-                      >
-                        <MessageSquare size={11} />
-                        <span>会话 / 私聊</span>
-                      </button>
                       {canDrill && (
                         <ArrowUpRight
                           size={12}

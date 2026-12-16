@@ -52,6 +52,17 @@ function avatarChar(name?: string, id?: string): string {
   return s ? s.slice(0, 1).toUpperCase() : '?'
 }
 
+const AVATAR_TONES = ['is-tone-accent', 'is-tone-ok', 'is-tone-warn', 'is-tone-violet'] as const
+
+function avatarToneClass(id?: string): string {
+  const s = String(id || '')
+  let hash = 0
+  for (let i = 0; i < s.length; i += 1) {
+    hash = (hash * 31 + s.charCodeAt(i)) | 0
+  }
+  return AVATAR_TONES[Math.abs(hash) % AVATAR_TONES.length]
+}
+
 function workspaceModeShortLabel(mode?: BotWorkspaceMode): string {
   if (mode === 'sandbox_dir') return '沙箱目录'
   if (mode === 'git_worktree') return 'Git Worktree'
@@ -240,18 +251,28 @@ export default function BotRosterPanel({
 
   const filteredBots = useMemo(() => {
     const q = query.trim().toLowerCase()
+    const skillNameById = new Map(options.skills.map((s) => [s.id, (s.name || '').toLowerCase()]))
     return bots.filter((b) => {
       if (sourceFilter !== 'all' && b.source !== sourceFilter) return false
       if (!q) return true
+      const skillHit = Array.isArray(b.skillIds)
+        ? b.skillIds.some((sid) => {
+            const idLow = String(sid || '').toLowerCase()
+            if (idLow.includes(q)) return true
+            const sName = skillNameById.get(sid)
+            return Boolean(sName && sName.includes(q))
+          })
+        : false
       return (
         b.name.toLowerCase().includes(q) ||
         b.id.toLowerCase().includes(q) ||
         (b.description || '').toLowerCase().includes(q) ||
         (b.soul || '').toLowerCase().includes(q) ||
-        (b.modelId || '').toLowerCase().includes(q)
+        (b.modelId || '').toLowerCase().includes(q) ||
+        skillHit
       )
     })
-  }, [bots, query, sourceFilter])
+  }, [bots, query, sourceFilter, options.skills])
 
   const counts = useMemo(() => {
     let builtin = 0
@@ -524,189 +545,330 @@ export default function BotRosterPanel({
     </>
   )
 
+  const trimmedQuery = query.trim()
+
   return (
     <div className="bot-roster-panel">
-      <header className="bot-roster-header">
-        <div className="bot-roster-title-wrap">
-          <div className="bot-roster-title-row">
-            <Bot size={18} className="bot-roster-title-icon" />
-            <h2 className="bot-roster-title">机器人管理</h2>
-            <span className="bot-roster-count bp2-mono">
-              共 {counts.total}（自定义 {counts.custom} · 内置 {counts.builtin}）
-            </span>
+      <div className="bot-roster-inner">
+        <header className="bot-roster-topbar">
+          <div className="bot-roster-bar-left">
+            <div className="bot-roster-title-row">
+              <Bot size={17} className="bot-roster-title-icon" aria-hidden="true" />
+              <h2 className="bot-roster-title">机器人管理</h2>
+            </div>
+
+            <div className="bot-roster-seg-filter" role="tablist" aria-label="按来源筛选">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sourceFilter === 'all'}
+                className={`bot-roster-seg-btn ${sourceFilter === 'all' ? 'is-active' : ''}`}
+                onClick={() => setSourceFilter('all')}
+              >
+                <span>全部</span>
+                <span className="bot-roster-seg-num bp2-mono">{counts.total}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sourceFilter === 'builtin'}
+                className={`bot-roster-seg-btn ${sourceFilter === 'builtin' ? 'is-active' : ''}`}
+                onClick={() => setSourceFilter('builtin')}
+              >
+                <span>内置</span>
+                <span className="bot-roster-seg-num bp2-mono">{counts.builtin}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sourceFilter === 'custom'}
+                className={`bot-roster-seg-btn ${sourceFilter === 'custom' ? 'is-active' : ''}`}
+                onClick={() => setSourceFilter('custom')}
+              >
+                <span>自定义</span>
+                <span className="bot-roster-seg-num bp2-mono">{counts.custom}</span>
+              </button>
+            </div>
           </div>
-          <p className="bot-roster-subtitle">
-            管理全部协作机器人的人设（SOUL）、默认模型、技能、MCP 白名单、知识库、工作区与分层记忆配置；保存后实时同步至群聊与自动化触发器。
-          </p>
-        </div>
 
-        <div className="bot-roster-actions">
-          <button
-            type="button"
-            className="bp2-btn bp2-btn-ghost"
-            onClick={() => {
-              void loadBots()
-              void loadOptions()
-              void onBotsChanged?.()
-            }}
-            disabled={loading}
-            title="刷新机器人列表"
-          >
-            <RefreshCw size={14} className={loading ? 'bp2-spin' : ''} />
-            <span>刷新</span>
-          </button>
-          <button type="button" className="bp2-btn bp2-btn-primary" onClick={openCreateModal}>
-            <Plus size={14} />
-            <span>新建机器人</span>
-          </button>
-        </div>
-      </header>
+          <div className="bot-roster-bar-right">
+            <div className="bot-roster-search">
+              <Search size={13} className="bot-roster-search-icon" aria-hidden="true" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="搜索名称/角色/模型/技能…"
+                aria-label="搜索机器人"
+              />
+              {query && (
+                <button
+                  type="button"
+                  className="bot-roster-search-clear"
+                  onClick={() => setQuery('')}
+                  aria-label="清空搜索"
+                  title="清空搜索"
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
 
-      <div className="bot-roster-toolbar">
-        <div className="bot-roster-search">
-          <Search size={14} />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索名称、ID、角色定位、SOUL 或模型…"
-          />
-          {query && (
             <button
               type="button"
-              className="bot-roster-search-clear"
-              onClick={() => setQuery('')}
-              aria-label="清空搜索"
+              className="bot-roster-refresh-btn"
+              onClick={() => {
+                void loadBots()
+                void loadOptions()
+                void onBotsChanged?.()
+              }}
+              disabled={loading}
+              aria-label="刷新机器人列表"
+              title="刷新机器人列表"
             >
-              <X size={13} />
+              <RefreshCw size={14} className={loading ? 'bp2-spin' : ''} />
             </button>
-          )}
-        </div>
 
-        <div className="bot-roster-filter-group" role="group" aria-label="按来源筛选">
-          <button
-            type="button"
-            className={`bot-roster-filter-btn ${sourceFilter === 'all' ? 'is-active' : ''}`}
-            onClick={() => setSourceFilter('all')}
-          >
-            全部 ({counts.total})
-          </button>
-          <button
-            type="button"
-            className={`bot-roster-filter-btn ${sourceFilter === 'custom' ? 'is-active' : ''}`}
-            onClick={() => setSourceFilter('custom')}
-          >
-            自定义 ({counts.custom})
-          </button>
-          <button
-            type="button"
-            className={`bot-roster-filter-btn ${sourceFilter === 'builtin' ? 'is-active' : ''}`}
-            onClick={() => setSourceFilter('builtin')}
-          >
-            内置 ({counts.builtin})
-          </button>
-        </div>
-      </div>
-
-      {error && (
-        <div className="bot-gc-banner is-error" role="alert">
-          <span>{error}</span>
-          <button type="button" onClick={() => setError('')} aria-label="关闭提示">
-            <X size={14} />
-          </button>
-        </div>
-      )}
-
-      {notice && (
-        <div className="bot-gc-banner is-info" role="status">
-          <span>{notice}</span>
-        </div>
-      )}
-
-      <div className="bot-roster-body">
-        {loading && bots.length === 0 ? (
-          <div className="bot-roster-empty">正在加载机器人列表…</div>
-        ) : filteredBots.length === 0 ? (
-          <div className="bot-roster-empty">
-            <p>
-              {query || sourceFilter !== 'all'
-                ? '没有匹配的机器人'
-                : '暂无机器人，点击右上角「新建机器人」开始创建'}
-            </p>
+            <button
+              type="button"
+              className="bp2-btn bp2-btn-primary bot-roster-create-btn"
+              onClick={openCreateModal}
+            >
+              <Plus size={14} />
+              <span>新建机器人</span>
+            </button>
           </div>
-        ) : (
-          <div className="bot-roster-grid">
-            {filteredBots.map((bot) => {
-              const isBuiltin = bot.source === 'builtin'
-              const skills = Array.isArray(bot.skillIds) ? bot.skillIds : []
-              const mcps = Array.isArray(bot.mcpServerIds) ? bot.mcpServerIds : []
-              const kbCount = Array.isArray(bot.knowledgeBaseIds)
-                ? bot.knowledgeBaseIds.length
-                : bot.defaultKbId
-                  ? 1
-                  : 0
-              const memEnabled = bot.memoryEnabled !== false
-              const wsMode = bot.workspaceMode || 'inherit'
-              return (
-                <article key={bot.id} className="bot-roster-card">
-                  <div className="bot-roster-card-head">
-                    <div className="bot-roster-card-id">
-                      <span className="bot-roster-avatar" aria-hidden="true">
+        </header>
+
+        {error && (
+          <div className="bot-gc-banner is-error bot-roster-banner" role="alert">
+            <span>{error}</span>
+            <button type="button" onClick={() => setError('')} aria-label="关闭提示" title="关闭提示">
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
+        {notice && (
+          <div className="bot-gc-banner is-info bot-roster-banner" role="status">
+            <span>{notice}</span>
+          </div>
+        )}
+
+        <div className="bot-roster-body">
+          {loading && bots.length === 0 ? (
+            <div className="bot-roster-grid" aria-busy="true" aria-label="正在加载机器人列表">
+              {[0, 1, 2].map((idx) => (
+                <div key={idx} className="bot-roster-skeleton-card">
+                  <div className="bot-roster-skeleton-head">
+                    <span className="bot-roster-skeleton-avatar" />
+                    <div className="bot-roster-skeleton-titles">
+                      <span className="bot-roster-skeleton-line is-w60" />
+                      <span className="bot-roster-skeleton-line is-w80 is-sm" />
+                    </div>
+                  </div>
+                  <div className="bot-roster-skeleton-soul">
+                    <span className="bot-roster-skeleton-line is-w100 is-sm" />
+                    <span className="bot-roster-skeleton-line is-w75 is-sm" />
+                  </div>
+                  <div className="bot-roster-skeleton-chips">
+                    <span className="bot-roster-skeleton-pill is-w40" />
+                    <span className="bot-roster-skeleton-pill is-w30" />
+                  </div>
+                  <div className="bot-roster-skeleton-footer">
+                    <span className="bot-roster-skeleton-pill is-w25" />
+                    <span className="bot-roster-skeleton-pill is-w25" />
+                    <span className="bot-roster-skeleton-pill is-w20" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : filteredBots.length === 0 ? (
+            trimmedQuery ? (
+              <div className="bot-roster-empty-card">
+                <Search size={24} className="bot-roster-empty-icon" aria-hidden="true" />
+                <p className="bot-roster-empty-title">未找到匹配「{trimmedQuery}」的机器人</p>
+                <p className="bot-roster-empty-desc">可以尝试更换关键词，或清空搜索条件查看全部机器人。</p>
+                <button
+                  type="button"
+                  className="bp2-btn bp2-btn-ghost"
+                  onClick={() => setQuery('')}
+                >
+                  清空搜索
+                </button>
+              </div>
+            ) : (
+              <div className="bot-roster-empty-card is-dashed">
+                <Bot size={26} className="bot-roster-empty-icon" aria-hidden="true" />
+                <p className="bot-roster-empty-title">
+                  {sourceFilter === 'custom' ? '还没有自定义机器人' : '暂无机器人'}
+                </p>
+                <p className="bot-roster-empty-desc">
+                  你可以创建专属角色，自由组合模型、技能、MCP 与知识库
+                </p>
+                <button
+                  type="button"
+                  className="bp2-btn bp2-btn-primary"
+                  onClick={openCreateModal}
+                >
+                  <Plus size={14} />
+                  <span>新建机器人</span>
+                </button>
+              </div>
+            )
+          ) : (
+            <div className="bot-roster-grid">
+              {filteredBots.map((bot) => {
+                const isBuiltin = bot.source === 'builtin'
+                const skills = Array.isArray(bot.skillIds) ? bot.skillIds : []
+                const hasAllSkills = skills.includes('*')
+                const skillCount = skills.length
+                const mcpCount = Array.isArray(bot.mcpServerIds) ? bot.mcpServerIds.length : 0
+                const kbCount = Array.isArray(bot.knowledgeBaseIds)
+                  ? bot.knowledgeBaseIds.length
+                  : bot.defaultKbId
+                    ? 1
+                    : 0
+                const memEnabled = bot.memoryEnabled !== false
+                const wsMode = bot.workspaceMode || 'inherit'
+                const soulText = (bot.soul || '').trim() || (bot.description || '').trim()
+                const toneClass = avatarToneClass(bot.id)
+
+                return (
+                  <article key={bot.id} className="bot-roster-card">
+                    {/* 1. 头部身份区 */}
+                    <div className="bot-roster-card-head">
+                      <span className={`bot-roster-avatar ${toneClass}`} aria-hidden="true">
                         {bot.iconUrl ? (
                           <img src={bot.iconUrl} alt={bot.name} />
                         ) : (
                           avatarChar(bot.name, bot.id)
                         )}
                       </span>
+
                       <div className="bot-roster-card-titles">
-                        <div className="bot-roster-card-name-row">
-                          <h3 className="bot-roster-card-name">{bot.name}</h3>
-                          <span
-                            className={`bot-roster-source-badge ${isBuiltin ? 'is-builtin' : 'is-custom'}`}
-                          >
-                            {isBuiltin ? <Shield size={11} /> : <Sparkles size={11} />}
-                            <span>{isBuiltin ? '内置' : '自定义'}</span>
+                        <h3 className="bot-roster-card-name" title={bot.name}>
+                          {bot.name}
+                        </h3>
+                        <p
+                          className="bot-roster-card-sub"
+                          title={bot.description || bot.id}
+                        >
+                          {bot.description || bot.id}
+                        </p>
+                      </div>
+
+                      <span
+                        className={`bot-roster-source-badge ${isBuiltin ? 'is-builtin' : 'is-custom'}`}
+                      >
+                        {isBuiltin ? <Shield size={10} aria-hidden="true" /> : <Sparkles size={10} aria-hidden="true" />}
+                        <span>{isBuiltin ? '内置' : '自定义'}</span>
+                      </span>
+                    </div>
+
+                    {/* 2. SOUL 简介区（固定 2 行截断 + 最小高度） */}
+                    <p
+                      className={`bot-roster-soul-desc ${soulText ? '' : 'is-placeholder'}`}
+                      title={soulText || undefined}
+                    >
+                      {soulText || '暂无角色设定'}
+                    </p>
+
+                    {/* 3. 能力概览两排微徽标 */}
+                    <div className="bot-roster-caps">
+                      <div className="bot-roster-caps-row">
+                        <span
+                          className="bot-roster-chip is-model bp2-mono"
+                          title={`默认模型：${bot.modelId || '默认模型'}`}
+                        >
+                          <Cpu size={11} aria-hidden="true" />
+                          <span className="bot-roster-chip-text">{bot.modelId || '默认模型'}</span>
+                        </span>
+                        <span
+                          className="bot-roster-chip is-ws"
+                          title={`工作区模式：${workspaceModeShortLabel(wsMode)}`}
+                        >
+                          <FolderGit2 size={11} aria-hidden="true" />
+                          <span>{workspaceModeShortLabel(wsMode)}</span>
+                        </span>
+                      </div>
+
+                      <div className="bot-roster-caps-row">
+                        <span
+                          className={`bot-roster-cap-pill ${skillCount > 0 ? 'is-active' : ''}`}
+                          title={hasAllSkills ? '全部已安装技能 (*)' : `已挂载 ${skillCount} 项技能`}
+                        >
+                          <Wrench size={11} aria-hidden="true" />
+                          <span>技能</span>
+                          <span className="bp2-mono">{hasAllSkills ? '*' : skillCount}</span>
+                        </span>
+                        <span
+                          className={`bot-roster-cap-pill ${mcpCount > 0 ? 'is-active' : ''}`}
+                          title={`已挂载 ${mcpCount} 个 MCP 服务`}
+                        >
+                          <Server size={11} aria-hidden="true" />
+                          <span>MCP</span>
+                          <span className="bp2-mono">{mcpCount}</span>
+                        </span>
+                        <span
+                          className={`bot-roster-cap-pill ${kbCount > 0 ? 'is-active' : ''}`}
+                          title={`已绑定 ${kbCount} 个知识库`}
+                        >
+                          <BookOpen size={11} aria-hidden="true" />
+                          <span>知识库</span>
+                          <span className="bp2-mono">{kbCount}</span>
+                        </span>
+                        <span
+                          className={`bot-roster-mem-badge ${memEnabled ? 'is-on' : 'is-off'}`}
+                          title={memEnabled ? '分层记忆已开启' : '分层记忆已关闭'}
+                        >
+                          <span className="bot-roster-mem-dot" aria-hidden="true">
+                            {memEnabled ? '●' : '○'}
                           </span>
-                        </div>
-                        <span className="bot-roster-card-code bp2-mono">{bot.id}</span>
+                          <span>{memEnabled ? '记忆开' : '记忆关'}</span>
+                        </span>
                       </div>
                     </div>
 
-                    <div className="bot-roster-card-ops">
-                      {onOpenBotSession && (
+                    {/* 4. 底部齐平操作栏 */}
+                    <div className="bot-roster-card-footer">
+                      <div className="bot-roster-card-footer-left">
                         <button
                           type="button"
-                          className="bp2-btn bp2-btn-sm bp2-btn-ghost"
-                          onClick={() => onOpenBotSession(bot)}
-                          title={`打开「${bot.name}」的 1v1 私聊与全部会话`}
+                          className="bot-roster-op-btn is-outline"
+                          onClick={() => openEditModal(bot)}
+                          title={isBuiltin ? '查看 / 编辑机器人配置' : '编辑机器人'}
                         >
-                          <MessageSquare size={12} />
-                          <span>会话 / 私聊</span>
+                          <Pencil size={12} aria-hidden="true" />
+                          <span>编辑</span>
                         </button>
-                      )}
-                      {onOpenMemory && (
-                        <button
-                          type="button"
-                          className="bp2-btn bp2-btn-sm bp2-btn-ghost"
-                          onClick={() => onOpenMemory(bot.id)}
-                          title={`打开「${bot.name}」的分层记忆`}
-                        >
-                          <Brain size={12} />
-                          <span>分层记忆</span>
-                        </button>
-                      )}
+                        {onOpenMemory && (
+                          <button
+                            type="button"
+                            className="bot-roster-op-btn is-ghost"
+                            onClick={() => onOpenMemory(bot.id)}
+                            title={`打开「${bot.name}」的分层记忆`}
+                          >
+                            <Brain size={12} aria-hidden="true" />
+                            <span>分层记忆</span>
+                          </button>
+                        )}
+                        {onOpenBotSession && (
+                          <button
+                            type="button"
+                            className="bot-roster-op-btn is-ghost"
+                            onClick={() => onOpenBotSession(bot)}
+                            title={`打开「${bot.name}」的专属会话`}
+                          >
+                            <MessageSquare size={12} aria-hidden="true" />
+                            <span>会话</span>
+                          </button>
+                        )}
+                      </div>
+
                       <button
                         type="button"
-                        className="bp2-btn bp2-btn-sm bp2-btn-ghost"
-                        onClick={() => openEditModal(bot)}
-                        title={isBuiltin ? '查看 / 编辑机器人配置' : '编辑机器人'}
-                      >
-                        <Pencil size={12} />
-                        <span>编辑</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="bp2-btn bp2-btn-sm bp2-btn-danger"
+                        className="bot-roster-del-btn"
                         disabled={isBuiltin}
                         onClick={() => {
                           if (!isBuiltin) {
@@ -714,64 +876,18 @@ export default function BotRosterPanel({
                             setDeleteTarget(bot)
                           }
                         }}
+                        aria-label={isBuiltin ? '内置机器人不可删除' : `删除机器人「${bot.name}」`}
                         title={isBuiltin ? '内置机器人不可删除' : `删除机器人「${bot.name}」`}
                       >
-                        <Trash2 size={12} />
-                        <span>删除</span>
+                        <Trash2 size={13} aria-hidden="true" />
                       </button>
                     </div>
-                  </div>
-
-                  <p className="bot-roster-card-desc">
-                    {bot.description || '暂无角色定位描述'}
-                  </p>
-
-                  {bot.soul && (
-                    <div className="bot-roster-soul-preview" title={bot.soul}>
-                      {bot.soul}
-                    </div>
-                  )}
-
-                  <div className="bot-roster-meta">
-                    <span className="bot-roster-meta-chip" title="默认模型">
-                      <Cpu size={11} />
-                      <span className="bp2-mono">{bot.modelId || '沿用全局默认模型'}</span>
-                    </span>
-                    <span className="bot-roster-meta-chip" title="技能列表">
-                      <Wrench size={11} />
-                      <span>
-                        {skills.length === 0
-                          ? '无指定技能'
-                          : skills.includes('*')
-                            ? '全部已安装技能 (*)'
-                            : `${skills.length} 项技能`}
-                      </span>
-                    </span>
-                    <span className="bot-roster-meta-chip" title="MCP 白名单">
-                      <Server size={11} />
-                      <span>{mcps.length === 0 ? '未限定 MCP' : `${mcps.length} 个 MCP`}</span>
-                    </span>
-                    <span className="bot-roster-meta-chip" title="绑定知识库">
-                      <BookOpen size={11} />
-                      <span>{kbCount === 0 ? '未绑定知识库' : `${kbCount} 个知识库`}</span>
-                    </span>
-                    <span className="bot-roster-meta-chip" title={`工作区模式：${wsMode}`}>
-                      <FolderGit2 size={11} />
-                      <span>{workspaceModeShortLabel(wsMode)}</span>
-                    </span>
-                    <span
-                      className={`bot-roster-meta-chip ${memEnabled ? 'is-ok' : 'is-muted'}`}
-                      title="分层记忆状态"
-                    >
-                      <Brain size={11} />
-                      <span>{memEnabled ? '记忆已开启' : '记忆已关闭'}</span>
-                    </span>
-                  </div>
-                </article>
-              )
-            })}
-          </div>
-        )}
+                  </article>
+                )
+              })}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* ====================================================================
