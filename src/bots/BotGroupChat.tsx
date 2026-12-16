@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   AlertTriangle,
+  ArrowUp,
   ArrowUpRight,
   Bot,
   Check,
@@ -17,7 +18,6 @@ import {
   Plus,
   Reply,
   RotateCw,
-  Send,
   Square,
   Trash2,
   Upload,
@@ -2477,76 +2477,6 @@ export default function BotGroupChat({
             </div>
           )}
 
-          {replyingTo && (
-            <div className="bot-gc-reply-bar" role="status" aria-label="引用回复预览">
-              <Reply size={13} className="bot-gc-reply-bar-icon" />
-              <span className="bot-gc-reply-bar-sender">
-                回复 {replyingTo.senderName || (isOwnerSenderKind(replyingTo.senderKind) ? '我' : 'Bot')}：
-              </span>
-              <span className="bot-gc-reply-bar-snippet" title={replyingTo.content}>
-                {buildReplySnippet(replyingTo.content, 100)}
-              </span>
-              <button
-                type="button"
-                className="bot-gc-reply-bar-close"
-                onClick={() => setReplyingTo(null)}
-                aria-label="取消引用回复"
-                title="取消引用"
-              >
-                <X size={13} />
-              </button>
-            </div>
-          )}
-
-          {pendingAttachments.length > 0 && (
-            <div className="bot-gc-attach-chips" aria-label="待发送附件">
-              {pendingAttachments.map((att) => (
-                <div
-                  key={att.localId}
-                  className={`bot-gc-attach-chip ${att.status === 'error' ? 'is-error' : ''} ${att.status === 'uploading' ? 'is-uploading' : ''}`}
-                >
-                  {att.previewUrl ? (
-                    <img
-                      className="bot-gc-attach-chip-thumb"
-                      src={att.previewUrl}
-                      alt={att.filename}
-                    />
-                  ) : (
-                    <span className="bot-gc-attach-chip-icon">
-                      <FileText size={14} />
-                    </span>
-                  )}
-                  <div className="bot-gc-attach-chip-meta">
-                    <span className="bot-gc-attach-chip-name" title={att.filename}>
-                      {att.filename}
-                    </span>
-                    <span className="bot-gc-attach-chip-sub bp2-mono">
-                      {att.status === 'uploading' ? (
-                        <>
-                          <Loader2 size={10} className="bp2-spin" />
-                          <span>上传中…</span>
-                        </>
-                      ) : att.status === 'error' ? (
-                        <span>{att.error || '上传失败'}</span>
-                      ) : (
-                        <span>{formatFileSize(att.sizeBytes) || '已就绪'}</span>
-                      )}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className="bot-gc-attach-chip-remove"
-                    onClick={() => removePendingAttachment(att.localId)}
-                    aria-label={`移除附件 ${att.filename}`}
-                    title="移除附件"
-                  >
-                    <X size={12} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
           <input
             ref={fileInputRef}
             type="file"
@@ -2560,77 +2490,158 @@ export default function BotGroupChat({
             }}
           />
 
-          <div className="bot-gc-composer">
-            <button
-              type="button"
-              className="bot-gc-attach-trigger"
-              disabled={!activeGroup}
-              onClick={() => fileInputRef.current?.click()}
-              title="上传附件（也支持拖拽或 Ctrl/Cmd+V 粘贴）"
-              aria-label="上传附件"
-            >
-              <Paperclip size={16} />
-            </button>
+          <div className="orca-composer bot-gc-composer">
+            {replyingTo && (
+              <div className="bot-gc-reply-bar orca-composer-reply" role="status" aria-label="引用回复预览">
+                <Reply size={13} className="bot-gc-reply-bar-icon" />
+                <span className="bot-gc-reply-bar-sender">
+                  回复 {replyingTo.senderName || (isOwnerSenderKind(replyingTo.senderKind) ? '我' : 'Bot')}：
+                </span>
+                <span className="bot-gc-reply-bar-snippet" title={replyingTo.content}>
+                  {buildReplySnippet(replyingTo.content, 100)}
+                </span>
+                <button
+                  type="button"
+                  className="bot-gc-reply-bar-close"
+                  onClick={() => setReplyingTo(null)}
+                  aria-label="取消引用回复"
+                  title="取消引用"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            )}
+
+            {pendingAttachments.length > 0 && (
+              <div className="bot-gc-attach-chips orca-composer-chips" aria-label="待发送附件">
+                {pendingAttachments.map((att) => (
+                  <div
+                    key={att.localId}
+                    className={`bot-gc-attach-chip ${att.status === 'error' ? 'is-error' : ''} ${att.status === 'uploading' ? 'is-uploading' : ''}`}
+                  >
+                    {att.previewUrl ? (
+                      <img
+                        className="bot-gc-attach-chip-thumb"
+                        src={att.previewUrl}
+                        alt={att.filename}
+                      />
+                    ) : (
+                      <span className="bot-gc-attach-chip-icon">
+                        <FileText size={14} />
+                      </span>
+                    )}
+                    <div className="bot-gc-attach-chip-meta">
+                      <span className="bot-gc-attach-chip-name" title={att.filename}>
+                        {att.filename}
+                      </span>
+                      <span className="bot-gc-attach-chip-sub bp2-mono">
+                        {att.status === 'uploading' ? (
+                          <>
+                            <Loader2 size={10} className="bp2-spin" />
+                            <span>上传中…</span>
+                          </>
+                        ) : att.status === 'error' ? (
+                          <span>{att.error || '上传失败'}</span>
+                        ) : (
+                          <span>{formatFileSize(att.sizeBytes) || '已就绪'}</span>
+                        )}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="bot-gc-attach-chip-remove"
+                      onClick={() => removePendingAttachment(att.localId)}
+                      aria-label={`移除附件 ${att.filename}`}
+                      title="移除附件"
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
             <textarea
               ref={inputRef}
-              className="bot-gc-input"
+              className="orca-composer-textarea bot-gc-input"
               rows={2}
               value={draft}
               disabled={!activeGroup}
               placeholder={
                 isGenerating
                   ? 'Bot 正在生成中，可直接输入并发送插话纠偏…（输入 @ 点名，支持拖拽/粘贴附件）'
-                  : '输入消息，输入 @ 点名特定 Bot，或拖拽/粘贴附件（Enter 发送，Shift+Enter 换行）'
+                  : '给群聊发消息，输入 @ 点名特定机器人，或拖拽/粘贴附件…'
               }
-              onChange={(e) => handleDraftChange(e.target.value, e.target.selectionStart ?? e.target.value.length)}
+              onChange={(e) => {
+                handleDraftChange(e.target.value, e.target.selectionStart ?? e.target.value.length)
+                e.currentTarget.style.height = 'auto'
+                e.currentTarget.style.height = `${Math.min(e.currentTarget.scrollHeight, 180)}px`
+              }}
               onKeyDown={handleInputKeyDown}
               onPaste={handleInputPaste}
             />
-            <div className="bot-gc-composer-actions">
-              {isGenerating && (
+
+            <div className="orca-composer-toolbar">
+              <div className="orca-composer-tools-left">
                 <button
                   type="button"
-                  className="bot-btn-danger-outline"
-                  disabled={stopping}
-                  onClick={() => void handleStopGeneration()}
+                  className="orca-composer-icon-btn bot-gc-attach-trigger"
+                  disabled={!activeGroup}
+                  onClick={() => fileInputRef.current?.click()}
+                  title="上传附件（也支持拖拽或 Ctrl/Cmd+V 粘贴）"
+                  aria-label="上传附件"
                 >
-                  {stopping ? <Loader2 size={12} className="bp2-spin" /> : <Square size={12} />}
-                  <span>{stopping ? '停止中…' : '停止生成'}</span>
+                  <Paperclip size={16} />
                 </button>
-              )}
-              <button
-                type="button"
-                className="bot-btn-accent"
-                disabled={
-                  !activeGroup ||
-                  hasUploadingAttachments ||
-                  (!draft.trim() && readyAttachments.length === 0)
-                }
-                onClick={() => void handleSend()}
-              >
-                <Send size={14} />
-                <span>发送</span>
-              </button>
+                <label className="orca-model-pill" title="临时覆盖本次群聊回复所使用的模型">
+                  <span className="orca-model-pill-label">模型</span>
+                  <select
+                    className="orca-model-pill-select"
+                    aria-label="群聊模型选择"
+                    disabled={!activeGroup}
+                    value={selectedModelOverride}
+                    onChange={(e) => setSelectedModelOverride(e.target.value)}
+                  >
+                    <option value="">跟随 Bot 默认</option>
+                    {modelOptions.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label || m.id}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="orca-composer-tools-right">
+                {isGenerating && (
+                  <button
+                    type="button"
+                    className="orca-stop-btn"
+                    disabled={stopping}
+                    onClick={() => void handleStopGeneration()}
+                    title={stopping ? '停止中…' : '停止生成'}
+                    aria-label={stopping ? '停止中…' : '停止生成'}
+                  >
+                    {stopping ? <Loader2 size={13} className="bp2-spin" /> : <Square size={12} fill="currentColor" />}
+                    <span>{stopping ? '停止中…' : '停止'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="orca-send-btn"
+                  disabled={
+                    !activeGroup ||
+                    hasUploadingAttachments ||
+                    (!draft.trim() && readyAttachments.length === 0)
+                  }
+                  onClick={() => void handleSend()}
+                  title="发送 (Enter)"
+                  aria-label="发送消息"
+                >
+                  <ArrowUp size={16} strokeWidth={2.4} />
+                </button>
+              </div>
             </div>
-          </div>
-          <div className="bp2-composer-toolbar">
-            <label className="bp2-model-select-wrap" title="临时覆盖本次群聊回复所使用的模型">
-              <span className="bp2-model-select-label">模型</span>
-              <select
-                className="bp2-model-select"
-                aria-label="群聊模型选择"
-                disabled={!activeGroup}
-                value={selectedModelOverride}
-                onChange={(e) => setSelectedModelOverride(e.target.value)}
-              >
-                <option value="">跟随 Bot 默认</option>
-                {modelOptions.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label || m.id}
-                  </option>
-                ))}
-              </select>
-            </label>
           </div>
         </div>
           </>

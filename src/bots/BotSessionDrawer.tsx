@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   ArrowLeft,
+  ArrowUp,
   Bot,
   GitBranch,
   History,
@@ -11,7 +12,6 @@ import {
   MessageSquarePlus,
   PanelLeft,
   RefreshCw,
-  Send,
   Trash2,
   Users,
   X,
@@ -1124,52 +1124,62 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
     </div>
   )
 
-  // 流式输入框
+  // 流式输入框（与群聊统一 OrcaComposer 圆角大输入框）
   const renderComposer = () => (
     <div className="bp2-sd-composer">
-      <div className="bp2-sd-composer-stack">
-        <div className="bp2-sd-composer-inner">
-          <textarea
-            className="bp2-sd-textarea"
-            rows={2}
-            value={inputText}
-            onChange={(e) => setInputText(e.target.value)}
-            onKeyDown={handleInputKeyDown}
-            placeholder={`向 ${bot.name} 发送 1v1 私聊消息…（Enter 发送，Shift+Enter 换行）`}
-            disabled={sending}
-          />
-          <button
-            type="button"
-            className="bp2-btn bp2-btn-primary bp2-sd-send-btn"
-            onClick={() => void handleSendHomeMessage()}
-            disabled={sending || !inputText.trim()}
-            title="发送 (Enter)"
-          >
-            {sending ? <Loader2 size={14} className="bp2-spin" /> : <Send size={14} />}
-            <span>发送</span>
-          </button>
-        </div>
-        <div className="bp2-composer-toolbar">
-          <label className="bp2-model-select-wrap" title="切换该 Bot 默认模型并立即生效">
-            <span className="bp2-model-select-label">模型</span>
-            <select
-              className="bp2-model-select"
-              aria-label="私聊模型选择"
-              value={selectedModel}
-              disabled={sending || savingModel}
-              onChange={(e) => void handleModelChange(e.target.value)}
+      <div className="orca-composer bp2-sd-orca-composer">
+        <textarea
+          className="orca-composer-textarea bp2-sd-textarea"
+          rows={2}
+          value={inputText}
+          onChange={(e) => {
+            setInputText(e.target.value)
+            e.currentTarget.style.height = 'auto'
+            e.currentTarget.style.height = `${Math.min(e.currentTarget.scrollHeight, 180)}px`
+          }}
+          onKeyDown={handleInputKeyDown}
+          placeholder={`给 ${bot.name} 发私聊消息…（Enter 发送，Shift+Enter 换行）`}
+          disabled={sending}
+        />
+        <div className="orca-composer-toolbar">
+          <div className="orca-composer-tools-left">
+            <label className="orca-model-pill" title="切换该 Bot 默认模型并立即生效">
+              <span className="orca-model-pill-label">模型</span>
+              <select
+                className="orca-model-pill-select"
+                aria-label="私聊模型选择"
+                value={selectedModel}
+                disabled={sending || savingModel}
+                onChange={(e) => void handleModelChange(e.target.value)}
+              >
+                <option value="">跟随系统默认</option>
+                {hasFallbackModelOption && (
+                  <option value={selectedModel}>{selectedModel}</option>
+                )}
+                {modelOptions.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label || m.id}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="orca-composer-tools-right">
+            <button
+              type="button"
+              className="orca-send-btn bp2-sd-send-btn"
+              onClick={() => void handleSendHomeMessage()}
+              disabled={sending || !inputText.trim()}
+              title="发送 (Enter)"
+              aria-label="发送私聊消息"
             >
-              <option value="">跟随系统默认</option>
-              {hasFallbackModelOption && (
-                <option value={selectedModel}>{selectedModel}</option>
+              {sending ? (
+                <Loader2 size={15} className="bp2-spin" />
+              ) : (
+                <ArrowUp size={16} strokeWidth={2.4} />
               )}
-              {modelOptions.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label || m.id}
-                </option>
-              ))}
-            </select>
-          </label>
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -1203,12 +1213,15 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
             />
           )}
           {streamingDraft.content ? (
-            <BotMessageRichContent
-              content={streamingDraft.content}
-              members={membersForRich}
-              onOpenArtifact={onOpenArtifact}
-              onPreviewImage={(img) => setLightboxImage(img)}
-            />
+            <>
+              <BotMessageRichContent
+                content={streamingDraft.content}
+                members={membersForRich}
+                onOpenArtifact={onOpenArtifact}
+                onPreviewImage={(img) => setLightboxImage(img)}
+              />
+              <span className="bot-gc-stream-cursor" aria-hidden="true" />
+            </>
           ) : (
             !streamingDraft.reasoning &&
             streamingDraft.toolCalls.length === 0 && (
