@@ -406,14 +406,21 @@ export async function sendBotGroupMessageApi(
     senderName?: string
     maxRelayDepth?: number
     attachments?: GroupMessageAttachment[]
+    modelOverride?: string
   },
   signal?: AbortSignal,
 ): Promise<SendBotGroupMessageResult> {
+  const { modelOverride, ...restPayload } = payload
+  const trimmedModelOverride = typeof modelOverride === 'string' ? modelOverride.trim() : ''
+  const requestBody = {
+    ...restPayload,
+    ...(trimmedModelOverride ? { modelOverride: trimmedModelOverride } : {}),
+  }
   const j = await readJson(
     await fetch(`/api/bots/groups/${encodeURIComponent(groupId)}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(requestBody),
       signal,
     }),
   )
@@ -823,13 +830,21 @@ export async function fetchBotSessionMessagesApi(
 export async function sendBotHomeMessageApi(
   botId: string,
   text: string,
-  signal?: AbortSignal,
+  options?: AbortSignal | { signal?: AbortSignal; modelOverride?: string },
 ): Promise<SendBotHomeMessageResult> {
+  const signal = options && 'aborted' in options ? options : options?.signal
+  const rawModelOverride = options && !('aborted' in options) ? options.modelOverride : undefined
+  const trimmedModelOverride = typeof rawModelOverride === 'string' ? rawModelOverride.trim() : ''
+  const requestBody: Record<string, unknown> = {
+    text,
+    content: text,
+    ...(trimmedModelOverride ? { modelOverride: trimmedModelOverride } : {}),
+  }
   const j = await readJson(
     await fetch(`/api/bots/${encodeURIComponent(botId)}/home/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, content: text }),
+      body: JSON.stringify(requestBody),
       signal,
     }),
   )

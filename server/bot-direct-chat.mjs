@@ -279,6 +279,7 @@ export async function sendBotHomeMessage(
     attachments = [],
     sessionId = '',
     senderName = '我',
+    modelOverride = '',
     dshBaseUrl = '',
     internalToken = '',
     fetchImpl = null,
@@ -290,6 +291,7 @@ export async function sendBotHomeMessage(
   if (!bid) throw new Error('缺少 botId')
   const cleanContent = String(content || '').trim()
   const cleanAttachments = Array.isArray(attachments) ? attachments : []
+  const normalizedModelOverride = typeof modelOverride === 'string' ? modelOverride.trim() : ''
   if (!cleanContent && cleanAttachments.length === 0) {
     throw new Error('消息内容不能为空')
   }
@@ -371,6 +373,7 @@ export async function sendBotHomeMessage(
       context: homeContext,
       sessionId: activeSessionId,
       recordDelegation: false,
+      ...(normalizedModelOverride ? { modelOverride: normalizedModelOverride } : {}),
       ...(signal ? { signal } : {}),
       ...(dshBaseUrl ? { dshBaseUrl } : {}),
       ...(internalToken ? { internalToken } : {}),

@@ -29,6 +29,7 @@ import {
   createBotApi,
   createBotGroupApi,
   deleteBotGroupApi,
+  fetchBotOptionsApi,
   fetchBotSessionsApi,
   isOwnerSenderKind,
   listBotGroupMessagesApi,
@@ -48,6 +49,7 @@ import type {
   BotGroupMember,
   BotGroupMessage,
   BotGroupRelayWarningEvent,
+  BotModelOption,
   BotProfile,
   BotSessionSummary,
   GroupMessageAttachment,
@@ -168,6 +170,8 @@ export default function BotGroupChat({
 
   // 发送与流式/插话控制
   const [draft, setDraft] = useState('')
+  const [modelOptions, setModelOptions] = useState<BotModelOption[]>([])
+  const [selectedModelOverride, setSelectedModelOverride] = useState('')
   const [inFlightCount, setInFlightCount] = useState(0)
   const [stopping, setStopping] = useState(false)
   const [busyBotIds, setBusyBotIds] = useState<string[]>([])
@@ -377,6 +381,18 @@ export default function BotGroupChat({
   useEffect(() => {
     void loadGroups()
   }, [loadGroups])
+
+  useEffect(() => {
+    let cancelled = false
+    void fetchBotOptionsApi().then((opts) => {
+      if (!cancelled) {
+        setModelOptions(opts.models || [])
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     groupsRef.current = groups
@@ -1182,6 +1198,7 @@ export default function BotGroupChat({
     setBusyBotIds((prev) => [...new Set([...prev, ...targetIds])])
 
     try {
+      const trimmedModelOverride = selectedModelOverride.trim()
       const res = await sendBotGroupMessageApi(
         targetGroupId,
         {
@@ -1189,6 +1206,7 @@ export default function BotGroupChat({
           senderName: '我',
           maxRelayDepth: MAX_RELAY_DEPTH,
           ...(attachmentsToSend.length > 0 ? { attachments: attachmentsToSend } : {}),
+          ...(trimmedModelOverride ? { modelOverride: trimmedModelOverride } : {}),
         },
         ctrl.signal,
       )
@@ -2374,6 +2392,25 @@ export default function BotGroupChat({
                 <span>发送</span>
               </button>
             </div>
+          </div>
+          <div className="bp2-composer-toolbar">
+            <label className="bp2-model-select-wrap" title="临时覆盖本次群聊回复所使用的模型">
+              <span className="bp2-model-select-label">模型</span>
+              <select
+                className="bp2-model-select"
+                aria-label="群聊模型选择"
+                disabled={!activeGroup}
+                value={selectedModelOverride}
+                onChange={(e) => setSelectedModelOverride(e.target.value)}
+              >
+                <option value="">跟随 Bot 默认</option>
+                {modelOptions.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label || m.id}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
         </div>
           </>

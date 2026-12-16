@@ -9,6 +9,7 @@ import {
 } from 'react'
 
 export type ThemeMode = 'day' | 'night'
+export type ThemePreference = 'night' | 'day' | 'system'
 
 export const THEME_KEY = 'storyboard-theme'
 
@@ -27,30 +28,30 @@ export type ThemeColors = {
   edgeStale: string
 }
 
-/** React Flow / Konva 不解析 CSS 变量，这些颜色必须给出具体值 */
+/** React Flow / Konva 不解析 CSS 变量，这些颜色必须给出具体值（ChatGPT 中性灰双主题） */
 export const THEME_COLORS: Record<ThemeMode, ThemeColors> = {
   night: {
-    canvasDot: '#1e2a38',
-    minimapBg: '#0b1220',
-    minimapNode: '#1f3b52',
-    minimapMask: 'rgba(6, 10, 16, 0.72)',
-    konvaBlank: '#0b1220',
-    konvaGuide: '#ffffff',
-    edgeCut: '#38bdf8',
-    edgeTransition: '#a3e635',
+    canvasDot: '#333333',
+    minimapBg: '#171717',
+    minimapNode: '#3a3a3a',
+    minimapMask: 'rgba(15, 15, 15, 0.72)',
+    konvaBlank: '#171717',
+    konvaGuide: '#ececec',
+    edgeCut: '#10a37f',
+    edgeTransition: '#22c55e',
     edgeFlashback: '#c084fc',
-    edgeBranch: '#fbbf24',
+    edgeBranch: '#f59e0b',
     edgeStale: '#f97316',
   },
   day: {
-    canvasDot: '#cfc6b8',
-    minimapBg: '#fffdf8',
-    minimapNode: '#c3b8a8',
-    minimapMask: 'rgba(244, 241, 234, 0.72)',
-    konvaBlank: '#e4ddd1',
-    konvaGuide: 'rgba(29, 39, 51, 0.55)',
-    edgeCut: '#0e7490',
-    edgeTransition: '#4d7c0f',
+    canvasDot: '#d4d4d8',
+    minimapBg: '#f9f9f9',
+    minimapNode: '#d1d5db',
+    minimapMask: 'rgba(255, 255, 255, 0.72)',
+    konvaBlank: '#f4f4f4',
+    konvaGuide: 'rgba(13, 13, 13, 0.55)',
+    edgeCut: '#0d8f6f',
+    edgeTransition: '#15803d',
     edgeFlashback: '#7e22ce',
     edgeBranch: '#b45309',
     edgeStale: '#c2410c',
@@ -62,76 +63,88 @@ export function applyTheme(mode: ThemeMode) {
   document.documentElement.style.colorScheme = mode === 'day' ? 'light' : 'dark'
 }
 
-function readStoredTheme(): ThemeMode | null {
+function readStoredPreference(): ThemePreference {
   try {
     const v = localStorage.getItem(THEME_KEY)
-    return v === 'day' || v === 'night' ? v : null
+    if (v === 'day' || v === 'night' || v === 'system') return v
   } catch {
-    return null
+    /* ignore */
   }
+  return 'night'
 }
 
-function systemTheme(): ThemeMode {
+function getSystemTheme(): ThemeMode {
   try {
-    return window.matchMedia('(prefers-color-scheme: light)').matches ? 'day' : 'night'
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day'
   } catch {
     return 'night'
   }
 }
 
-function readInitialTheme(): ThemeMode {
-  const root = document.documentElement.dataset.theme
-  if (root === 'day' || root === 'night') return root
-  return readStoredTheme() ?? systemTheme()
+function resolveTheme(pref: ThemePreference): ThemeMode {
+  return pref === 'system' ? getSystemTheme() : pref
 }
 
 type ThemeContextValue = {
   theme: ThemeMode
+  preference: ThemePreference
   colors: ThemeColors
-  setTheme: (mode: ThemeMode) => void
+  setTheme: (pref: ThemePreference) => void
+  setPreference: (pref: ThemePreference) => void
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
   theme: 'night',
+  preference: 'night',
   colors: THEME_COLORS.night,
   setTheme: () => {},
+  setPreference: () => {},
 })
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<ThemeMode>(readInitialTheme)
-  const [followSystem, setFollowSystem] = useState(() => readStoredTheme() === null)
+  const [preference, setPreferenceState] = useState<ThemePreference>(readStoredPreference)
+  const [systemMode, setSystemMode] = useState<ThemeMode>(getSystemTheme)
+
+  const theme: ThemeMode = preference === 'system' ? systemMode : preference
 
   useEffect(() => {
     applyTheme(theme)
   }, [theme])
 
   useEffect(() => {
-    if (!followSystem) return
     let mq: MediaQueryList
     try {
-      mq = window.matchMedia('(prefers-color-scheme: light)')
+      mq = window.matchMedia('(prefers-color-scheme: dark)')
     } catch {
       return
     }
-    const onChange = () => setThemeState(mq.matches ? 'day' : 'night')
+    const onChange = (e: MediaQueryListEvent) => {
+      setSystemMode(e.matches ? 'night' : 'day')
+    }
+    setSystemMode(mq.matches ? 'night' : 'day')
     mq.addEventListener?.('change', onChange)
     return () => mq.removeEventListener?.('change', onChange)
-  }, [followSystem])
+  }, [])
 
-  const setTheme = useCallback((mode: ThemeMode) => {
-    setThemeState(mode)
-    setFollowSystem(false)
-    applyTheme(mode)
+  const setPreference = useCallback((pref: ThemePreference) => {
+    setPreferenceState(pref)
+    applyTheme(resolveTheme(pref))
     try {
-      localStorage.setItem(THEME_KEY, mode)
+      localStorage.setItem(THEME_KEY, pref)
     } catch {
       /* 本地存储不可用时当前会话仍然有效 */
     }
   }, [])
 
   const value = useMemo(
-    () => ({ theme, colors: THEME_COLORS[theme], setTheme }),
-    [theme, setTheme],
+    () => ({
+      theme,
+      preference,
+      colors: THEME_COLORS[theme],
+      setTheme: setPreference,
+      setPreference,
+    }),
+    [theme, preference, setPreference],
   )
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>

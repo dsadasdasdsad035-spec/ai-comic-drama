@@ -12,6 +12,7 @@ export function sendBotHomeMessage(
     attachments?: any[]
     sessionId?: string
     senderName?: string
+    modelOverride?: string
     dshBaseUrl?: string
     internalToken?: string
     fetchImpl?: any

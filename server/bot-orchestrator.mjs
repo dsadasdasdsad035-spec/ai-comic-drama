@@ -177,6 +177,7 @@ export async function delegateToBot({
   jobKind = 'single',
   dagNodeId = '',
   recordDelegation = true,
+  modelOverride = '',
   dshBaseUrl,
   gatewayUrl,
   internalToken,
@@ -266,6 +267,7 @@ export async function delegateToBot({
     }
   }
 
+  const normalizedModelOverride = typeof modelOverride === 'string' ? modelOverride.trim() : ''
   try {
     const res = await runTurn({
       bot,
@@ -277,6 +279,7 @@ export async function delegateToBot({
       itemId,
       jobId: effectiveJobId,
       sessionId,
+      ...(normalizedModelOverride ? { modelOverride: normalizedModelOverride } : {}),
       dshBaseUrl,
       gatewayUrl,
       internalToken,

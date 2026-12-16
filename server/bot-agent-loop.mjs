@@ -123,6 +123,7 @@ export async function runBotAgentLoop({
   messages: initialMessages = null,
   maxSteps = DEFAULT_MAX_STEPS,
   maxContextChars = DEFAULT_MAX_CONTEXT_CHARS,
+  modelOverride = '',
   dshBaseUrl = '',
   internalToken = '',
   signal,
@@ -143,7 +144,8 @@ export async function runBotAgentLoop({
       ? compactMessagesIfNeeded(initialMessages, maxContextChars)
       : null
 
-  const resolvedModelId = String(bot?.modelId ?? bot?.model ?? '').trim()
+  const normalizedModelOverride = typeof modelOverride === 'string' ? modelOverride.trim() : ''
+  const resolvedModelId = normalizedModelOverride || String(bot?.modelId ?? bot?.model ?? '').trim()
   const resolvedSkillIds = normalizeIdList(bot?.skillIds ?? bot?.skills)
   const resolvedMcpServerIds = normalizeIdList(bot?.mcpServerIds ?? bot?.mcpServers)
   const resolvedToolIds = normalizeIdList(bot?.toolIds ?? bot?.allowedTools)
@@ -156,6 +158,7 @@ export async function runBotAgentLoop({
     name: String(bot?.name || bot?.id || ''),
     modelId: resolvedModelId || 'default',
     ...(resolvedModelId && resolvedModelId !== 'default' ? { model: resolvedModelId } : {}),
+    ...(normalizedModelOverride ? { modelOverride: normalizedModelOverride } : {}),
     soul: String(bot?.soul || ''),
     systemPrompt: buildBotSystemPrompt(bot),
     toolIds: resolvedToolIds,

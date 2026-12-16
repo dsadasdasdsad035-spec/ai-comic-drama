@@ -877,6 +877,7 @@ export async function sendBotGroupMessage({
   content = '',
   attachments = [],
   maxRelayDepth = 2,
+  modelOverride = '',
   dshBaseUrl,
   internalToken,
   fetchImpl,
@@ -884,6 +885,7 @@ export async function sendBotGroupMessage({
 } = {}) {
   const group = getBotGroup(groupId)
   if (!group) return { ok: false, error: `群聊不存在：${groupId}` }
+  const normalizedModelOverride = typeof modelOverride === 'string' ? modelOverride.trim() : ''
   const normalizedAttachments = normalizeAttachmentsInput(attachments)
   const rawText = String(content || '').trim()
   const text = rawText || (normalizedAttachments.length > 0 ? `[上传了 ${normalizedAttachments.length} 个附件]` : '')
@@ -1020,6 +1022,7 @@ export async function sendBotGroupMessage({
               sessionId: botSessionId,
               recordDelegation: false,
               signal: groupAbortController.signal,
+              ...(normalizedModelOverride ? { modelOverride: normalizedModelOverride } : {}),
               ...(dshBaseUrl ? { dshBaseUrl } : {}),
               ...(internalToken ? { internalToken } : {}),
               ...(fetchImpl ? { fetchImpl } : {}),

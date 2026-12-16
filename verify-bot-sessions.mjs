@@ -28,8 +28,11 @@ const {
   clearBotGroupMessages,
   getBotGroup,
   listBotGroupMessages,
+  sendBotGroupMessage,
 } = await import('./server/bot-group-chat.mjs')
 const { delegateToBot, runBotDag } = await import('./server/bot-orchestrator.mjs')
+const { runBotAgentLoop } = await import('./server/bot-agent-loop.mjs')
+const { computeBotConfigHash } = await import('./server/dsh-plugins/bots-runtime/dsh-runner.mjs')
 
 try {
   // 1. 存量 bot-sessions.mjs 绑定回归
@@ -494,6 +497,71 @@ try {
   assert.equal(homeAfterClearAll[0].active, true)
   assert.equal(homeAfterClearAll[0].messageCount, 0)
   assert.equal(sessionsAfterClearAll.filter((s) => s.kind === 'delegation').length, 0)
+
+  // 10. 回归：群聊与私聊 modelOverride 透传覆盖模型 & computeBotConfigHash 感知变化
+  let capturedHomeTurnParams = null
+  const homeOverrideRes = await sendBotHomeMessage(botId, {
+    content: '请用覆盖模型回复',
+    modelOverride: '  deepseek-reasoner  ',
+    runTurn: async (params) => {
+      capturedHomeTurnParams = params
+      return { output: '私聊覆盖模型已生效' }
+    },
+  })
+  assert.equal(homeOverrideRes.ok, true)
+  assert.equal(capturedHomeTurnParams?.modelOverride, 'deepseek-reasoner', '私聊 sendBotHomeMessage 应将 trim 后的 modelOverride 透传到 runTurn')
+
+  let capturedHomeDefaultParams = null
+  await sendBotHomeMessage(botId, {
+    content: '不传 modelOverride 时走默认模型',
+    modelOverride: '   ',
+    runTurn: async (params) => {
+      capturedHomeDefaultParams = params
+      return { output: '私聊默认模型' }
+    },
+  })
+  assert.equal(capturedHomeDefaultParams?.modelOverride, undefined, '私聊空白 modelOverride 不应透传')
+
+  let capturedGroupTurnParams = null
+  const groupOverrideRes = await sendBotGroupMessage({
+    groupId: group.id,
+    content: '群聊测试覆盖模型',
+    modelOverride: '  claude-3-7-sonnet  ',
+    runTurn: async (params) => {
+      capturedGroupTurnParams = params
+      return { output: '群聊覆盖模型已生效' }
+    },
+  })
+  assert.equal(groupOverrideRes.ok, true)
+  assert.equal(capturedGroupTurnParams?.modelOverride, 'claude-3-7-sonnet', '群聊 sendBotGroupMessage 应将 trim 后的 modelOverride 透传到 runTurn')
+
+  // 验证 runBotAgentLoop 覆盖 botConfig.model/modelId/modelOverride 且不修改原始 bot 配置
+  let capturedDshBody = null
+  const origBot = { id: botId, name: '测试Bot', modelId: 'gpt-4o-mini', soul: 'test' }
+  const loopRes = await runBotAgentLoop({
+    bot: origBot,
+    task: '测试模型覆盖',
+    modelOverride: '  gemini-2.5-pro  ',
+    dshBaseUrl: 'http://127.0.0.1:9999',
+    fetchImpl: async (_url, init) => {
+      capturedDshBody = JSON.parse(String(init?.body || '{}'))
+      const ndjson = `${JSON.stringify({ type: 'done', output: 'ok', steps: 1 })}\n`
+      return new Response(ndjson, { status: 200, headers: { 'Content-Type': 'application/x-ndjson' } })
+    },
+  })
+  assert.equal(loopRes.output, 'ok')
+  assert.equal(origBot.modelId, 'gpt-4o-mini', 'modelOverride 不得修改原始 bot 对象')
+  assert.equal(capturedDshBody?.botConfig?.model, 'gemini-2.5-pro', 'botConfig.model 应使用 modelOverride')
+  assert.equal(capturedDshBody?.botConfig?.modelId, 'gemini-2.5-pro', 'botConfig.modelId 应使用 modelOverride')
+  assert.equal(capturedDshBody?.botConfig?.modelOverride, 'gemini-2.5-pro', 'botConfig.modelOverride 应保留覆盖值')
+
+  // 验证 computeBotConfigHash 能感知 modelOverride 变化（免重启立即按新模型执行）
+  const baseCfg = { id: botId, name: '测试Bot', model: 'gpt-4o-mini', modelId: 'gpt-4o-mini' }
+  const hashDefault = computeBotConfigHash(baseCfg, 'sys')
+  const hashOverrideA = computeBotConfigHash({ ...baseCfg, modelOverride: 'deepseek-reasoner' }, 'sys')
+  const hashOverrideB = computeBotConfigHash({ ...baseCfg, modelOverride: 'claude-3-7-sonnet' }, 'sys')
+  assert.notEqual(hashDefault, hashOverrideA, 'computeBotConfigHash 应感知 modelOverride 覆盖')
+  assert.notEqual(hashOverrideA, hashOverrideB, 'computeBotConfigHash 应区分不同的 modelOverride')
 
   console.log('verify-bot-sessions: ALL PASSED')
 } finally {

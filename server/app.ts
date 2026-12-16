@@ -5407,6 +5407,7 @@ export function createAppHandler({ root }: { root: string }) {
             }
             if (parts.length === 2 && parts[1] === 'messages' && req.method === 'POST') {
               const body = await readJson(req)
+              const modelOverride = typeof body?.modelOverride === 'string' ? body.modelOverride.trim() : ''
               const result = await sendBotGroupMessage({
                 groupId: parts[0],
                 senderKind: body?.senderKind || 'owner',
@@ -5415,6 +5416,7 @@ export function createAppHandler({ root }: { root: string }) {
                 content: body?.content || '',
                 attachments: Array.isArray(body?.attachments) ? body.attachments : [],
                 maxRelayDepth: body?.maxRelayDepth ?? 2,
+                ...(modelOverride ? { modelOverride } : {}),
               })
               res.statusCode = result.ok ? 200 : 400
               res.end(JSON.stringify(result))
@@ -6011,11 +6013,13 @@ export function createAppHandler({ root }: { root: string }) {
             }
             if (parts.length === 3 && parts[1] === 'home' && parts[2] === 'messages' && req.method === 'POST') {
               const body = await readJson(req)
+              const modelOverride = typeof body?.modelOverride === 'string' ? body.modelOverride.trim() : ''
               const result = await sendBotHomeMessage(parts[0], {
                 content: String(body?.content || ''),
                 attachments: Array.isArray(body?.attachments) ? body.attachments : [],
                 sessionId: typeof body?.sessionId === 'string' ? body.sessionId : '',
                 senderName: typeof body?.senderName === 'string' ? body.senderName : '我',
+                ...(modelOverride ? { modelOverride } : {}),
               })
               res.statusCode = 201
               res.end(JSON.stringify(result))

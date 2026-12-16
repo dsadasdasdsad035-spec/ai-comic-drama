@@ -19,13 +19,16 @@ import {
 import {
   clearBotSessionsApi,
   deleteBotSessionApi,
+  fetchBotOptionsApi,
   fetchBotSessionMessagesApi,
   fetchBotSessionsApi,
   resetBotHomeChatApi,
   sendBotHomeMessageApi,
+  updateBotApi,
 } from './botP1Api'
 import type {
   BotGroupMember,
+  BotModelOption,
   BotProfile,
   BotSessionMessage,
   BotSessionSummary,
@@ -250,6 +253,9 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
   const [sending, setSending] = useState(false)
   const [resetting, setResetting] = useState(false)
   const [streamingDraft, setStreamingDraft] = useState<HomeStreamingDraft | null>(null)
+  const [modelOptions, setModelOptions] = useState<BotModelOption[]>([])
+  const [selectedModel, setSelectedModel] = useState<string>(() => bot.modelId || '')
+  const [savingModel, setSavingModel] = useState(false)
 
   // 选中的子会话（内联模式主从联动 & 抽屉模式全部会话详情）
   const [selectedSessionId, setSelectedSessionId] = useState<string>('')
@@ -301,6 +307,27 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
   }, [bot])
 
   const botToneClass = useMemo(() => hashToneClass(bot.id || bot.name), [bot.id, bot.name])
+
+  const hasFallbackModelOption = useMemo(
+    () => Boolean(selectedModel && !modelOptions.some((m) => m.id === selectedModel)),
+    [modelOptions, selectedModel],
+  )
+
+  useEffect(() => {
+    let cancelled = false
+    void fetchBotOptionsApi().then((opts) => {
+      if (!cancelled) {
+        setModelOptions(opts.models || [])
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    setSelectedModel(bot.modelId || '')
+  }, [bot.id, bot.modelId])
 
   const sortedSessions = useMemo(
     () => sortSessionsForCatalog(sessions, homeSessionId),
@@ -875,7 +902,12 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
     scrollToBottom()
 
     try {
-      const res = await sendBotHomeMessageApi(bot.id, text)
+      const trimmedModel = selectedModel.trim()
+      const res = await sendBotHomeMessageApi(
+        bot.id,
+        text,
+        trimmedModel ? { modelOverride: trimmedModel } : undefined,
+      )
       if (botIdRef.current !== bot.id) return
       const nextSid = res.sessionId || homeSessionIdRef.current
       if (nextSid && nextSid !== homeSessionIdRef.current) {
@@ -908,8 +940,28 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
     loadHomeMessages,
     loadSessions,
     scrollToBottom,
+    selectedModel,
     sending,
   ])
+
+  const handleModelChange = useCallback(
+    async (nextModel: string) => {
+      setSelectedModel(nextModel)
+      setSavingModel(true)
+      try {
+        await updateBotApi(bot.id, { modelId: nextModel })
+      } catch (err) {
+        if (botIdRef.current === bot.id) {
+          setHomeError(err instanceof Error ? err.message : '更新模型配置失败')
+        }
+      } finally {
+        if (botIdRef.current === bot.id) {
+          setSavingModel(false)
+        }
+      }
+    },
+    [bot.id],
+  )
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -1075,26 +1127,50 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
   // 流式输入框
   const renderComposer = () => (
     <div className="bp2-sd-composer">
-      <div className="bp2-sd-composer-inner">
-        <textarea
-          className="bp2-sd-textarea"
-          rows={2}
-          value={inputText}
-          onChange={(e) => setInputText(e.target.value)}
-          onKeyDown={handleInputKeyDown}
-          placeholder={`向 ${bot.name} 发送 1v1 私聊消息…（Enter 发送，Shift+Enter 换行）`}
-          disabled={sending}
-        />
-        <button
-          type="button"
-          className="bp2-btn bp2-btn-primary bp2-sd-send-btn"
-          onClick={() => void handleSendHomeMessage()}
-          disabled={sending || !inputText.trim()}
-          title="发送 (Enter)"
-        >
-          {sending ? <Loader2 size={14} className="bp2-spin" /> : <Send size={14} />}
-          <span>发送</span>
-        </button>
+      <div className="bp2-sd-composer-stack">
+        <div className="bp2-sd-composer-inner">
+          <textarea
+            className="bp2-sd-textarea"
+            rows={2}
+            value={inputText}
+            onChange={(e) => setInputText(e.target.value)}
+            onKeyDown={handleInputKeyDown}
+            placeholder={`向 ${bot.name} 发送 1v1 私聊消息…（Enter 发送，Shift+Enter 换行）`}
+            disabled={sending}
+          />
+          <button
+            type="button"
+            className="bp2-btn bp2-btn-primary bp2-sd-send-btn"
+            onClick={() => void handleSendHomeMessage()}
+            disabled={sending || !inputText.trim()}
+            title="发送 (Enter)"
+          >
+            {sending ? <Loader2 size={14} className="bp2-spin" /> : <Send size={14} />}
+            <span>发送</span>
+          </button>
+        </div>
+        <div className="bp2-composer-toolbar">
+          <label className="bp2-model-select-wrap" title="切换该 Bot 默认模型并立即生效">
+            <span className="bp2-model-select-label">模型</span>
+            <select
+              className="bp2-model-select"
+              aria-label="私聊模型选择"
+              value={selectedModel}
+              disabled={sending || savingModel}
+              onChange={(e) => void handleModelChange(e.target.value)}
+            >
+              <option value="">跟随系统默认</option>
+              {hasFallbackModelOption && (
+                <option value={selectedModel}>{selectedModel}</option>
+              )}
+              {modelOptions.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label || m.id}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
       </div>
     </div>
   )

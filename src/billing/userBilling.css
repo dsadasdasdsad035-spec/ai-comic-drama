@@ -140,8 +140,8 @@
 }
 
 .ub-badge-trigger.is-low {
-  border-color: rgba(251, 191, 36, 0.5);
-  background: rgba(251, 191, 36, 0.08);
+  border-color: var(--warn);
+  background: var(--warn-dim);
   color: var(--warn);
 }
 
@@ -150,7 +150,7 @@
 }
 
 .ub-badge-trigger.is-guest {
-  border-color: rgba(56, 189, 248, 0.5);
+  border-color: var(--accent-line);
   background: var(--accent-dim);
   color: var(--accent);
   font-weight: 500;
@@ -172,7 +172,7 @@
   font-weight: 600;
   padding: 1px 5px;
   border-radius: var(--r-full, 999px);
-  background: rgba(251, 191, 36, 0.16);
+  background: var(--warn-dim);
   color: var(--warn);
 }
 
@@ -186,7 +186,7 @@
   border: 1px solid var(--line-2);
   border-radius: var(--r-lg, 10px);
   padding: 14px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+  box-shadow: var(--shadow-md);
   color: var(--text);
 }
 
@@ -242,8 +242,8 @@
   margin-top: 8px;
   padding: 6px 8px;
   border-radius: var(--r-sm, 5px);
-  background: rgba(251, 191, 36, 0.1);
-  border: 1px solid rgba(251, 191, 36, 0.3);
+  background: var(--warn-dim);
+  border: 1px solid var(--warn);
   color: var(--warn);
   font-size: var(--fs-xs, 11px);
   display: flex;
@@ -255,8 +255,8 @@
   margin-top: 8px;
   padding: 6px 8px;
   border-radius: var(--r-sm, 5px);
-  background: rgba(248, 113, 113, 0.1);
-  border: 1px solid rgba(248, 113, 113, 0.3);
+  background: var(--danger-dim);
+  border: 1px solid var(--danger);
   color: var(--danger);
   font-size: var(--fs-xs, 11px);
 }
@@ -275,7 +275,7 @@
   position: fixed;
   inset: 0;
   z-index: var(--z-modal, 60);
-  background: rgba(4, 8, 14, 0.65);
+  background: var(--overlay-bg);
   display: flex;
   justify-content: flex-end;
   font-family: var(--font-sans);
@@ -289,7 +289,7 @@
   display: flex;
   flex-direction: column;
   color: var(--text);
-  box-shadow: -16px 0 40px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--shadow-md);
 }
 
 .ub-drawer-header {
@@ -578,7 +578,7 @@
 
 .ub-pill-cap {
   background: var(--accent-dim);
-  border-color: rgba(56, 189, 248, 0.28);
+  border-color: var(--accent-line);
   color: var(--accent);
 }
 
@@ -594,20 +594,20 @@
 }
 
 .ub-status-badge.is-charged {
-  background: rgba(74, 222, 128, 0.12);
-  border: 1px solid rgba(74, 222, 128, 0.3);
+  background: var(--ok-dim);
+  border: 1px solid var(--ok);
   color: var(--ok);
 }
 
 .ub-status-badge.is-refunded {
-  background: rgba(125, 147, 171, 0.12);
-  border: 1px solid rgba(125, 147, 171, 0.28);
+  background: var(--panel-2);
+  border: 1px solid var(--line-2);
   color: var(--muted);
 }
 
 .ub-status-badge.is-recharge {
-  background: rgba(56, 189, 248, 0.12);
-  border: 1px solid rgba(56, 189, 248, 0.3);
+  background: var(--accent-dim);
+  border: 1px solid var(--accent-line);
   color: var(--accent);
 }
 
@@ -639,7 +639,7 @@
   position: fixed;
   inset: 0;
   z-index: var(--z-toast, 80);
-  background: rgba(4, 8, 14, 0.72);
+  background: var(--overlay-bg);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -652,7 +652,7 @@
   background: var(--panel);
   border: 1px solid var(--line-2);
   border-radius: var(--r-lg, 10px);
-  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.58);
+  box-shadow: var(--shadow-md);
   color: var(--text);
   overflow: hidden;
 }
@@ -675,8 +675,8 @@
   width: 32px;
   height: 32px;
   border-radius: var(--r-md, 7px);
-  background: rgba(248, 113, 113, 0.14);
-  border: 1px solid rgba(248, 113, 113, 0.35);
+  background: var(--danger-dim);
+  border: 1px solid var(--danger);
   color: var(--danger);
   display: inline-flex;
   align-items: center;
@@ -685,8 +685,8 @@
 }
 
 .ub-modal-ok-icon {
-  background: rgba(74, 222, 128, 0.14);
-  border-color: rgba(74, 222, 128, 0.35);
+  background: var(--ok-dim);
+  border-color: var(--ok);
   color: var(--ok);
 }
 
@@ -790,8 +790,8 @@
   gap: 8px 12px;
   padding: 8px 12px;
   border-radius: var(--r-md, 7px);
-  background: rgba(251, 191, 36, 0.08);
-  border: 1px solid rgba(251, 191, 36, 0.28);
+  background: var(--warn-dim);
+  border: 1px solid var(--warn);
   color: var(--text-2);
   font-family: var(--font-sans);
   font-size: 12px;
@@ -806,8 +806,8 @@
 }
 
 .ub-estimate-banner.is-insufficient {
-  background: rgba(248, 113, 113, 0.09);
-  border-color: rgba(248, 113, 113, 0.34);
+  background: var(--danger-dim);
+  border-color: var(--danger);
 }
 
 .ub-estimate-main {

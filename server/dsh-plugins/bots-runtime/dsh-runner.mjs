@@ -45,6 +45,8 @@ function normalizeConfigList(val) {
 }
 
 function resolveConfiguredModel(botConfig = {}) {
+  const override = String(botConfig?.modelOverride || '').trim()
+  if (override && override !== 'default') return override
   const raw = String(botConfig?.model || '').trim()
   if (raw && raw !== 'default') return raw
   const modelId = String(botConfig?.modelId || '').trim()
