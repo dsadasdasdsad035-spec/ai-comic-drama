@@ -4,8 +4,11 @@ import type {
   BotEventFrame,
   BotItem,
   BotItemDetail,
+  BotItemListPage,
+  BotItemListParams,
   BotItemStatus,
   BotJob,
+  OpenWorkConflictDetail,
   SseConnectionState,
 } from './botTaskTypes'
 
@@ -47,19 +50,40 @@ async function reqJson<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T
 }
 
-export async function fetchBotItems(params?: {
-  status?: string
-  sessionId?: string
-  limit?: number
-  offset?: number
-}): Promise<{ items: BotItem[]; total?: number }> {
+export async function fetchBotItems(
+  params?: BotItemListParams,
+): Promise<{ items: BotItem[]; total?: number; nextCursor?: string | null; hasMore?: boolean }> {
   const sp = new URLSearchParams()
-  if (params?.status) sp.set('status', params.status)
+  if (params?.status && params.status !== 'all') sp.set('status', params.status)
   if (params?.sessionId) sp.set('sessionId', params.sessionId)
+  if (params?.groupId) sp.set('groupId', params.groupId)
+  if (params?.botId) sp.set('botId', params.botId)
+  if (params?.keyword && params.keyword.trim()) sp.set('keyword', params.keyword.trim())
+  if (params?.cursor) sp.set('cursor', params.cursor)
   if (params?.limit != null) sp.set('limit', String(params.limit))
   if (params?.offset != null) sp.set('offset', String(params.offset))
   const qs = sp.toString()
   return reqJson(`/api/bots/items${qs ? `?${qs}` : ''}`)
+}
+
+export async function listBotItemsPageApi(params?: BotItemListParams): Promise<BotItemListPage> {
+  const res = await fetchBotItems(params)
+  const items = Array.isArray(res.items) ? res.items : []
+  const total = typeof res.total === 'number' && Number.isFinite(res.total) ? res.total : items.length
+  let nextCursor: string | null = null
+  if (typeof res.nextCursor === 'string' && res.nextCursor.trim()) {
+    nextCursor = res.nextCursor
+  } else if (res.nextCursor === null) {
+    nextCursor = null
+  } else if (res.hasMore === true && items.length > 0) {
+    nextCursor = String(items[items.length - 1].id)
+  }
+  return { items, nextCursor, total }
+}
+
+export async function listBotItemsApi(params?: BotItemListParams): Promise<BotItem[]> {
+  const page = await listBotItemsPageApi(params)
+  return page.items
 }
 
 export async function createBotItemApi(input: {
@@ -87,8 +111,44 @@ export function isConflictError(err: unknown): boolean {
   return false
 }
 
+export function isOpenWorkConflictError(err: unknown): boolean {
+  if (!(err instanceof ApiError) || err.status !== 409) return false
+  const data = err.data && typeof err.data === 'object' ? (err.data as Record<string, unknown>) : null
+  const code = String(data?.error || data?.code || err.code || '').trim()
+  return code === 'item_has_open_work'
+}
+
+export function getOpenWorkConflictDetail(err: unknown): OpenWorkConflictDetail | null {
+  if (!isOpenWorkConflictError(err) || !(err instanceof ApiError)) return null
+  const data = (err.data && typeof err.data === 'object' ? err.data : {}) as Record<string, unknown>
+  const rawJobs = data.openJobs ?? data.open_jobs
+  const rawDelegations = data.openDelegations ?? data.open_delegations
+  const parsedJobs = Array.isArray(rawJobs) ? rawJobs.length : Number(rawJobs || 0)
+  const parsedDelegations = Array.isArray(rawDelegations)
+    ? rawDelegations.length
+    : Number(rawDelegations || 0)
+  const openJobs = Number.isFinite(parsedJobs) ? parsedJobs : 0
+  const openDelegations = Number.isFinite(parsedDelegations) ? parsedDelegations : 0
+  const openJobIds = Array.isArray(rawJobs)
+    ? rawJobs.map((j) => (typeof j === 'string' ? j : String((j as any)?.jobId || (j as any)?.id || ''))).filter(Boolean)
+    : undefined
+  const openDelegationIds = Array.isArray(rawDelegations)
+    ? rawDelegations
+        .map((d) => (typeof d === 'string' ? d : String((d as any)?.taskId || (d as any)?.id || '')))
+        .filter(Boolean)
+    : undefined
+  return {
+    error: 'item_has_open_work',
+    message: String(data.message || err.message || '该任务仍有进行中的工作'),
+    openJobs,
+    openDelegations,
+    ...(openJobIds ? { openJobIds } : {}),
+    ...(openDelegationIds ? { openDelegationIds } : {}),
+  }
+}
+
 export async function patchBotItemApi(
-  itemId: number,
+  itemId: number | string,
   patch: Partial<{
     title: string
     description: string
@@ -96,12 +156,75 @@ export async function patchBotItemApi(
     status: BotItemStatus
     waitingNote: string
     expectedVersion: number
+    force: boolean
+    reason: string
   }>,
 ): Promise<{ ok: true; item: BotItem }> {
   return reqJson(`/api/bots/items/${encodeURIComponent(String(itemId))}`, {
     method: 'PATCH',
     body: JSON.stringify(patch),
   })
+}
+
+export function markBotItemSeenLocally(itemId: number | string): void {
+  const targetId = Number(itemId)
+  if (!Number.isFinite(targetId)) return
+  const idx = state.items.findIndex((x) => x.id === targetId)
+  if (idx < 0 || !state.items[idx].hasUnread) return
+  const copy = state.items.slice()
+  copy[idx] = {
+    ...copy[idx],
+    hasUnread: false,
+    seenAt: new Date().toISOString(),
+  }
+  state.items = copy
+  emit()
+}
+
+export async function markBotItemSeenApi(
+  itemId: number | string,
+): Promise<{ ok: boolean; item?: BotItem; seenAt?: string }> {
+  markBotItemSeenLocally(itemId)
+  const res = await reqJson<{ ok: boolean; item?: BotItem; seenAt?: string }>(
+    `/api/bots/items/${encodeURIComponent(String(itemId))}/seen`,
+    {
+      method: 'POST',
+      body: JSON.stringify({}),
+    },
+  )
+  if (res.item) {
+    const idx = state.items.findIndex((x) => x.id === res.item!.id)
+    if (idx >= 0) {
+      const copy = state.items.slice()
+      copy[idx] = { ...copy[idx], ...res.item, hasUnread: false }
+      state.items = copy
+      emit()
+    }
+  }
+  return res
+}
+
+export async function reassignBotItemApi(
+  itemId: number | string,
+  ownerBotId: string,
+): Promise<{ ok: boolean; item?: BotItem }> {
+  const res = await reqJson<{ ok: boolean; item?: BotItem }>(
+    `/api/bots/items/${encodeURIComponent(String(itemId))}/reassign`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ botId: ownerBotId }),
+    },
+  )
+  if (res.item) {
+    const idx = state.items.findIndex((x) => x.id === res.item!.id)
+    if (idx >= 0) {
+      const copy = state.items.slice()
+      copy[idx] = res.item
+      state.items = copy
+      emit()
+    }
+  }
+  return res
 }
 
 export async function postBotItemCommentApi(

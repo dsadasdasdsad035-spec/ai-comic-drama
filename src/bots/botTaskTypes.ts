@@ -4,6 +4,24 @@ export type BotJobStatus = 'queued' | 'pending' | 'running' | 'needs_input' | 'd
 
 export type BotDelegationStatus = 'pending' | 'answered' | 'cancelled'
 
+export type BotItemLinkKind = 'dispatch' | 'artifact' | 'file' | 'url' | 'automation'
+
+export interface BotItemLink {
+  kind: BotItemLinkKind
+  label: string
+  target: string
+  status?: string
+}
+
+export interface BotItemCommentAttachment {
+  id?: string
+  name: string
+  url: string
+  mimeType?: string
+  size?: number
+  kind?: 'image' | 'file'
+}
+
 export interface BotItem {
   id: number
   title: string
@@ -16,6 +34,37 @@ export interface BotItem {
   version: number
   createdAt: string
   updatedAt: string
+  sourceGroupId?: string | null
+  sourceSessionId?: string | null
+  hasUnread?: boolean
+  seenAt?: string | null
+  links?: BotItemLink[]
+}
+
+export interface BotItemListParams {
+  status?: BotItemStatus | 'all' | string
+  sessionId?: string
+  groupId?: string
+  botId?: string
+  keyword?: string
+  cursor?: string | null
+  limit?: number
+  offset?: number
+}
+
+export interface BotItemListPage {
+  items: BotItem[]
+  nextCursor: string | null
+  total: number
+}
+
+export interface OpenWorkConflictDetail {
+  error: string
+  message: string
+  openJobs: number
+  openDelegations: number
+  openJobIds?: string[]
+  openDelegationIds?: string[]
 }
 
 export interface BotAskItem {
@@ -33,7 +82,7 @@ export interface BotItemComment {
   authorId: string
   body: string
   asks: BotAskItem[]
-  attachments: unknown[]
+  attachments?: BotItemCommentAttachment[]
   createdAt: string
 }
 

@@ -18,6 +18,7 @@ import {
   listBotItems,
   listBotJobRows,
   listBotSuggestionRows,
+  listBotTriggerRows,
   setBotKvSetting,
   updateBotSuggestionStatus,
 } from './bot-db.mjs'
@@ -28,6 +29,7 @@ const DEFAULT_CONFIG = {
   enabled: false,
   intervalMinutes: 30,
   staleItemMinutes: 120,
+  waitingCheckbackMinutes: 4320,
   defaultOwnerBotId: 'main',
   lastRunAt: '',
   lastSummary: '',
@@ -57,6 +59,14 @@ export function updateLookAroundConfig(patch = {}) {
       : {}),
     ...(patch.staleItemMinutes !== undefined
       ? { staleItemMinutes: Math.max(1, Math.min(43200, Number(patch.staleItemMinutes) || 120)) }
+      : {}),
+    ...(patch.waitingCheckbackMinutes !== undefined
+      ? {
+          waitingCheckbackMinutes: Math.max(
+            0.001,
+            Math.min(432000, Number(patch.waitingCheckbackMinutes) || 4320),
+          ),
+        }
       : {}),
     ...(patch.defaultOwnerBotId !== undefined
       ? { defaultOwnerBotId: String(patch.defaultOwnerBotId || 'main').trim() || 'main' }
@@ -125,10 +135,15 @@ function createSuggestionIfAbsent(spec) {
  * 2. 失败的后台任务
  * 3. 近期外部连接器事件（github / feishu / slack）
  */
-export function runLookAroundNow({ now = new Date() } = {}) {
+export function runLookAroundNow({ now = new Date(), waitingCheckbackMinutes } = {}) {
   const cfg = getLookAroundConfig()
   const nowMs = (now instanceof Date ? now : new Date(now)).getTime()
   const staleThresholdMs = Math.max(1, Number(cfg.staleItemMinutes || 120)) * 60_000
+  const effectiveWaitingMinutes =
+    waitingCheckbackMinutes !== undefined && Number.isFinite(Number(waitingCheckbackMinutes))
+      ? Math.max(0.001, Number(waitingCheckbackMinutes))
+      : Math.max(0.001, Number(cfg.waitingCheckbackMinutes || 4320))
+  const waitingThresholdMs = effectiveWaitingMinutes * 60_000
   const created = []
 
   // 1. 扫描待决策（needs_you）与超时停滞的 Item
@@ -164,6 +179,38 @@ export function runLookAroundNow({ now = new Date() } = {}) {
         ownerBotId: item.ownerBotId || cfg.defaultOwnerBotId,
         relatedItemId: item.id,
         payload: { updatedAt: item.updatedAt },
+      })
+      if (sug) created.push(sug)
+    }
+  }
+
+  // 1.5 扫描 waiting 状态超时且无活跃唤醒 Wait 的 Item，生成 check-back 巡检建议
+  const waitingRes = listBotItems({ status: 'waiting', limit: 50 })
+  const waitingItems = Array.isArray(waitingRes) ? waitingRes : waitingRes?.items || []
+  const activeWaits = listBotTriggerRows({ kind: 'wait', enabled: true })
+  const activeWaitItemIds = new Set(
+    activeWaits.map((t) => Number(t.itemId)).filter((id) => Number.isInteger(id) && id > 0),
+  )
+  for (const item of waitingItems) {
+    if (activeWaitItemIds.has(item.id)) continue
+    const updatedMs = Date.parse(item.updatedAt || item.createdAt || '')
+    if (Number.isFinite(updatedMs) && nowMs - updatedMs >= waitingThresholdMs) {
+      const sug = createSuggestionIfAbsent({
+        fingerprint: `item:waiting_checkback:${item.id}`,
+        source: 'item',
+        severity: 'warn',
+        title: `工单 #${item.id} 等待超时需回查（check-back）：${item.title}`,
+        description: `该工单处于 waiting 状态已超过 ${effectiveWaitingMinutes} 分钟，且无活跃唤醒 Wait，建议人工回查或推进。${item.waitingNote ? `（等待说明：${item.waitingNote}）` : ''}`,
+        recommendedAction: '回查外部依赖状态、补充等待唤醒或恢复推进',
+        ownerBotId: item.ownerBotId || cfg.defaultOwnerBotId,
+        relatedItemId: item.id,
+        payload: {
+          itemStatus: item.status,
+          updatedAt: item.updatedAt,
+          waitingNote: item.waitingNote,
+          waitingCheckbackMinutes: effectiveWaitingMinutes,
+          checkback: true,
+        },
       })
       if (sug) created.push(sug)
     }

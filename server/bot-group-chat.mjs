@@ -2099,6 +2099,8 @@ export function promoteGroupMessageToItem({
     doneMeans: String(doneMeans || '完成群聊讨论确定的交付目标'),
     ownerBotId: resolvedOwner,
     sessionId: group.sessionId,
+    sourceGroupId: group.id,
+    sourceSessionId: group.sessionId,
   })
   const updatedMsg = linkGroupMessageItem(msg.id, item.id)
   publishBotEvent({

@@ -1,0 +1,836 @@
+/* ============================================================================
+ * 任务中心 Orca 升级独立样式（轨道 B：ItemDetailDrawer + NeedsYouCard）
+ * - 100% 沿用 ChatGPT Dark / Light 语义 Token，零硬编码颜色
+ * - z-index 分层：60（抽屉）、80（强制关闭确认弹窗 / 图片灯箱）
+ * ============================================================================ */
+
+/* ---------- 1. 抽屉宽度与整体布局 ---------- */
+.itd-drawer.itd-drawer-orca {
+  width: min(560px, 100vw);
+  max-width: 100vw;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+}
+
+.itd-drawer-orca .itd-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* ---------- 2. 头部协作行（负责人转派 + 原会话直达 + 操作） ---------- */
+.itd-collab-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.itd-collab-left {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.itd-collab-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+/* 负责人转派下拉（BotItemAssigneeMenu） */
+.itd-assignee-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.itd-assignee-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
+  white-space: nowrap;
+}
+
+.itd-assignee-trigger:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--panel-2);
+}
+
+.itd-assignee-trigger:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.itd-assignee-trigger:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.itd-assignee-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.itd-assignee-label {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.itd-assignee-name {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.itd-assignee-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 200px;
+  max-width: 260px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--line-2);
+  background: var(--panel);
+  box-shadow: var(--shadow-md);
+  z-index: 70;
+}
+
+.itd-assignee-menu-empty {
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.itd-assignee-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.itd-assignee-opt:hover:not(:disabled) {
+  background: var(--bg-2);
+}
+
+.itd-assignee-opt.is-current {
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.itd-assignee-opt-check {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--accent);
+}
+
+/* 前往原会话胶囊（BotItemChatLink） */
+.itd-chat-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
+}
+
+.itd-chat-link:hover {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+
+.itd-chat-link:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* 轻量内联 Toast 提示 */
+.itd-toast {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ok);
+  background: var(--ok-dim);
+  color: var(--ok);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* ---------- 3. 结构化关联胶囊区（BotItemLinkChips） ---------- */
+.itd-links-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 16px 0;
+}
+
+.itd-link-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  max-width: 240px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  line-height: 1;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease),
+    background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.itd-link-chip:hover {
+  border-color: var(--accent);
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.itd-link-chip-ico {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.itd-link-chip-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.itd-link-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--muted);
+}
+
+.itd-link-dot.tone-accent {
+  background: var(--accent);
+}
+
+.itd-link-dot.tone-ok {
+  background: var(--ok);
+}
+
+.itd-link-dot.tone-danger {
+  background: var(--danger);
+}
+
+.itd-link-dot.tone-warn {
+  background: var(--warn);
+}
+
+/* ---------- 4. 防误关强制关闭二次确认弹窗（z-index: 80） ---------- */
+.itd-force-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  backdrop-filter: blur(2px);
+}
+
+.itd-force-modal {
+  width: min(420px, calc(100vw - 32px));
+  padding: 18px 20px;
+  border-radius: 10px;
+  border: 1px solid var(--line-2);
+  background: var(--panel);
+  box-shadow: var(--shadow-md);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.itd-force-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.itd-force-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--warn-dim);
+  color: var(--warn);
+  flex-shrink: 0;
+}
+
+.itd-force-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.itd-force-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.itd-force-summary {
+  margin: 0;
+  padding: 10px 12px;
+  list-style: none;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.itd-force-summary li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.itd-force-count {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--warn);
+}
+
+.itd-force-input {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  box-sizing: border-box;
+}
+
+.itd-force-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+.itd-force-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.itd-btn-danger-solid {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 7px;
+  border: 1px solid var(--danger);
+  background: var(--danger);
+  color: var(--accent-ink);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+
+.itd-btn-danger-solid:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.itd-btn-danger-solid:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ---------- 5. 评论时间线附件预览 + 灯箱 ---------- */
+.tl-item.is-system {
+  opacity: 0.88;
+}
+
+.tl-item.is-system .tl-body {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.tl-attachments {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.tl-img-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tl-img-btn {
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg-2);
+  cursor: zoom-in;
+  height: 64px;
+  transition: border-color var(--dur-fast) var(--ease);
+}
+
+.tl-img-btn:hover {
+  border-color: var(--accent);
+}
+
+.tl-img-thumb {
+  display: block;
+  height: 64px;
+  width: auto;
+  max-width: 120px;
+  object-fit: cover;
+}
+
+.tl-file-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tl-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  max-width: 240px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font-size: 11.5px;
+  text-decoration: none;
+  transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.tl-file-chip:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.tl-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tl-file-size {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+/* 图片灯箱（z-index: 80） */
+.itd-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--bg) 85%, transparent);
+  backdrop-filter: blur(3px);
+}
+
+.itd-lightbox-inner {
+  position: relative;
+  max-width: 90vw;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.itd-lightbox-img {
+  max-width: 90vw;
+  max-height: 80vh;
+  border-radius: 8px;
+  border: 1px solid var(--line-2);
+  background: var(--panel);
+  object-fit: contain;
+}
+
+.itd-lightbox-caption {
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+/* ---------- 6. 底部评论输入区（带回形针附件） ---------- */
+.itd-composer {
+  flex-shrink: 0;
+  padding: 10px 16px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.itd-composer-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.itd-composer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  max-width: 210px;
+  padding: 0 6px 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+.itd-composer-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.itd-composer-chip-rm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.itd-composer-chip-rm:hover {
+  background: var(--panel-2);
+  color: var(--danger);
+}
+
+.itd-composer-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.itd-attach-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--text-2);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.itd-attach-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.itd-attach-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.itd-composer-input {
+  flex: 1;
+  min-height: 34px;
+  max-height: 108px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  line-height: 1.4;
+  resize: none;
+  box-sizing: border-box;
+}
+
+.itd-composer-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+.itd-send-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.itd-send-btn:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.itd-send-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ---------- 7. NeedsYouCard 多问题并行与已答折叠归档 ---------- */
+.ny-multi-root {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ny-pending-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ny-q-index-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--warn-dim);
+  color: var(--warn);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+/* 已答折叠归档条（BotItemFoldedAnswer） */
+.ny-folded-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ny-folded-card {
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  overflow: hidden;
+  transition: border-color var(--dur-fast) var(--ease);
+}
+
+.ny-folded-card:hover {
+  border-color: var(--line-2);
+}
+
+.ny-folded-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 10px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ny-folded-head:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.ny-folded-check {
+  color: var(--ok);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.ny-folded-q {
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.ny-folded-a-preview {
+  color: var(--muted);
+  font-size: 11.5px;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ny-folded-chevron {
+  color: var(--muted);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.ny-folded-body {
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.ny-folded-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.ny-folded-time {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.ny-folded-ctx {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-2);
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.ny-folded-full-q {
+  color: var(--text);
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+.ny-folded-full-a {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--ok-dim);
+  color: var(--text);
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.ny-folded-full-a-label {
+  color: var(--ok);
+  font-weight: 600;
+  margin-right: 4px;
+}

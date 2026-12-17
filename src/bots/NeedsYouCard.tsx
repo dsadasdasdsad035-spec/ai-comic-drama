@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, formatRelativeTime, replyBotDelegationApi } from './botTaskApi'
 import type { BotDelegation } from './botTaskTypes'
+import './taskCenterOrca.css'
 
 export interface NeedsYouQuestion {
   id: string
@@ -10,7 +11,10 @@ export interface NeedsYouQuestion {
 }
 
 export interface NeedsYouCardProps {
-  delegation: BotDelegation
+  /** 向后兼容：传入单条决策 */
+  delegation?: BotDelegation
+  /** 多问题并行与已答归档：传入同一 Item 下的多条决策（含 pending 与 answered） */
+  delegations?: BotDelegation[]
   itemTitle?: string
   hideItemLink?: boolean
   autoDismissOnSubmit?: boolean
@@ -31,8 +35,85 @@ function buildQuestions(d: BotDelegation): NeedsYouQuestion[] {
   ]
 }
 
-export default function NeedsYouCard({
+/** 已答决策折叠归档条（BotItemFoldedAnswer） */
+export function BotItemFoldedAnswer({
   delegation,
+  indexLabel,
+}: {
+  delegation: BotDelegation
+  indexLabel?: string
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const answerText = (delegation.answer || '').trim()
+  const contextText = (delegation.context || delegation.task || '').trim()
+  const answeredTime = delegation.answeredAt || delegation.createdAt
+  const relTime = formatRelativeTime(answeredTime)
+
+  return (
+    <div className="ny-folded-card" data-task-id={delegation.taskId}>
+      <button
+        type="button"
+        className="ny-folded-head"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}
+      >
+        <span className="ny-folded-check" aria-hidden="true">
+          ✓
+        </span>
+        <span className="ny-folded-q" title={delegation.question}>
+          已回答{indexLabel ? ` ${indexLabel}` : ''}：{delegation.question}
+        </span>
+        {answerText && (
+          <span className="ny-folded-a-preview" title={answerText}>
+            {answerText}
+          </span>
+        )}
+        <span className="ny-folded-chevron" aria-hidden="true">
+          {expanded ? '▴' : '▾'}
+        </span>
+      </button>
+
+      {expanded && (
+        <div className="ny-folded-body">
+          <div className="ny-folded-meta">
+            <span>{delegation.botId || 'Bot'}</span>
+            {answeredTime && (
+              <span className="ny-folded-time" title={answeredTime}>
+                {relTime ? `${relTime} · ` : ''}
+                {answeredTime}
+              </span>
+            )}
+          </div>
+
+          {contextText && <div className="ny-folded-ctx">{contextText}</div>}
+
+          <div className="ny-folded-full-q">{delegation.question}</div>
+
+          <div className="ny-folded-full-a">
+            <span className="ny-folded-full-a-label">你的回复：</span>
+            {answerText || '（已提交）'}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+interface SinglePendingCardProps {
+  delegation: BotDelegation
+  indexLabel?: string
+  itemTitle?: string
+  hideItemLink?: boolean
+  autoDismissOnSubmit?: boolean
+  onOpenItem?: (itemId: number) => void
+  onSubmitted?: (taskId: string) => void
+  onDismissed?: (taskId: string) => void
+  onConflictRefresh?: () => void
+}
+
+function SingleNeedsYouCard({
+  delegation,
+  indexLabel,
   itemTitle,
   hideItemLink = false,
   autoDismissOnSubmit = false,
@@ -40,7 +121,7 @@ export default function NeedsYouCard({
   onSubmitted,
   onDismissed,
   onConflictRefresh,
-}: NeedsYouCardProps) {
+}: SinglePendingCardProps) {
   const questions = buildQuestions(delegation)
   const [selectedByQ, setSelectedByQ] = useState<Record<string, number | null>>({})
   const [textByQ, setTextByQ] = useState<Record<string, string>>({})
@@ -164,6 +245,7 @@ export default function NeedsYouCard({
 
       <div className="ny-head">
         <div className="ny-source">
+          {indexLabel && <span className="ny-q-index-pill">{indexLabel}</span>}
           <span className="ny-avatar" aria-hidden="true">
             {botInitial}
           </span>
@@ -216,7 +298,7 @@ export default function NeedsYouCard({
       {phase === 'submitted' ? (
         <div className="ny-readonly-summary">
           <div className="ny-readonly-q">
-            <span className="ny-q-num">Q1.</span> {delegation.question}
+            <span className="ny-q-num">{indexLabel || 'Q1'}.</span> {delegation.question}
           </div>
           <div className="ny-readonly-a">你的回复：{submittedSummary || '（已提交）'}</div>
         </div>
@@ -227,7 +309,7 @@ export default function NeedsYouCard({
             return (
               <div key={q.id} className="ny-q-block">
                 <div className="ny-q-title">
-                  <span className="ny-q-num">Q{idx + 1}.</span>
+                  <span className="ny-q-num">{indexLabel || `Q${idx + 1}`}.</span>
                   <span>{q.question}</span>
                 </div>
 
@@ -295,5 +377,76 @@ export default function NeedsYouCard({
         </div>
       )}
     </div>
+  )
+}
+
+export default function NeedsYouCard({
+  delegation,
+  delegations,
+  itemTitle,
+  hideItemLink = false,
+  autoDismissOnSubmit = false,
+  onOpenItem,
+  onSubmitted,
+  onDismissed,
+  onConflictRefresh,
+}: NeedsYouCardProps) {
+  // 多条模式（新）：自动按 pending 与 answered 分组，各自独立作答 + 已答折叠归档
+  if (Array.isArray(delegations)) {
+    const pendingList = delegations.filter((d) => d.status === 'pending')
+    const answeredList = delegations.filter((d) => d.status === 'answered')
+    if (pendingList.length === 0 && answeredList.length === 0) return null
+
+    const showIndex = pendingList.length > 1
+
+    return (
+      <div className="ny-multi-root">
+        {pendingList.length > 0 && (
+          <div className="ny-pending-stack">
+            {pendingList.map((d, idx) => (
+              <SingleNeedsYouCard
+                key={d.taskId}
+                delegation={d}
+                indexLabel={showIndex ? `#${idx + 1}` : undefined}
+                itemTitle={itemTitle}
+                hideItemLink={hideItemLink}
+                autoDismissOnSubmit={autoDismissOnSubmit}
+                onOpenItem={onOpenItem}
+                onSubmitted={onSubmitted}
+                onDismissed={onDismissed}
+                onConflictRefresh={onConflictRefresh}
+              />
+            ))}
+          </div>
+        )}
+
+        {answeredList.length > 0 && (
+          <div className="ny-folded-list">
+            {answeredList.map((d) => (
+              <BotItemFoldedAnswer key={d.taskId} delegation={d} />
+            ))}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  // 单条模式（向后兼容旧用法）
+  if (!delegation) return null
+  if (delegation.status === 'answered') {
+    return <BotItemFoldedAnswer delegation={delegation} />
+  }
+
+  return (
+    <SingleNeedsYouCard
+      delegation={delegation}
+      itemTitle={itemTitle}
+      hideItemLink={hideItemLink}
+      autoDismissOnSubmit={autoDismissOnSubmit}
+      onOpenItem={onOpenItem}
+      onSubmitted={onSubmitted}
+      onDismissed={onDismissed}
+      onConflictRefresh={onConflictRefresh}
+    />
   )
 }

@@ -1,10 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import GenErrorNote from './GenErrorNote'
 import { KIND_LABEL, clearFinished, totalCost, useTasks } from './tasks'
+import { listBotGroupsApi, listBotsApi } from './bots/botP1Api'
+import type { BotGroup, BotProfile } from './bots/botP1Types'
 import {
   createBotItemApi,
   formatRelativeTime,
+  getOpenWorkConflictDetail,
   isConflictError,
+  isOpenWorkConflictError,
+  listBotItemsPageApi,
+  markBotItemSeenApi,
+  markBotItemSeenLocally,
   patchBotItemApi,
   refreshBotTaskData,
   useBotTaskStore,
@@ -12,8 +19,11 @@ import {
 import type { BotItem, BotItemStatus } from './bots/botTaskTypes'
 import ItemDetailDrawer, { ITEM_STATUS_META } from './bots/ItemDetailDrawer'
 import NeedsYouCard from './bots/NeedsYouCard'
+import './bots/taskCenterFilters.css'
 
 type TabKey = 'needs_you' | 'all' | 'in_progress' | 'waiting' | 'done' | 'cancelled'
+
+const PAGE_LIMIT = 20
 
 const TABS: { key: TabKey; label: string }[] = [
   { key: 'needs_you', label: '待我决策' },
@@ -39,6 +49,23 @@ export default function TaskCenter() {
   const [actionError, setActionError] = useState('')
   const [localQueueOpen, setLocalQueueOpen] = useState(false)
 
+  // 作用域筛选与分页状态
+  const [groupId, setGroupId] = useState('')
+  const [botId, setBotId] = useState('')
+  const [keywordInput, setKeywordInput] = useState('')
+  const [debouncedKeyword, setDebouncedKeyword] = useState('')
+  const [groups, setGroups] = useState<BotGroup[]>([])
+  const [bots, setBots] = useState<BotProfile[]>([])
+  const optionsLoadedRef = useRef(false)
+
+  const [pagedItems, setPagedItems] = useState<BotItem[]>([])
+  const [nextCursor, setNextCursor] = useState<string | null>(null)
+  const [totalItems, setTotalItems] = useState(0)
+  const [listLoading, setListLoading] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [listLoadedOnce, setListLoadedOnce] = useState(false)
+  const requestSeqRef = useRef(0)
+
   // 新建 Item 轻量表单
   const [createOpen, setCreateOpen] = useState(false)
   const [newTitle, setNewTitle] = useState('')
@@ -48,6 +75,113 @@ export default function TaskCenter() {
   const [createErr, setCreateErr] = useState('')
 
   const boxRef = useRef<HTMLDivElement | null>(null)
+
+  const hasActiveFilters = Boolean(groupId || botId || keywordInput.trim())
+
+  // 搜索框防抖
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedKeyword(keywordInput.trim())
+    }, 280)
+    return () => clearTimeout(timer)
+  }, [keywordInput])
+
+  // 面板首次展开时拉取群聊与 Bot 下拉选项
+  useEffect(() => {
+    if (!open || optionsLoadedRef.current) return
+    let cancelled = false
+    void Promise.allSettled([listBotGroupsApi(), listBotsApi()]).then(([gRes, bRes]) => {
+      if (cancelled) return
+      if (gRes.status === 'fulfilled') setGroups(gRes.value)
+      if (bRes.status === 'fulfilled') setBots(bRes.value)
+      if (gRes.status === 'fulfilled' && bRes.status === 'fulfilled') {
+        optionsLoadedRef.current = true
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [open])
+
+  const loadFirstPage = useCallback(async () => {
+    const seq = ++requestSeqRef.current
+    setListLoading(true)
+    try {
+      const page = await listBotItemsPageApi({
+        status: activeTab === 'all' ? undefined : activeTab,
+        groupId: groupId || undefined,
+        botId: botId || undefined,
+        keyword: debouncedKeyword || undefined,
+        limit: PAGE_LIMIT,
+      })
+      if (seq !== requestSeqRef.current) return
+      setPagedItems(page.items)
+      setNextCursor(page.nextCursor)
+      setTotalItems(page.total)
+      setListLoadedOnce(true)
+    } catch {
+      // 拉取失败时保持当前列表不清空
+    } finally {
+      if (seq === requestSeqRef.current) {
+        setListLoading(false)
+      }
+    }
+  }, [activeTab, groupId, botId, debouncedKeyword])
+
+  useEffect(() => {
+    if (!open) return
+    void loadFirstPage()
+  }, [open, loadFirstPage, botStore.lastSyncedAt])
+
+  const handleLoadMore = async () => {
+    if (!nextCursor || loadingMore) return
+    const seq = requestSeqRef.current
+    setLoadingMore(true)
+    try {
+      const page = await listBotItemsPageApi({
+        status: activeTab === 'all' ? undefined : activeTab,
+        groupId: groupId || undefined,
+        botId: botId || undefined,
+        keyword: debouncedKeyword || undefined,
+        cursor: nextCursor,
+        limit: PAGE_LIMIT,
+      })
+      if (seq !== requestSeqRef.current) return
+      setPagedItems((prev) => {
+        const seen = new Set(prev.map((x) => x.id))
+        const appended = page.items.filter((x) => !seen.has(x.id))
+        return [...prev, ...appended]
+      })
+      setNextCursor(page.nextCursor)
+      setTotalItems(page.total)
+    } catch {
+      // 忽略加载更多错误，保留已有数据
+    } finally {
+      if (seq === requestSeqRef.current) {
+        setLoadingMore(false)
+      }
+    }
+  }
+
+  const handleResetFilters = () => {
+    setGroupId('')
+    setBotId('')
+    setKeywordInput('')
+    setDebouncedKeyword('')
+  }
+
+  const handleOpenItem = (itemId: number) => {
+    setSelectedItemId(itemId)
+    setPagedItems((prev) =>
+      prev.map((it) =>
+        it.id === itemId && it.hasUnread
+          ? { ...it, hasUnread: false, seenAt: new Date().toISOString() }
+          : it,
+      ),
+    )
+    markBotItemSeenLocally(itemId)
+    void markBotItemSeenApi(itemId).catch(() => {})
+  }
 
   const pendingDelegations = useMemo(
     () =>
@@ -118,9 +252,10 @@ export default function TaskCenter() {
   }, [botStore.items, needsYouCount])
 
   const filteredItems = useMemo(() => {
+    if (listLoadedOnce) return pagedItems
     if (activeTab === 'all') return botStore.items
     return botStore.items.filter((it) => it.status === activeTab)
-  }, [botStore.items, activeTab])
+  }, [listLoadedOnce, pagedItems, botStore.items, activeTab])
 
   const itemTitleMap = useMemo(() => {
     const m = new Map<number, string>()
@@ -170,11 +305,22 @@ export default function TaskCenter() {
       await patchBotItemApi(item.id, { status: nextStatus, expectedVersion: item.version })
       setCancelConfirmItemId(null)
       await refreshBotTaskData()
+      void loadFirstPage()
     } catch (err) {
-      if (isConflictError(err)) {
+      if (isOpenWorkConflictError(err)) {
+        const detail = getOpenWorkConflictDetail(err)
+        setCancelConfirmItemId(null)
+        const parts: string[] = []
+        if (detail && detail.openJobs > 0) parts.push(`${detail.openJobs} 个运行中的子任务`)
+        if (detail && detail.openDelegations > 0) parts.push(`${detail.openDelegations} 个待回复决策`)
+        setActionError(
+          `「${item.title}」仍有${parts.length > 0 ? parts.join('、') : '进行中的工作'}，请打开详情抽屉确认强制关闭`,
+        )
+      } else if (isConflictError(err)) {
         setCancelConfirmItemId(null)
         setActionError(`「${item.title}」已被他人或 Bot 更新（版本冲突），已自动刷新最新状态`)
         await refreshBotTaskData()
+        void loadFirstPage()
       } else {
         setActionError(err instanceof Error ? err.message : String(err))
       }
@@ -330,6 +476,80 @@ export default function TaskCenter() {
               })}
             </div>
 
+            {/* 第二层：40px 作用域与检索微工具条 */}
+            <div className="tc-filter-bar" role="search" aria-label="任务作用域筛选">
+              <select
+                className="tc-filter-select is-group"
+                value={groupId}
+                onChange={(e) => setGroupId(e.target.value)}
+                aria-label="按群聊筛选"
+                title="按群聊筛选"
+              >
+                <option value="">全部群聊</option>
+                {groups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                className="tc-filter-select is-bot"
+                value={botId}
+                onChange={(e) => setBotId(e.target.value)}
+                aria-label="按负责人 Bot 筛选"
+                title="按负责人 Bot 筛选"
+              >
+                <option value="">全部 Bot</option>
+                {bots.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name || b.id}
+                  </option>
+                ))}
+              </select>
+
+              <div className="tc-filter-search">
+                <span className="tc-filter-search-ico" aria-hidden="true">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="11" cy="11" r="8" />
+                    <path d="m21 21-4.3-4.3" />
+                  </svg>
+                </span>
+                <input
+                  type="text"
+                  className="tc-filter-search-input"
+                  placeholder="搜索标题/描述…"
+                  value={keywordInput}
+                  onChange={(e) => setKeywordInput(e.target.value)}
+                  aria-label="搜索任务关键词"
+                />
+                {keywordInput && (
+                  <button
+                    type="button"
+                    className="tc-filter-clear-btn"
+                    onClick={() => {
+                      setKeywordInput('')
+                      setDebouncedKeyword('')
+                    }}
+                    aria-label="清除搜索"
+                    title="清除搜索"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  className="tc-filter-reset-btn"
+                  onClick={handleResetFilters}
+                >
+                  重置
+                </button>
+              )}
+            </div>
+
             {/* 主体列表区 */}
             <div className="tc-v2-body">
               {actionError && (
@@ -354,7 +574,7 @@ export default function TaskCenter() {
                       delegation={d}
                       itemTitle={d.itemId != null ? itemTitleMap.get(d.itemId) : undefined}
                       autoDismissOnSubmit
-                      onOpenItem={(id) => setSelectedItemId(id)}
+                      onOpenItem={(id) => handleOpenItem(id)}
                       onSubmitted={() => void refreshBotTaskData()}
                       onDismissed={(taskId) =>
                         setDismissedTaskIds((prev) => ({ ...prev, [taskId]: true }))
@@ -365,129 +585,162 @@ export default function TaskCenter() {
                 </div>
               )}
 
-              {filteredItems.length > 0 ? (
-                <div className="tc-items-list">
-                  {filteredItems.map((it) => {
-                    const meta = ITEM_STATUS_META[it.status] || ITEM_STATUS_META.in_progress
-                    const progress = jobsByItemId.get(it.id)
-                    const pct =
-                      progress && progress.total > 0
-                        ? Math.round((progress.done / progress.total) * 100)
-                        : 0
-                    const itemPendingCount = pendingDelegations.filter((d) => d.itemId === it.id).length
+              {listLoading && !listLoadedOnce ? (
+                <div className="tc-list-loading">
+                  <span className="tc-spinner" aria-hidden="true" />
+                  <span>加载任务中…</span>
+                </div>
+              ) : filteredItems.length > 0 ? (
+                <>
+                  <div className="tc-items-list">
+                    {filteredItems.map((it) => {
+                      const meta = ITEM_STATUS_META[it.status] || ITEM_STATUS_META.in_progress
+                      const progress = jobsByItemId.get(it.id)
+                      const pct =
+                        progress && progress.total > 0
+                          ? Math.round((progress.done / progress.total) * 100)
+                          : 0
+                      const itemPendingCount = pendingDelegations.filter((d) => d.itemId === it.id).length
 
-                    return (
-                      <div
-                        key={it.id}
-                        className={`item-row-card ${it.status === 'needs_you' ? 'is-needs-you' : ''} ${it.status === 'cancelled' ? 'is-cancelled' : ''}`}
-                        onClick={() => setSelectedItemId(it.id)}
-                        role="button"
-                        tabIndex={0}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault()
-                            setSelectedItemId(it.id)
-                          }
-                        }}
-                      >
-                        {/* 第一行：状态徽章 + 标题 + 更新时间 */}
-                        <div className="irc-row-1">
-                          <span className={`it-badge tone-${meta.tone}`}>
-                            <span
-                              className={`it-badge-ico ${it.status === 'in_progress' ? 'is-spin' : ''}`}
-                              aria-hidden="true"
-                            >
-                              {meta.icon}
-                            </span>
-                            <span>{meta.label}</span>
-                          </span>
-                          <span className="irc-title" title={it.title}>
-                            {it.title}
-                          </span>
-                          <span className="irc-time" title={it.updatedAt}>
-                            {formatRelativeTime(it.updatedAt)}
-                          </span>
-                        </div>
-
-                        {/* 第二行：负责 Bot + 进度摘要 */}
-                        <div className="irc-row-2">
-                          <span className="irc-bot">{it.ownerBotId || 'Bot'}</span>
-                          {it.status === 'needs_you' ? (
-                            <span className="irc-warn-hint">
-                              等待你的回复（{Math.max(1, itemPendingCount)} 项决策）
-                            </span>
-                          ) : it.status === 'in_progress' && progress && progress.total > 0 ? (
-                            <span className="irc-dag-prog">
-                              <span className="irc-prog-track" aria-hidden="true">
-                                <span className="irc-prog-fill" style={{ width: `${pct}%` }} />
-                              </span>
-                              <span className="irc-dag-num">
-                                DAG {progress.done}/{progress.total}
-                              </span>
-                            </span>
-                          ) : it.status === 'waiting' ? (
-                            <span className="irc-wait-note">
-                              {it.waitingNote || '等待定时触发 / Webhook'}
-                            </span>
-                          ) : null}
-                        </div>
-
-                        {/* 第三行：轻操作 */}
+                      return (
                         <div
-                          className="irc-row-3"
-                          onClick={(e) => e.stopPropagation()}
+                          key={it.id}
+                          className={`item-row-card ${it.status === 'needs_you' ? 'is-needs-you' : ''} ${it.status === 'cancelled' ? 'is-cancelled' : ''}`}
+                          onClick={() => handleOpenItem(it.id)}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault()
+                              handleOpenItem(it.id)
+                            }
+                          }}
                         >
-                          <button
-                            type="button"
-                            className="irc-act-btn"
-                            onClick={() => setSelectedItemId(it.id)}
-                          >
-                            查看详情
-                          </button>
-                          {it.status !== 'done' && it.status !== 'cancelled' && (
-                            <>
-                              <button
-                                type="button"
-                                className="irc-act-btn"
-                                disabled={mutatingItemId === it.id}
-                                onClick={() => void handleQuickStatus(it, 'done')}
+                          {/* 第一行：状态徽章 + 未读圆点 + 标题 + 更新时间 */}
+                          <div className="irc-row-1">
+                            <span className={`it-badge tone-${meta.tone}`}>
+                              <span
+                                className={`it-badge-ico ${it.status === 'in_progress' ? 'is-spin' : ''}`}
+                                aria-hidden="true"
                               >
-                                {mutatingItemId === it.id ? '处理中…' : '标记完成'}
-                              </button>
-                              {cancelConfirmItemId === it.id ? (
-                                <span className="irc-cancel-inline">
-                                  <button
-                                    type="button"
-                                    className="irc-act-btn is-danger"
-                                    disabled={mutatingItemId === it.id}
-                                    onClick={() => void handleQuickStatus(it, 'cancelled')}
-                                  >
-                                    {mutatingItemId === it.id ? '处理中…' : '确认取消'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="irc-act-btn"
-                                    onClick={() => setCancelConfirmItemId(null)}
-                                  >
-                                    放弃
-                                  </button>
+                                {meta.icon}
+                              </span>
+                              <span>{meta.label}</span>
+                            </span>
+                            {it.hasUnread === true && (
+                              <span
+                                className="irc-unread-dot"
+                                aria-label="未读更新"
+                                title="有未读更新"
+                              />
+                            )}
+                            <span className="irc-title" title={it.title}>
+                              {it.title}
+                            </span>
+                            <span className="irc-time" title={it.updatedAt}>
+                              {formatRelativeTime(it.updatedAt)}
+                            </span>
+                          </div>
+
+                          {/* 第二行：负责 Bot + 进度摘要 */}
+                          <div className="irc-row-2">
+                            <span className="irc-bot">{it.ownerBotId || 'Bot'}</span>
+                            {it.status === 'needs_you' ? (
+                              <span className="irc-warn-hint">
+                                等待你的回复（{Math.max(1, itemPendingCount)} 项决策）
+                              </span>
+                            ) : it.status === 'in_progress' && progress && progress.total > 0 ? (
+                              <span className="irc-dag-prog">
+                                <span className="irc-prog-track" aria-hidden="true">
+                                  <span className="irc-prog-fill" style={{ width: `${pct}%` }} />
                                 </span>
-                              ) : (
+                                <span className="irc-dag-num">
+                                  DAG {progress.done}/{progress.total}
+                                </span>
+                              </span>
+                            ) : it.status === 'waiting' ? (
+                              <span className="irc-wait-note">
+                                {it.waitingNote || '等待定时触发 / Webhook'}
+                              </span>
+                            ) : null}
+                          </div>
+
+                          {/* 第三行：轻操作 */}
+                          <div
+                            className="irc-row-3"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              className="irc-act-btn"
+                              onClick={() => handleOpenItem(it.id)}
+                            >
+                              查看详情
+                            </button>
+                            {it.status !== 'done' && it.status !== 'cancelled' && (
+                              <>
                                 <button
                                   type="button"
                                   className="irc-act-btn"
-                                  onClick={() => setCancelConfirmItemId(it.id)}
+                                  disabled={mutatingItemId === it.id}
+                                  onClick={() => void handleQuickStatus(it, 'done')}
                                 >
-                                  取消
+                                  {mutatingItemId === it.id ? '处理中…' : '标记完成'}
                                 </button>
-                              )}
-                            </>
-                          )}
+                                {cancelConfirmItemId === it.id ? (
+                                  <span className="irc-cancel-inline">
+                                    <button
+                                      type="button"
+                                      className="irc-act-btn is-danger"
+                                      disabled={mutatingItemId === it.id}
+                                      onClick={() => void handleQuickStatus(it, 'cancelled')}
+                                    >
+                                      {mutatingItemId === it.id ? '处理中…' : '确认取消'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="irc-act-btn"
+                                      onClick={() => setCancelConfirmItemId(null)}
+                                    >
+                                      放弃
+                                    </button>
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="irc-act-btn"
+                                    onClick={() => setCancelConfirmItemId(it.id)}
+                                  >
+                                    取消
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    )
-                  })}
-                </div>
+                      )
+                    })}
+                  </div>
+
+                  {/* 分页加载更多 / 总数收尾 */}
+                  <div className="tc-pagination">
+                    {nextCursor ? (
+                      <button
+                        type="button"
+                        className="tc-load-more-btn"
+                        disabled={loadingMore}
+                        onClick={() => void handleLoadMore()}
+                      >
+                        {loadingMore && <span className="tc-spinner" aria-hidden="true" />}
+                        <span>{loadingMore ? '加载中…' : '加载更多'}</span>
+                      </button>
+                    ) : (
+                      <span className="tc-pagination-end">
+                        已显示全部 {Math.max(totalItems, filteredItems.length)} 项
+                      </span>
+                    )}
+                  </div>
+                </>
               ) : (
                 !(activeTab === 'needs_you' && pendingDelegations.length > 0) && (
                   <div className="tc-empty">

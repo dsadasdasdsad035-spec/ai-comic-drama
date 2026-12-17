@@ -16,6 +16,7 @@ import {
   listBotJobRows,
   createBotDelegation,
   getBotDelegation,
+  listBotDelegations,
   markBotDelegationAnswered,
   createBotItem,
   getBotItem,
@@ -323,6 +324,8 @@ export async function delegateToBot({
             doneMeans: '完成用户决策并继续执行群聊任务',
             ownerBotId: bot.id,
             sessionId: groupRow?.sessionId || sessionId || '',
+            sourceGroupId: resolvedGroupId,
+            sourceSessionId: groupRow?.sessionId || sessionId || '',
             status: 'needs_you',
           })
           effectiveItemId = createdItem?.id ?? null
@@ -612,9 +615,11 @@ export async function replyToDelegatedTask({
   const groupRow = resolvedGroupId ? getBotGroupRow(resolvedGroupId) : null
   const eventSessionId = groupRow?.sessionId || sessionId
 
-  // 联动：若关联 Item，立即切回 in_progress 并写入用户回复评论、广播 item.updated
+  // 联动：若关联 Item，仅当该 Item 下无其他 pending delegations 时才推进为 in_progress；否则保持 needs_you
   if (effectiveItemId != null) {
-    const updInProgress = updateBotItem(effectiveItemId, { status: 'in_progress' })
+    const remainingPending = listBotDelegations({ itemId: effectiveItemId, status: 'pending', limit: 50 })
+    const targetStatus = remainingPending.length === 0 ? 'in_progress' : 'needs_you'
+    const updStatus = updateBotItem(effectiveItemId, { status: targetStatus })
     addBotItemComment({
       itemId: effectiveItemId,
       authorKind: 'owner',
@@ -627,8 +632,9 @@ export async function replyToDelegatedTask({
       jobId: state.jobId,
       sessionId: eventSessionId,
       payload: {
-        status: updInProgress?.item?.status || 'in_progress',
+        status: updStatus?.item?.status || targetStatus,
         resumedTaskId: tid,
+        remainingPendingDelegations: remainingPending.length,
         ...(groupRow ? { groupId: groupRow.id } : {}),
       },
     })

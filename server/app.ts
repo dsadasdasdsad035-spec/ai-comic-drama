@@ -343,7 +343,7 @@ import { clearAllBotSessions, deleteBotSession, listBotSessionMessages, listBotS
 // @ts-ignore 宿主 .mjs
 import { cancelBotJob, getBotJob, initBotOrchestrator, listBotJobs, replyToDelegatedTask, retryBotJob, startBotJob } from './bot-orchestrator.mjs'
 // @ts-ignore 宿主 .mjs
-import { addBotItemComment, createBotItem, getBotItem, listBotDelegations, listBotItemComments, listBotItems, updateBotItem } from './bot-db.mjs'
+import { addBotItemComment, createBotItem, getBotItem, listBotDelegations, listBotItemComments, listBotItems, markBotItemSeen, reassignBotItem, updateBotItem, upsertBotItemLinks } from './bot-db.mjs'
 // @ts-ignore 宿主 .mjs
 import { formatSseFrame, publishBotEvent, replayBotEvents, subscribeBotEvents } from './bot-event-bus.mjs'
 // @ts-ignore 宿主 .mjs
@@ -4823,6 +4823,10 @@ export function createAppHandler({ root }: { root: string }) {
               const result = listBotItems({
                 status: String(q.get('status') || '').trim(),
                 sessionId: String(q.get('sessionId') || '').trim(),
+                groupId: String(q.get('groupId') || '').trim(),
+                botId: String(q.get('botId') || '').trim(),
+                keyword: String(q.get('keyword') || '').trim(),
+                cursor: String(q.get('cursor') || '').trim(),
                 limit: Number(q.get('limit') || 50),
                 offset: Number(q.get('offset') || 0),
               })
@@ -4877,6 +4881,65 @@ export function createAppHandler({ root }: { root: string }) {
                 return
               }
             }
+            if (tail.endsWith('/links')) {
+              const itemId = Number(tail.slice(0, -'/links'.length))
+              if (req.method === 'POST') {
+                const body = (await readJson(req)) || {}
+                const updated = upsertBotItemLinks(itemId, body)
+                if (!updated.ok) {
+                  res.statusCode = updated.status || 400
+                  res.end(JSON.stringify(updated))
+                  return
+                }
+                publishBotEvent({
+                  eventType: 'item.updated',
+                  itemId: updated.item.id,
+                  sessionId: updated.item.sessionId,
+                  payload: { action: 'links_updated', item: updated.item },
+                })
+                res.end(JSON.stringify({ ok: true, item: updated.item }))
+                return
+              }
+            }
+            if (tail.endsWith('/reassign')) {
+              const itemId = Number(tail.slice(0, -'/reassign'.length))
+              if (req.method === 'POST') {
+                const body = (await readJson(req)) || {}
+                const updated = reassignBotItem(itemId, body)
+                if (!updated.ok) {
+                  res.statusCode = updated.status || 400
+                  res.end(JSON.stringify(updated))
+                  return
+                }
+                publishBotEvent({
+                  eventType: 'item.updated',
+                  itemId: updated.item.id,
+                  sessionId: updated.item.sessionId,
+                  payload: { action: 'reassigned', item: updated.item, comment: updated.comment },
+                })
+                res.end(JSON.stringify({ ok: true, item: updated.item, comment: updated.comment }))
+                return
+              }
+            }
+            if (tail.endsWith('/seen')) {
+              const itemId = Number(tail.slice(0, -'/seen'.length))
+              if (req.method === 'POST') {
+                const updated = markBotItemSeen(itemId)
+                if (!updated.ok) {
+                  res.statusCode = updated.status || 400
+                  res.end(JSON.stringify(updated))
+                  return
+                }
+                publishBotEvent({
+                  eventType: 'item.updated',
+                  itemId: updated.item.id,
+                  sessionId: updated.item.sessionId,
+                  payload: { action: 'seen', item: updated.item },
+                })
+                res.end(JSON.stringify({ ok: true, item: updated.item }))
+                return
+              }
+            }
             if (tail && !tail.includes('/')) {
               const itemId = Number(tail)
               if (req.method === 'GET') {
@@ -4892,7 +4955,7 @@ export function createAppHandler({ root }: { root: string }) {
                     item,
                     comments: listBotItemComments(itemId),
                     jobs: listBotJobs({ itemId }).jobs,
-                    delegations: listBotDelegations({ itemId }),
+                    delegations: listBotDelegations({ itemId, order: 'asc', limit: 200 }),
                   }),
                 )
                 return
@@ -4917,7 +4980,7 @@ export function createAppHandler({ root }: { root: string }) {
               }
             }
             res.statusCode = 405
-            res.end(JSON.stringify({ ok: false, message: '支持 GET/POST /api/bots/items, GET/PATCH /api/bots/items/<id>, GET/POST /api/bots/items/<id>/comments' }))
+            res.end(JSON.stringify({ ok: false, message: '支持 GET/POST /api/bots/items, GET/PATCH /api/bots/items/<id>, GET/POST /api/bots/items/<id>/comments, POST /api/bots/items/<id>/{links,reassign,seen}' }))
           } catch (e: any) {
             res.statusCode = 400
             res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))

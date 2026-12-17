@@ -47,18 +47,22 @@ function initSchema(db) {
     PRAGMA busy_timeout = 5000;
 
     CREATE TABLE IF NOT EXISTS bot_items (
-      id              INTEGER PRIMARY KEY AUTOINCREMENT,
-      title           TEXT NOT NULL,
-      description     TEXT NOT NULL DEFAULT '',
-      done_means      TEXT NOT NULL DEFAULT '',
-      owner_bot_id    TEXT NOT NULL,
-      session_id      TEXT NOT NULL DEFAULT '',
-      status          TEXT NOT NULL DEFAULT 'in_progress'
-                      CHECK (status IN ('in_progress', 'needs_you', 'waiting', 'done', 'cancelled')),
-      waiting_note    TEXT NOT NULL DEFAULT '',
-      version         INTEGER NOT NULL DEFAULT 1,
-      created_at      TEXT NOT NULL,
-      updated_at      TEXT NOT NULL
+      id                INTEGER PRIMARY KEY AUTOINCREMENT,
+      title             TEXT NOT NULL,
+      description       TEXT NOT NULL DEFAULT '',
+      done_means        TEXT NOT NULL DEFAULT '',
+      owner_bot_id      TEXT NOT NULL,
+      session_id        TEXT NOT NULL DEFAULT '',
+      source_group_id   TEXT NOT NULL DEFAULT '',
+      source_session_id TEXT NOT NULL DEFAULT '',
+      seen_at           TEXT NOT NULL DEFAULT '',
+      links_json        TEXT NOT NULL DEFAULT '[]',
+      status            TEXT NOT NULL DEFAULT 'in_progress'
+                        CHECK (status IN ('in_progress', 'needs_you', 'waiting', 'done', 'cancelled')),
+      waiting_note      TEXT NOT NULL DEFAULT '',
+      version           INTEGER NOT NULL DEFAULT 1,
+      created_at        TEXT NOT NULL,
+      updated_at        TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_bot_items_status ON bot_items(status, updated_at DESC);
     CREATE INDEX IF NOT EXISTS idx_bot_items_session ON bot_items(session_id);
@@ -303,6 +307,31 @@ function initSchema(db) {
   } catch {
     // 列已存在时忽略
   }
+  try {
+    db.exec("ALTER TABLE bot_items ADD COLUMN source_group_id TEXT NOT NULL DEFAULT ''")
+  } catch {
+    // 列已存在时忽略
+  }
+  try {
+    db.exec("ALTER TABLE bot_items ADD COLUMN source_session_id TEXT NOT NULL DEFAULT ''")
+  } catch {
+    // 列已存在时忽略
+  }
+  try {
+    db.exec("ALTER TABLE bot_items ADD COLUMN seen_at TEXT NOT NULL DEFAULT ''")
+  } catch {
+    // 列已存在时忽略
+  }
+  try {
+    db.exec("ALTER TABLE bot_items ADD COLUMN links_json TEXT NOT NULL DEFAULT '[]'")
+  } catch {
+    // 列已存在时忽略
+  }
+  try {
+    db.exec("ALTER TABLE bot_item_comments ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]'")
+  } catch {
+    // 列已存在时忽略
+  }
 }
 
 function migrateLegacyTriggersIfNeeded(db) {
@@ -386,8 +415,54 @@ export function closeBotDb() {
 // Items CRUD & 乐观锁
 // ============================================================================
 
-function mapItemRow(row) {
+const VALID_LINK_KINDS = new Set(['dispatch', 'artifact', 'file', 'url', 'automation'])
+
+function normalizeItemLinks(links) {
+  if (!Array.isArray(links)) return []
+  const ts = nowIso()
+  const out = []
+  for (const raw of links) {
+    if (!raw || typeof raw !== 'object') continue
+    const target = String(raw.target || '').trim()
+    const label = String(raw.label || target || '').trim()
+    if (!target && !label) continue
+    const kind = VALID_LINK_KINDS.has(raw.kind) ? raw.kind : 'url'
+    const item = {
+      id: String(raw.id || `lnk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`),
+      kind,
+      label,
+      target,
+      createdAt: String(raw.createdAt || ts),
+    }
+    if (raw.status !== undefined && raw.status !== null && String(raw.status).trim() !== '') {
+      item.status = String(raw.status).trim()
+    }
+    out.push(item)
+  }
+  return out
+}
+
+function encodeItemCursor(updatedAt, id) {
+  return Buffer.from(JSON.stringify({ u: String(updatedAt || ''), i: Number(id) }), 'utf8').toString('base64url')
+}
+
+function decodeItemCursor(cursor) {
+  const raw = String(cursor || '').trim()
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'))
+    if (parsed && typeof parsed.u === 'string' && Number.isInteger(Number(parsed.i))) {
+      return { updatedAt: parsed.u, id: Number(parsed.i) }
+    }
+  } catch {}
+  return null
+}
+
+function mapItemRow(row, counts = null) {
   if (!row) return null
+  const seenAt = row.seen_at || ''
+  const updatedAt = row.updated_at || ''
+  const hasUnread = !seenAt || updatedAt > seenAt
   return {
     id: Number(row.id),
     title: row.title,
@@ -395,11 +470,18 @@ function mapItemRow(row) {
     doneMeans: row.done_means,
     ownerBotId: row.owner_bot_id,
     sessionId: row.session_id,
+    sourceGroupId: row.source_group_id || '',
+    sourceSessionId: row.source_session_id || '',
+    seenAt,
+    hasUnread,
+    links: safeJsonParse(row.links_json, []),
+    openJobsCount: counts ? Number(counts.openJobsCount || 0) : 0,
+    openDelegationsCount: counts ? Number(counts.openDelegationsCount || 0) : 0,
     status: row.status,
     waitingNote: row.waiting_note,
     version: Number(row.version),
     createdAt: row.created_at,
-    updatedAt: row.updated_at,
+    updatedAt,
   }
 }
 
@@ -409,6 +491,10 @@ export function createBotItem({
   doneMeans = '',
   ownerBotId = '',
   sessionId = '',
+  sourceGroupId = '',
+  sourceSessionId = '',
+  seenAt = '',
+  links = [],
   status = 'in_progress',
   waitingNote = '',
 } = {}) {
@@ -418,12 +504,15 @@ export function createBotItem({
   if (!cleanOwner) throw new Error('Item 缺少 ownerBotId')
   const st = VALID_ITEM_STATUSES.has(status) ? status : 'in_progress'
   const ts = nowIso()
+  const normalizedLinks = normalizeItemLinks(links)
   const db = getBotDb()
   const info = db
     .prepare(
       `INSERT INTO bot_items (
-        title, description, done_means, owner_bot_id, session_id, status, waiting_note, version, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+        title, description, done_means, owner_bot_id, session_id,
+        source_group_id, source_session_id, seen_at, links_json,
+        status, waiting_note, version, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
     )
     .run(
       cleanTitle,
@@ -431,6 +520,10 @@ export function createBotItem({
       String(doneMeans || ''),
       cleanOwner,
       String(sessionId || ''),
+      String(sourceGroupId || ''),
+      String(sourceSessionId || ''),
+      String(seenAt || ''),
+      JSON.stringify(normalizedLinks),
       st,
       String(waitingNote || ''),
       ts,
@@ -444,33 +537,124 @@ export function getBotItem(id) {
   if (!Number.isInteger(numId) || numId <= 0) return null
   const db = getBotDb()
   const row = db.prepare('SELECT * FROM bot_items WHERE id = ?').get(numId)
-  return mapItemRow(row)
+  if (!row) return null
+  const active = countActiveWorkForItem(numId)
+  return mapItemRow(row, {
+    openJobsCount: active.runningJobs,
+    openDelegationsCount: active.pendingDelegations,
+  })
 }
 
-export function listBotItems({ status = '', sessionId = '', limit = 50, offset = 0 } = {}) {
+function batchOpenWorkCounts(db, itemIds) {
+  const map = new Map()
+  if (!itemIds.length) return map
+  const placeholders = itemIds.map(() => '?').join(', ')
+  const jobRows = db
+    .prepare(
+      `SELECT item_id, COUNT(*) AS cnt FROM bot_jobs
+       WHERE item_id IN (${placeholders}) AND status IN ('queued', 'running', 'needs_input')
+       GROUP BY item_id`,
+    )
+    .all(...itemIds)
+  for (const r of jobRows) {
+    const id = Number(r.item_id)
+    const entry = map.get(id) || { openJobsCount: 0, openDelegationsCount: 0 }
+    entry.openJobsCount = Number(r.cnt || 0)
+    map.set(id, entry)
+  }
+  const delRows = db
+    .prepare(
+      `SELECT item_id, COUNT(*) AS cnt FROM bot_delegations
+       WHERE item_id IN (${placeholders}) AND status = 'pending'
+       GROUP BY item_id`,
+    )
+    .all(...itemIds)
+  for (const r of delRows) {
+    const id = Number(r.item_id)
+    const entry = map.get(id) || { openJobsCount: 0, openDelegationsCount: 0 }
+    entry.openDelegationsCount = Number(r.cnt || 0)
+    map.set(id, entry)
+  }
+  return map
+}
+
+export function listBotItems({
+  status = '',
+  sessionId = '',
+  groupId = '',
+  botId = '',
+  keyword = '',
+  cursor = '',
+  limit = 50,
+  offset = 0,
+} = {}) {
   const db = getBotDb()
-  const clauses = []
-  const params = []
+  const filterClauses = []
+  const filterParams = []
   if (status && VALID_ITEM_STATUSES.has(status)) {
-    clauses.push('status = ?')
-    params.push(status)
+    filterClauses.push('status = ?')
+    filterParams.push(status)
   }
   if (sessionId) {
-    clauses.push('session_id = ?')
-    params.push(String(sessionId))
+    filterClauses.push('(session_id = ? OR source_session_id = ?)')
+    filterParams.push(String(sessionId), String(sessionId))
   }
-  const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''
+  if (groupId) {
+    const gid = String(groupId).trim()
+    filterClauses.push('(source_group_id = ? OR session_id = ?)')
+    filterParams.push(gid, `group:${gid}`)
+  }
+  if (botId) {
+    filterClauses.push('owner_bot_id = ?')
+    filterParams.push(String(botId).trim())
+  }
+  if (keyword) {
+    const kw = `%${String(keyword).trim().toLowerCase()}%`
+    filterClauses.push('(LOWER(title) LIKE ? OR LOWER(description) LIKE ? OR LOWER(done_means) LIKE ?)')
+    filterParams.push(kw, kw, kw)
+  }
+
+  const totalWhere = filterClauses.length > 0 ? `WHERE ${filterClauses.join(' AND ')}` : ''
+  const totalRow = db.prepare(`SELECT COUNT(*) AS cnt FROM bot_items ${totalWhere}`).get(...filterParams)
+  const total = Number(totalRow?.cnt || 0)
+
   const lim = Math.max(1, Math.min(200, Number(limit) || 50))
   const off = Math.max(0, Number(offset) || 0)
-  const rows = db
-    .prepare(`SELECT * FROM bot_items ${where} ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`)
-    .all(...params, lim, off)
-  const totalRow = db.prepare(`SELECT COUNT(*) AS cnt FROM bot_items ${where}`).get(...params)
+  const parsedCursor = decodeItemCursor(cursor)
+
+  const pageClauses = [...filterClauses]
+  const pageParams = [...filterParams]
+  let rows
+  if (parsedCursor) {
+    pageClauses.push('(updated_at < ? OR (updated_at = ? AND id < ?))')
+    pageParams.push(parsedCursor.updatedAt, parsedCursor.updatedAt, parsedCursor.id)
+    const pageWhere = `WHERE ${pageClauses.join(' AND ')}`
+    rows = db
+      .prepare(`SELECT * FROM bot_items ${pageWhere} ORDER BY updated_at DESC, id DESC LIMIT ?`)
+      .all(...pageParams, lim + 1)
+  } else {
+    rows = db
+      .prepare(`SELECT * FROM bot_items ${totalWhere} ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`)
+      .all(...filterParams, lim + 1, off)
+  }
+
+  const hasMore = rows.length > lim
+  const sliced = hasMore ? rows.slice(0, lim) : rows
+  const countsMap = batchOpenWorkCounts(
+    db,
+    sliced.map((r) => Number(r.id)),
+  )
+  const items = sliced.map((r) => mapItemRow(r, countsMap.get(Number(r.id)) || null))
+  const lastItem = items.length > 0 ? items[items.length - 1] : null
+  const nextCursor = hasMore && lastItem ? encodeItemCursor(lastItem.updatedAt, lastItem.id) : null
+
   return {
-    items: rows.map(mapItemRow),
-    total: Number(totalRow?.cnt || 0),
+    items,
+    total,
     limit: lim,
     offset: off,
+    nextCursor,
+    hasMore,
   }
 }
 
@@ -490,13 +674,49 @@ export function countActiveWorkForItem(itemId) {
   }
 }
 
+export function getOpenWorkForItem(itemId) {
+  const numId = Number(itemId)
+  if (!Number.isInteger(numId) || numId <= 0) {
+    return { openJobs: [], openDelegations: [], runningJobs: 0, pendingDelegations: 0 }
+  }
+  const db = getBotDb()
+  const openJobs = db
+    .prepare("SELECT * FROM bot_jobs WHERE item_id = ? AND status IN ('queued', 'running', 'needs_input') ORDER BY started_at DESC")
+    .all(numId)
+    .map(mapJobRow)
+  const openDelegations = db
+    .prepare("SELECT * FROM bot_delegations WHERE item_id = ? AND status = 'pending' ORDER BY created_at ASC")
+    .all(numId)
+    .map(mapDelegationRow)
+  return {
+    openJobs,
+    openDelegations,
+    runningJobs: openJobs.length,
+    pendingDelegations: openDelegations.length,
+  }
+}
+
 /**
- * 更新 Item（支持乐观锁 version 校验）。
+ * 更新 Item（支持乐观锁 version 校验、防误关校验、links 持久化）。
  * 若传入 expectedVersion（或回退读取 version）且不匹配，返回 { ok: false, code: 'VERSION_CONFLICT', status: 409, currentVersion, item }。
  */
 export function updateBotItem(
   id,
-  { title, description, doneMeans, status, waitingNote, expectedVersion, version, force = false } = {},
+  {
+    title,
+    description,
+    doneMeans,
+    ownerBotId,
+    status,
+    waitingNote,
+    links,
+    sourceGroupId,
+    sourceSessionId,
+    expectedVersion,
+    version,
+    force = false,
+    reason = '',
+  } = {},
 ) {
   const numId = Number(id)
   if (!Number.isInteger(numId) || numId <= 0) {
@@ -509,15 +729,19 @@ export function updateBotItem(
   if (status !== undefined && !VALID_ITEM_STATUSES.has(status)) {
     return { ok: false, code: 'INVALID_STATUS', status: 400, error: `非法 Item 状态：${status}` }
   }
-  if (status === 'done' && !force) {
-    const active = countActiveWorkForItem(numId)
-    if (active.runningJobs > 0 || active.pendingDelegations > 0) {
+  const isClosing = status === 'done' || status === 'cancelled'
+  if (isClosing && !force) {
+    const openWork = getOpenWorkForItem(numId)
+    if (openWork.runningJobs > 0 || openWork.pendingDelegations > 0) {
       return {
         ok: false,
         code: 'ITEM_HAS_ACTIVE_WORK',
         status: 409,
-        error: `Item #${numId} 仍有未完成任务（runningJobs=${active.runningJobs}, pendingDelegations=${active.pendingDelegations}），传 force=true 可强制关闭`,
-        active,
+        error: 'item_has_open_work',
+        message: `Item #${numId} 仍有未完成任务（openJobs=${openWork.runningJobs}, openDelegations=${openWork.pendingDelegations}），传 force=true 可强制关闭`,
+        openJobs: openWork.openJobs,
+        openDelegations: openWork.openDelegations,
+        active: { runningJobs: openWork.runningJobs, pendingDelegations: openWork.pendingDelegations },
       }
     }
   }
@@ -525,8 +749,12 @@ export function updateBotItem(
   const nextTitle = title !== undefined ? String(title).trim() : current.title
   const nextDesc = description !== undefined ? String(description) : current.description
   const nextDoneMeans = doneMeans !== undefined ? String(doneMeans) : current.doneMeans
+  const nextOwner = ownerBotId !== undefined && String(ownerBotId).trim() ? String(ownerBotId).trim() : current.ownerBotId
   const nextStatus = status !== undefined ? status : current.status
   const nextWaiting = waitingNote !== undefined ? String(waitingNote) : current.waitingNote
+  const nextLinks = links !== undefined ? normalizeItemLinks(links) : current.links
+  const nextSourceGroupId = sourceGroupId !== undefined ? String(sourceGroupId || '') : current.sourceGroupId
+  const nextSourceSessionId = sourceSessionId !== undefined ? String(sourceSessionId || '') : current.sourceSessionId
   const rawExpectedVersion = expectedVersion ?? version
   const checkVersion = rawExpectedVersion !== undefined && rawExpectedVersion !== null ? Number(rawExpectedVersion) : current.version
   const ts = nowIso()
@@ -535,11 +763,25 @@ export function updateBotItem(
   const info = db
     .prepare(
       `UPDATE bot_items
-       SET title = ?, description = ?, done_means = ?, status = ?, waiting_note = ?,
+       SET title = ?, description = ?, done_means = ?, owner_bot_id = ?, status = ?, waiting_note = ?,
+           links_json = ?, source_group_id = ?, source_session_id = ?,
            version = version + 1, updated_at = ?
        WHERE id = ? AND version = ?`,
     )
-    .run(nextTitle, nextDesc, nextDoneMeans, nextStatus, nextWaiting, ts, numId, checkVersion)
+    .run(
+      nextTitle,
+      nextDesc,
+      nextDoneMeans,
+      nextOwner,
+      nextStatus,
+      nextWaiting,
+      JSON.stringify(nextLinks),
+      nextSourceGroupId,
+      nextSourceSessionId,
+      ts,
+      numId,
+      checkVersion,
+    )
 
   if (Number(info.changes) === 0) {
     const latest = getBotItem(numId)
@@ -552,7 +794,95 @@ export function updateBotItem(
       item: latest,
     }
   }
+
+  if (isClosing && force) {
+    const cleanReason = String(reason || '').trim()
+    addBotItemComment({
+      itemId: numId,
+      authorKind: 'system',
+      authorId: 'system',
+      body: cleanReason
+        ? `工单已强制关闭（目标状态：${nextStatus}），原因：${cleanReason}`
+        : `工单已强制关闭（目标状态：${nextStatus}）。`,
+    })
+  }
+
   return { ok: true, item: getBotItem(numId) }
+}
+
+export function upsertBotItemLinks(itemId, { links, add, removeIds } = {}) {
+  const numId = Number(itemId)
+  const current = getBotItem(numId)
+  if (!current) {
+    return { ok: false, code: 'NOT_FOUND', status: 404, error: `Item 不存在：${itemId}` }
+  }
+  let nextLinks = Array.isArray(current.links) ? [...current.links] : []
+  if (Array.isArray(links)) {
+    nextLinks = normalizeItemLinks(links)
+  } else {
+    if (Array.isArray(removeIds) && removeIds.length > 0) {
+      const rmSet = new Set(removeIds.map(String))
+      nextLinks = nextLinks.filter((l) => !rmSet.has(String(l.id)))
+    }
+    const toAdd = Array.isArray(add) ? add : add && typeof add === 'object' ? [add] : []
+    for (const entry of normalizeItemLinks(toAdd)) {
+      const idx = nextLinks.findIndex(
+        (l) => l.id === entry.id || (l.kind === entry.kind && l.target && l.target === entry.target),
+      )
+      if (idx >= 0) {
+        nextLinks[idx] = { ...nextLinks[idx], ...entry, id: nextLinks[idx].id }
+      } else {
+        nextLinks.push(entry)
+      }
+    }
+  }
+  const ts = nowIso()
+  const db = getBotDb()
+  db.prepare(
+    `UPDATE bot_items SET links_json = ?, version = version + 1, updated_at = ? WHERE id = ?`,
+  ).run(JSON.stringify(nextLinks), ts, numId)
+  return { ok: true, item: getBotItem(numId) }
+}
+
+export function markBotItemSeen(itemId) {
+  const numId = Number(itemId)
+  const current = getBotItem(numId)
+  if (!current) {
+    return { ok: false, code: 'NOT_FOUND', status: 404, error: `Item 不存在：${itemId}` }
+  }
+  const now = nowIso()
+  const seenAt = current.updatedAt && current.updatedAt > now ? current.updatedAt : now
+  const db = getBotDb()
+  db.prepare('UPDATE bot_items SET seen_at = ? WHERE id = ?').run(seenAt, numId)
+  return { ok: true, item: getBotItem(numId) }
+}
+
+export function reassignBotItem(itemId, { botId, assigneeBotId, reason = '' } = {}) {
+  const numId = Number(itemId)
+  const current = getBotItem(numId)
+  if (!current) {
+    return { ok: false, code: 'NOT_FOUND', status: 404, error: `Item 不存在：${itemId}` }
+  }
+  const nextOwner = String(botId || assigneeBotId || '').trim()
+  if (!nextOwner) {
+    return { ok: false, code: 'INVALID_BOT_ID', status: 400, error: '缺少目标负责人 botId' }
+  }
+  const prevOwner = current.ownerBotId
+  const ts = nowIso()
+  const db = getBotDb()
+  db.prepare(
+    'UPDATE bot_items SET owner_bot_id = ?, version = version + 1, updated_at = ? WHERE id = ?',
+  ).run(nextOwner, ts, numId)
+  const cleanReason = String(reason || '').trim()
+  const comment = addBotItemComment({
+    itemId: numId,
+    authorKind: 'system',
+    authorId: 'system',
+    body: cleanReason
+      ? `工单负责人已从 ${prevOwner} 转派给 ${nextOwner}，原因：${cleanReason}`
+      : `工单负责人已从 ${prevOwner} 转派给 ${nextOwner}。`,
+  })
+  return { ok: true, item: getBotItem(numId), comment }
 }
 
 function mapCommentRow(row) {
@@ -831,7 +1161,7 @@ export function getBotDelegation(taskId) {
   return mapDelegationRow(row)
 }
 
-export function listBotDelegations({ status = '', itemId = null, botId = '', limit = 100 } = {}) {
+export function listBotDelegations({ status = '', itemId = null, botId = '', limit = 100, order = 'desc' } = {}) {
   const db = getBotDb()
   const clauses = []
   const params = []
@@ -849,8 +1179,9 @@ export function listBotDelegations({ status = '', itemId = null, botId = '', lim
   }
   const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''
   const lim = Math.max(1, Math.min(500, Number(limit) || 100))
+  const dir = String(order || 'desc').toLowerCase() === 'asc' ? 'ASC' : 'DESC'
   const rows = db
-    .prepare(`SELECT * FROM bot_delegations ${where} ORDER BY created_at DESC LIMIT ?`)
+    .prepare(`SELECT * FROM bot_delegations ${where} ORDER BY created_at ${dir}, rowid ${dir} LIMIT ?`)
     .all(...params, lim)
   return rows.map(mapDelegationRow)
 }
