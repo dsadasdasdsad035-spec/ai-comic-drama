@@ -114,12 +114,30 @@ export interface GroupMessageAttachment {
   textPreview?: string
 }
 
+export interface GroupToolSubCallRecord {
+  id?: string
+  callId?: string
+  toolCallId?: string
+  name?: string
+  toolName?: string
+  args?: unknown
+  input?: unknown
+  arguments?: unknown
+  result?: unknown
+  output?: unknown
+  ok?: boolean
+  status?: 'running' | 'success' | 'error' | string
+  durationMs?: number
+  error?: string
+}
+
 export interface GroupToolCallRecord {
   id?: string
   callId?: string
   toolCallId?: string
   name?: string
   toolName?: string
+  description?: string
   status: 'running' | 'success' | 'error'
   args?: unknown
   input?: unknown
@@ -130,6 +148,7 @@ export interface GroupToolCallRecord {
   durationMs?: number
   startedAt?: string
   finishedAt?: string
+  subCalls?: GroupToolSubCallRecord[]
 }
 
 export interface BotGroupDispatchTarget {

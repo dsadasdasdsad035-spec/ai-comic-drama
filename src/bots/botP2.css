@@ -4371,6 +4371,19 @@
   white-space: nowrap;
 }
 
+.bot-traj-ptc-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  flex-shrink: 0;
+}
+
 .bot-traj-tool-right {
   display: inline-flex;
   align-items: center;
@@ -4452,6 +4465,92 @@
   overflow: auto;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.bot-traj-code-pre {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--code-bg, var(--bg-2));
+  color: var(--code-fg, var(--text));
+  font-size: 11.5px;
+  line-height: 1.55;
+  max-height: 280px;
+  overflow: auto;
+  white-space: pre;
+  tab-size: 2;
+}
+
+.bot-traj-code-pre code {
+  font-family: inherit;
+  background: transparent;
+  padding: 0;
+}
+
+.bot-traj-subcalls {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 8px;
+  border-left: 2px solid var(--line-2);
+}
+
+.bot-traj-subcall-card {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.bot-traj-subcall-card.is-running {
+  border-color: var(--accent);
+}
+
+.bot-traj-subcall-card.is-error {
+  border-color: var(--danger);
+}
+
+.bot-traj-subcall-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 11.5px;
+  cursor: pointer;
+  text-align: left;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.bot-traj-subcall-head:hover:not(:disabled) {
+  background: var(--panel-2);
+}
+
+.bot-traj-subcall-head:disabled {
+  cursor: default;
+}
+
+.bot-traj-subcall-name {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-traj-subcall-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px 8px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
 }
 
 .bot-traj-io-section.is-error .bot-traj-io-pre {

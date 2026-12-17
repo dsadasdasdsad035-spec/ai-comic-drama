@@ -1328,18 +1328,33 @@ export async function sendBotGroupMessage({
                 const callId = String(frame?.callId || frame?.toolCallId || frame?.id || `tc_${collectedToolCalls.length + 1}`)
                 const toolName = String(frame?.toolName || frame?.name || '')
                 const args = frame?.args ?? frame?.input ?? {}
-                const entry = {
-                  callId,
-                  toolName,
-                  args,
-                  result: undefined,
-                  ok: null,
-                  durationMs: null,
-                  status: 'running',
-                  _startedAt: Date.now(),
+                const description =
+                  typeof frame?.description === 'string' && frame.description.trim()
+                    ? frame.description.trim()
+                    : args && typeof args === 'object' && typeof args.description === 'string' && args.description.trim()
+                      ? args.description.trim()
+                      : ''
+                const subCalls = Array.isArray(frame?.subCalls) && frame.subCalls.length > 0 ? frame.subCalls : undefined
+                let entry = collectedToolCallById.get(callId)
+                if (entry) {
+                  if (description && !entry.description) entry.description = description
+                  if (subCalls) entry.subCalls = subCalls
+                } else {
+                  entry = {
+                    callId,
+                    toolName,
+                    args,
+                    ...(description ? { description } : {}),
+                    ...(subCalls ? { subCalls } : {}),
+                    result: undefined,
+                    ok: null,
+                    durationMs: null,
+                    status: 'running',
+                    _startedAt: Date.now(),
+                  }
+                  collectedToolCalls.push(entry)
+                  collectedToolCallById.set(callId, entry)
                 }
-                collectedToolCalls.push(entry)
-                collectedToolCallById.set(callId, entry)
                 publishBotEvent({
                   eventType: 'group.bot_tool_call',
                   sessionId: group.sessionId,
@@ -1350,8 +1365,10 @@ export async function sendBotGroupMessage({
                     botName,
                     turnId,
                     callId,
-                    toolName,
-                    args,
+                    toolName: entry.toolName || toolName,
+                    args: entry.args ?? args,
+                    ...(entry.description ? { description: entry.description } : {}),
+                    ...(Array.isArray(entry.subCalls) && entry.subCalls.length > 0 ? { subCalls: entry.subCalls } : {}),
                   },
                 })
               },
@@ -1382,6 +1399,9 @@ export async function sendBotGroupMessage({
                 entry.status = status
                 entry.result = result
                 if (error) entry.error = error
+                if (Array.isArray(frame?.subCalls) && frame.subCalls.length > 0) {
+                  entry.subCalls = frame.subCalls
+                }
                 const durationMs = Number.isFinite(Number(frame?.durationMs))
                   ? Number(frame.durationMs)
                   : Math.max(0, Date.now() - (entry._startedAt || Date.now()))
@@ -1401,6 +1421,7 @@ export async function sendBotGroupMessage({
                     ok,
                     result,
                     ...(error ? { error } : {}),
+                    ...(Array.isArray(entry.subCalls) && entry.subCalls.length > 0 ? { subCalls: entry.subCalls } : {}),
                     durationMs,
                   },
                 })
@@ -1849,18 +1870,33 @@ export async function retryBotGroupMessage({
         const callId = String(frame?.callId || frame?.toolCallId || frame?.id || `tc_${collectedToolCalls.length + 1}`)
         const toolName = String(frame?.toolName || frame?.name || '')
         const args = frame?.args ?? frame?.input ?? {}
-        const entry = {
-          callId,
-          toolName,
-          args,
-          result: undefined,
-          ok: null,
-          durationMs: null,
-          status: 'running',
-          _startedAt: Date.now(),
+        const description =
+          typeof frame?.description === 'string' && frame.description.trim()
+            ? frame.description.trim()
+            : args && typeof args === 'object' && typeof args.description === 'string' && args.description.trim()
+              ? args.description.trim()
+              : ''
+        const subCalls = Array.isArray(frame?.subCalls) && frame.subCalls.length > 0 ? frame.subCalls : undefined
+        let entry = collectedToolCallById.get(callId)
+        if (entry) {
+          if (description && !entry.description) entry.description = description
+          if (subCalls) entry.subCalls = subCalls
+        } else {
+          entry = {
+            callId,
+            toolName,
+            args,
+            ...(description ? { description } : {}),
+            ...(subCalls ? { subCalls } : {}),
+            result: undefined,
+            ok: null,
+            durationMs: null,
+            status: 'running',
+            _startedAt: Date.now(),
+          }
+          collectedToolCalls.push(entry)
+          collectedToolCallById.set(callId, entry)
         }
-        collectedToolCalls.push(entry)
-        collectedToolCallById.set(callId, entry)
         publishBotEvent({
           eventType: 'group.bot_tool_call',
           sessionId: group.sessionId,
@@ -1872,8 +1908,10 @@ export async function retryBotGroupMessage({
             turnId,
             messageId: msg.id,
             callId,
-            toolName,
-            args,
+            toolName: entry.toolName || toolName,
+            args: entry.args ?? args,
+            ...(entry.description ? { description: entry.description } : {}),
+            ...(Array.isArray(entry.subCalls) && entry.subCalls.length > 0 ? { subCalls: entry.subCalls } : {}),
           },
         })
       },
@@ -1904,6 +1942,9 @@ export async function retryBotGroupMessage({
         entry.status = status
         entry.result = result
         if (error) entry.error = error
+        if (Array.isArray(frame?.subCalls) && frame.subCalls.length > 0) {
+          entry.subCalls = frame.subCalls
+        }
         const durationMs = Number.isFinite(Number(frame?.durationMs))
           ? Number(frame.durationMs)
           : Math.max(0, Date.now() - (entry._startedAt || Date.now()))
@@ -1924,6 +1965,7 @@ export async function retryBotGroupMessage({
             ok,
             result,
             ...(error ? { error } : {}),
+            ...(Array.isArray(entry.subCalls) && entry.subCalls.length > 0 ? { subCalls: entry.subCalls } : {}),
             durationMs,
           },
         })

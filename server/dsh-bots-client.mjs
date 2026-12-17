@@ -674,10 +674,18 @@ export async function executeDshBot({
     if (type === 'tool_call') {
       const callId = String(frame.callId || frame.toolCallId || frame.id || `tc_${toolCalls.length + 1}`)
       const toolName = String(frame.toolName || frame.name || '')
+      const args = frame.args ?? frame.input ?? {}
+      const description =
+        typeof frame.description === 'string' && frame.description.trim()
+          ? frame.description.trim()
+          : args && typeof args === 'object' && typeof args.description === 'string' && args.description.trim()
+            ? args.description.trim()
+            : ''
       const entry = {
         callId,
         toolName,
-        args: frame.args ?? frame.input ?? {},
+        args,
+        ...(description ? { description } : {}),
         result: undefined,
         ok: null,
         durationMs: null,
@@ -686,7 +694,55 @@ export async function executeDshBot({
       }
       toolCalls.push(entry)
       toolCallById.set(callId, entry)
-      if (onToolCall) onToolCall(frame)
+      if (onToolCall) onToolCall(description && !frame.description ? { ...frame, description } : frame)
+      return
+    }
+
+    if (type === 'tool_subcall') {
+      const parentCallId = String(frame.parentCallId || frame.rootCallId || '')
+      const parentEntry = parentCallId ? toolCallById.get(parentCallId) : null
+      if (parentEntry) {
+        if (Array.isArray(frame.subCalls) && frame.subCalls.length > 0) {
+          parentEntry.subCalls = frame.subCalls.map((sc) => ({
+            callId: String(sc.callId || ''),
+            toolName: String(sc.toolName || ''),
+            args: sc.args ?? {},
+            result: sc.result,
+            ok: sc.ok ?? null,
+            status: String(sc.status || (sc.ok === false ? 'error' : sc.ok === true ? 'done' : 'running')),
+            durationMs: Number.isFinite(Number(sc.durationMs)) ? Number(sc.durationMs) : null,
+            ...(sc.error ? { error: String(sc.error) } : {}),
+          }))
+        } else if (frame.callId) {
+          const list = Array.isArray(parentEntry.subCalls) ? parentEntry.subCalls : []
+          const sub = {
+            callId: String(frame.callId || ''),
+            toolName: String(frame.toolName || ''),
+            args: frame.args ?? {},
+            result: frame.result,
+            ok: frame.ok ?? null,
+            status: String(frame.status || (frame.ok === false ? 'error' : frame.ok === true ? 'done' : 'running')),
+            durationMs: Number.isFinite(Number(frame.durationMs)) ? Number(frame.durationMs) : null,
+            ...(frame.error ? { error: String(frame.error) } : {}),
+          }
+          const idx = list.findIndex((item) => item.callId === sub.callId)
+          if (idx >= 0) list[idx] = { ...list[idx], ...sub }
+          else list.push(sub)
+          parentEntry.subCalls = list
+        }
+        if (onToolCall) {
+          onToolCall({
+            type: 'tool_call',
+            callId: parentEntry.callId,
+            toolCallId: parentEntry.callId,
+            toolName: parentEntry.toolName,
+            name: parentEntry.toolName,
+            args: parentEntry.args,
+            ...(parentEntry.description ? { description: parentEntry.description } : {}),
+            subCalls: parentEntry.subCalls.map((s) => ({ ...s })),
+          })
+        }
+      }
       return
     }
 
@@ -715,6 +771,18 @@ export async function executeDshBot({
       entry.status = status
       entry.result = frame.result ?? frame.output ?? frame.summary
       if (frame.error) entry.error = String(frame.error)
+      if (Array.isArray(frame.subCalls) && frame.subCalls.length > 0) {
+        entry.subCalls = frame.subCalls.map((sc) => ({
+          callId: String(sc.callId || ''),
+          toolName: String(sc.toolName || ''),
+          args: sc.args ?? {},
+          result: sc.result,
+          ok: sc.ok ?? null,
+          status: String(sc.status || (sc.ok === false ? 'error' : sc.ok === true ? 'done' : 'running')),
+          durationMs: Number.isFinite(Number(sc.durationMs)) ? Number(sc.durationMs) : null,
+          ...(sc.error ? { error: String(sc.error) } : {}),
+        }))
+      }
       entry.durationMs = Number.isFinite(Number(frame.durationMs))
         ? Number(frame.durationMs)
         : Math.max(0, Date.now() - (entry._startedAt || Date.now()))

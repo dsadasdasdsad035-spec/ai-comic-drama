@@ -1646,6 +1646,245 @@ try {
             '宿主已存在 complete section 时，standard Bot 亦应动态降级为 complete: false',
           )
           ok('complete section 冲突回归：expert-blender 与 deployment:persona-prefix 无冲突，普通 Bot 保持 complete: true 且动态降级生效')
+
+          // ── 回归：PTC description 提取透传 + 对象类型 error 安全序列化 ──
+          {
+            const eventHandlers = new Map()
+            const emitBus = (evName, ...args) => {
+              const list = eventHandlers.get(evName)
+              if (!list) return
+              for (const fn of [...list]) fn(...args)
+            }
+            const ctx = {
+              get: () => undefined,
+              on: (evName, fn) => {
+                if (!eventHandlers.has(evName)) eventHandlers.set(evName, new Set())
+                eventHandlers.get(evName).add(fn)
+                return () => eventHandlers.get(evName)?.delete(fn)
+              },
+              agents: {
+                create: async (opts) => {
+                  const sess = { id: opts.sessionId || 'sess-ptc-err', events: [] }
+                  const agent = {
+                    id: sess.id,
+                    session: sess,
+                    cancel: () => {},
+                    followup: () => {},
+                    whenIdle: async () => {
+                      emitBus('session/event', sess, { type: 'step/start' })
+                      emitBus('session/event', sess, {
+                        type: 'tool/call',
+                        data: {
+                          toolCallId: 'tc_desc_1',
+                          toolName: 'run_code',
+                          args: { code: 'print(1)', description: '执行渲染脚本' },
+                        },
+                      })
+                      emitBus('session/event', sess, {
+                        type: 'tool/ptc-dispatch-start',
+                        time: 1000,
+                        data: {
+                          rootCallId: 'tc_desc_1',
+                          parentCallId: 'tc_desc_1',
+                          subCallId: 'tc_desc_1:ptc:1',
+                          name: 'read_file',
+                          arguments: { path: '/tmp/a.txt' },
+                        },
+                      })
+                      emitBus('session/event', sess, {
+                        type: 'tool/ptc-dispatch',
+                        time: 1045,
+                        data: {
+                          rootCallId: 'tc_desc_1',
+                          parentCallId: 'tc_desc_1',
+                          subCallId: 'tc_desc_1:ptc:1',
+                          name: 'read_file',
+                          arguments: { path: '/tmp/a.txt' },
+                          isError: false,
+                          content: [{ type: 'text', text: 'file content ok' }],
+                        },
+                      })
+                      emitBus('session/event', sess, {
+                        type: 'tool/ptc-dispatch-start',
+                        time: 1050,
+                        data: {
+                          rootCallId: 'tc_desc_1',
+                          parentCallId: 'tc_desc_1',
+                          subCallId: 'tc_desc_1:ptc:2',
+                          name: 'write_file',
+                          arguments: { path: '/tmp/b.txt' },
+                        },
+                      })
+                      emitBus('session/event', sess, {
+                        type: 'tool/ptc-dispatch',
+                        time: 1070,
+                        data: {
+                          rootCallId: 'tc_desc_1',
+                          parentCallId: 'tc_desc_1',
+                          subCallId: 'tc_desc_1:ptc:2',
+                          name: 'write_file',
+                          arguments: { path: '/tmp/b.txt' },
+                          isError: true,
+                          content: [{ type: 'text', text: 'permission denied' }],
+                          error: { name: 'ToolError', code: 'EACCES', reason: 'no write access' },
+                        },
+                      })
+                      emitBus('session/event', sess, {
+                        type: 'tool/result',
+                        data: {
+                          toolCallId: 'tc_desc_1',
+                          toolName: 'run_code',
+                          failed: true,
+                          error: { code: 'E_SYNTAX', line: 4 },
+                        },
+                      })
+                      emitBus('session/event', sess, {
+                        type: 'tool/result',
+                        data: {
+                          toolCallId: 'tc_err_msg',
+                          toolName: 'run_code',
+                          failed: true,
+                          error: { message: 'exec timeout' },
+                        },
+                      })
+                      emitBus('session/event', sess, {
+                        type: 'tool/result',
+                        data: {
+                          toolCallId: 'tc_err_blocks',
+                          toolName: 'run_code',
+                          failed: true,
+                          error: { content: [{ type: 'text', text: 'line 1' }, { type: 'text', text: 'line 2' }] },
+                        },
+                      })
+                      emitBus('session/event', sess, {
+                        type: 'tool/result',
+                        data: {
+                          message: {
+                            role: 'tool',
+                            source: { kind: 'tool', callId: 'tc_source_callid' },
+                            content: [{ type: 'text', text: 'block error detail', isError: true }],
+                          },
+                        },
+                      })
+                      emitBus('session/event', sess, {
+                        type: 'assistant/message',
+                        data: {
+                          message: {
+                            role: 'assistant',
+                            content: [{ type: 'text', text: 'done' }],
+                          },
+                        },
+                      })
+                    },
+                  }
+                  return { agent, dispose: async () => {} }
+                },
+              },
+            }
+            const frames = []
+            const runner = new DshBotRunner(ctx)
+            await runner.execute(
+              {
+                botId: 'ptc-err-bot',
+                botConfig: { name: 'PTC 回归测试' },
+                task: '测试 error 序列化与 description 提取',
+                sessionId: 'sess-ptc-err',
+              },
+              (ev) => frames.push(ev),
+            )
+            const tcFrame = frames.find((f) => f.type === 'tool_call' && f.callId === 'tc_desc_1')
+            assert.equal(tcFrame?.description, '执行渲染脚本', 'dsh-runner 应从 args.description 提取顶层 description')
+
+            const trObj = frames.find((f) => f.type === 'tool_result' && f.callId === 'tc_desc_1')
+            const trMsg = frames.find((f) => f.type === 'tool_result' && f.callId === 'tc_err_msg')
+            const trBlocks = frames.find((f) => f.type === 'tool_result' && f.callId === 'tc_err_blocks')
+            const trSource = frames.find((f) => f.type === 'tool_result' && f.callId === 'tc_source_callid')
+            assert.ok(trObj?.error && !trObj.error.includes('[object Object]'), `对象 error 不应变成 [object Object]，实际: ${trObj?.error}`)
+            assert.equal(trObj.error, JSON.stringify({ code: 'E_SYNTAX', line: 4 }))
+            assert.equal(trMsg?.error, 'exec timeout')
+            assert.equal(trBlocks?.error, 'line 1\nline 2')
+            assert.equal(trSource?.ok, false, 'msg.content[0].isError 应判定为失败')
+            assert.equal(trSource?.result, 'block error detail', 'ContentBlock[] 应展平为文本')
+            assert.equal(trSource?.error, 'block error detail', '无 data.error 时应从展平内容兜底 error')
+            assert.equal(trObj?.subCalls?.length, 2, 'run_code tool_result 应聚合 2 条 subCalls')
+            assert.equal(trObj.subCalls[0].callId, 'tc_desc_1:ptc:1')
+            assert.equal(trObj.subCalls[0].toolName, 'read_file')
+            assert.equal(trObj.subCalls[0].ok, true)
+            assert.equal(trObj.subCalls[0].status, 'done')
+            assert.equal(trObj.subCalls[0].result, 'file content ok')
+            assert.equal(trObj.subCalls[0].durationMs, 45)
+            assert.equal(trObj.subCalls[1].callId, 'tc_desc_1:ptc:2')
+            assert.equal(trObj.subCalls[1].ok, false)
+            assert.equal(trObj.subCalls[1].status, 'error')
+            assert.equal(trObj.subCalls[1].error, 'no write access')
+            assert.equal(trObj.subCalls[1].durationMs, 20)
+
+            // 验证 dsh-bots-client 透传顶层 description、回填 args.description 以及聚合 tool_subcall 到外层 subCalls
+            const ptcServer = http.createServer((req, res) => {
+              if (req.method === 'POST' && req.url === '/internal/dsh-bots/execute') {
+                res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' })
+                res.write(
+                  `${JSON.stringify({
+                    type: 'tool_call',
+                    callId: 'tc_top_desc',
+                    toolName: 'run_code',
+                    description: '顶层描述透传',
+                    args: { code: '1+1' },
+                  })}\n`,
+                )
+                res.write(
+                  `${JSON.stringify({
+                    type: 'tool_subcall',
+                    phase: 'done',
+                    parentCallId: 'tc_top_desc',
+                    callId: 'tc_top_desc:ptc:1',
+                    toolName: 'list_files',
+                    args: { dir: '.' },
+                    result: 'a.txt',
+                    ok: true,
+                    status: 'done',
+                    durationMs: 12,
+                  })}\n`,
+                )
+                res.write(
+                  `${JSON.stringify({
+                    type: 'tool_call',
+                    callId: 'tc_args_desc',
+                    toolName: 'run_code',
+                    args: { code: '2+2', description: '从 args 回填描述' },
+                  })}\n`,
+                )
+                res.write(`${JSON.stringify({ type: 'done', output: 'ok', steps: 1 })}\n`)
+                res.end()
+                return
+              }
+              res.writeHead(404)
+              res.end()
+            })
+            await new Promise((resolve) => ptcServer.listen(0, '127.0.0.1', resolve))
+            try {
+              const { port } = ptcServer.address()
+              setDshBotsHostResolver(() => ({ baseUrl: `http://127.0.0.1:${port}`, token: INTERNAL_TOKEN }))
+              const seenCallbacks = []
+              const execRes = await executeDshBot({
+                botId: 'ptc-err-bot',
+                task: 'test description passthrough',
+                sessionId: 'sess-ptc-client',
+                onToolCall: (frame) => seenCallbacks.push(frame),
+              })
+              assert.equal(seenCallbacks.length, 3)
+              assert.equal(seenCallbacks[0].description, '顶层描述透传')
+              assert.equal(seenCallbacks[1].subCalls?.[0]?.toolName, 'list_files')
+              assert.equal(seenCallbacks[2].description, '从 args 回填描述')
+              assert.equal(execRes.toolCalls?.[0]?.description, '顶层描述透传')
+              assert.equal(execRes.toolCalls?.[0]?.subCalls?.[0]?.callId, 'tc_top_desc:ptc:1')
+              assert.equal(execRes.toolCalls?.[0]?.subCalls?.[0]?.result, 'a.txt')
+              assert.equal(execRes.toolCalls?.[1]?.description, '从 args 回填描述')
+            } finally {
+              await new Promise((resolve) => ptcServer.close(resolve))
+            }
+            ok('PTC description 提取透传、subCalls 聚合与对象类型 error/ContentBlock 安全序列化回归通过')
+          }
         }
       }
     } finally {

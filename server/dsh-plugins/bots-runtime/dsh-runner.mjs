@@ -1208,7 +1208,80 @@ export class DshBotRunner {
         listeners.push(scopeCtx.on('agent/assistant-stream', handleStreamEvent))
         listeners.push(scopeCtx.on('agent/stream', handleStreamEvent))
 
-        // 订阅 session 事件（工具调用、工具结果与步数上限控制）
+        const pendingPtcSubCalls = new Map()
+        const ptcSubCallsByParent = new Map()
+
+        const flattenContentBlocks = (val) => {
+          if (!Array.isArray(val)) return val
+          const textParts = []
+          let allTextLike = true
+          for (const block of val) {
+            if (typeof block === 'string') {
+              textParts.push(block)
+            } else if (block && typeof block === 'object') {
+              if (typeof block.text === 'string') {
+                textParts.push(block.text)
+              } else if (typeof block.content === 'string') {
+                textParts.push(block.content)
+              } else if (Array.isArray(block.content)) {
+                const nested = flattenContentBlocks(block.content)
+                if (typeof nested === 'string') {
+                  textParts.push(nested)
+                } else {
+                  allTextLike = false
+                }
+              } else {
+                allTextLike = false
+              }
+            } else {
+              allTextLike = false
+            }
+          }
+          if (allTextLike && textParts.length > 0) return textParts.join('\n')
+          if (textParts.length > 0 && val.every((b) => typeof b === 'string' || (b && typeof b === 'object' && ('text' in b || 'content' in b)))) {
+            return textParts.join('\n')
+          }
+          return val
+        }
+
+        const formatToolError = (err) => {
+          if (err == null) return ''
+          if (typeof err === 'string') return err
+          if (typeof err === 'object') {
+            if (typeof err.message === 'string' && err.message.trim()) return err.message
+            if (typeof err.reason === 'string' && err.reason.trim()) return err.reason
+            if (typeof err.text === 'string' && err.text.trim()) return err.text
+            if (typeof err.error === 'string' && err.error.trim()) return err.error
+            if (Array.isArray(err.content)) {
+              const flattened = flattenContentBlocks(err.content)
+              if (typeof flattened === 'string' && flattened.trim()) return flattened
+            }
+            try {
+              return JSON.stringify(err)
+            } catch {
+              return String(err)
+            }
+          }
+          return String(err)
+        }
+
+        const upsertPtcSubCall = (parentCallId, subEntry) => {
+          if (!parentCallId) return []
+          let list = ptcSubCallsByParent.get(parentCallId)
+          if (!list) {
+            list = []
+            ptcSubCallsByParent.set(parentCallId, list)
+          }
+          const idx = list.findIndex((item) => item.callId && item.callId === subEntry.callId)
+          if (idx >= 0) {
+            list[idx] = { ...list[idx], ...subEntry }
+          } else {
+            list.push(subEntry)
+          }
+          return list.map((item) => ({ ...item }))
+        }
+
+        // 订阅 session 事件（工具调用、PTC 子调用、工具结果与步数上限控制）
         listeners.push(
           scopeCtx.on('session/event', (session, event) => {
             if (!isOwnSessionEvent(session)) return
@@ -1266,20 +1339,104 @@ export class DshBotRunner {
                 botId,
                 sessionId,
               })
+            } else if (type === 'tool/ptc-dispatch-start') {
+              if (needsInputTriggered) return
+              const data = event?.data || event
+              const parentCallId = String(data?.parentCallId || data?.rootCallId || '')
+              const callId = String(data?.subCallId || data?.callId || data?.id || '')
+              const toolName = String(data?.name || data?.toolName || '')
+              const args = data?.arguments ?? data?.args ?? {}
+              const startedAt = Number.isFinite(Number(event?.time)) ? Number(event.time) : Date.now()
+              if (callId) pendingPtcSubCalls.set(callId, { parentCallId, startedAt, toolName })
+              const subEntry = {
+                callId,
+                toolName,
+                args,
+                result: undefined,
+                ok: null,
+                status: 'running',
+                durationMs: null,
+              }
+              const subCalls = upsertPtcSubCall(parentCallId, subEntry)
+              emit({
+                type: 'tool_subcall',
+                phase: 'start',
+                parentCallId,
+                ...subEntry,
+                subCalls,
+                step: stepCount || 1,
+                jobId,
+                botId,
+                sessionId,
+              })
+            } else if (type === 'tool/ptc-dispatch') {
+              if (needsInputTriggered) return
+              const data = event?.data || event
+              const callId = String(data?.subCallId || data?.callId || data?.id || '')
+              const pendingSub = callId ? pendingPtcSubCalls.get(callId) : undefined
+              if (callId) pendingPtcSubCalls.delete(callId)
+              const parentCallId = String(data?.parentCallId || data?.rootCallId || pendingSub?.parentCallId || '')
+              const toolName = String(data?.name || data?.toolName || pendingSub?.toolName || '')
+              const args = data?.arguments ?? data?.args ?? {}
+              const contentBlocks = data?.content
+              const hasContentError = Array.isArray(contentBlocks) && contentBlocks.some((b) => Boolean(b?.isError))
+              const failed = Boolean(data?.isError || hasContentError || data?.error || data?.ok === false)
+              const endTime = Number.isFinite(Number(event?.time)) ? Number(event.time) : Date.now()
+              const durationMs = Number.isFinite(Number(data?.durationMs))
+                ? Number(data.durationMs)
+                : pendingSub?.startedAt != null
+                  ? Math.max(0, endTime - pendingSub.startedAt)
+                  : null
+              const rawResult = contentBlocks ?? data?.result ?? data?.output ?? data?.summary
+              const result = flattenContentBlocks(rawResult)
+              const errorText = failed
+                ? formatToolError(data?.error) ||
+                  (typeof result === 'string' && result.trim() ? result : '') ||
+                  ''
+                : undefined
+              const subEntry = {
+                callId,
+                toolName,
+                args,
+                result,
+                ok: !failed,
+                status: failed ? 'error' : 'done',
+                durationMs,
+                ...(errorText ? { error: errorText } : {}),
+              }
+              const subCalls = upsertPtcSubCall(parentCallId, subEntry)
+              emit({
+                type: 'tool_subcall',
+                phase: 'done',
+                parentCallId,
+                ...subEntry,
+                subCalls,
+                step: stepCount || 1,
+                jobId,
+                botId,
+                sessionId,
+              })
             } else if (type === 'tool/result' || type === 'tool_result') {
               if (needsInputTriggered) return
               const data = event?.data || event
               const msg = data?.message && typeof data.message === 'object' ? data.message : null
-              const callId = String(msg?.toolCallId || data?.toolCallId || data?.callId || data?.id || '')
+              const callId = String(
+                msg?.toolCallId || msg?.source?.callId || data?.toolCallId || data?.callId || data?.id || '',
+              )
               const pending = callId ? pendingToolCalls.get(callId) : undefined
               if (callId) pendingToolCalls.delete(callId)
               const toolName = String(msg?.toolName || data?.toolName || data?.name || pending?.toolName || '')
               const isNeedsInputCompletion =
                 Boolean(pendingNeedsInput) && (toolName === 'ask_owner' || toolName === 'run_code')
+              const msgContent = msg?.content
+              const hasContentError =
+                Boolean(msgContent?.[0]?.isError) ||
+                (Array.isArray(msgContent) && msgContent.some((b) => Boolean(b?.isError)))
               const failed = isNeedsInputCompletion
                 ? false
                 : Boolean(
                     msg?.isError ||
+                    hasContentError ||
                     data?.isError ||
                     data?.failed ||
                     data?.error ||
@@ -1291,23 +1448,25 @@ export class DshBotRunner {
                 : startedAt != null
                   ? Math.max(0, Date.now() - startedAt)
                   : undefined
+              const rawResult = msgContent ?? data?.result ?? data?.output ?? data?.summary
+              const result = flattenContentBlocks(rawResult)
               const errorText = failed
-                ? String(
-                    data?.error?.message ||
-                    data?.error ||
-                    (typeof msg?.content === 'string' ? msg.content : '') ||
-                    (typeof data?.message === 'string' ? data.message : '') ||
-                    '',
-                  )
+                ? formatToolError(data?.error) ||
+                  (typeof result === 'string' && result.trim() ? result : '') ||
+                  (typeof data?.message === 'string' ? data.message : '') ||
+                  ''
                 : undefined
+              const subCalls = callId ? ptcSubCallsByParent.get(callId) : undefined
+              if (callId && subCalls) ptcSubCallsByParent.delete(callId)
               emit({
                 type: 'tool_result',
                 callId,
                 toolCallId: callId,
                 name: toolName,
                 toolName,
-                result: msg?.content ?? data?.result ?? data?.output ?? data?.summary,
+                result,
                 ...(errorText ? { error: errorText } : {}),
+                ...(Array.isArray(subCalls) && subCalls.length > 0 ? { subCalls } : {}),
                 failed,
                 ok: !failed,
                 status: failed ? 'error' : 'done',

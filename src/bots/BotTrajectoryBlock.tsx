@@ -8,7 +8,7 @@ import {
   Wrench,
   XCircle,
 } from 'lucide-react'
-import type { GroupToolCallRecord } from './botP1Types'
+import type { GroupToolCallRecord, GroupToolSubCallRecord } from './botP1Types'
 
 export interface BotTrajectoryBlockProps {
   reasoning?: string
@@ -45,10 +45,54 @@ function formatPayload(value: unknown): string {
   }
 }
 
-function resolveToolName(call: GroupToolCallRecord): string {
+function resolveRawToolName(call: GroupToolCallRecord): string {
   const raw = call.toolName ?? call.name
   if (typeof raw === 'string' && raw.trim()) return raw.trim()
   return 'tool'
+}
+
+function parseInputObject(value: unknown): Record<string, unknown> | null {
+  if (!value) return null
+  if (typeof value === 'object' && !Array.isArray(value)) {
+    return value as Record<string, unknown>
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      try {
+        const parsed = JSON.parse(trimmed)
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return parsed as Record<string, unknown>
+        }
+      } catch {
+        return null
+      }
+    }
+  }
+  return null
+}
+
+function resolveRunCodeDescription(call: GroupToolCallRecord): string {
+  if (typeof call.description === 'string' && call.description.trim()) {
+    return call.description.trim()
+  }
+  const candidates = [call.args, call.input, call.arguments]
+  for (const candidate of candidates) {
+    const obj = parseInputObject(candidate)
+    if (obj && typeof obj.description === 'string' && obj.description.trim()) {
+      return obj.description.trim()
+    }
+  }
+  return ''
+}
+
+function resolveToolName(call: GroupToolCallRecord): string {
+  const rawName = resolveRawToolName(call)
+  if (rawName === 'run_code') {
+    const desc = resolveRunCodeDescription(call)
+    if (desc) return desc
+  }
+  return rawName
 }
 
 function resolveCallId(call: GroupToolCallRecord, fallbackIndex: number): string {
@@ -57,10 +101,107 @@ function resolveCallId(call: GroupToolCallRecord, fallbackIndex: number): string
   return `${resolveToolName(call)}-${fallbackIndex}`
 }
 
+function resolveSubCallName(sub: GroupToolSubCallRecord): string {
+  const raw = sub.toolName ?? sub.name
+  if (typeof raw === 'string' && raw.trim()) return raw.trim()
+  return 'tool'
+}
+
+function resolveSubCallId(sub: GroupToolSubCallRecord, fallbackIndex: number): string {
+  const raw = sub.callId ?? sub.toolCallId ?? sub.id
+  if (typeof raw === 'string' && raw.trim()) return raw.trim()
+  return `${resolveSubCallName(sub)}-${fallbackIndex}`
+}
+
+function resolveSubCallStatus(sub: GroupToolSubCallRecord): 'running' | 'success' | 'error' {
+  const raw = typeof sub.status === 'string' ? sub.status.toLowerCase() : ''
+  if (raw === 'running') return 'running'
+  if (sub.error || sub.ok === false || raw === 'error' || raw === 'failed') return 'error'
+  return 'success'
+}
+
+const SubCallItem: React.FC<{ sub: GroupToolSubCallRecord }> = ({ sub }) => {
+  const [expanded, setExpanded] = useState(false)
+  const subName = resolveSubCallName(sub)
+  const subStatus = resolveSubCallStatus(sub)
+  const inputVal =
+    sub.args !== undefined
+      ? sub.args
+      : sub.input !== undefined
+        ? sub.input
+        : sub.arguments
+  const outputVal = sub.result !== undefined ? sub.result : sub.output
+  const formattedInput = useMemo(() => formatPayload(inputVal), [inputVal])
+  const formattedOutput = useMemo(
+    () => (sub.error ? sub.error : formatPayload(outputVal)),
+    [sub.error, outputVal],
+  )
+  const durationText = formatDurationMs(sub.durationMs)
+  const hasDetails = Boolean(formattedInput || formattedOutput)
+
+  const statusMeta =
+    subStatus === 'running'
+      ? { cls: 'is-running', label: '运行中', icon: <Loader2 size={11} className="bp2-spin" /> }
+      : subStatus === 'error'
+        ? { cls: 'is-error', label: '失败', icon: <XCircle size={11} /> }
+        : { cls: 'is-success', label: '成功', icon: <CheckCircle2 size={11} /> }
+
+  return (
+    <div className={`bot-traj-subcall-card ${statusMeta.cls}`}>
+      <button
+        type="button"
+        className="bot-traj-subcall-head"
+        onClick={() => hasDetails && setExpanded((v) => !v)}
+        aria-expanded={expanded}
+        disabled={!hasDetails}
+      >
+        <span className="bot-traj-tool-left">
+          <Wrench size={11} className="bot-traj-tool-ico" />
+          <span className="bot-traj-subcall-name bp2-mono" title={subName}>
+            {subName}
+          </span>
+        </span>
+        <span className="bot-traj-tool-right">
+          <span className={`bot-traj-status-badge ${statusMeta.cls}`}>
+            {statusMeta.icon}
+            <span>{statusMeta.label}</span>
+          </span>
+          {durationText && <span className="bot-traj-duration bp2-mono">{durationText}</span>}
+          {hasDetails && (
+            <span className="bot-traj-chevron" aria-hidden="true">
+              {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+            </span>
+          )}
+        </span>
+      </button>
+
+      {expanded && hasDetails && (
+        <div className="bot-traj-subcall-body">
+          {formattedInput && (
+            <div className="bot-traj-io-section">
+              <div className="bot-traj-io-label">入参</div>
+              <pre className="bot-traj-io-pre bp2-mono">{formattedInput}</pre>
+            </div>
+          )}
+          {formattedOutput && (
+            <div className={`bot-traj-io-section ${sub.error ? 'is-error' : ''}`}>
+              <div className="bot-traj-io-label">{sub.error ? '错误' : '出参'}</div>
+              <pre className="bot-traj-io-pre bp2-mono">{formattedOutput}</pre>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 const ToolCallCard: React.FC<{ call: GroupToolCallRecord }> = ({ call }) => {
   const [expanded, setExpanded] = useState(false)
 
+  const rawToolName = resolveRawToolName(call)
+  const isRunCode = rawToolName === 'run_code'
   const toolName = resolveToolName(call)
+  const hasRunCodeDesc = isRunCode && toolName !== rawToolName
   const inputVal =
     call.args !== undefined
       ? call.args
@@ -68,13 +209,35 @@ const ToolCallCard: React.FC<{ call: GroupToolCallRecord }> = ({ call }) => {
         ? call.input
         : call.arguments
   const outputVal = call.result !== undefined ? call.result : call.output
-  const formattedInput = useMemo(() => formatPayload(inputVal), [inputVal])
+
+  const { runCodeSource, formattedInput } = useMemo(() => {
+    if (isRunCode) {
+      const parsed = parseInputObject(inputVal)
+      if (parsed && typeof parsed.code === 'string') {
+        const rest: Record<string, unknown> = {}
+        for (const [k, v] of Object.entries(parsed)) {
+          if (k === 'code' || k === 'description') continue
+          rest[k] = v
+        }
+        return {
+          runCodeSource: parsed.code,
+          formattedInput: Object.keys(rest).length > 0 ? formatPayload(rest) : '',
+        }
+      }
+    }
+    return {
+      runCodeSource: '',
+      formattedInput: formatPayload(inputVal),
+    }
+  }, [isRunCode, inputVal])
+
   const formattedOutput = useMemo(
     () => (call.error ? call.error : formatPayload(outputVal)),
     [call.error, outputVal],
   )
+  const subCalls = Array.isArray(call.subCalls) ? call.subCalls : []
   const durationText = formatDurationMs(call.durationMs)
-  const hasDetails = Boolean(formattedInput || formattedOutput)
+  const hasDetails = Boolean(runCodeSource || formattedInput || formattedOutput || subCalls.length > 0)
 
   const statusMeta =
     call.status === 'running'
@@ -94,7 +257,17 @@ const ToolCallCard: React.FC<{ call: GroupToolCallRecord }> = ({ call }) => {
       >
         <span className="bot-traj-tool-left">
           <Wrench size={12} className="bot-traj-tool-ico" />
-          <span className="bot-traj-tool-name bp2-mono">{toolName}</span>
+          {hasRunCodeDesc && (
+            <span className="bot-traj-ptc-badge bp2-mono" title="run_code">
+              PTC
+            </span>
+          )}
+          <span
+            className={`bot-traj-tool-name${hasRunCodeDesc ? '' : ' bp2-mono'}`}
+            title={toolName}
+          >
+            {toolName}
+          </span>
         </span>
         <span className="bot-traj-tool-right">
           <span className={`bot-traj-status-badge ${statusMeta.cls}`}>
@@ -112,10 +285,28 @@ const ToolCallCard: React.FC<{ call: GroupToolCallRecord }> = ({ call }) => {
 
       {expanded && hasDetails && (
         <div className="bot-traj-tool-body">
+          {runCodeSource && (
+            <div className="bot-traj-io-section">
+              <div className="bot-traj-io-label">执行代码</div>
+              <pre className="bot-traj-code-pre bp2-mono">
+                <code>{runCodeSource}</code>
+              </pre>
+            </div>
+          )}
           {formattedInput && (
             <div className="bot-traj-io-section">
-              <div className="bot-traj-io-label">入参</div>
+              <div className="bot-traj-io-label">{runCodeSource ? '其他参数' : '入参'}</div>
               <pre className="bot-traj-io-pre bp2-mono">{formattedInput}</pre>
+            </div>
+          )}
+          {subCalls.length > 0 && (
+            <div className="bot-traj-io-section">
+              <div className="bot-traj-io-label">内部工具调用 · {subCalls.length} 项</div>
+              <div className="bot-traj-subcalls" role="list" aria-label="内部工具调用记录">
+                {subCalls.map((sub, idx) => (
+                  <SubCallItem key={resolveSubCallId(sub, idx)} sub={sub} />
+                ))}
+              </div>
             </div>
           )}
           {formattedOutput && (
@@ -150,10 +341,25 @@ export const BotTrajectoryBlock: React.FC<BotTrajectoryBlockProps> = React.memo(
       const uniqueNames: string[] = []
       const seenNames = new Set<string>()
       for (const call of safeToolCalls) {
-        const name = resolveToolName(call)
-        if (!seenNames.has(name)) {
-          seenNames.add(name)
-          uniqueNames.push(name)
+        const subs = Array.isArray(call.subCalls) ? call.subCalls : []
+        let addedSub = false
+        for (const sub of subs) {
+          const subRaw = sub.toolName ?? sub.name
+          const subName = typeof subRaw === 'string' && subRaw.trim() ? subRaw.trim() : ''
+          if (subName) {
+            addedSub = true
+            if (!seenNames.has(subName)) {
+              seenNames.add(subName)
+              uniqueNames.push(subName)
+            }
+          }
+        }
+        if (!addedSub) {
+          const name = resolveToolName(call)
+          if (!seenNames.has(name)) {
+            seenNames.add(name)
+            uniqueNames.push(name)
+          }
         }
         if (call.status === 'running') runningCount += 1
         else if (call.status === 'error') errorCount += 1

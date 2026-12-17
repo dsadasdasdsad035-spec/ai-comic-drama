@@ -213,16 +213,39 @@ function buildTaskDelegationMessages(del, botName) {
 
 function sanitizeToolCallsForStorage(toolCalls) {
   if (!Array.isArray(toolCalls)) return []
-  return toolCalls.map((tc) => ({
-    callId: String(tc.callId || ''),
-    toolName: String(tc.toolName || ''),
-    args: tc.args ?? {},
-    result: tc.result,
-    ok: tc.ok ?? null,
-    status: String(tc.status || (tc.ok === false ? 'error' : 'done')),
-    ...(tc.error ? { error: String(tc.error) } : {}),
-    durationMs: Number.isFinite(Number(tc.durationMs)) ? Number(tc.durationMs) : null,
-  }))
+  return toolCalls.map((tc) => {
+    const args = tc.args ?? {}
+    const description =
+      typeof tc.description === 'string' && tc.description.trim()
+        ? tc.description.trim()
+        : args && typeof args === 'object' && typeof args.description === 'string' && args.description.trim()
+          ? args.description.trim()
+          : ''
+    const subCalls = Array.isArray(tc.subCalls) && tc.subCalls.length > 0
+      ? tc.subCalls.map((sc) => ({
+          callId: String(sc.callId || ''),
+          toolName: String(sc.toolName || ''),
+          args: sc.args ?? {},
+          result: sc.result,
+          ok: sc.ok ?? null,
+          status: String(sc.status || (sc.ok === false ? 'error' : sc.ok === true ? 'done' : 'running')),
+          durationMs: Number.isFinite(Number(sc.durationMs)) ? Number(sc.durationMs) : null,
+          ...(sc.error ? { error: String(sc.error) } : {}),
+        }))
+      : undefined
+    return {
+      callId: String(tc.callId || ''),
+      toolName: String(tc.toolName || ''),
+      args,
+      ...(description ? { description } : {}),
+      ...(subCalls ? { subCalls } : {}),
+      result: tc.result,
+      ok: tc.ok ?? null,
+      status: String(tc.status || (tc.ok === false ? 'error' : 'done')),
+      ...(tc.error ? { error: String(tc.error) } : {}),
+      durationMs: Number.isFinite(Number(tc.durationMs)) ? Number(tc.durationMs) : null,
+    }
+  })
 }
 
 /**
@@ -416,18 +439,33 @@ export async function sendBotHomeMessage(
         const callId = String(frame?.callId || frame?.toolCallId || frame?.id || `tc_${collectedToolCalls.length + 1}`)
         const toolName = String(frame?.toolName || frame?.name || '')
         const args = frame?.args ?? frame?.input ?? {}
-        const entry = {
-          callId,
-          toolName,
-          args,
-          result: undefined,
-          ok: null,
-          durationMs: null,
-          status: 'running',
-          _startedAt: Date.now(),
+        const description =
+          typeof frame?.description === 'string' && frame.description.trim()
+            ? frame.description.trim()
+            : args && typeof args === 'object' && typeof args.description === 'string' && args.description.trim()
+              ? args.description.trim()
+              : ''
+        const subCalls = Array.isArray(frame?.subCalls) && frame.subCalls.length > 0 ? frame.subCalls : undefined
+        let entry = collectedToolCallById.get(callId)
+        if (entry) {
+          if (description && !entry.description) entry.description = description
+          if (subCalls) entry.subCalls = subCalls
+        } else {
+          entry = {
+            callId,
+            toolName,
+            args,
+            ...(description ? { description } : {}),
+            ...(subCalls ? { subCalls } : {}),
+            result: undefined,
+            ok: null,
+            durationMs: null,
+            status: 'running',
+            _startedAt: Date.now(),
+          }
+          collectedToolCalls.push(entry)
+          collectedToolCallById.set(callId, entry)
         }
-        collectedToolCalls.push(entry)
-        collectedToolCallById.set(callId, entry)
         publishBotEvent({
           eventType: 'bot.home_tool_call',
           sessionId: activeSessionId,
@@ -438,8 +476,10 @@ export async function sendBotHomeMessage(
             sessionId: activeSessionId,
             turnId,
             callId,
-            toolName,
-            args,
+            toolName: entry.toolName || toolName,
+            args: entry.args ?? args,
+            ...(entry.description ? { description: entry.description } : {}),
+            ...(Array.isArray(entry.subCalls) && entry.subCalls.length > 0 ? { subCalls: entry.subCalls } : {}),
           },
         })
       },
@@ -470,6 +510,9 @@ export async function sendBotHomeMessage(
         entry.status = status
         entry.result = result
         if (error) entry.error = error
+        if (Array.isArray(frame?.subCalls) && frame.subCalls.length > 0) {
+          entry.subCalls = frame.subCalls
+        }
         const durationMs = Number.isFinite(Number(frame?.durationMs))
           ? Number(frame.durationMs)
           : Math.max(0, Date.now() - (entry._startedAt || Date.now()))
@@ -489,6 +532,7 @@ export async function sendBotHomeMessage(
             ok,
             result,
             ...(error ? { error } : {}),
+            ...(Array.isArray(entry.subCalls) && entry.subCalls.length > 0 ? { subCalls: entry.subCalls } : {}),
             durationMs,
           },
         })

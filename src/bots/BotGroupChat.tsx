@@ -740,13 +740,22 @@ export default function BotGroupChat({
         const name = String(payload.toolName || payload.name || 'tool')
         const botName = resolveBotName(evGroupId, botId, typeof payload.botName === 'string' ? payload.botName : undefined)
         const key = draftKeyFor(evGroupId, botId, turnId)
+        const description =
+          typeof payload.description === 'string' && payload.description.trim()
+            ? payload.description.trim()
+            : undefined
+        const subCalls = Array.isArray(payload.subCalls)
+          ? (payload.subCalls as GroupToolCallRecord['subCalls'])
+          : undefined
         const record: GroupToolCallRecord = {
           id: toolCallId,
           toolCallId,
           name,
+          ...(description ? { description } : {}),
           status: 'running',
           args: payload.args,
           input: payload.input,
+          ...(subCalls ? { subCalls } : {}),
           startedAt: typeof payload.startedAt === 'string' ? payload.startedAt : new Date().toISOString(),
         }
         setStreamingDrafts((prev) => {
@@ -790,6 +799,13 @@ export default function BotGroupChat({
         const status: 'running' | 'success' | 'error' =
           errStr || payload.ok === false || rawStatus === 'error' || rawStatus === 'failed' ? 'error' : 'success'
         const durationMs = typeof payload.durationMs === 'number' ? payload.durationMs : undefined
+        const description =
+          typeof payload.description === 'string' && payload.description.trim()
+            ? payload.description.trim()
+            : undefined
+        const subCalls = Array.isArray(payload.subCalls)
+          ? (payload.subCalls as GroupToolCallRecord['subCalls'])
+          : undefined
         const key = draftKeyFor(evGroupId, botId, turnId)
         setStreamingDrafts((prev) => {
           const cur = prev[key]
@@ -802,8 +818,10 @@ export default function BotGroupChat({
               return {
                 ...tc,
                 status,
+                ...(description ? { description } : {}),
                 result: payload.result !== undefined ? payload.result : tc.result,
                 output: payload.output !== undefined ? payload.output : tc.output,
+                ...(subCalls ? { subCalls } : {}),
                 error: errStr,
                 durationMs: durationMs ?? tc.durationMs,
                 finishedAt: new Date().toISOString(),
@@ -816,9 +834,11 @@ export default function BotGroupChat({
               id: toolCallId || `tc-${Date.now()}`,
               toolCallId: toolCallId || undefined,
               name,
+              ...(description ? { description } : {}),
               status,
               result: payload.result,
               output: payload.output,
+              ...(subCalls ? { subCalls } : {}),
               error: errStr,
               durationMs,
               finishedAt: new Date().toISOString(),

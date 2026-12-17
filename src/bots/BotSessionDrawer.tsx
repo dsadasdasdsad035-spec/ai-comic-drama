@@ -676,6 +676,13 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
             : rawCall.input !== undefined
               ? rawCall.input
               : rawCall.arguments
+        const description =
+          typeof rawCall.description === 'string' && rawCall.description.trim()
+            ? rawCall.description.trim()
+            : undefined
+        const subCalls = Array.isArray(rawCall.subCalls)
+          ? (rawCall.subCalls as GroupToolCallRecord['subCalls'])
+          : undefined
         setStreamingDraft((prev) => {
           const existing = prev?.toolCalls || []
           const idx = existing.findIndex(
@@ -690,8 +697,10 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
             toolCallId: callId,
             name: toolName,
             toolName,
+            ...(description ? { description } : {}),
             status: 'running',
             ...(args !== undefined ? { args } : {}),
+            ...(subCalls ? { subCalls } : {}),
             startedAt: new Date().toISOString(),
           }
           const nextCalls =
@@ -720,6 +729,13 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
         const result = rawRes.result !== undefined ? rawRes.result : rawRes.output
         const errorText = typeof rawRes.error === 'string' ? rawRes.error : undefined
         const durationMs = typeof rawRes.durationMs === 'number' ? rawRes.durationMs : undefined
+        const description =
+          typeof rawRes.description === 'string' && rawRes.description.trim()
+            ? rawRes.description.trim()
+            : undefined
+        const subCalls = Array.isArray(rawRes.subCalls)
+          ? (rawRes.subCalls as GroupToolCallRecord['subCalls'])
+          : undefined
         const statusRaw = String(rawRes.status || (errorText ? 'error' : 'success')).toLowerCase()
         const status: 'running' | 'success' | 'error' =
           statusRaw === 'error' || statusRaw === 'failed'
@@ -740,7 +756,9 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
           const patch: Partial<GroupToolCallRecord> = {
             status,
             ...(toolName && toolName !== 'tool' ? { name: toolName, toolName } : {}),
+            ...(description ? { description } : {}),
             ...(result !== undefined ? { result } : {}),
+            ...(subCalls ? { subCalls } : {}),
             ...(errorText ? { error: errorText } : {}),
             ...(durationMs !== undefined ? { durationMs } : {}),
             finishedAt: new Date().toISOString(),
@@ -756,8 +774,10 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
                     toolCallId: callId || undefined,
                     name: toolName,
                     toolName,
+                    ...(description ? { description } : {}),
                     status,
                     ...(result !== undefined ? { result } : {}),
+                    ...(subCalls ? { subCalls } : {}),
                     ...(errorText ? { error: errorText } : {}),
                     ...(durationMs !== undefined ? { durationMs } : {}),
                   },
