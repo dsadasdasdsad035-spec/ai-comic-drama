@@ -19,7 +19,7 @@ import { getSessionBotId } from './bot-sessions.mjs'
 import { getExpert } from './experts.mjs'
 import { callMcpTool, listMcpToolsForBot } from './mcp-hub.mjs'
 import { cancelBotJob, delegateToBot, getBotJob, listBotJobs, replyToDelegatedTask, runBotDag, startBotJob } from './bot-orchestrator.mjs'
-import { appendBotMemory, readBotMemory } from './bot-memory.mjs'
+import { appendBotMemory, forgetBotMemory, readBotMemory, readBotMemoryTopic, searchBotMemory } from './bot-memory.mjs'
 import { attachMcpToBot, attachSkillToBot } from './bot-self-extend.mjs'
 import {
   resolveExpertSkillAllowlist,
@@ -42,6 +42,28 @@ const KNOWLEDGE_TOOL_NAMES_SET = new Set([
   'search_knowledge',
   'read_knowledge_doc',
 ])
+
+/**
+ * 解析记忆工具的目标 botId：
+ * 1. 显式传入的 args.botId；
+ * 2. 会话绑定表 getSessionBotId(sessionId)；
+ * 3. 群聊会话 ID（group:<gid>:bot:<bid>）或私聊会话 ID（home:<bid>:...）；
+ * 4. 回退 expertId。
+ */
+export function resolveMemoryTargetBotId(sessionId = '', expertId = '', explicitBotId = '') {
+  const direct = String(explicitBotId || '').trim()
+  if (direct) return direct
+  const bound = getSessionBotId(sessionId)
+  if (bound) return String(bound).trim()
+  const sid = String(sessionId || '').trim()
+  if (sid) {
+    const groupMatch = sid.match(/^group:.+:bot:([^:]+)$/)
+    if (groupMatch?.[1]) return groupMatch[1].trim()
+    const homeMatch = sid.match(/^home:([^:]+)(?::|$)/)
+    if (homeMatch?.[1]) return homeMatch[1].trim()
+  }
+  return String(expertId || '').trim()
+}
 
 /** 内部令牌请求头：宿主进程是唯一持有者，浏览器请求带不上它 */
 export const INTERNAL_TOKEN_HEADER = 'x-studio-internal'
@@ -297,6 +319,59 @@ export class StudioToolBridge {
         },
       },
       {
+        name: "save_memory",
+        description: "保存一条长期跨会话记忆。默认写入 MEMORY.md 核心索引（自动补 YYYY-MM-DD 日期前缀），传 topic 时写入 memory/<topic>.md",
+        parameters: {
+          type: "object",
+          properties: {
+            fact: { type: "string", description: "要记住的事实、偏好、规则或决策" },
+            content: { type: "string", description: "fact 的别名" },
+            topic: { type: "string", description: "可选主题名，写入 memory/<topic>.md" },
+            tag: { type: "string", description: "可选标签" },
+            botId: { type: "string", description: "可选：显式指定目标 Bot ID" },
+          },
+        },
+      },
+      {
+        name: "search_memory",
+        description: "按关键词检索当前 Bot 的分层记忆（核心索引、主题详情、归档日志）",
+        parameters: {
+          type: "object",
+          properties: {
+            query: { type: "string", description: "检索关键词" },
+            tag: { type: "string", description: "可选标签过滤" },
+            limit: { type: "number", description: "可选最大返回条数" },
+            botId: { type: "string", description: "可选：显式指定目标 Bot ID" },
+          },
+          required: ["query"],
+        },
+      },
+      {
+        name: "read_memory_topic",
+        description: "读取指定主题的详细记忆文件（memory/<topic>.md）",
+        parameters: {
+          type: "object",
+          properties: {
+            topic: { type: "string", description: "主题名称" },
+            botId: { type: "string", description: "可选：显式指定目标 Bot ID" },
+          },
+          required: ["topic"],
+        },
+      },
+      {
+        name: "forget_memory",
+        description: "按事实关键词精准遗忘单条记忆",
+        parameters: {
+          type: "object",
+          properties: {
+            fact: { type: "string", description: "要遗忘的事实子串" },
+            topic: { type: "string", description: "可选主题名称" },
+            botId: { type: "string", description: "可选：显式指定目标 Bot ID" },
+          },
+          required: ["fact"],
+        },
+      },
+      {
         name: "reply_to_bot",
         description: "回复挂起中正在反向追问（needs_input）的子 Bot 任务并继续执行",
         parameters: {
@@ -386,14 +461,33 @@ export class StudioToolBridge {
     const tools = await this.ensureLoaded(projectName, epNo)
     if (typeof this.resetReadSnapshot === 'function') this.resetReadSnapshot()
     const resolvedName = resolveStudioToolName(name)
-    const dynamicSessionBotId = getSessionBotId(sessionId) || String(expertId || "").trim()
+    const dynamicSessionBotId = resolveMemoryTargetBotId(sessionId, expertId)
+    const memoryBotId = resolveMemoryTargetBotId(sessionId, expertId, args?.botId)
     if (resolvedName === "bot_memory_read") {
-      if (!dynamicSessionBotId) return { ok: false, error: "当前会话未绑定 Bot" }
-      return { ok: true, botId: dynamicSessionBotId, content: readBotMemory(dynamicSessionBotId) }
+      if (!memoryBotId) return { ok: false, error: "当前会话未绑定 Bot" }
+      return { ok: true, botId: memoryBotId, content: readBotMemory(memoryBotId) }
     }
     if (resolvedName === "bot_memory_append") {
-      if (!dynamicSessionBotId) return { ok: false, error: "当前会话未绑定 Bot" }
-      return appendBotMemory(dynamicSessionBotId, args?.entry, { tag: args?.tag || "" })
+      if (!memoryBotId) return { ok: false, error: "当前会话未绑定 Bot" }
+      return appendBotMemory(memoryBotId, args?.entry ?? args?.fact ?? args?.content, { tag: args?.tag || "", topic: args?.topic || "" })
+    }
+    if (resolvedName === "save_memory") {
+      if (!memoryBotId) return { ok: false, error: "当前会话未绑定 Bot，请传入 botId" }
+      const body = args?.fact ?? args?.content ?? args?.entry
+      return appendBotMemory(memoryBotId, body, { tag: args?.tag || "", topic: args?.topic || "" })
+    }
+    if (resolvedName === "search_memory") {
+      if (!memoryBotId) return { ok: false, error: "当前会话未绑定 Bot，请传入 botId" }
+      return searchBotMemory(memoryBotId, args?.query || "", { tag: args?.tag || "", limit: args?.limit })
+    }
+    if (resolvedName === "read_memory_topic") {
+      if (!memoryBotId) return { ok: false, error: "当前会话未绑定 Bot，请传入 botId" }
+      const topic = String(args?.topic || "").trim()
+      return { ok: true, botId: memoryBotId, topic, content: readBotMemoryTopic(memoryBotId, topic) }
+    }
+    if (resolvedName === "forget_memory") {
+      if (!memoryBotId) return { ok: false, error: "当前会话未绑定 Bot，请传入 botId" }
+      return forgetBotMemory(memoryBotId, args?.fact ?? args?.query ?? "", { topic: args?.topic || "" })
     }
     if (resolvedName === "reply_to_bot") {
       return replyToDelegatedTask({ taskId: args?.taskId, reply: args?.reply })

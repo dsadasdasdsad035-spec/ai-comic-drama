@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Edit3, Plus, Search, Trash2, X } from 'lucide-react'
 import type { CreativeExpert } from '../creative/expertTypes'
 import {
@@ -13,6 +13,7 @@ import {
   writeBotMemoryTopicApi,
 } from './botP1Api'
 import type { BotMemoryOverview, BotMemorySearchHit } from './botP1Types'
+import { ensureBotTaskStreamStarted, subscribeBotEventFrames } from './botTaskApi'
 
 type LayerTab = 'core' | 'topic' | 'journal'
 
@@ -121,21 +122,132 @@ export default function MemoryManagerPanel({ experts, initialBotId }: MemoryMana
     window.setTimeout(() => setToast(''), 3000)
   }
 
-  const loadOverview = useCallback(async (targetBotId: string) => {
+  const botIdRef = useRef(botId)
+  const selectedTopicRef = useRef(selectedTopic)
+  const selectedMonthRef = useRef(selectedMonth)
+  const searchQueryRef = useRef(searchQuery)
+  const silentRefreshSeqRef = useRef(0)
+
+  useEffect(() => {
+    botIdRef.current = botId
+  }, [botId])
+
+  useEffect(() => {
+    selectedTopicRef.current = selectedTopic
+  }, [selectedTopic])
+
+  useEffect(() => {
+    selectedMonthRef.current = selectedMonth
+  }, [selectedMonth])
+
+  useEffect(() => {
+    searchQueryRef.current = searchQuery
+  }, [searchQuery])
+
+  const loadOverview = useCallback(async (targetBotId: string, options?: { silent?: boolean }) => {
     if (!targetBotId) return
-    setLoading(true)
-    setError('')
+    const silent = Boolean(options?.silent)
+    if (!silent) {
+      setLoading(true)
+      setError('')
+    }
     try {
       const ov = await getBotMemoryOverviewApi(targetBotId)
+      if (botIdRef.current !== targetBotId) return
       setOverview(ov)
       setSelectedTopic((prev) => (prev && ov.topics.includes(prev) ? prev : ov.topics[0] || ''))
       setSelectedMonth((prev) => (prev && ov.journals.includes(prev) ? prev : ov.journals[0] || ''))
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : String(e))
+      if (!silent) {
+        setError(e instanceof Error ? e.message : String(e))
+      }
     } finally {
-      setLoading(false)
+      if (!silent) {
+        setLoading(false)
+      }
     }
   }, [])
+
+  const silentRefreshMemory = useCallback(async (targetBotId: string) => {
+    if (!targetBotId) return
+    const seq = ++silentRefreshSeqRef.current
+    try {
+      const ov = await getBotMemoryOverviewApi(targetBotId)
+      if (silentRefreshSeqRef.current !== seq || botIdRef.current !== targetBotId) return
+      setOverview(ov)
+      const prevTopic = selectedTopicRef.current
+      const nextTopic = prevTopic && ov.topics.includes(prevTopic) ? prevTopic : ov.topics[0] || ''
+      const prevMonth = selectedMonthRef.current
+      const nextMonth = prevMonth && ov.journals.includes(prevMonth) ? prevMonth : ov.journals[0] || ''
+      setSelectedTopic(nextTopic)
+      setSelectedMonth(nextMonth)
+
+      const q = searchQueryRef.current.trim()
+      const [topicRes, journalRes, searchRes] = await Promise.allSettled([
+        nextTopic ? readBotMemoryTopicApi(targetBotId, nextTopic) : Promise.resolve(''),
+        nextMonth ? readBotJournalApi(targetBotId, nextMonth) : Promise.resolve(''),
+        q ? searchBotMemoryApi(targetBotId, q) : Promise.resolve(null),
+      ])
+      if (silentRefreshSeqRef.current !== seq || botIdRef.current !== targetBotId) return
+      if (topicRes.status === 'fulfilled') {
+        setTopicContent(topicRes.value)
+      }
+      if (journalRes.status === 'fulfilled') {
+        setJournalContent(journalRes.value)
+      }
+      if (searchRes.status === 'fulfilled' && searchRes.value !== null && searchQueryRef.current.trim() === q) {
+        setSearchHits(searchRes.value)
+      }
+    } catch {
+      // 静默刷新失败时不打断当前视图
+    }
+  }, [])
+
+  // 订阅 SSE memory.updated 事件，防抖后自动无感刷新当前 Bot 三层记忆与 8KB 容量条
+  useEffect(() => {
+    ensureBotTaskStreamStarted()
+    let debounceTimer: number | null = null
+
+    const unsubscribe = subscribeBotEventFrames((frame) => {
+      const frameRec = frame as unknown as Record<string, unknown>
+      const eventType = String(frame.eventType || frameRec.type || '')
+      if (eventType !== 'memory.updated') return
+
+      const payload = (
+        frame.payload && typeof frame.payload === 'object'
+          ? frame.payload
+          : frameRec.data && typeof frameRec.data === 'object'
+            ? frameRec.data
+            : {}
+      ) as Record<string, unknown>
+
+      const evBotId =
+        typeof payload.botId === 'string'
+          ? payload.botId.trim()
+          : typeof frameRec.botId === 'string'
+            ? frameRec.botId.trim()
+            : ''
+
+      const currentBotId = botIdRef.current
+      if (evBotId && evBotId !== currentBotId) return
+
+      if (debounceTimer !== null) {
+        window.clearTimeout(debounceTimer)
+      }
+      debounceTimer = window.setTimeout(() => {
+        debounceTimer = null
+        void silentRefreshMemory(botIdRef.current)
+      }, 300)
+    })
+
+    return () => {
+      if (debounceTimer !== null) {
+        window.clearTimeout(debounceTimer)
+        debounceTimer = null
+      }
+      unsubscribe()
+    }
+  }, [silentRefreshMemory])
 
   useEffect(() => {
     if (initialBotId && initialBotId !== botId) {

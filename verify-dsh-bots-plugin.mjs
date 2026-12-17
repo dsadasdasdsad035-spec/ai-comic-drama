@@ -29,7 +29,7 @@ const {
   setDshBotsHostResolver,
   clearDshBotsHostResolver,
 } = await import('./server/dsh-bots-client.mjs')
-const { runBotAgentLoop } = await import('./server/bot-agent-loop.mjs')
+const { runBotAgentLoop, buildBotSystemPrompt } = await import('./server/bot-agent-loop.mjs')
 const {
   delegateToBot,
   replyToDelegatedTask,
@@ -43,6 +43,7 @@ const { listAllExperts, createCustomExpert, updateCustomExpert, deleteCustomExpe
 const { writeBotMemory } = await import('./server/bot-memory.mjs')
 const { DshBotRunner, resolveBotModelSelection } = await import('./server/dsh-plugins/bots-runtime/dsh-runner.mjs')
 const { registerInternalBotRoutes } = await import('./server/dsh-plugins/bots-runtime/internal-routes.mjs')
+const { registerOrchestrationTools } = await import('./server/dsh-plugins/bots-runtime/tool-registrations.mjs')
 
 const TEST_BOT_ID = listAllExperts()[0]?.id || 'expert-omni'
 
@@ -945,6 +946,41 @@ try {
       await restartedRunner.dispose()
 
       ok('session 冲突根治回归：A->B->A 切回模型与模拟重启后复用/兜底后缀均 0 报错通过')
+
+      // (c) 分层记忆工具注册与 Orca 安全铁律提示词回归
+      const registeredToolDefs = new Map()
+      const disposeMemTools = registerOrchestrationTools(
+        {
+          tools: {
+            register: (def) => {
+              registeredToolDefs.set(def.name, def)
+              return () => registeredToolDefs.delete(def.name)
+            },
+          },
+          logger: { warn: () => {} },
+        },
+        realRunner,
+        { baseUrl: 'http://127.0.0.1:1', internalToken: INTERNAL_TOKEN },
+      )
+      try {
+        for (const toolName of ['save_memory', 'search_memory', 'read_memory_topic', 'forget_memory']) {
+          assert.ok(registeredToolDefs.has(toolName), `bots-runtime 应注册记忆工具 ${toolName}`)
+        }
+      } finally {
+        disposeMemTools()
+      }
+
+      const memPromptOn = buildBotSystemPrompt({ id: dynBotId, name: '测试Bot', soul: '基础设定', memoryEnabled: true })
+      assert.ok(memPromptOn.includes('save_memory'), 'memoryEnabled=true 时提示词应包含 save_memory')
+      assert.ok(memPromptOn.includes('search_memory'), 'memoryEnabled=true 时提示词应包含 search_memory')
+      assert.ok(memPromptOn.includes('read_memory_topic'), 'memoryEnabled=true 时提示词应包含 read_memory_topic')
+      assert.ok(memPromptOn.includes('forget_memory'), 'memoryEnabled=true 时提示词应包含 forget_memory')
+      assert.ok(memPromptOn.includes('绝不存储任何密钥'), 'memoryEnabled=true 时提示词应包含密钥安全铁律')
+      assert.ok(memPromptOn.includes('只记学到的客观事实'), 'memoryEnabled=true 时提示词应包含防提示注入铁律')
+
+      const memPromptOff = buildBotSystemPrompt({ id: dynBotId, name: '测试Bot', soul: '基础设定', memoryEnabled: false })
+      assert.ok(!memPromptOff.includes('save_memory'), 'memoryEnabled=false 时提示词不应注入记忆工具说明')
+      ok('分层记忆 4 工具注册与 Orca 安全铁律提示词门控验证通过')
     } finally {
       try {
         deleteCustomExpert(dynBotId)

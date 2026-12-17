@@ -13,6 +13,25 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { safeExpertId } from './experts.mjs'
 import { statePath } from './paths.mjs'
+import { publishBotEvent } from './bot-event-bus.mjs'
+
+function emitMemoryUpdated(botId, action, extra = {}) {
+  try {
+    const safeId = safeExpertId(botId)
+    const payload = {
+      botId: safeId,
+      action: String(action || 'update'),
+      ...(extra?.topic ? { topic: String(extra.topic) } : {}),
+    }
+    publishBotEvent({
+      eventType: 'memory.updated',
+      payload,
+      persist: false,
+    })
+  } catch {
+    /* ignore event bus failures */
+  }
+}
 
 export const MAX_CORE_MEMORY_BYTES = 8 * 1024
 const MAX_TOPIC_BYTES = 64 * 1024
@@ -103,15 +122,17 @@ export function readBotMemory(botId) {
   }
 }
 
-export function writeBotMemory(botId, content) {
+export function writeBotMemory(botId, content, { emitEvent = true, action = 'save' } = {}) {
   migrateLegacyBotMemoryIfNeeded(botId)
-  const file = botMemoryPath(botId)
+  const safeId = safeExpertId(botId)
+  const file = botMemoryPath(safeId)
   const text = truncateUtf8(String(content || ''), MAX_CORE_MEMORY_BYTES)
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, text, 'utf8')
+  if (emitEvent) emitMemoryUpdated(safeId, action)
   return {
     ok: true,
-    botId: safeExpertId(botId),
+    botId: safeId,
     bytes: Buffer.byteLength(text, 'utf8'),
     truncated: Buffer.byteLength(String(content || ''), 'utf8') > MAX_CORE_MEMORY_BYTES,
   }
@@ -127,12 +148,12 @@ export function appendBotMemory(botId, entry, { tag = '', topic = '' } = {}) {
   if (topic) {
     const prevTopic = readBotMemoryTopic(botId, topic).trimEnd()
     const nextTopic = prevTopic ? `${prevTopic}\n${line}\n` : `${line}\n`
-    return writeBotMemoryTopic(botId, topic, nextTopic)
+    return writeBotMemoryTopic(botId, topic, nextTopic, { emitEvent: true, action: 'append' })
   }
 
   const prev = readBotMemory(botId).trimEnd()
   const next = prev ? `${prev}\n${line}\n` : `${line}\n`
-  return writeBotMemory(botId, next)
+  return writeBotMemory(botId, next, { emitEvent: true, action: 'append' })
 }
 
 /**
@@ -150,8 +171,9 @@ export function forgetBotMemory(botId, factSubstring, { topic = '' } = {}) {
     const kept = lines.filter((line) => !line.toLowerCase().includes(needle.toLowerCase()))
     const removedCount = lines.length - kept.length
     const nextText = kept.join('\n').replace(/\n{3,}/g, '\n\n')
-    const writeRes = writeBotMemoryTopic(safeId, topic, nextText)
-    return { ok: true, botId: safeId, topic, removedCount, remainingBytes: writeRes.bytes }
+    const writeRes = writeBotMemoryTopic(safeId, topic, nextText, { emitEvent: false })
+    if (removedCount > 0) emitMemoryUpdated(safeId, 'forget', { topic: writeRes.topic })
+    return { ok: true, botId: safeId, topic: writeRes.topic, removedCount, remainingBytes: writeRes.bytes }
   }
 
   const prev = readBotMemory(safeId)
@@ -160,7 +182,8 @@ export function forgetBotMemory(botId, factSubstring, { topic = '' } = {}) {
   const kept = lines.filter((line) => !line.toLowerCase().includes(needle.toLowerCase()))
   const removedCount = lines.length - kept.length
   const nextText = kept.join('\n').replace(/\n{3,}/g, '\n\n')
-  const writeRes = writeBotMemory(safeId, nextText)
+  const writeRes = writeBotMemory(safeId, nextText, { emitEvent: false })
+  if (removedCount > 0) emitMemoryUpdated(safeId, 'forget')
   return { ok: true, botId: safeId, removedCount, remainingBytes: writeRes.bytes }
 }
 
@@ -181,6 +204,7 @@ export function clearBotMemory(botId, { includeTopics = false, includeJournals =
       fs.rmSync(botJournalDir(safeId), { recursive: true, force: true })
     } catch {}
   }
+  emitMemoryUpdated(safeId, 'clear')
   return { ok: true, botId: safeId }
 }
 
@@ -208,15 +232,17 @@ export function readBotMemoryTopic(botId, topic) {
   }
 }
 
-export function writeBotMemoryTopic(botId, topic, content) {
+export function writeBotMemoryTopic(botId, topic, content, { emitEvent = true, action = 'writeTopic' } = {}) {
+  const safeId = safeExpertId(botId)
   const safeTopic = safeTopicName(topic)
-  const file = path.join(botTopicsDir(botId), `${safeTopic}.md`)
+  const file = path.join(botTopicsDir(safeId), `${safeTopic}.md`)
   const text = truncateUtf8(String(content || ''), MAX_TOPIC_BYTES)
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, text, 'utf8')
+  if (emitEvent) emitMemoryUpdated(safeId, action, { topic: safeTopic })
   return {
     ok: true,
-    botId: safeExpertId(botId),
+    botId: safeId,
     topic: safeTopic,
     bytes: Buffer.byteLength(text, 'utf8'),
   }

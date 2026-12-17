@@ -38,7 +38,8 @@ fs.writeFileSync(
 
 const { saveCustomExperts } = await import('./server/experts.mjs')
 const { closeBotDb, getBotItem, getBotJobRow } = await import('./server/bot-db.mjs')
-const { publishBotEvent } = await import('./server/bot-event-bus.mjs')
+const { publishBotEvent, subscribeBotEvents } = await import('./server/bot-event-bus.mjs')
+const { resolveMemoryTargetBotId } = await import('./server/studio-tool-bridge.mjs')
 const {
   deleteBotTrigger,
   getBotTrigger,
@@ -467,6 +468,48 @@ try {
   assert.equal(directWorkerRes.ok, true)
   assert.equal(directWorkerRes.replies.length, 1)
   assert.equal(directWorkerRes.replies[0].senderId, 'director-bot')
+
+  // =========================================================================
+  // 8. 群聊/私聊/显式 botId 解析 + memory.updated SSE 广播回归
+  // =========================================================================
+  assert.equal(
+    resolveMemoryTargetBotId('group:grp_123:bot:director-bot', '', ''),
+    'director-bot',
+    '群聊 sessionId (group:<gid>:bot:<bid>) 应正确解析 botId',
+  )
+  assert.equal(
+    resolveMemoryTargetBotId('home:writer-bot:s_abc', '', ''),
+    'writer-bot',
+    '私聊 sessionId (home:<bid>:...) 应正确解析 botId',
+  )
+  assert.equal(
+    resolveMemoryTargetBotId('group:grp_123:bot:director-bot', '', 'qa-bot'),
+    'qa-bot',
+    '显式传入 botId 应优先于 sessionId 解析',
+  )
+
+  const memoryEvents = []
+  const unsubMem = subscribeBotEvents((frame) => memoryEvents.push(frame), {
+    eventTypes: ['memory.updated'],
+  })
+  try {
+    appendBotMemory('qa-bot', 'SSE 测试核心记忆')
+    writeBotMemoryTopic('qa-bot', 'sse-topic', '- [2026-12-17] SSE 主题记忆\n')
+    forgetBotMemory('qa-bot', 'SSE 测试核心记忆')
+    clearBotMemory('qa-bot', { includeTopics: true })
+  } finally {
+    unsubMem()
+  }
+  const qaMemActions = memoryEvents
+    .filter((e) => e.payload?.botId === 'qa-bot')
+    .map((e) => ({ action: e.payload?.action, topic: e.payload?.topic }))
+  assert.ok(qaMemActions.some((a) => a.action === 'append'), 'appendBotMemory 应广播 memory.updated(append)')
+  assert.ok(
+    qaMemActions.some((a) => a.action === 'writeTopic' && a.topic === 'sse-topic'),
+    'writeBotMemoryTopic 应广播 memory.updated(writeTopic, topic)',
+  )
+  assert.ok(qaMemActions.some((a) => a.action === 'forget'), 'forgetBotMemory 应广播 memory.updated(forget)')
+  assert.ok(qaMemActions.some((a) => a.action === 'clear'), 'clearBotMemory 应广播 memory.updated(clear)')
 
   console.log('verify-bot-p1-core: ALL PASSED')
 } finally {
