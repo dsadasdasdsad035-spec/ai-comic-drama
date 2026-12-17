@@ -14,7 +14,7 @@ const tmpState = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-bots-crud-'))
 process.env.SB_STATE_ROOT = tmpState
 
 const { createAppHandler } = await import('./server-build/app.mjs')
-const { createBotGroup, extractGroupMentions, listBotGroupMessages, sendBotGroupMessage } = await import('./server/bot-group-chat.mjs')
+const { createBotGroup, extractGroupMentions, listBotGroupMessages, sendBotGroupMessage, stopGroupMember } = await import('./server/bot-group-chat.mjs')
 const { listBotEventsAfter } = await import('./server/bot-db.mjs')
 const { readBotMemory, botMemoryPath } = await import('./server/bot-memory.mjs')
 
@@ -350,7 +350,161 @@ try {
   )
   console.log('  [PASS] 非正文抹空、最长成员名优先匹配与增量历史游标断言通过')
 
-  console.log('=== verify-bots-crud-and-group-ops.mjs 全部通过（6 组断言）===')
+  // 7. 群成员级能力：pause / resume、DELETE member（含 defaultBotId 兜底）、单成员 Stop
+  const grpMemberOps = createBotGroup({
+    id: 'grp-member-ops',
+    name: '群成员控制测试群',
+    memberBotIds: [botA.id, botB.id],
+    defaultBotId: botA.id,
+    sessionId: 'sess-member-ops',
+  })
+  assert.deepEqual(grpMemberOps.pausedBotIds, [], '新建群聊默认 pausedBotIds 应为空数组')
+
+  // (a) pause / resume 持久化、SSE group.updated 以及暂停期间 @ 被忽略
+  const beforePauseEvents = listBotEventsAfter(0, { sessionId: grpMemberOps.sessionId })
+  const seqBeforePause = beforePauseEvents.length > 0 ? beforePauseEvents[beforePauseEvents.length - 1].seq : 0
+
+  const pauseRes = await reqJson('POST', `/api/bots/groups/${encodeURIComponent(grpMemberOps.id)}/members/${encodeURIComponent(botB.id)}/pause`)
+  assert.equal(pauseRes.status, 200, 'pause 应返回 200')
+  assert.equal(pauseRes.data.ok, true)
+  assert.deepEqual(pauseRes.data.group.pausedBotIds, [botB.id], 'pause 后 pausedBotIds 应包含 botB')
+
+  const getAfterPause = await reqJson('GET', `/api/bots/groups/${encodeURIComponent(grpMemberOps.id)}`)
+  assert.equal(getAfterPause.status, 200)
+  assert.deepEqual(getAfterPause.data.group.pausedBotIds, [botB.id], 'GET 群聊应持久化返回 pausedBotIds')
+
+  const eventsAfterPause = listBotEventsAfter(seqBeforePause, { sessionId: grpMemberOps.sessionId })
+  const pauseUpdatedEvt = eventsAfterPause.find((e) => e.eventType === 'group.updated')
+  assert.ok(pauseUpdatedEvt, 'pause 应推送 SSE group.updated 事件')
+  assert.deepEqual(pauseUpdatedEvt.payload?.group?.pausedBotIds, [botB.id])
+
+  // 暂停期间 @ botB 应被忽略
+  const calledWhenPaused = []
+  const pausedMsgRes = await sendBotGroupMessage({
+    groupId: grpMemberOps.id,
+    content: `@${botB.id} 你在吗`,
+    maxRelayDepth: 0,
+    runTurn: async ({ bot }) => {
+      calledWhenPaused.push(bot?.id)
+      return { output: '不应被唤醒' }
+    },
+  })
+  assert.equal(pausedMsgRes.ok, true)
+  assert.deepEqual(calledWhenPaused, [], '暂停期间 @ 该 Bot 应被忽略')
+  assert.equal(pausedMsgRes.replies.length, 0)
+
+  // resume 后恢复唤醒并推送 group.updated
+  const seqBeforeResume = eventsAfterPause.length > 0 ? eventsAfterPause[eventsAfterPause.length - 1].seq : seqBeforePause
+  const resumeRes = await reqJson('POST', `/api/bots/groups/${encodeURIComponent(grpMemberOps.id)}/members/${encodeURIComponent(botB.id)}/resume`)
+  assert.equal(resumeRes.status, 200, 'resume 应返回 200')
+  assert.equal(resumeRes.data.ok, true)
+  assert.deepEqual(resumeRes.data.group.pausedBotIds, [], 'resume 后 pausedBotIds 应清空')
+
+  const eventsAfterResume = listBotEventsAfter(seqBeforeResume, { sessionId: grpMemberOps.sessionId })
+  assert.ok(
+    eventsAfterResume.some((e) => e.eventType === 'group.updated' && Array.isArray(e.payload?.group?.pausedBotIds) && e.payload.group.pausedBotIds.length === 0),
+    'resume 应推送 SSE group.updated 事件',
+  )
+
+  const calledAfterResume = []
+  const resumedMsgRes = await sendBotGroupMessage({
+    groupId: grpMemberOps.id,
+    content: `@${botB.id} 恢复测试`,
+    maxRelayDepth: 0,
+    runTurn: async ({ bot }) => {
+      calledAfterResume.push(bot?.id)
+      return { output: '已恢复响应' }
+    },
+  })
+  assert.equal(resumedMsgRes.ok, true)
+  assert.deepEqual(calledAfterResume, [botB.id], 'resume 后 @ 该 Bot 应正常唤醒')
+
+  // (b) 单成员级 Stop：并发运行 botA 与 botB，仅 stop botA 不影响 botB，且推送 group.bot_stopped
+  const eventsBeforeStop = listBotEventsAfter(0, { sessionId: grpMemberOps.sessionId })
+  const seqBeforeStop = eventsBeforeStop.length > 0 ? eventsBeforeStop[eventsBeforeStop.length - 1].seq : 0
+
+  let botAStartedResolve
+  const botAStarted = new Promise((resolve) => { botAStartedResolve = resolve })
+  let botAAborted = false
+  let botBCompleted = false
+
+  const concurrentPromise = sendBotGroupMessage({
+    groupId: grpMemberOps.id,
+    content: `@${botA.id} @${botB.id} 并发执行测试`,
+    maxRelayDepth: 0,
+    runTurn: async ({ bot, signal }) => {
+      if (bot?.id === botA.id) {
+        botAStartedResolve()
+        return await new Promise((resolve, reject) => {
+          const onAbort = () => {
+            botAAborted = true
+            reject(new Error('aborted_by_member_stop'))
+          }
+          if (signal?.aborted) return onAbort()
+          signal?.addEventListener('abort', onAbort, { once: true })
+          setTimeout(() => resolve({ output: 'botA 不应完成' }), 3000)
+        })
+      }
+      await new Promise((r) => setTimeout(r, 80))
+      botBCompleted = true
+      return { output: 'botB 正常完成' }
+    },
+  })
+
+  await botAStarted
+  const memberStopRes = stopGroupMember(grpMemberOps.id, botA.id, { reason: 'unit_test_stop' })
+  assert.equal(memberStopRes.ok, true)
+  assert.equal(memberStopRes.stopped, true)
+  assert.equal(memberStopRes.botId, botA.id)
+  assert.ok(typeof memberStopRes.turnId === 'string' && memberStopRes.turnId.length > 0, '活跃中止时应携带 turnId')
+
+  const concurrentRes = await concurrentPromise
+  assert.equal(concurrentRes.ok, true)
+  assert.equal(botAAborted, true, 'botA 应被单成员 stop 中止')
+  assert.equal(botBCompleted, true, '同群并发的 botB 不应受 botA stop 影响')
+  assert.equal(concurrentRes.replies.length, 1, '仅未中止的 botB 应落库')
+  assert.equal(concurrentRes.replies[0].senderId, botB.id)
+
+  const eventsAfterStop = listBotEventsAfter(seqBeforeStop, { sessionId: grpMemberOps.sessionId })
+  const botStoppedEvt = eventsAfterStop.find(
+    (e) => e.eventType === 'group.bot_stopped' && e.payload?.botId === botA.id && e.payload?.stopped === true,
+  )
+  assert.ok(botStoppedEvt, '单成员 stop 应推送 SSE group.bot_stopped 事件')
+  assert.equal(botStoppedEvt.payload.groupId, grpMemberOps.id)
+  assert.ok(botStoppedEvt.payload.turnId, 'group.bot_stopped payload 应包含 turnId')
+
+  // HTTP 路由 POST /api/bots/groups/:id/members/:botId/stop
+  const httpStopRes = await reqJson('POST', `/api/bots/groups/${encodeURIComponent(grpMemberOps.id)}/members/${encodeURIComponent(botB.id)}/stop`, {
+    reason: 'http_member_stop',
+  })
+  assert.equal(httpStopRes.status, 200, 'HTTP 单成员 stop 应返回 200')
+  assert.equal(httpStopRes.data.ok, true)
+  assert.equal(httpStopRes.data.stopped, true)
+  assert.equal(httpStopRes.data.botId, botB.id)
+
+  // (c) DELETE /api/bots/groups/:id/members/:botId 移出 defaultBotId 与自动兜底
+  await reqJson('POST', `/api/bots/groups/${encodeURIComponent(grpMemberOps.id)}/members/${encodeURIComponent(botA.id)}/pause`)
+  const eventsBeforeDel = listBotEventsAfter(0, { sessionId: grpMemberOps.sessionId })
+  const seqBeforeDel = eventsBeforeDel.length > 0 ? eventsBeforeDel[eventsBeforeDel.length - 1].seq : 0
+
+  const delMemberRes = await reqJson('DELETE', `/api/bots/groups/${encodeURIComponent(grpMemberOps.id)}/members/${encodeURIComponent(botA.id)}`)
+  assert.equal(delMemberRes.status, 200, 'DELETE 群成员应返回 200')
+  assert.equal(delMemberRes.data.ok, true)
+  assert.deepEqual(delMemberRes.data.group.memberBotIds, [botB.id], 'memberBotIds 应移除 botA')
+  assert.deepEqual(delMemberRes.data.group.pausedBotIds, [], 'pausedBotIds 应同步移除 botA')
+  assert.equal(delMemberRes.data.group.defaultBotId, botB.id, '移出 defaultBotId 后应自动切换为剩余成员的第一个')
+
+  const eventsAfterDel = listBotEventsAfter(seqBeforeDel, { sessionId: grpMemberOps.sessionId })
+  assert.ok(
+    eventsAfterDel.some((e) => e.eventType === 'group.updated' && e.payload?.group?.defaultBotId === botB.id),
+    '移出成员应推送 SSE group.updated 事件',
+  )
+
+  const delMissingRes = await reqJson('DELETE', `/api/bots/groups/${encodeURIComponent(grpMemberOps.id)}/members/${encodeURIComponent(botA.id)}`)
+  assert.equal(delMissingRes.status, 404, '重复移出不存在的成员应返回 404')
+  console.log('  [PASS] 群成员 pause/resume、单成员 Stop 与 DELETE member 自动兜底断言通过')
+
+  console.log('=== verify-bots-crud-and-group-ops.mjs 全部通过（7 组断言）===')
 } finally {
   server.close()
   fs.rmSync(tmpState, { recursive: true, force: true })

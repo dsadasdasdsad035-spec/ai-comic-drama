@@ -7390,3 +7390,521 @@
     width: calc(100% - 28px);
   }
 }
+
+/* ============================================================================
+ * 群成员模块增强：顶栏一键折叠成员栏 + 已暂停双通道态 + 成员卡片快捷操作区
+ * ============================================================================ */
+
+/* 顶栏右侧成员栏切换按钮：桌面端与窄屏均可见 */
+.bot-gc-members-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bot-gc-members-toggle.is-panel-open {
+  color: var(--text);
+  background: var(--panel-2);
+  border-color: var(--line);
+}
+
+/* 桌面端右侧 260px 成员栏折叠动画与全宽阅读 */
+@media (min-width: 1101px) {
+  .bot-gc-members {
+    transition: width var(--dur-base) var(--ease),
+      opacity var(--dur-fast) var(--ease),
+      border-color var(--dur-fast) var(--ease);
+  }
+
+  .bot-gc-members.is-collapsed {
+    width: 0;
+    min-width: 0;
+    border-left-color: transparent;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+/* 已暂停（paused）双通道状态样式 */
+.bot-gc-act-dot.is-paused {
+  background: var(--muted);
+  opacity: 0.75;
+}
+
+.bot-gc-member-row.is-act-paused {
+  border-color: var(--line);
+  background: var(--bg-2);
+}
+
+.bot-gc-member-row.is-act-paused .bot-gc-member-avatar {
+  opacity: 0.72;
+}
+
+.bot-gc-member-activity.is-paused {
+  color: var(--warn);
+}
+
+.bot-gc-paused-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--warn);
+  background: var(--warn-dim);
+  color: var(--warn);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  flex-shrink: 0;
+}
+
+/* 成员卡片快捷操作区 */
+.bot-gc-member-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 7px;
+}
+
+.bot-gc-member-act-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.bot-gc-member-act-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--panel);
+  color: var(--text);
+}
+
+.bot-gc-member-act-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.bot-gc-member-act-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.bot-gc-member-act-btn.is-stop {
+  border-color: var(--danger);
+  background: var(--danger-dim);
+  color: var(--danger);
+}
+
+.bot-gc-member-act-btn.is-stop:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: var(--danger-dim);
+  color: var(--danger);
+}
+
+.bot-gc-member-act-btn.is-resume {
+  border-color: var(--accent-line);
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+.bot-gc-member-act-btn.is-resume:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+.bot-gc-member-act-btn.is-remove:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: var(--danger-dim);
+  color: var(--danger);
+}
+
+/* ============================================================================
+ * Orca 极简风格右侧群成员栏（对齐 docs/ui-orca-group-members.md）
+ * - 100% 语义 Token，零硬编码颜色，兼容 ChatGPT Dark / Light 双主题
+ * ============================================================================ */
+
+.bot-gc-members.orca-members-panel {
+  width: 256px;
+  background: var(--bg-2);
+  border-left: 1px solid var(--line);
+}
+
+.bot-gc-members-head.orca-members-head {
+  height: 48px;
+  padding: 0 12px 0 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-2);
+  gap: 8px;
+}
+
+.orca-members-head-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.orca-members-heading {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.orca-members-count {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.orca-members-working {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--accent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.orca-members-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.orca-members-head-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.orca-members-head-btn:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.orca-members-head-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.bot-gc-members-list.orca-members-list {
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* 极简扁平列表行（去卡片外框、46px 紧凑行） */
+.bot-gc-member-row.orca-member-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: transparent;
+  border: none;
+  transition: background var(--dur-fast) var(--ease),
+    opacity var(--dur-fast) var(--ease);
+}
+
+.bot-gc-member-row.orca-member-row:hover,
+.bot-gc-member-row.orca-member-row:focus-within {
+  background: var(--panel-2);
+  border-color: transparent;
+}
+
+.bot-gc-member-row.orca-member-row.is-act-streaming,
+.bot-gc-member-row.orca-member-row.is-act-needs_you,
+.bot-gc-member-row.orca-member-row.is-act-paused {
+  background: transparent;
+  border: none;
+}
+
+.bot-gc-member-row.orca-member-row.is-act-streaming:hover,
+.bot-gc-member-row.orca-member-row.is-act-needs_you:hover,
+.bot-gc-member-row.orca-member-row.is-act-paused:hover,
+.bot-gc-member-row.orca-member-row.is-act-streaming:focus-within,
+.bot-gc-member-row.orca-member-row.is-act-needs_you:focus-within,
+.bot-gc-member-row.orca-member-row.is-act-paused:focus-within {
+  background: var(--panel-2);
+}
+
+.bot-gc-member-row.orca-member-row.is-paused {
+  opacity: 0.62;
+}
+
+.bot-gc-member-row.orca-member-row.is-paused:hover,
+.bot-gc-member-row.orca-member-row.is-paused:focus-within {
+  opacity: 1;
+}
+
+/* 左侧 28px 头像 + 右下角 8px 镂空描边状态微点 */
+.orca-member-avatar-wrap {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+
+.bot-gc-member-avatar.orca-member-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: none;
+  background: var(--panel-2);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.orca-member-status-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--ok);
+  box-shadow: 0 0 0 2px var(--bg-2);
+  box-sizing: border-box;
+  transition: box-shadow var(--dur-fast) var(--ease);
+}
+
+.bot-gc-member-row.orca-member-row:hover .orca-member-status-dot,
+.bot-gc-member-row.orca-member-row:focus-within .orca-member-status-dot {
+  box-shadow: 0 0 0 2px var(--panel-2);
+}
+
+.orca-member-status-dot.is-streaming,
+.orca-member-status-dot.is-background {
+  background: var(--accent);
+  animation: orca-member-dot-pulse 1.5s ease-in-out infinite;
+}
+
+.orca-member-status-dot.is-needs_you {
+  background: var(--warn);
+}
+
+.orca-member-status-dot.is-paused {
+  background: var(--bg-2);
+  border: 1.5px solid var(--muted);
+}
+
+.orca-member-status-dot.is-idle {
+  background: var(--ok);
+}
+
+@keyframes orca-member-dot-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.48;
+    transform: scale(0.86);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orca-member-status-dot.is-streaming,
+  .orca-member-status-dot.is-background {
+    animation: none;
+  }
+}
+
+/* 中间双行信息：名称/徽标 + 单行 BotRowActivityLine 活动摘要 */
+.orca-member-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.orca-member-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.orca-member-name {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.orca-member-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.orca-member-badge.is-owner {
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+.orca-member-badge.is-paused {
+  background: var(--panel);
+  color: var(--muted);
+}
+
+.orca-member-activity {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--muted);
+}
+
+.orca-member-activity.is-streaming,
+.orca-member-activity.is-background {
+  color: var(--accent);
+}
+
+.orca-member-activity.is-needs_you {
+  color: var(--warn);
+  font-weight: 500;
+}
+
+.orca-member-activity.is-paused,
+.orca-member-activity.is-idle {
+  color: var(--muted);
+}
+
+.orca-member-activity-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* 右侧微操作组：平时隐藏，悬停显现；运行中停止按钮常驻 */
+.orca-member-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.orca-member-hover-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+
+.bot-gc-member-row.orca-member-row:hover .orca-member-hover-actions,
+.bot-gc-member-row.orca-member-row:focus-within .orca-member-hover-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.orca-member-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.orca-member-icon-btn:hover:not(:disabled) {
+  background: var(--panel);
+  color: var(--text);
+}
+
+.orca-member-icon-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.orca-member-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.orca-member-icon-btn.is-resume:hover:not(:disabled) {
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+.orca-member-icon-btn.is-remove:hover:not(:disabled) {
+  background: var(--danger-dim);
+  color: var(--danger);
+}
+
+.orca-member-icon-btn.is-stop {
+  color: var(--danger);
+  background: var(--danger-dim);
+}
+
+.orca-member-icon-btn.is-stop:hover:not(:disabled) {
+  background: var(--danger-dim);
+  color: var(--danger);
+}

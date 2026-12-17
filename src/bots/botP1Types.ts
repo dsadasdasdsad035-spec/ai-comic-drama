@@ -97,6 +97,7 @@ export interface BotGroup {
   id: string
   name: string
   memberBotIds: string[]
+  pausedBotIds?: string[]
   defaultBotId: string
   sessionId: string
   createdAt?: string

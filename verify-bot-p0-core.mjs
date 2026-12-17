@@ -26,6 +26,8 @@ const {
   getBotJobRow,
   recoverOrphanBotJobs,
   listBotDelegations,
+  createBotGroupRow,
+  listBotGroupMessageRows,
 } = await import('./server/bot-db.mjs')
 const {
   onParentSessionWakeup,
@@ -356,6 +358,128 @@ try {
   assert.ok(replayed.every((e) => e.seq > midSeq))
   const sseText = formatSseFrame(replayed[0])
   assert.match(sseText, /^id: \d+\nevent: .+\ndata: \{.+\}\n\n$/)
+
+  // ========================================================================
+  // 6. 群聊触发 ask_owner -> replyToDelegatedTask -> Item needs_you 立即变 in_progress 并推送 item.updated
+  //    -> Bot 续跑完成回群落库并推送 group.message -> Item 变为 done
+  // ========================================================================
+  const group = createBotGroupRow({
+    id: 'grp-p0-resume',
+    name: 'P0 续跑测试群',
+    memberBotIds: ['writer-bot'],
+    defaultBotId: 'writer-bot',
+    sessionId: 'group:grp-p0-resume',
+  })
+  const groupBotSessionId = `group:${group.id}:bot:writer-bot`
+
+  let groupAskPhase = 0
+  let itemStatusDuringResume = ''
+  const groupEvents = []
+  const unsubGroupEvents = subscribeBotEvents(
+    (frame) => {
+      groupEvents.push(frame)
+    },
+    { sessionId: group.sessionId },
+  )
+
+  const mockFetchGroupAsk = async (url, init) => {
+    assert.ok(String(url).endsWith('/internal/dsh-bots/execute'))
+    groupAskPhase += 1
+    const body = JSON.parse(init.body)
+    if (groupAskPhase === 1) {
+      return makeNdjsonResponse([
+        {
+          type: 'needs_input',
+          step: 1,
+          question: '群聊分镜风格选哪一种？',
+          options: ['赛博朋克', '水墨国风'],
+          recommendedIndex: 0,
+          contextSummary: '群聊剧本需要主人拍板风格',
+          askToolCallId: 'call_group_ask_1',
+          messages: [
+            { role: 'user', content: body.task },
+            {
+              role: 'assistant',
+              content: '',
+              tool_calls: [
+                {
+                  id: 'call_group_ask_1',
+                  type: 'function',
+                  function: {
+                    name: 'ask_owner',
+                    arguments: JSON.stringify({
+                      question: '群聊分镜风格选哪一种？',
+                      options: ['赛博朋克', '水墨国风'],
+                      recommendedIndex: 0,
+                    }),
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ])
+    }
+    // 续跑执行中：此时关联 Item 必须已立即切为 in_progress 且已广播 item.updated
+    itemStatusDuringResume = getBotItem(groupAskRes.itemId).status
+    assert.equal(itemStatusDuringResume, 'in_progress', '续跑开始前 Item 应已立即变为 in_progress')
+    assert.ok(
+      groupEvents.some((e) => e.eventType === 'item.updated' && e.itemId === groupAskRes.itemId && e.payload?.status === 'in_progress'),
+      '续跑开始前应已推送 item.updated (in_progress) SSE',
+    )
+    const toolReply = body.messages.find((m) => m.role === 'tool' && m.name === 'ask_owner')
+    assert.ok(toolReply && toolReply.content.includes('赛博朋克'))
+    return makeNdjsonResponse([
+      { type: 'delta', step: 2, delta: '已按赛博朋克风格完成群聊分镜初稿。' },
+      { type: 'done', output: '已按赛博朋克风格完成群聊分镜初稿。', modelUsed: 'mock-dsh-llm', steps: 2 },
+    ])
+  }
+
+  const groupAskRes = await delegateToBot({
+    botId: 'writer-bot',
+    task: '请给群聊生成第一集分镜',
+    sessionId: groupBotSessionId,
+    groupId: group.id,
+    recordDelegation: false,
+    fetchImpl: mockFetchGroupAsk,
+  })
+  assert.equal(groupAskRes.ok, true)
+  assert.equal(groupAskRes.status, 'needs_input')
+  assert.ok(groupAskRes.itemId != null, '群聊 ask_owner 应自动创建关联 Item')
+  assert.equal(getBotItem(groupAskRes.itemId).status, 'needs_you')
+
+  // 模拟重启后通过 delegation taskId 回复续跑
+  closeBotDb()
+  const groupResumed = await replyToDelegatedTask({
+    taskId: groupAskRes.taskId,
+    reply: '赛博朋克',
+    fetchImpl: mockFetchGroupAsk,
+  })
+  unsubGroupEvents()
+
+  assert.equal(groupResumed.ok, true)
+  assert.equal(groupResumed.card.output, '已按赛博朋克风格完成群聊分镜初稿。')
+  assert.equal(itemStatusDuringResume, 'in_progress')
+
+  // 校验续跑回复已落库原群聊并推送 group.message SSE
+  const groupMsgs = listBotGroupMessageRows(group.id)
+  const resumedGroupMsg = groupMsgs.find(
+    (m) => m.senderKind === 'bot' && m.senderId === 'writer-bot' && m.content.includes('已按赛博朋克风格完成群聊分镜初稿'),
+  )
+  assert.ok(resumedGroupMsg, '续跑回复应落库到原群聊')
+  assert.equal(resumedGroupMsg.metadata?.resumedFromTaskId, groupAskRes.taskId)
+
+  const groupMsgEvent = groupEvents.find(
+    (e) => e.eventType === 'group.message' && e.payload?.groupId === group.id && e.payload?.message?.id === resumedGroupMsg.id,
+  )
+  assert.ok(groupMsgEvent, '应推送携带完整规范化消息对象的 group.message SSE')
+
+  // 校验关联 Item 已推进为 done 并推送 item.updated (done) SSE
+  assert.equal(getBotItem(groupAskRes.itemId).status, 'done')
+  assert.ok(
+    groupEvents.some((e) => e.eventType === 'item.updated' && e.itemId === groupAskRes.itemId && e.payload?.status === 'done'),
+    '续跑完成后应推送 item.updated (done) SSE',
+  )
 
   console.log('verify-bot-p0-core: ALL PASSED')
 } finally {

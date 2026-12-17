@@ -7,7 +7,8 @@ import {
 } from './botTaskApi'
 import type { BotDelegation, BotItem, BotJob } from './botTaskTypes'
 
-export type GroupBotActivityKind = 'needs_you' | 'streaming' | 'background' | 'idle'
+export type GroupBotActivityKind = 'streaming' | 'background' | 'needs_you' | 'paused' | 'idle'
+export type BotActivityKind = GroupBotActivityKind
 
 export interface GroupBotActivity {
   botId: string
@@ -63,6 +64,7 @@ export function useGroupBotActivity(
   messages: BotGroupMessage[],
   streamingDrafts: StreamingDraftSnapshot[],
   busyBotIds: string[],
+  pausedBotIds?: string[],
 ): UseGroupBotActivityResult {
   const store = useBotTaskStore()
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -192,7 +194,8 @@ export function useGroupBotActivity(
     }
 
     // 按群成员 botId 聚合实时状态
-    // 优先级：needs_you > streaming > background > idle
+    // 优先级：needs_you > streaming > paused > background > idle
+    const pausedSet = new Set(pausedBotIds ?? group.pausedBotIds ?? [])
     const byBot: Record<string, GroupBotActivity> = {}
     for (const member of group.members) {
       const botId = member.id
@@ -261,7 +264,18 @@ export function useGroupBotActivity(
         continue
       }
 
-      // 3. background：后台任务中
+      // 3. paused：已暂停（未处于 needs_you / streaming 时）
+      if (pausedSet.has(botId)) {
+        byBot[botId] = {
+          botId,
+          kind: 'paused',
+          label: '已暂停',
+          detail: '已暂停',
+        }
+        continue
+      }
+
+      // 4. background：后台任务中
       const botActiveJob = activeJobs.find(
         (j) =>
           j.botId === botId &&
@@ -306,7 +320,7 @@ export function useGroupBotActivity(
       workingCount: workingCnt,
       needsYouCount: needsYouCnt,
     }
-  }, [group, messages, streamingDrafts, busyBotIds, store.items, store.jobs, store.delegations])
+  }, [group, messages, streamingDrafts, busyBotIds, pausedBotIds, store.items, store.jobs, store.delegations])
 
   return {
     activityByBotId,

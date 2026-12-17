@@ -337,7 +337,7 @@ import { deleteBotTrigger, getBotTrigger, listBotTriggerRuns, listBotTriggers, r
 // @ts-ignore 宿主 .mjs
 import { handleBotWebhook, startBotScheduler } from './bot-scheduler.mjs'
 // @ts-ignore 宿主 .mjs
-import { clearBotGroupMessages, createBotGroup, deleteBotGroup, getBotGroup, listBotGroupMessages, listBotGroups, promoteGroupMessageToArtifact, promoteGroupMessageToItem, resolveBotGroupAttachmentFile, retryBotGroupMessage, saveBotGroupAttachment, sendBotGroupMessage, stopBotGroup, updateBotGroupMembers } from './bot-group-chat.mjs'
+import { clearBotGroupMessages, createBotGroup, deleteBotGroup, getBotGroup, listBotGroupMessages, listBotGroups, pauseGroupMember, promoteGroupMessageToArtifact, promoteGroupMessageToItem, removeGroupMember, resolveBotGroupAttachmentFile, resumeGroupMember, retryBotGroupMessage, saveBotGroupAttachment, sendBotGroupMessage, stopBotGroup, stopGroupMember, updateBotGroupMembers } from './bot-group-chat.mjs'
 // @ts-ignore 宿主 .mjs
 import { clearAllBotSessions, deleteBotSession, listBotSessionMessages, listBotSessions, sendBotHomeMessage, startNewBotHomeChat } from './bot-direct-chat.mjs'
 // @ts-ignore 宿主 .mjs
@@ -5274,6 +5274,49 @@ export function createAppHandler({ root }: { root: string }) {
               const result = stopBotGroup(parts[0], {
                 reason: body?.reason || 'user_stopped',
               })
+              if (!result.ok) {
+                res.statusCode = result.statusCode || 400
+                res.end(JSON.stringify({ ok: false, message: result.error, error: result.error }))
+                return
+              }
+              res.end(JSON.stringify(result))
+              return
+            }
+            if (parts.length === 4 && parts[1] === 'members' && parts[3] === 'stop' && req.method === 'POST') {
+              const body = await readJson(req).catch(() => ({}))
+              const result = stopGroupMember(parts[0], parts[2], {
+                reason: body?.reason || 'user_stopped',
+              })
+              if (!result.ok) {
+                res.statusCode = result.statusCode || 400
+                res.end(JSON.stringify({ ok: false, message: result.error, error: result.error }))
+                return
+              }
+              res.end(JSON.stringify(result))
+              return
+            }
+            if (parts.length === 4 && parts[1] === 'members' && parts[3] === 'pause' && req.method === 'POST') {
+              const result = pauseGroupMember(parts[0], parts[2])
+              if (!result.ok) {
+                res.statusCode = result.statusCode || 400
+                res.end(JSON.stringify({ ok: false, message: result.error, error: result.error }))
+                return
+              }
+              res.end(JSON.stringify(result))
+              return
+            }
+            if (parts.length === 4 && parts[1] === 'members' && parts[3] === 'resume' && req.method === 'POST') {
+              const result = resumeGroupMember(parts[0], parts[2])
+              if (!result.ok) {
+                res.statusCode = result.statusCode || 400
+                res.end(JSON.stringify({ ok: false, message: result.error, error: result.error }))
+                return
+              }
+              res.end(JSON.stringify(result))
+              return
+            }
+            if (parts.length === 3 && parts[1] === 'members' && req.method === 'DELETE') {
+              const result = removeGroupMember(parts[0], parts[2])
               if (!result.ok) {
                 res.statusCode = result.statusCode || 400
                 res.end(JSON.stringify({ ok: false, message: result.error, error: result.error }))

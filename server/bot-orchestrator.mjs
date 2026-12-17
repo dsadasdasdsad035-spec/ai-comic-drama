@@ -18,6 +18,7 @@ import {
   getBotDelegation,
   markBotDelegationAnswered,
   createBotItem,
+  getBotItem,
   updateBotItem,
   addBotItemComment,
   getBotGroupRow,
@@ -62,7 +63,7 @@ function resolveBotDisplayName(botId, fallback = '') {
 export function parseGroupIdFromSessionId(sessionId) {
   const raw = String(sessionId || '').trim()
   if (!raw) return ''
-  const m = raw.match(/(?:^|:)group:([^:]+):bot:/)
+  const m = raw.match(/(?:^|:)group:([^:]+)(?::|$)/)
   return m?.[1] ? String(m[1]).trim() : ''
 }
 
@@ -253,7 +254,10 @@ export async function delegateToBot({
     })
   }
   const effectiveJobId = recordedJobId || String(jobId || '')
-  const resolvedGroupId = String(groupId || '').trim() || parseGroupIdFromSessionId(callerSessionId)
+  const resolvedGroupId =
+    String(groupId || '').trim() ||
+    parseGroupIdFromSessionId(sessionId) ||
+    parseGroupIdFromSessionId(callerSessionId)
   const childSessionId = recordedJobId ? `delegation:job:${recordedJobId}` : String(sessionId || '').trim()
 
   if (resolvedGroupId && recordDelegation !== false && normalizedKind !== 'dag_node') {
@@ -342,7 +346,16 @@ export async function delegateToBot({
         callChain,
       })
 
-      if (runTurn !== defaultRunTurn || dshBaseUrl || gatewayUrl || internalToken || toolExecutor || fetchImpl) {
+      if (
+        runTurn !== defaultRunTurn ||
+        dshBaseUrl ||
+        gatewayUrl ||
+        internalToken ||
+        toolExecutor ||
+        fetchImpl ||
+        sessionId ||
+        resolvedGroupId
+      ) {
         runtimeOverridesByTask.set(taskId, {
           maxDepth,
           dshBaseUrl,
@@ -353,6 +366,7 @@ export async function delegateToBot({
           fetchImpl,
           maxSteps,
           sessionId,
+          groupId: resolvedGroupId,
           runTurn,
         })
       }
@@ -587,32 +601,50 @@ export async function replyToDelegatedTask({
   const overrides = runtimeOverridesByTask.get(tid) || {}
   runtimeOverridesByTask.delete(tid)
 
-  const sessionId = overrides.sessionId || (state.jobId ? getBotJobRow(state.jobId)?.sessionId || '' : '')
+  const jobRow = state.jobId ? getBotJobRow(state.jobId) : null
+  const effectiveItemId = state.itemId ?? jobRow?.itemId ?? null
+  const itemRow = effectiveItemId != null ? getBotItem(effectiveItemId) : null
+  const sessionId = overrides.sessionId || jobRow?.sessionId || itemRow?.sessionId || ''
+  const resolvedGroupId =
+    String(overrides.groupId || '').trim() ||
+    parseGroupIdFromSessionId(sessionId) ||
+    parseGroupIdFromSessionId(itemRow?.sessionId || '')
+  const groupRow = resolvedGroupId ? getBotGroupRow(resolvedGroupId) : null
+  const eventSessionId = groupRow?.sessionId || sessionId
 
-  // 联动：若关联 Item，切回 in_progress 并写入用户回复评论
-  if (state.itemId != null) {
-    updateBotItem(state.itemId, { status: 'in_progress' })
+  // 联动：若关联 Item，立即切回 in_progress 并写入用户回复评论、广播 item.updated
+  if (effectiveItemId != null) {
+    const updInProgress = updateBotItem(effectiveItemId, { status: 'in_progress' })
     addBotItemComment({
-      itemId: state.itemId,
+      itemId: effectiveItemId,
       authorKind: 'owner',
       authorId: 'owner',
       body: `已回复追问（${tid}）：${answerText}`,
     })
     publishBotEvent({
       eventType: 'item.updated',
-      itemId: state.itemId,
+      itemId: effectiveItemId,
       jobId: state.jobId,
-      sessionId,
-      payload: { status: 'in_progress', resumedTaskId: tid },
+      sessionId: eventSessionId,
+      payload: {
+        status: updInProgress?.item?.status || 'in_progress',
+        resumedTaskId: tid,
+        ...(groupRow ? { groupId: groupRow.id } : {}),
+      },
     })
   }
 
   publishBotEvent({
     eventType: 'delegation.resumed',
-    itemId: state.itemId,
+    itemId: effectiveItemId,
     jobId: state.jobId,
-    sessionId,
-    payload: { taskId: tid, botId: state.botId, answer: answerText },
+    sessionId: eventSessionId,
+    payload: {
+      taskId: tid,
+      botId: state.botId,
+      answer: answerText,
+      ...(groupRow ? { groupId: groupRow.id } : {}),
+    },
   })
 
   if (state.jobId) {
@@ -620,6 +652,8 @@ export async function replyToDelegatedTask({
   }
 
   // 恢复多轮 Agent Loop 消息快照
+  const resumeGuard =
+    '主人已明确回复你上一轮的 ask_owner 追问，请直接基于主人回复完成最终交付，禁止再次调用 ask_owner。'
   let resumedMessages = null
   if (Array.isArray(state.messages) && state.messages.length > 0) {
     resumedMessages = state.messages.map((m) => ({ ...m }))
@@ -632,12 +666,20 @@ export async function replyToDelegatedTask({
         role: 'tool',
         tool_call_id: askCall.id,
         name: 'ask_owner',
-        content: JSON.stringify({ ok: true, answer: answerText }),
+        content: JSON.stringify({
+          ok: true,
+          answer: answerText,
+          instruction: resumeGuard,
+        }),
+      })
+      resumedMessages.push({
+        role: 'user',
+        content: resumeGuard,
       })
     } else {
       resumedMessages.push({
         role: 'user',
-        content: `【用户/主 Bot 回复】\n${answerText}`,
+        content: `【用户/主 Bot 回复】\n${answerText}\n\n${resumeGuard}`,
       })
     }
   }
@@ -646,6 +688,7 @@ export async function replyToDelegatedTask({
     state.context,
     `【子 Bot 追问】${state.question}`,
     `【用户/主 Bot 回复】${answerText}`,
+    resumeGuard,
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -658,9 +701,11 @@ export async function replyToDelegatedTask({
     depth: state.depth,
     callChain: state.callChain,
     maxDepth: overrides.maxDepth ?? DEFAULT_MAX_DELEGATION_DEPTH,
-    itemId: state.itemId,
+    itemId: effectiveItemId,
     jobId: state.jobId,
     sessionId,
+    groupId: resolvedGroupId,
+    recordDelegation: resolvedGroupId ? false : true,
     dshBaseUrl: dshBaseUrl || overrides.dshBaseUrl,
     gatewayUrl: gatewayUrl || overrides.gatewayUrl,
     internalToken: internalToken || overrides.internalToken,
@@ -680,20 +725,154 @@ export async function replyToDelegatedTask({
       updateBotJob(state.jobId, { status: 'done', result, error: '', finishedAt })
       publishBotEvent({
         eventType: 'job.completed',
-        itemId: state.itemId,
+        itemId: effectiveItemId,
         jobId: state.jobId,
-        sessionId,
+        sessionId: eventSessionId,
         payload: { jobId: state.jobId, summary: result.summary || '' },
       })
     } else {
       updateBotJob(state.jobId, { status: 'failed', result, error: result?.error || '续跑失败', finishedAt })
       publishBotEvent({
         eventType: 'job.failed',
-        itemId: state.itemId,
+        itemId: effectiveItemId,
         jobId: state.jobId,
-        sessionId,
+        sessionId: eventSessionId,
         payload: { jobId: state.jobId, error: result?.error || '续跑失败' },
       })
+    }
+  }
+
+  // 若来自群聊：将续跑回复落库到原群聊并推送 group.message SSE，同时推进关联 Item 状态
+  if (groupRow) {
+    const botName = resolveBotDisplayName(state.botId, result?.botName)
+    if (result?.status === 'needs_input') {
+      const nextQuestion = String(result.question || '').trim()
+      if (nextQuestion) {
+        try {
+          const askMsg = insertBotGroupMessage({
+            groupId: groupRow.id,
+            senderKind: 'bot',
+            senderId: state.botId,
+            senderName: botName,
+            content: nextQuestion,
+            metadata: {
+              resumedFromTaskId: tid,
+              taskId: result.taskId,
+              status: 'needs_input',
+              question: nextQuestion,
+              options: Array.isArray(result.options) ? result.options : [],
+              recommendedIndex: result.recommendedIndex ?? null,
+              ...(effectiveItemId != null ? { itemId: effectiveItemId } : {}),
+            },
+          })
+          publishBotEvent({
+            eventType: 'group.message',
+            sessionId: eventSessionId,
+            itemId: effectiveItemId,
+            jobId: state.jobId,
+            payload: { groupId: groupRow.id, message: askMsg },
+          })
+        } catch {
+          // 群聊追问落库失败不阻断返回
+        }
+      }
+    } else if (result?.ok) {
+      const replyText = String(result.output || result.card?.output || '').trim() || '已完成处理。'
+      let botMsg = null
+      try {
+        botMsg = insertBotGroupMessage({
+          groupId: groupRow.id,
+          senderKind: 'bot',
+          senderId: state.botId,
+          senderName: botName,
+          content: replyText,
+          metadata: {
+            resumedFromTaskId: tid,
+            ...(effectiveItemId != null ? { itemId: effectiveItemId } : {}),
+            ...(result.modelUsed ? { modelUsed: result.modelUsed } : {}),
+            ...(result.reasoning ? { reasoning: result.reasoning } : {}),
+            ...(Array.isArray(result.toolCalls) && result.toolCalls.length > 0 ? { toolCalls: result.toolCalls } : {}),
+            ...(Array.isArray(result.attachments) && result.attachments.length > 0 ? { attachments: result.attachments } : {}),
+          },
+        })
+        publishBotEvent({
+          eventType: 'group.message',
+          sessionId: eventSessionId,
+          itemId: effectiveItemId,
+          jobId: state.jobId,
+          payload: { groupId: groupRow.id, message: botMsg },
+        })
+      } catch {
+        // 群聊消息落库失败不阻断 Item 状态推进
+      }
+      if (effectiveItemId != null) {
+        const doneUpd = updateBotItem(effectiveItemId, { status: 'done' })
+        addBotItemComment({
+          itemId: effectiveItemId,
+          authorKind: 'bot',
+          authorId: state.botId,
+          body: replyText,
+        })
+        publishBotEvent({
+          eventType: 'item.updated',
+          itemId: effectiveItemId,
+          jobId: state.jobId,
+          sessionId: eventSessionId,
+          payload: {
+            status: doneUpd?.item?.status || 'done',
+            resumedTaskId: tid,
+            groupId: groupRow.id,
+            ...(botMsg?.id != null ? { messageId: botMsg.id } : {}),
+          },
+        })
+      }
+    } else {
+      const errMsg = String(result?.error || '续跑失败').trim()
+      try {
+        const errMsgRow = insertBotGroupMessage({
+          groupId: groupRow.id,
+          senderKind: 'bot',
+          senderId: state.botId,
+          senderName: botName,
+          content: `⚠️ 续跑失败：${errMsg}`,
+          metadata: {
+            resumedFromTaskId: tid,
+            failed: true,
+            error: errMsg,
+            ...(effectiveItemId != null ? { itemId: effectiveItemId } : {}),
+          },
+        })
+        publishBotEvent({
+          eventType: 'group.message',
+          sessionId: eventSessionId,
+          itemId: effectiveItemId,
+          jobId: state.jobId,
+          payload: { groupId: groupRow.id, message: errMsgRow },
+        })
+      } catch {
+        // 群聊错误消息落库失败不阻断 Item 状态更新
+      }
+      if (effectiveItemId != null) {
+        const failUpd = updateBotItem(effectiveItemId, { status: 'waiting' })
+        addBotItemComment({
+          itemId: effectiveItemId,
+          authorKind: 'system',
+          authorId: 'system',
+          body: `续跑失败（${tid}）：${errMsg}`,
+        })
+        publishBotEvent({
+          eventType: 'item.updated',
+          itemId: effectiveItemId,
+          jobId: state.jobId,
+          sessionId: eventSessionId,
+          payload: {
+            status: failUpd?.item?.status || 'waiting',
+            resumedTaskId: tid,
+            groupId: groupRow.id,
+            error: errMsg,
+          },
+        })
+      }
     }
   }
 
@@ -807,7 +986,10 @@ export async function runBotDag({
   const remaining = new Set(byId.keys())
   const inFlight = new Set()
   const semaphore = createSemaphore(maxConcurrency)
-  const resolvedGroupId = String(groupId || '').trim() || parseGroupIdFromSessionId(callerSessionId)
+  const resolvedGroupId =
+    String(groupId || '').trim() ||
+    parseGroupIdFromSessionId(sessionId) ||
+    parseGroupIdFromSessionId(callerSessionId)
   const dagFromBotId =
     (Array.isArray(callChain) && callChain.length > 0 ? String(callChain[callChain.length - 1] || '').trim() : '') ||
     parseBotIdFromSessionId(callerSessionId)

@@ -347,6 +347,84 @@ const groupBotHistoryCursor = new Map()
 /** @type {Map<string, Set<AbortController>>} */
 const activeGroupControllers = new Map()
 
+// 按 groupId:botId 维护单成员级活跃 AbortController 集合（支持单成员独立停止，与整群级联动）
+/** @type {Map<string, Set<{ controller: AbortController, turnId: string }>>} */
+const activeGroupMemberControllers = new Map()
+
+function memberControllerKey(groupId, botId) {
+  return `${groupId}:${botId}`
+}
+
+function registerGroupMemberController(groupId, botId, groupAbortController, turnId = '') {
+  const memberController = new AbortController()
+  const key = memberControllerKey(groupId, botId)
+  const entry = { controller: memberController, turnId: String(turnId || '') }
+  let set = activeGroupMemberControllers.get(key)
+  if (!set) {
+    set = new Set()
+    activeGroupMemberControllers.set(key, set)
+  }
+  set.add(entry)
+
+  const onGroupAbort = () => {
+    try {
+      if (!memberController.signal.aborted) {
+        memberController.abort(groupAbortController.signal.reason || new Error('user_stopped'))
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  if (groupAbortController) {
+    if (groupAbortController.signal.aborted) {
+      onGroupAbort()
+    } else {
+      groupAbortController.signal.addEventListener('abort', onGroupAbort, { once: true })
+    }
+  }
+
+  const cleanup = () => {
+    if (groupAbortController) {
+      try {
+        groupAbortController.signal.removeEventListener('abort', onGroupAbort)
+      } catch {
+        /* ignore */
+      }
+    }
+    const cur = activeGroupMemberControllers.get(key)
+    if (cur) {
+      cur.delete(entry)
+      if (cur.size === 0) activeGroupMemberControllers.delete(key)
+    }
+  }
+
+  return { memberController, cleanup }
+}
+
+function abortGroupMemberControllers(groupId, botId, reason = 'user_stopped') {
+  const key = memberControllerKey(groupId, botId)
+  const set = activeGroupMemberControllers.get(key)
+  let aborted = false
+  let turnId = ''
+  if (set && set.size > 0) {
+    const err = new Error(String(reason || 'user_stopped'))
+    for (const entry of [...set]) {
+      if (entry.turnId && !turnId) turnId = entry.turnId
+      try {
+        if (!entry.controller.signal.aborted) {
+          entry.controller.abort(err)
+          aborted = true
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    set.clear()
+    activeGroupMemberControllers.delete(key)
+  }
+  return { aborted, turnId }
+}
+
 const TEXT_ATTACHMENT_EXTS = new Set([
   'md', 'markdown', 'txt', 'log', 'json', 'csv', 'tsv',
   'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'py', 'go', 'rs',
@@ -568,6 +646,24 @@ export function stopBotGroup(groupId, { reason = 'user_stopped' } = {}) {
     set.clear()
     activeGroupControllers.delete(group.id)
   }
+  // 同步中止该群所有单成员级活跃 AbortController
+  const memberPrefix = `${group.id}:`
+  const err = new Error(String(reason || 'user_stopped'))
+  for (const [key, mset] of [...activeGroupMemberControllers.entries()]) {
+    if (!key.startsWith(memberPrefix)) continue
+    for (const entry of [...mset]) {
+      try {
+        if (!entry.controller.signal.aborted) {
+          entry.controller.abort(err)
+          stopped = true
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    mset.clear()
+    activeGroupMemberControllers.delete(key)
+  }
   publishBotEvent({
     eventType: 'group.stopped',
     sessionId: group.sessionId,
@@ -578,6 +674,135 @@ export function stopBotGroup(groupId, { reason = 'user_stopped' } = {}) {
     },
   })
   return { ok: true, groupId: group.id, stopped }
+}
+
+/**
+ * 单成员级停止：仅中止指定群内该 botId 的活跃 AbortController，不影响同群其他并发运行的 Bot。
+ */
+export function stopGroupMember(groupId, botId, { reason = 'user_stopped' } = {}) {
+  const group = getBotGroup(groupId)
+  if (!group) {
+    return { ok: false, statusCode: 404, error: `群聊不存在：${groupId}` }
+  }
+  const bid = String(botId || '').trim()
+  if (!bid) {
+    return { ok: false, statusCode: 400, error: '缺少 botId' }
+  }
+  const { turnId } = abortGroupMemberControllers(group.id, bid, reason)
+  publishBotEvent({
+    eventType: 'group.bot_stopped',
+    sessionId: group.sessionId,
+    payload: {
+      groupId: group.id,
+      botId: bid,
+      ...(turnId ? { turnId } : {}),
+      stopped: true,
+      reason: String(reason || 'user_stopped'),
+    },
+  })
+  return {
+    ok: true,
+    groupId: group.id,
+    botId: bid,
+    ...(turnId ? { turnId } : {}),
+    stopped: true,
+  }
+}
+
+/**
+ * 暂停群内指定成员：暂停期间不响应 @ 唤醒，也不被群主派活唤醒。
+ */
+export function pauseGroupMember(groupId, botId) {
+  const group = getBotGroup(groupId)
+  if (!group) {
+    return { ok: false, statusCode: 404, error: `群聊不存在：${groupId}` }
+  }
+  const bid = String(botId || '').trim()
+  if (!bid) {
+    return { ok: false, statusCode: 400, error: '缺少 botId' }
+  }
+  if (!group.memberBotIds.includes(bid)) {
+    return { ok: false, statusCode: 404, error: `成员不在该群聊中：${bid}` }
+  }
+  const nextPaused = [...new Set([...(group.pausedBotIds || []), bid])]
+  const updated = updateBotGroupRow(group.id, { pausedBotIds: nextPaused })
+  const fullGroup = { ...updated, members: resolveMemberExperts(updated.memberBotIds) }
+  publishBotEvent({
+    eventType: 'group.updated',
+    sessionId: updated.sessionId,
+    payload: {
+      groupId: updated.id,
+      group: fullGroup,
+    },
+  })
+  return { ok: true, group: fullGroup }
+}
+
+/**
+ * 恢复群内指定成员。
+ */
+export function resumeGroupMember(groupId, botId) {
+  const group = getBotGroup(groupId)
+  if (!group) {
+    return { ok: false, statusCode: 404, error: `群聊不存在：${groupId}` }
+  }
+  const bid = String(botId || '').trim()
+  if (!bid) {
+    return { ok: false, statusCode: 400, error: '缺少 botId' }
+  }
+  if (!group.memberBotIds.includes(bid)) {
+    return { ok: false, statusCode: 404, error: `成员不在该群聊中：${bid}` }
+  }
+  const nextPaused = (group.pausedBotIds || []).filter((id) => id !== bid)
+  const updated = updateBotGroupRow(group.id, { pausedBotIds: nextPaused })
+  const fullGroup = { ...updated, members: resolveMemberExperts(updated.memberBotIds) }
+  publishBotEvent({
+    eventType: 'group.updated',
+    sessionId: updated.sessionId,
+    payload: {
+      groupId: updated.id,
+      group: fullGroup,
+    },
+  })
+  return { ok: true, group: fullGroup }
+}
+
+/**
+ * 快速移出群内指定成员：同步从 memberBotIds 与 pausedBotIds 移除；
+ * 若被移出的是 defaultBotId，自动切换为剩余成员的第一个或空。
+ */
+export function removeGroupMember(groupId, botId) {
+  const group = getBotGroup(groupId)
+  if (!group) {
+    return { ok: false, statusCode: 404, error: `群聊不存在：${groupId}` }
+  }
+  const bid = String(botId || '').trim()
+  if (!bid) {
+    return { ok: false, statusCode: 400, error: '缺少 botId' }
+  }
+  if (!group.memberBotIds.includes(bid)) {
+    return { ok: false, statusCode: 404, error: `成员不在该群聊中：${bid}` }
+  }
+  abortGroupMemberControllers(group.id, bid, 'member_removed')
+  clearBotGroupHistoryCursorForBot(bid, group.id)
+  const nextMembers = group.memberBotIds.filter((id) => id !== bid)
+  const nextPaused = (group.pausedBotIds || []).filter((id) => id !== bid)
+  const nextDefaultBotId = group.defaultBotId === bid ? (nextMembers[0] || '') : group.defaultBotId
+  const updated = updateBotGroupRow(group.id, {
+    memberBotIds: nextMembers,
+    pausedBotIds: nextPaused,
+    defaultBotId: nextDefaultBotId,
+  })
+  const fullGroup = { ...updated, members: resolveMemberExperts(updated.memberBotIds) }
+  publishBotEvent({
+    eventType: 'group.updated',
+    sessionId: updated.sessionId,
+    payload: {
+      groupId: updated.id,
+      group: fullGroup,
+    },
+  })
+  return { ok: true, group: fullGroup, removedBotId: bid }
 }
 
 function historyCursorKey(groupId, botId) {
@@ -929,14 +1154,16 @@ export async function sendBotGroupMessage({
   const hubBotId = group.defaultBotId || group.memberBotIds[0] || ''
   const hubExpert = group.members.find((m) => m.id === hubBotId)
   const hubLabel = hubExpert?.name ? `${hubExpert.name}（@${hubBotId}）` : `@${hubBotId}`
+  const pausedBotSet = new Set(Array.isArray(group.pausedBotIds) ? group.pausedBotIds : [])
 
-  // 决定首轮唤醒的 Bot 列表：有 @ 则仅唤醒被 @ 的 Bot；否则唤醒群主（Hub）
-  const initialTargets =
+  // 决定首轮唤醒的 Bot 列表：有 @ 则仅唤醒被 @ 的 Bot；否则唤醒群主（Hub）；自动跳过已暂停成员
+  const rawInitialTargets =
     mentions.length > 0
       ? mentions
       : hubBotId
         ? [hubBotId]
         : []
+  const initialTargets = rawInitialTargets.filter((id) => !pausedBotSet.has(id))
 
   const parsedRelayDepth =
     maxRelayDepth === undefined || maxRelayDepth === null || maxRelayDepth === ''
@@ -1041,6 +1268,13 @@ export async function sendBotGroupMessage({
           const collectedToolCalls = []
           const collectedToolCallById = new Map()
 
+          const { memberController, cleanup: cleanupMemberController } = registerGroupMemberController(
+            group.id,
+            current.botId,
+            groupAbortController,
+            turnId,
+          )
+
           let res
           try {
             res = await delegateToBot({
@@ -1051,7 +1285,7 @@ export async function sendBotGroupMessage({
               sessionId: botSessionId,
               groupId: group.id,
               recordDelegation: false,
-              signal: groupAbortController.signal,
+              signal: memberController.signal,
               ...(normalizedModelOverride ? { modelOverride: normalizedModelOverride } : {}),
               ...(dshBaseUrl ? { dshBaseUrl } : {}),
               ...(internalToken ? { internalToken } : {}),
@@ -1175,10 +1409,12 @@ export async function sendBotGroupMessage({
             const cause = err?.cause
             const code = cause && typeof cause === 'object' && cause.code ? ` [${cause.code}]` : ''
             res = { ok: false, error: `${baseMsg}${code}` }
+          } finally {
+            cleanupMemberController()
           }
 
-          // 若群已被用户手动停止且当前 Bot 未成功产出，跳过错误消息落库
-          if (groupAbortController.signal.aborted && !res?.ok) {
+          // 若群或当前成员已被用户手动停止且当前 Bot 未成功产出，跳过错误消息落库
+          if ((groupAbortController.signal.aborted || memberController.signal.aborted) && !res?.ok) {
             return null
           }
 
@@ -1340,6 +1576,7 @@ export async function sendBotGroupMessage({
             const dispatchedTargets = []
             for (const targetBotId of nextMentions) {
               if (targetBotId === hubBotId) continue
+              if (pausedBotSet.has(targetBotId)) continue
               const targetExpert = group.members.find((m) => m.id === targetBotId)
               const targetSessionId = makeGroupBotSessionId(group, targetBotId)
               dispatchedTargets.push({
@@ -1383,6 +1620,7 @@ export async function sendBotGroupMessage({
       if (
         nextLayer.length === 0 &&
         hubBotId &&
+        !pausedBotSet.has(hubBotId) &&
         succeededWorkers.length > 0 &&
         maxWorkerDepth < resolvedMaxRelayDepth
       ) {
@@ -1546,6 +1784,12 @@ export async function retryBotGroupMessage({
     activeGroupControllers.set(group.id, controllerSet)
   }
   controllerSet.add(groupAbortController)
+  const { memberController, cleanup: cleanupMemberController } = registerGroupMemberController(
+    group.id,
+    targetBotId,
+    groupAbortController,
+    turnId,
+  )
 
   let collectedReasoning = ''
   const collectedToolCalls = []
@@ -1560,7 +1804,7 @@ export async function retryBotGroupMessage({
       jobId,
       sessionId: botSessionId,
       recordDelegation: false,
-      signal: groupAbortController.signal,
+      signal: memberController.signal,
       ...(effectiveModelOverride ? { modelOverride: effectiveModelOverride } : {}),
       ...(dshBaseUrl ? { dshBaseUrl } : {}),
       ...(internalToken ? { internalToken } : {}),
@@ -1689,6 +1933,7 @@ export async function retryBotGroupMessage({
     const code = cause && typeof cause === 'object' && cause.code ? ` [${cause.code}]` : ''
     res = { ok: false, error: `${baseMsg}${code}` }
   } finally {
+    cleanupMemberController()
     const set = activeGroupControllers.get(group.id)
     if (set) {
       set.delete(groupAbortController)

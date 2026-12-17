@@ -4,9 +4,11 @@ import {
   AlertTriangle,
   ArrowUp,
   ArrowUpRight,
+  AtSign,
   Bot,
   Check,
   ChevronDown,
+  ChevronsRight,
   Copy,
   Eraser,
   FileText,
@@ -14,15 +16,20 @@ import {
   ListPlus,
   Loader2,
   MessageSquarePlus,
+  PanelRightClose,
+  PanelRightOpen,
   Paperclip,
+  Pause,
+  PauseCircle,
+  Play,
   Plus,
   Reply,
   RotateCw,
   Square,
   Trash2,
   Upload,
+  UserMinus,
   UserPlus,
-  Users,
   X,
 } from 'lucide-react'
 import type { CreativeExpert } from '../creative/expertTypes'
@@ -39,11 +46,15 @@ import {
   mergeBotGroupMessages,
   normalizeBotGroupMessage,
   normalizeGroupSenderKind,
+  pauseGroupMemberApi,
   promoteGroupMessageToItemApi,
+  removeGroupMemberApi,
+  resumeGroupMemberApi,
   retryGroupMessageApi,
   saveGroupMessageToArtifactApi,
   sendBotGroupMessageApi,
   stopGroupChatApi,
+  stopGroupMemberApi,
   updateBotGroupApi,
   uploadGroupAttachmentApi,
 } from './botP1Api'
@@ -70,6 +81,7 @@ import './botP2.css'
 
 const MAX_RELAY_DEPTH = 3
 const MEMBER_SESSIONS_CACHE_TTL_MS = 15_000
+const MEMBERS_COLLAPSED_STORAGE_KEY = 'sb_bot_group_members_collapsed'
 
 type ActiveConversation =
   | { kind: 'group'; groupId: string }
@@ -179,8 +191,15 @@ export default function BotGroupChat({
   const [loadingMessages, setLoadingMessages] = useState(false)
   const [error, setError] = useState('')
 
-  // 窄屏成员抽屉
+  // 窄屏成员抽屉 & 桌面端右侧成员栏折叠（持久化至 localStorage）
   const [membersDrawerOpen, setMembersDrawerOpen] = useState(false)
+  const [membersCollapsed, setMembersCollapsed] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem(MEMBERS_COLLAPSED_STORAGE_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
   const [groupListOpen, setGroupListOpen] = useState(false)
 
   // 发送与流式/插话控制
@@ -251,6 +270,13 @@ export default function BotGroupChat({
   const [clearGroupTarget, setClearGroupTarget] = useState<BotGroup | null>(null)
   const [clearingGroup, setClearingGroup] = useState(false)
   const [clearGroupError, setClearGroupError] = useState('')
+
+  // 成员快捷操作态 & 移出成员二次确认弹窗（禁止 window.confirm）
+  const [stoppingBotIds, setStoppingBotIds] = useState<Record<string, boolean>>({})
+  const [togglingPauseBotIds, setTogglingPauseBotIds] = useState<Record<string, boolean>>({})
+  const [removeMemberTarget, setRemoveMemberTarget] = useState<BotGroupMember | null>(null)
+  const [removingMember, setRemovingMember] = useState(false)
+  const [removeMemberError, setRemoveMemberError] = useState('')
 
   // 转为 Item 轻量确认弹窗
   const [promoteTarget, setPromoteTarget] = useState<BotGroupMessage | null>(null)
@@ -511,6 +537,34 @@ export default function BotGroupChat({
       }
       if (eventType === 'group.deleted') {
         handleGroupDeletedPayload(payload as { groupId?: string })
+        return
+      }
+      if (eventType === 'group.updated') {
+        const rawGroup =
+          payload.group && typeof payload.group === 'object'
+            ? (payload.group as BotGroup)
+            : typeof payload.id === 'string' && Array.isArray(payload.memberBotIds)
+              ? (payload as unknown as BotGroup)
+              : null
+        if (rawGroup?.id) {
+          setGroups((prev) =>
+            prev.map((g) =>
+              g.id === rawGroup.id
+                ? {
+                    ...g,
+                    ...rawGroup,
+                    memberBotIds: Array.isArray(rawGroup.memberBotIds)
+                      ? rawGroup.memberBotIds
+                      : g.memberBotIds,
+                    pausedBotIds: Array.isArray(rawGroup.pausedBotIds)
+                      ? rawGroup.pausedBotIds
+                      : g.pausedBotIds,
+                    members: Array.isArray(rawGroup.members) ? rawGroup.members : g.members,
+                  }
+                : g,
+            ),
+          )
+        }
         return
       }
       if (eventType === 'group.cleared') {
@@ -775,6 +829,37 @@ export default function BotGroupChat({
         return
       }
 
+      if (eventType === 'group.bot_stopped') {
+        const botId = String(payload.botId || '').trim()
+        if (!evGroupId || !botId) return
+        const turnId = String(payload.turnId || '').trim()
+        setStreamingDrafts((prev) => {
+          const next = { ...prev }
+          let changed = false
+          for (const [k, d] of Object.entries(next)) {
+            if (
+              d.groupId === evGroupId &&
+              d.botId === botId &&
+              (!turnId || d.turnId === turnId || d.turnId === 'default')
+            ) {
+              delete next[k]
+              changed = true
+            }
+          }
+          return changed ? next : prev
+        })
+        if (evGroupId === activeGroupIdRef.current) {
+          setBusyBotIds((prev) => prev.filter((id) => id !== botId))
+          setStoppingBotIds((prev) => {
+            if (!prev[botId]) return prev
+            const next = { ...prev }
+            delete next[botId]
+            return next
+          })
+        }
+        return
+      }
+
       if (eventType === 'group.stopped') {
         if (!evGroupId) return
         setStreamingDrafts((prev) => {
@@ -808,7 +893,13 @@ export default function BotGroupChat({
     workingCount,
     needsYouCount,
     streamingByJobId,
-  } = useGroupBotActivity(activeGroup, messages, activeStreamingDrafts, busyBotIds)
+  } = useGroupBotActivity(
+    activeGroup,
+    messages,
+    activeStreamingDrafts,
+    busyBotIds,
+    activeGroup?.pausedBotIds,
+  )
 
   const allBotsRef = useRef<BotProfile[]>(allBots)
   allBotsRef.current = allBots
@@ -982,6 +1073,10 @@ export default function BotGroupChat({
         setMentionOpen(false)
         return
       }
+      if (removeMemberTarget && !removingMember) {
+        setRemoveMemberTarget(null)
+        return
+      }
       if (clearGroupTarget && !clearingGroup) {
         setClearGroupTarget(null)
         return
@@ -1008,7 +1103,101 @@ export default function BotGroupChat({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [lightboxImage, tasksPopoverOpen, mentionOpen, clearGroupTarget, clearingGroup, deleteGroupTarget, deletingGroup, quickBotOpen, quickBotSaving, promoteTarget, groupModalMode, membersDrawerOpen])
+  }, [lightboxImage, tasksPopoverOpen, mentionOpen, removeMemberTarget, removingMember, clearGroupTarget, clearingGroup, deleteGroupTarget, deletingGroup, quickBotOpen, quickBotSaving, promoteTarget, groupModalMode, membersDrawerOpen])
+
+  const handleToggleMembersPanel = useCallback(() => {
+    if (typeof window !== 'undefined' && window.innerWidth <= 1100) {
+      setMembersDrawerOpen((v) => !v)
+      return
+    }
+    setMembersCollapsed((prev) => {
+      const next = !prev
+      try {
+        window.localStorage.setItem(MEMBERS_COLLAPSED_STORAGE_KEY, next ? '1' : '0')
+      } catch {
+        // ignore storage quota / privacy mode errors
+      }
+      return next
+    })
+  }, [])
+
+  const handleMentionMember = useCallback((member: BotGroupMember) => {
+    const token = `@${member.name} `
+    setDraft((prev) => {
+      if (!prev) return token
+      const needsSpace = !/\s$/.test(prev)
+      return `${prev}${needsSpace ? ' ' : ''}${token}`
+    })
+    setMembersDrawerOpen(false)
+    requestAnimationFrame(() => {
+      const el = inputRef.current
+      if (el) {
+        el.focus()
+        const len = el.value.length
+        el.setSelectionRange(len, len)
+      }
+    })
+  }, [])
+
+  const handleStopMember = useCallback(
+    async (member: BotGroupMember) => {
+      if (!activeGroup || stoppingBotIds[member.id]) return
+      setStoppingBotIds((prev) => ({ ...prev, [member.id]: true }))
+      try {
+        await stopGroupMemberApi(activeGroup.id, member.id)
+      } catch (e: unknown) {
+        setError(e instanceof Error ? e.message : String(e))
+      } finally {
+        setStoppingBotIds((prev) => {
+          const next = { ...prev }
+          delete next[member.id]
+          return next
+        })
+      }
+    },
+    [activeGroup, stoppingBotIds],
+  )
+
+  const handleTogglePauseMember = useCallback(
+    async (member: BotGroupMember, currentlyPaused: boolean) => {
+      if (!activeGroup || togglingPauseBotIds[member.id]) return
+      setTogglingPauseBotIds((prev) => ({ ...prev, [member.id]: true }))
+      try {
+        const updated = currentlyPaused
+          ? await resumeGroupMemberApi(activeGroup.id, member.id)
+          : await pauseGroupMemberApi(activeGroup.id, member.id)
+        if (updated?.id) {
+          setGroups((prev) => prev.map((g) => (g.id === updated.id ? { ...g, ...updated } : g)))
+        }
+      } catch (e: unknown) {
+        setError(e instanceof Error ? e.message : String(e))
+      } finally {
+        setTogglingPauseBotIds((prev) => {
+          const next = { ...prev }
+          delete next[member.id]
+          return next
+        })
+      }
+    },
+    [activeGroup, togglingPauseBotIds],
+  )
+
+  const handleConfirmRemoveMember = useCallback(async () => {
+    if (!activeGroup || !removeMemberTarget || removingMember) return
+    setRemovingMember(true)
+    setRemoveMemberError('')
+    try {
+      const updated = await removeGroupMemberApi(activeGroup.id, removeMemberTarget.id)
+      if (updated?.id) {
+        setGroups((prev) => prev.map((g) => (g.id === updated.id ? { ...g, ...updated } : g)))
+      }
+      setRemoveMemberTarget(null)
+    } catch (e: unknown) {
+      setRemoveMemberError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setRemovingMember(false)
+    }
+  }, [activeGroup, removeMemberTarget, removingMember])
 
   // 计算过滤后的 @Bot 候选
   const mentionCandidates = useMemo(() => {
@@ -2006,11 +2195,13 @@ export default function BotGroupChat({
                 </button>
                 <button
                   type="button"
-                  className="bot-gc-members-toggle"
-                  onClick={() => setMembersDrawerOpen((v) => !v)}
+                  className={`bot-gc-members-toggle ${!membersCollapsed ? 'is-panel-open' : ''}`}
+                  onClick={handleToggleMembersPanel}
+                  aria-expanded={!membersCollapsed}
+                  title={membersCollapsed ? '展开右侧成员栏' : '收起右侧成员栏'}
                 >
-                  <Users size={15} />
-                  <span>群成员</span>
+                  {membersCollapsed ? <PanelRightOpen size={15} /> : <PanelRightClose size={15} />}
+                  <span>{membersCollapsed ? '展开成员' : '收起成员'}</span>
                 </button>
               </>
             )}
@@ -2648,39 +2839,71 @@ export default function BotGroupChat({
         )}
       </section>
 
-      {/* 右侧成员与职责栏 260px（仅群聊视图展示，单 Bot 会话时隐藏） */}
+      {/* 右侧群成员栏 256px（Orca 极简扁平列表，仅群聊视图展示） */}
       {!isBotMode && (
-      <aside className={`bot-gc-members ${membersDrawerOpen ? 'is-open' : ''}`} aria-label="群成员与职责">
-        <div className="bot-gc-members-head">
-          <span>群成员与职责</span>
-          <div className="bot-gc-members-head-actions">
+      <aside
+        className={`bot-gc-members orca-members-panel ${membersDrawerOpen ? 'is-open' : ''} ${membersCollapsed ? 'is-collapsed' : ''}`}
+        aria-label="群成员"
+      >
+        <div className="bot-gc-members-head orca-members-head">
+          <div className="orca-members-head-title">
+            <span className="orca-members-heading">群成员</span>
             {activeGroup && (
-              <button type="button" className="bot-gc-add-member-btn" onClick={openEditModal}>
-                <UserPlus size={13} />
-                <span>+ 添加/移除</span>
+              <span className="orca-members-count">· {activeGroup.members.length}</span>
+            )}
+            {activeGroup && (() => {
+              const workingCount = activeGroup.members.filter((m) => {
+                const k = activityByBotId[m.id]?.kind
+                return k === 'streaming' || k === 'background' || busyBotIds.includes(m.id)
+              }).length
+              return workingCount > 0 ? (
+                <span className="orca-members-working">· {workingCount} 工作中</span>
+              ) : null
+            })()}
+          </div>
+          <div className="bot-gc-members-head-actions orca-members-head-actions">
+            {activeGroup && (
+              <button
+                type="button"
+                className="orca-members-head-btn"
+                onClick={openEditModal}
+                title="管理群成员"
+                aria-label="管理群成员"
+              >
+                <Plus size={14} aria-hidden="true" />
               </button>
             )}
             <button
               type="button"
-              className="bot-gc-drawer-close"
-              onClick={() => setMembersDrawerOpen(false)}
-              aria-label="关闭成员栏"
+              className="orca-members-head-btn"
+              onClick={handleToggleMembersPanel}
+              title="收起成员栏"
+              aria-label="收起成员栏"
             >
-              <X size={15} />
+              <ChevronsRight size={14} aria-hidden="true" />
             </button>
           </div>
         </div>
-        <div className="bot-gc-members-list">
+        <div className="bot-gc-members-list orca-members-list">
           {!activeGroup ? (
             <div className="bot-gc-empty">未选择群聊</div>
           ) : (
             activeGroup.members.map((m) => {
               const isDefault = activeGroup.defaultBotId === m.id
+              const isPaused = (activeGroup.pausedBotIds || []).includes(m.id)
+              const isStoppingThis = Boolean(stoppingBotIds[m.id])
+              const isTogglingPause = Boolean(togglingPauseBotIds[m.id])
+              const canRemove = !isDefault && activeGroup.members.length > 1
+              const removeDisabledReason = isDefault
+                ? '默认主 Bot 不可直接移出，请先在成员管理中更换主 Bot'
+                : activeGroup.members.length <= 1
+                  ? '群聊至少需保留 1 名成员'
+                  : `将 ${m.name} 移出本群`
               const activity: GroupBotActivity = activityByBotId[m.id] || {
                 botId: m.id,
-                kind: busyBotIds.includes(m.id) ? 'streaming' : 'idle',
-                label: busyBotIds.includes(m.id) ? '群聊思考中' : '空闲',
-                detail: busyBotIds.includes(m.id) ? '群聊思考中' : '空闲',
+                kind: busyBotIds.includes(m.id) ? 'streaming' : isPaused ? 'paused' : 'idle',
+                label: busyBotIds.includes(m.id) ? '群聊思考中' : isPaused ? '已暂停' : '空闲',
+                detail: busyBotIds.includes(m.id) ? '群聊思考中' : isPaused ? '已暂停' : '空闲',
               }
               const canDrill =
                 activity.kind === 'streaming' ||
@@ -2699,7 +2922,7 @@ export default function BotGroupChat({
               return (
                 <div
                   key={m.id}
-                  className={`bot-gc-member-row is-act-${activity.kind} ${canDrill ? 'is-clickable' : ''}`}
+                  className={`bot-gc-member-row orca-member-row is-act-${activity.kind} ${isPaused ? 'is-paused' : ''} ${canDrill ? 'is-clickable' : ''}`}
                   role={canDrill ? 'button' : undefined}
                   tabIndex={canDrill ? 0 : undefined}
                   title={
@@ -2717,36 +2940,103 @@ export default function BotGroupChat({
                     }
                   }}
                 >
-                  <span className="bot-gc-member-avatar">{avatarChar(m.name, m.id)}</span>
-                  <div className="bot-gc-member-info">
-                    <div className="bot-gc-member-top">
-                      <span className="bot-gc-member-name">{m.name}</span>
-                      {isDefault && <span className="bot-gc-default-tag">主</span>}
-                      {canDrill && (
-                        <ArrowUpRight
-                          size={12}
-                          className="bot-gc-member-drill-ico"
-                          aria-hidden="true"
-                        />
+                  <div className="orca-member-avatar-wrap">
+                    <span className="bot-gc-member-avatar orca-member-avatar">
+                      {avatarChar(m.name, m.id)}
+                    </span>
+                    <span
+                      className={`orca-member-status-dot is-${activity.kind}`}
+                      aria-hidden="true"
+                    />
+                  </div>
+                  <div className="bot-gc-member-info orca-member-info">
+                    <div className="bot-gc-member-top orca-member-top">
+                      <span className="bot-gc-member-name orca-member-name">{m.name}</span>
+                      {isDefault && <span className="orca-member-badge is-owner">群主</span>}
+                      {isPaused && (
+                        <span className="orca-member-badge is-paused" title="该成员已暂停自动响应">
+                          已暂停
+                        </span>
                       )}
                     </div>
-                    <div className="bot-gc-member-desc">{m.description || m.id}</div>
                     <div
-                      className={`bot-gc-member-activity is-${activity.kind}`}
+                      className={`orca-member-activity is-${activity.kind}`}
                       title={activity.detail}
                     >
-                      <span
-                        className={`bot-gc-act-dot is-${activity.kind}`}
-                        aria-hidden="true"
-                      />
-                      {activity.kind === 'streaming' && (
-                        <Loader2 size={11} className="bp2-spin" aria-hidden="true" />
-                      )}
-                      {activity.kind === 'needs_you' && (
-                        <AlertTriangle size={11} aria-hidden="true" />
-                      )}
-                      <span className="bot-gc-member-activity-text">{activity.detail}</span>
+                      <span className="orca-member-activity-text">{activity.detail}</span>
                     </div>
+                  </div>
+                  <div
+                    className="orca-member-actions"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="orca-member-hover-actions">
+                      <button
+                        type="button"
+                        className="orca-member-icon-btn"
+                        title={`@${m.name}`}
+                        aria-label={`@${m.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          handleMentionMember(m)
+                        }}
+                      >
+                        <AtSign size={12} aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        className={`orca-member-icon-btn ${isPaused ? 'is-resume' : ''}`}
+                        disabled={isTogglingPause}
+                        title={isPaused ? `恢复 ${m.name} 参与群聊` : `暂停 ${m.name} 参与群聊`}
+                        aria-label={isPaused ? `恢复 ${m.name}` : `暂停 ${m.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void handleTogglePauseMember(m, isPaused)
+                        }}
+                      >
+                        {isTogglingPause ? (
+                          <Loader2 size={12} className="bp2-spin" aria-hidden="true" />
+                        ) : isPaused ? (
+                          <Play size={11} aria-hidden="true" />
+                        ) : (
+                          <Pause size={11} aria-hidden="true" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        className="orca-member-icon-btn is-remove"
+                        disabled={!canRemove}
+                        title={removeDisabledReason}
+                        aria-label={removeDisabledReason}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          if (!canRemove) return
+                          setRemoveMemberError('')
+                          setRemoveMemberTarget(m)
+                        }}
+                      >
+                        <X size={12} aria-hidden="true" />
+                      </button>
+                    </div>
+                    {activity.kind === 'streaming' && (
+                      <button
+                        type="button"
+                        className="orca-member-icon-btn is-stop"
+                        disabled={isStoppingThis}
+                        title={`停止 ${m.name} 当前发言`}
+                        aria-label={`停止 ${m.name} 当前发言`}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void handleStopMember(m)
+                        }}
+                      >
+                        {isStoppingThis ? (
+                          <Loader2 size={12} className="bp2-spin" aria-hidden="true" />
+                        ) : (
+                          <Square size={10} fill="currentColor" aria-hidden="true" />
+                        )}
+                      </button>
+                    )}
                   </div>
                 </div>
               )
@@ -3005,6 +3295,69 @@ export default function BotGroupChat({
                 onClick={() => void handleQuickCreateBot()}
               >
                 {quickBotSaving ? '创建中…' : '创建并加入候选'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 移出群成员二次确认弹窗（禁止 window.confirm） */}
+      {removeMemberTarget && activeGroup && (
+        <div
+          className="bot-modal-backdrop"
+          role="presentation"
+          onClick={() => {
+            if (!removingMember) setRemoveMemberTarget(null)
+          }}
+        >
+          <div
+            className="bot-modal"
+            style={{ width: 420 }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="确认移出群成员"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bot-modal-head">
+              <h3>确认移出群成员</h3>
+              <button
+                type="button"
+                className="bot-icon-btn"
+                disabled={removingMember}
+                onClick={() => setRemoveMemberTarget(null)}
+                aria-label="关闭"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="bot-modal-body">
+              <p className="bot-confirm-text">
+                确定要将 <strong>{removeMemberTarget.name}</strong> 从群聊{' '}
+                <strong>{activeGroup.name}</strong> 中移出吗？移出后可随时通过「添加/移除」重新邀请。
+              </p>
+              {removeMemberError && <div className="bot-form-error">{removeMemberError}</div>}
+            </div>
+            <div className="bot-modal-foot">
+              <button
+                type="button"
+                className="bot-btn-ghost"
+                disabled={removingMember}
+                onClick={() => setRemoveMemberTarget(null)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="bp2-btn bp2-btn-danger"
+                disabled={removingMember}
+                onClick={() => void handleConfirmRemoveMember()}
+              >
+                {removingMember ? (
+                  <Loader2 size={13} className="bp2-spin" />
+                ) : (
+                  <UserMinus size={13} />
+                )}
+                <span>{removingMember ? '移出中…' : '确认移出'}</span>
               </button>
             </div>
           </div>

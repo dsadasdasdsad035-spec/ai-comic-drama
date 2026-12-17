@@ -164,6 +164,7 @@ function initSchema(db) {
       id              TEXT PRIMARY KEY,
       name            TEXT NOT NULL,
       member_bot_ids  TEXT NOT NULL DEFAULT '[]',
+      paused_bot_ids  TEXT NOT NULL DEFAULT '[]',
       default_bot_id  TEXT NOT NULL DEFAULT '',
       session_id      TEXT NOT NULL DEFAULT '',
       created_at      TEXT NOT NULL,
@@ -294,6 +295,11 @@ function initSchema(db) {
   }
   try {
     db.exec('ALTER TABLE bot_group_messages ADD COLUMN reply_to_message_id INTEGER DEFAULT NULL')
+  } catch {
+    // 列已存在时忽略
+  }
+  try {
+    db.exec("ALTER TABLE bot_group_chats ADD COLUMN paused_bot_ids TEXT NOT NULL DEFAULT '[]'")
   } catch {
     // 列已存在时忽略
   }
@@ -1138,10 +1144,12 @@ export function listBotTriggerRuns(triggerId = '', { limit = 50 } = {}) {
 
 function mapGroupRow(row) {
   if (!row) return null
+  const parsedPaused = safeJsonParse(row.paused_bot_ids, [])
   return {
     id: row.id,
     name: row.name,
     memberBotIds: safeJsonParse(row.member_bot_ids, []),
+    pausedBotIds: Array.isArray(parsedPaused) ? parsedPaused : [],
     defaultBotId: row.default_bot_id || '',
     sessionId: row.session_id || '',
     createdAt: row.created_at,
@@ -1149,16 +1157,20 @@ function mapGroupRow(row) {
   }
 }
 
-export function createBotGroupRow({ id, name, memberBotIds = [], defaultBotId = '', sessionId = '' } = {}) {
+export function createBotGroupRow({ id, name, memberBotIds = [], pausedBotIds = [], defaultBotId = '', sessionId = '' } = {}) {
   const db = getBotDb()
   const ts = nowIso()
   const gid = String(id || `grp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`).trim()
   const members = Array.isArray(memberBotIds) ? [...new Set(memberBotIds.map((x) => String(x || '').trim()).filter(Boolean))] : []
+  const memberSet = new Set(members)
+  const paused = Array.isArray(pausedBotIds)
+    ? [...new Set(pausedBotIds.map((x) => String(x || '').trim()).filter((x) => x && memberSet.has(x)))]
+    : []
   const defBot = String(defaultBotId || members[0] || '').trim()
   db.prepare(
-    `INSERT INTO bot_group_chats (id, name, member_bot_ids, default_bot_id, session_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  ).run(gid, String(name || '多 Bot 协作群').trim(), JSON.stringify(members), defBot, String(sessionId || ''), ts, ts)
+    `INSERT INTO bot_group_chats (id, name, member_bot_ids, paused_bot_ids, default_bot_id, session_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(gid, String(name || '多 Bot 协作群').trim(), JSON.stringify(members), JSON.stringify(paused), defBot, String(sessionId || ''), ts, ts)
   return getBotGroupRow(gid)
 }
 
@@ -1176,7 +1188,7 @@ export function listBotGroupRows() {
   return rows.map(mapGroupRow)
 }
 
-export function updateBotGroupRow(groupId, { name, memberBotIds, defaultBotId } = {}) {
+export function updateBotGroupRow(groupId, { name, memberBotIds, defaultBotId, pausedBotIds } = {}) {
   const gid = String(groupId || '').trim()
   const current = getBotGroupRow(gid)
   if (!current) return null
@@ -1186,11 +1198,17 @@ export function updateBotGroupRow(groupId, { name, memberBotIds, defaultBotId } 
     memberBotIds !== undefined
       ? [...new Set((Array.isArray(memberBotIds) ? memberBotIds : []).map((x) => String(x || '').trim()).filter(Boolean))]
       : current.memberBotIds
+  const nextMemberSet = new Set(nextMembers)
+  const rawPaused =
+    pausedBotIds !== undefined
+      ? (Array.isArray(pausedBotIds) ? pausedBotIds : [])
+      : (Array.isArray(current.pausedBotIds) ? current.pausedBotIds : [])
+  const nextPaused = [...new Set(rawPaused.map((x) => String(x || '').trim()).filter((x) => x && nextMemberSet.has(x)))]
   const nextDefault =
     defaultBotId !== undefined ? String(defaultBotId || '').trim() : current.defaultBotId || nextMembers[0] || ''
   db.prepare(
-    'UPDATE bot_group_chats SET name = ?, member_bot_ids = ?, default_bot_id = ?, updated_at = ? WHERE id = ?',
-  ).run(nextName, JSON.stringify(nextMembers), nextDefault, nowIso(), gid)
+    'UPDATE bot_group_chats SET name = ?, member_bot_ids = ?, paused_bot_ids = ?, default_bot_id = ?, updated_at = ? WHERE id = ?',
+  ).run(nextName, JSON.stringify(nextMembers), JSON.stringify(nextPaused), nextDefault, nowIso(), gid)
   return getBotGroupRow(gid)
 }
 

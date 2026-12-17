@@ -555,6 +555,68 @@ export async function stopGroupChatApi(
   }
 }
 
+export async function stopGroupMemberApi(
+  groupId: string,
+  botId: string,
+): Promise<{ ok: boolean; stopped?: boolean; groupId?: string; botId?: string }> {
+  const j = await readJson(
+    await fetch(
+      `/api/bots/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(botId)}/stop`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      },
+    ),
+  )
+  return {
+    ok: true,
+    stopped: Boolean(j.stopped ?? true),
+    groupId: typeof j.groupId === 'string' ? j.groupId : groupId,
+    botId: typeof j.botId === 'string' ? j.botId : botId,
+  }
+}
+
+export async function pauseGroupMemberApi(groupId: string, botId: string): Promise<BotGroup> {
+  const j = await readJson(
+    await fetch(
+      `/api/bots/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(botId)}/pause`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      },
+    ),
+  )
+  return j.group as BotGroup
+}
+
+export async function resumeGroupMemberApi(groupId: string, botId: string): Promise<BotGroup> {
+  const j = await readJson(
+    await fetch(
+      `/api/bots/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(botId)}/resume`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      },
+    ),
+  )
+  return j.group as BotGroup
+}
+
+export async function removeGroupMemberApi(groupId: string, botId: string): Promise<BotGroup> {
+  const j = await readJson(
+    await fetch(
+      `/api/bots/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(botId)}`,
+      {
+        method: 'DELETE',
+      },
+    ),
+  )
+  return j.group as BotGroup
+}
+
 export async function uploadGroupAttachmentApi(
   groupId: string,
   file: File,
