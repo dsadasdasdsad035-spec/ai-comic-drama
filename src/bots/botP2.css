@@ -770,6 +770,10 @@
   justify-content: flex-end;
 }
 
+.bp2-artifact-drawer-backdrop {
+  z-index: 65;
+}
+
 .bp2-drawer {
   width: 480px;
   max-width: 100vw;

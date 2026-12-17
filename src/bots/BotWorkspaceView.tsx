@@ -205,6 +205,16 @@ export default function BotWorkspaceView() {
         />
       )}
 
+      <BotSessionDrawer
+        bot={sessionDrawerBot}
+        initialSessionId={sessionDrawerInitialSessionId}
+        onClose={() => {
+          setSessionDrawerBot(null)
+          setSessionDrawerInitialSessionId(null)
+        }}
+        onOpenArtifact={handleOpenArtifact}
+      />
+
       <ArtifactDrawer
         open={artifactDrawerOpen}
         initialArtifactId={selectedArtifactId}
@@ -214,16 +224,6 @@ export default function BotWorkspaceView() {
           setSelectedArtifactId(null)
           refreshArtifactCount()
         }}
-      />
-
-      <BotSessionDrawer
-        bot={sessionDrawerBot}
-        initialSessionId={sessionDrawerInitialSessionId}
-        onClose={() => {
-          setSessionDrawerBot(null)
-          setSessionDrawerInitialSessionId(null)
-        }}
-        onOpenArtifact={handleOpenArtifact}
       />
     </div>
   )

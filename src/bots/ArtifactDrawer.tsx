@@ -302,7 +302,7 @@ export const ArtifactDrawer: React.FC<ArtifactDrawerProps> = ({
 
   return (
     <div
-      className="bp2-drawer-backdrop"
+      className="bp2-drawer-backdrop bp2-artifact-drawer-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label="Artifact 交付物抽屉"
