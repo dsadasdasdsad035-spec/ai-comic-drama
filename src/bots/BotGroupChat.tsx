@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
+  AlertCircle,
   AlertTriangle,
+  ArrowLeft,
   ArrowUp,
   ArrowUpRight,
   AtSign,
@@ -15,6 +17,7 @@ import {
   FolderOpen,
   ListPlus,
   Loader2,
+  MessageSquarePlus,
   MessagesSquare,
   PanelRightClose,
   PanelRightOpen,
@@ -25,6 +28,7 @@ import {
   Plus,
   Reply,
   RotateCw,
+  Search,
   Square,
   Trash2,
   Upload,
@@ -49,6 +53,7 @@ import {
   pauseGroupMemberApi,
   promoteGroupMessageToItemApi,
   removeGroupMemberApi,
+  resetBotHomeChatApi,
   resumeGroupMemberApi,
   retryGroupMessageApi,
   saveGroupMessageToArtifactApi,
@@ -85,7 +90,7 @@ const MEMBERS_COLLAPSED_STORAGE_KEY = 'sb_bot_group_members_collapsed'
 
 type ActiveConversation =
   | { kind: 'group'; groupId: string }
-  | { kind: 'bot'; botId: string; initialSessionId?: string }
+  | { kind: 'bot'; botId: string; initialSessionId?: string; sessionNonce?: number }
 
 interface MemberSessionStats {
   botId: string
@@ -317,6 +322,57 @@ export default function BotGroupChat({
   const memberSessionsRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const scheduleRefreshMemberSessionsRef = useRef<() => void>(() => {})
 
+  // 左侧统一栏过滤筛选与统一新建菜单（v2 对标 Orca）
+  const [sidebarQuery, setSidebarQuery] = useState('')
+  const [newMenuOpen, setNewMenuOpen] = useState(false)
+  const [newMenuStep, setNewMenuStep] = useState<'root' | 'pick-bot'>('root')
+  const [newMenuBotQuery, setNewMenuBotQuery] = useState('')
+  const [startingDmBotId, setStartingDmBotId] = useState<string | null>(null)
+  const newMenuRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!newMenuOpen) return
+    const onMouseDown = (e: MouseEvent) => {
+      if (newMenuRef.current && !newMenuRef.current.contains(e.target as Node)) {
+        setNewMenuOpen(false)
+      }
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setNewMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onMouseDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [newMenuOpen])
+
+  const handleStartNewBotDm = useCallback(
+    async (botId: string) => {
+      if (!botId || startingDmBotId) return
+      setStartingDmBotId(botId)
+      setNewMenuOpen(false)
+      try {
+        await resetBotHomeChatApi(botId)
+        setActiveConversation({
+          kind: 'bot',
+          botId,
+          sessionNonce: Date.now(),
+        })
+        setGroupListOpen(false)
+        scheduleRefreshMemberSessionsRef.current()
+      } catch (e: unknown) {
+        setError(e instanceof Error ? e.message : '新建私聊失败')
+      } finally {
+        setStartingDmBotId(null)
+      }
+    },
+    [startingDmBotId],
+  )
+
   const openItemDetail = useCallback(
     (itemId: number) => {
       if (onOpenItem) {
@@ -353,7 +409,7 @@ export default function BotGroupChat({
       msgHighlightTimerRef.current = setTimeout(() => {
         msgHighlightTimerRef.current = null
         setHighlightedMsgId(null)
-      }, 1800)
+      }, 1500)
     }
   }, [])
 
@@ -1923,6 +1979,33 @@ export default function BotGroupChat({
   void onOpenBotSession
   const isBotMode = activeConversation?.kind === 'bot' && Boolean(activeBotProfile)
 
+  const normalizedSidebarQuery = sidebarQuery.trim().toLowerCase()
+  const filteredGroups = useMemo(() => {
+    if (!normalizedSidebarQuery) return groups
+    return groups.filter((g) => g.name.toLowerCase().includes(normalizedSidebarQuery))
+  }, [groups, normalizedSidebarQuery])
+
+  const filteredBotSessions = useMemo(() => {
+    if (!normalizedSidebarQuery) return sortedBotSessions
+    return sortedBotSessions.filter(
+      (b) =>
+        b.name.toLowerCase().includes(normalizedSidebarQuery) ||
+        (b.description || '').toLowerCase().includes(normalizedSidebarQuery),
+    )
+  }, [sortedBotSessions, normalizedSidebarQuery])
+
+  const filteredMenuBots = useMemo(() => {
+    const q = newMenuBotQuery.trim().toLowerCase()
+    if (!q) return allBots
+    return allBots.filter(
+      (b) =>
+        b.name.toLowerCase().includes(q) ||
+        (b.description || '').toLowerCase().includes(q),
+    )
+  }, [allBots, newMenuBotQuery])
+
+  const visibleTotalCount = filteredGroups.length + filteredBotSessions.length
+
   return (
     <div className={`bot-group-chat ${isBotMode ? 'is-bot-session-mode' : ''}`}>
       {/* 左侧 248px Orca 极简统一会话列表（群聊会话 + 成员会话 Bot） */}
@@ -1939,157 +2022,318 @@ export default function BotGroupChat({
               </span>
             )}
           </div>
-          <button
-            type="button"
-            className="orca-conv-add-btn"
-            title="新建群聊"
-            aria-label="新建群聊"
-            onClick={openCreateModal}
-          >
-            <Plus size={15} />
-          </button>
+          <div className="orca-new-menu-wrap" ref={newMenuRef}>
+            <button
+              type="button"
+              className={`orca-conv-add-btn ${newMenuOpen ? 'is-open' : ''}`}
+              title="新建群聊或私聊"
+              aria-label="新建群聊或私聊"
+              aria-expanded={newMenuOpen}
+              aria-haspopup="menu"
+              onClick={() => {
+                setNewMenuOpen((prev) => {
+                  const next = !prev
+                  if (next) {
+                    setNewMenuStep('root')
+                    setNewMenuBotQuery('')
+                  }
+                  return next
+                })
+              }}
+            >
+              <Plus size={15} />
+            </button>
+
+            {newMenuOpen && (
+              <div
+                className="orca-new-menu"
+                role="menu"
+                aria-label="新建会话菜单"
+              >
+                {newMenuStep === 'root' ? (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="orca-new-menu-item"
+                      onClick={() => {
+                        setNewMenuOpen(false)
+                        openCreateModal()
+                      }}
+                    >
+                      <MessagesSquare size={14} />
+                      <span>新建群聊</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="orca-new-menu-item"
+                      onClick={() => {
+                        setNewMenuStep('pick-bot')
+                        setNewMenuBotQuery('')
+                      }}
+                    >
+                      <MessageSquarePlus size={14} />
+                      <span>新建私聊</span>
+                    </button>
+                  </>
+                ) : (
+                  <div className="orca-new-menu-sub">
+                    <div className="orca-new-menu-sub-head">
+                      <button
+                        type="button"
+                        className="orca-new-menu-back"
+                        aria-label="返回"
+                        onClick={() => setNewMenuStep('root')}
+                      >
+                        <ArrowLeft size={13} />
+                      </button>
+                      <span className="orca-new-menu-sub-title">选择私聊机器人</span>
+                    </div>
+                    {allBots.length > 4 && (
+                      <div className="orca-new-menu-search">
+                        <Search size={12} aria-hidden="true" />
+                        <input
+                          type="text"
+                          value={newMenuBotQuery}
+                          onChange={(e) => setNewMenuBotQuery(e.target.value)}
+                          placeholder="搜索机器人…"
+                          aria-label="搜索机器人"
+                          autoFocus
+                        />
+                      </div>
+                    )}
+                    <div className="orca-new-menu-bot-list">
+                      {filteredMenuBots.length === 0 ? (
+                        <div className="orca-new-menu-empty">无匹配机器人</div>
+                      ) : (
+                        filteredMenuBots.map((b) => (
+                          <button
+                            key={b.id}
+                            type="button"
+                            role="menuitem"
+                            className="orca-new-menu-bot-item"
+                            disabled={startingDmBotId === b.id}
+                            onClick={() => void handleStartNewBotDm(b.id)}
+                          >
+                            <span className="orca-new-menu-bot-avatar" aria-hidden="true">
+                              {avatarChar(b.name, b.id)}
+                            </span>
+                            <span className="orca-new-menu-bot-name">{b.name}</span>
+                            {startingDmBotId === b.id && (
+                              <Loader2 size={12} className="bp2-spin" />
+                            )}
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
+
+        {/* 紧凑过滤筛选区（总高 <= 68px）：28px 搜索框 + 26px 三等分分段胶囊 */}
+        <div className="orca-conv-filter-bar">
+          <div className="orca-conv-search">
+            <Search size={13} className="orca-conv-search-ico" aria-hidden="true" />
+            <input
+              type="text"
+              className="orca-conv-search-input"
+              value={sidebarQuery}
+              onChange={(e) => setSidebarQuery(e.target.value)}
+              placeholder="搜索群聊或机器人…"
+              aria-label="搜索群聊或机器人"
+            />
+            {sidebarQuery && (
+              <button
+                type="button"
+                className="orca-conv-search-clear"
+                onClick={() => setSidebarQuery('')}
+                aria-label="清除搜索"
+                title="清除搜索"
+              >
+                <X size={12} />
+              </button>
+            )}
+          </div>
+        </div>
+
         <div className="bot-gc-list is-unified orca-conv-list">
           {loadingGroups && groups.length === 0 && sortedBotSessions.length === 0 ? (
             <div className="orca-conv-empty">正在加载会话列表…</div>
+          ) : normalizedSidebarQuery && visibleTotalCount === 0 ? (
+            <div className="orca-conv-empty">未找到匹配的群聊或机器人</div>
           ) : (
             <>
-              {groups.length === 0 && (
-                <div className="orca-conv-empty-guide">
-                  <span className="orca-conv-empty-label">暂无群聊</span>
-                  <button
-                    type="button"
-                    className="orca-conv-empty-link"
-                    onClick={openCreateModal}
-                  >
-                    + 新建群聊
-                  </button>
-                </div>
-              )}
-
-              {groups.map((g) => {
-                const active =
-                  activeConversation?.kind === 'group' && activeConversation.groupId === g.id
-                const relTime = formatRelativeTime(g.updatedAt || g.createdAt)
-                const groupSub = relTime
-                  ? `${g.memberBotIds.length} 成员 · ${relTime}活跃`
-                  : `${g.memberBotIds.length} 成员`
-                return (
-                  <div
-                    key={`group:${g.id}`}
-                    className={`bot-gc-item is-group-item orca-conv-row is-group ${active ? 'is-active' : ''}`}
-                    role="button"
-                    tabIndex={0}
-                    aria-current={active ? 'true' : undefined}
-                    onClick={() => {
-                      setActiveConversation({ kind: 'group', groupId: g.id })
-                      setGroupListOpen(false)
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault()
-                        setActiveConversation({ kind: 'group', groupId: g.id })
-                        setGroupListOpen(false)
-                      }
-                    }}
-                  >
-                    <div className="orca-conv-avatar-wrap">
-                      <span className="orca-conv-group-icon" aria-hidden="true">
-                        <MessagesSquare size={14} />
-                      </span>
-                    </div>
-                    <div className="orca-conv-info">
-                      <div className="orca-conv-top">
-                        <span className="orca-conv-name">{g.name}</span>
-                      </div>
-                      <div className="orca-conv-sub">
-                        <span className="orca-conv-summary">{groupSub}</span>
-                      </div>
-                    </div>
-                    <div className="orca-conv-trailing">
-                      {relTime && (
-                        <span className="orca-conv-time bp2-mono">{relTime}</span>
-                      )}
+              {filteredGroups.length === 0 && !normalizedSidebarQuery && (
+                    <div className="orca-conv-empty-guide">
+                      <span className="orca-conv-empty-label">暂无群聊</span>
                       <button
                         type="button"
-                        className="orca-conv-del-btn"
-                        title={`删除群聊「${g.name}」`}
-                        aria-label={`删除群聊 ${g.name}`}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          setDeleteGroupError('')
-                          setDeleteGroupTarget(g)
-                        }}
+                        className="orca-conv-empty-link"
+                        onClick={openCreateModal}
                       >
-                        <Trash2 size={13} />
+                        + 新建群聊
                       </button>
                     </div>
-                  </div>
-                )
-              })}
+                  )}
 
-              {sortedBotSessions.map((b) => {
-                const active =
-                  activeConversation?.kind === 'bot' && activeConversation.botId === b.id
-                const stats = memberSessionsByBotId[b.id]
-                const activity: GroupBotActivity = activityByBotId[b.id] || {
-                  botId: b.id,
-                  kind: busyBotIds.includes(b.id) ? 'streaming' : 'idle',
-                  label: busyBotIds.includes(b.id) ? '群聊思考中' : '空闲',
-                  detail: busyBotIds.includes(b.id) ? '群聊思考中' : '空闲',
-                }
-                const sessionCount = stats?.sessionCount ?? 0
-                const isWorking =
-                  activity.kind === 'streaming' || activity.kind === 'background'
-                const subText =
-                  activity.kind !== 'idle'
-                    ? activity.detail
-                    : stats?.summary ||
-                      (loadingMemberSessions && !stats
-                        ? '正在同步会话…'
-                        : sessionCount > 0
-                          ? `${sessionCount} 条会话`
-                          : b.description || '点击打开 1v1 私聊')
-                const relTime = stats?.lastActiveAt ? formatRelativeTime(stats.lastActiveAt) : ''
-                return (
-                  <button
-                    key={`bot:${b.id}`}
-                    type="button"
-                    className={`bot-gc-item is-bot-item orca-conv-row is-bot is-act-${activity.kind} ${active ? 'is-active' : ''}`}
-                    aria-current={active ? 'true' : undefined}
-                    title={`打开「${b.name}」的 1v1 私聊与全部会话`}
-                    onClick={() => {
-                      setActiveConversation({ kind: 'bot', botId: b.id })
-                      setGroupListOpen(false)
-                    }}
-                  >
-                    <div className="orca-conv-avatar-wrap">
-                      <span className="orca-conv-bot-avatar">
-                        {avatarChar(b.name, b.id)}
-                      </span>
-                      <span
-                        className={`orca-conv-status-dot is-${activity.kind}`}
-                        aria-hidden="true"
-                      />
-                    </div>
-                    <div className="orca-conv-info">
-                      <div className="orca-conv-top">
-                        <span className="orca-conv-name">{b.name}</span>
-                      </div>
+                  {filteredGroups.map((g) => {
+                    const active =
+                      activeConversation?.kind === 'group' && activeConversation.groupId === g.id
+                    const relTime = formatRelativeTime(g.updatedAt || g.createdAt)
+                    const groupSub = relTime
+                      ? `${g.memberBotIds.length} 成员 · ${relTime}活跃`
+                      : `${g.memberBotIds.length} 成员`
+                    return (
                       <div
-                        className={`orca-conv-sub is-${activity.kind} ${isWorking ? 'is-working' : ''}`}
+                        key={`group:${g.id}`}
+                        className={`bot-gc-item is-group-item orca-conv-row is-group ${active ? 'is-active' : ''}`}
+                        role="button"
+                        tabIndex={0}
+                        aria-current={active ? 'true' : undefined}
+                        onClick={() => {
+                          setActiveConversation({ kind: 'group', groupId: g.id })
+                          setGroupListOpen(false)
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            setActiveConversation({ kind: 'group', groupId: g.id })
+                            setGroupListOpen(false)
+                          }
+                        }}
                       >
-                        <span className="orca-conv-summary">{subText}</span>
+                        <div className="orca-conv-avatar-wrap">
+                          <span className="orca-conv-group-icon" aria-hidden="true">
+                            <MessagesSquare size={14} />
+                          </span>
+                        </div>
+                        <div className="orca-conv-info">
+                          <div className="orca-conv-top">
+                            <span className="orca-conv-name">{g.name}</span>
+                          </div>
+                          <div className="orca-conv-sub">
+                            <span className="orca-conv-summary">{groupSub}</span>
+                          </div>
+                        </div>
+                        <div className="orca-conv-trailing">
+                          {relTime && (
+                            <span className="orca-conv-time bp2-mono">{relTime}</span>
+                          )}
+                          <button
+                            type="button"
+                            className="orca-conv-del-btn"
+                            title={`删除群聊「${g.name}」`}
+                            aria-label={`删除群聊 ${g.name}`}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              setDeleteGroupError('')
+                              setDeleteGroupTarget(g)
+                            }}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                    {relTime && (
-                      <div className="orca-conv-trailing">
-                        <span className="orca-conv-time bp2-mono">{relTime}</span>
+                    )
+                  })}
+
+              {filteredBotSessions.length === 0 && !normalizedSidebarQuery && (
+                    <div className="orca-conv-empty">暂无可用机器人</div>
+                  )}
+
+                  {filteredBotSessions.map((b) => {
+                    const active =
+                      activeConversation?.kind === 'bot' && activeConversation.botId === b.id
+                    const stats = memberSessionsByBotId[b.id]
+                    const activity: GroupBotActivity = activityByBotId[b.id] || {
+                      botId: b.id,
+                      kind: busyBotIds.includes(b.id) ? 'streaming' : 'idle',
+                      label: busyBotIds.includes(b.id) ? '群聊思考中' : '空闲',
+                      detail: busyBotIds.includes(b.id) ? '群聊思考中' : '空闲',
+                    }
+                    const sessionCount = stats?.sessionCount ?? 0
+                    const isWorking =
+                      activity.kind === 'streaming' || activity.kind === 'background'
+                    const subText =
+                      activity.kind !== 'idle'
+                        ? activity.detail
+                        : stats?.summary ||
+                          (loadingMemberSessions && !stats
+                            ? '正在同步会话…'
+                            : sessionCount > 0
+                              ? `${sessionCount} 条会话`
+                              : b.description || '点击打开 1v1 私聊')
+                    const relTime = stats?.lastActiveAt ? formatRelativeTime(stats.lastActiveAt) : ''
+                    const trailingLabel = relTime || (sessionCount > 0 ? `${sessionCount}` : '')
+                    const isStartingDm = startingDmBotId === b.id
+                    return (
+                      <div
+                        key={`bot:${b.id}`}
+                        role="button"
+                        tabIndex={0}
+                        className={`bot-gc-item is-bot-item orca-conv-row is-bot is-act-${activity.kind} ${active ? 'is-active' : ''}`}
+                        aria-current={active ? 'true' : undefined}
+                        title={`打开「${b.name}」的 1v1 私聊与全部会话`}
+                        onClick={() => {
+                          setActiveConversation({ kind: 'bot', botId: b.id })
+                          setGroupListOpen(false)
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            setActiveConversation({ kind: 'bot', botId: b.id })
+                            setGroupListOpen(false)
+                          }
+                        }}
+                      >
+                        <div className="orca-conv-avatar-wrap">
+                          <span className="orca-conv-bot-avatar">
+                            {avatarChar(b.name, b.id)}
+                          </span>
+                          <span
+                            className={`orca-conv-status-dot is-${activity.kind}`}
+                            aria-hidden="true"
+                          />
+                        </div>
+                        <div className="orca-conv-info">
+                          <div className="orca-conv-top">
+                            <span className="orca-conv-name">{b.name}</span>
+                          </div>
+                          <div
+                            className={`orca-conv-sub is-${activity.kind} ${isWorking ? 'is-working' : ''}`}
+                          >
+                            <span className="orca-conv-summary">{subText}</span>
+                          </div>
+                        </div>
+                        <div className="orca-conv-trailing">
+                          {trailingLabel && (
+                            <span className="orca-conv-time bp2-mono">{trailingLabel}</span>
+                          )}
+                          <button
+                            type="button"
+                            className="orca-conv-quick-dm-btn"
+                            title="与该 Bot 新建私聊"
+                            aria-label={`与 ${b.name} 新建私聊`}
+                            disabled={isStartingDm}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              void handleStartNewBotDm(b.id)
+                            }}
+                          >
+                            {isStartingDm ? (
+                              <Loader2 size={12} className="bp2-spin" />
+                            ) : (
+                              <Plus size={13} />
+                            )}
+                          </button>
+                        </div>
                       </div>
-                    )}
-                  </button>
-                )
-              })}
+                    )
+                  })}
             </>
           )}
         </div>
@@ -2099,7 +2343,7 @@ export default function BotGroupChat({
       <section className="bot-gc-main">
         {isBotMode && activeBotProfile ? (
           <BotSessionView
-            key={activeBotProfile.id}
+            key={`${activeBotProfile.id}:${activeConversation?.kind === 'bot' ? activeConversation.sessionNonce || 0 : 0}`}
             bot={activeBotProfile}
             initialSessionId={activeConversation?.kind === 'bot' ? activeConversation.initialSessionId : undefined}
             mode="inline"
@@ -2325,7 +2569,7 @@ export default function BotGroupChat({
               </div>
             ) : (
               <>
-                {enrichedMessages.map((msg) => {
+                {enrichedMessages.map((msg, msgIdx) => {
                   const eventKind = msg.metadata?.eventKind
                   const normalizedKind = normalizeGroupSenderKind(msg.senderKind)
                   if (eventKind === 'dispatch' || eventKind === 'followup' || normalizedKind === 'system') {
@@ -2445,6 +2689,21 @@ export default function BotGroupChat({
                   }
 
                   const isOwner = isOwnerSenderKind(normalizedKind)
+                  const prevMsg = msgIdx > 0 ? enrichedMessages[msgIdx - 1] : null
+                  const prevKind = prevMsg ? normalizeGroupSenderKind(prevMsg.senderKind) : null
+                  const prevEventKind = prevMsg?.metadata?.eventKind
+                  const prevIsSystem =
+                    !prevMsg ||
+                    prevEventKind === 'dispatch' ||
+                    prevEventKind === 'followup' ||
+                    prevKind === 'system'
+                  const prevIsOwner = prevKind ? isOwnerSenderKind(prevKind) : false
+                  const isGrouped =
+                    !prevIsSystem &&
+                    prevIsOwner === isOwner &&
+                    (isOwner ||
+                      (prevMsg!.senderId === msg.senderId &&
+                        prevMsg!.senderName === msg.senderName))
                   const isFailed = !isOwner && isFailedBotMessage(msg)
                   const isRetrying = Boolean(retryingMsgIds[msg.id])
                   const isHubBot =
@@ -2478,6 +2737,8 @@ export default function BotGroupChat({
                       key={msg.id}
                       data-group-message-id={String(msg.id)}
                       className={`bot-gc-msg ${isOwner ? 'is-owner' : 'is-bot'}${
+                        isGrouped ? ' is-grouped' : ''
+                      }${
                         isFailed ? ' is-failed' : ''
                       }${isJumpHighlighted ? ' is-jump-highlight' : ''}`}
                     >
@@ -2530,33 +2791,39 @@ export default function BotGroupChat({
                           />
                         )}
 
-                        <div className="bot-gc-msg-text">
-                          <BotMessageRichContent
-                            content={msg.content}
-                            members={activeGroup.members}
-                            artifactId={msg.artifactId}
-                            attachments={msg.metadata?.attachments}
-                            onOpenArtifact={onOpenArtifact}
-                            onPreviewImage={setLightboxImage}
-                          />
-                        </div>
-
-                        {isFailed && msg.id > 0 && (
-                          <div className="bot-gc-retry-bar">
-                            <button
-                              type="button"
-                              className="bot-gc-retry-btn"
-                              disabled={isRetrying}
-                              onClick={() => void handleRetryMessage(msg)}
-                              title="重新执行该 Bot 回复"
-                            >
-                              {isRetrying ? (
-                                <Loader2 size={12} className="bp2-spin" />
-                              ) : (
-                                <RotateCw size={12} />
-                              )}
-                              <span>{isRetrying ? '重试中…' : '重试'}</span>
-                            </button>
+                        {isFailed ? (
+                          <div className="bot-gc-error-bar" role="alert">
+                            <span className="bot-gc-error-bar-main">
+                              <AlertCircle size={15} className="bot-gc-error-bar-icon" aria-hidden="true" />
+                              <span className="bot-gc-error-bar-text">{msg.content}</span>
+                            </span>
+                            {msg.id > 0 && (
+                              <button
+                                type="button"
+                                className="bot-gc-retry-btn"
+                                disabled={isRetrying}
+                                onClick={() => void handleRetryMessage(msg)}
+                                title="重新执行该 Bot 回复"
+                              >
+                                {isRetrying ? (
+                                  <Loader2 size={12} className="bp2-spin" />
+                                ) : (
+                                  <RotateCw size={12} />
+                                )}
+                                <span>{isRetrying ? '重试中…' : '重试'}</span>
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="bot-gc-msg-text">
+                            <BotMessageRichContent
+                              content={msg.content}
+                              members={activeGroup.members}
+                              artifactId={msg.artifactId}
+                              attachments={msg.metadata?.attachments}
+                              onOpenArtifact={onOpenArtifact}
+                              onPreviewImage={setLightboxImage}
+                            />
                           </div>
                         )}
 
@@ -3377,7 +3644,7 @@ export default function BotGroupChat({
       {/* 移出群成员二次确认弹窗（禁止 window.confirm） */}
       {removeMemberTarget && activeGroup && (
         <div
-          className="bot-modal-backdrop"
+          className="bot-modal-backdrop is-confirm"
           role="presentation"
           onClick={() => {
             if (!removingMember) setRemoveMemberTarget(null)
@@ -3440,7 +3707,7 @@ export default function BotGroupChat({
       {/* 清空群消息确认弹窗 */}
       {clearGroupTarget && (
         <div
-          className="bot-modal-backdrop"
+          className="bot-modal-backdrop is-confirm"
           role="presentation"
           onClick={() => {
             if (!clearingGroup) setClearGroupTarget(null)
@@ -3498,7 +3765,7 @@ export default function BotGroupChat({
       {/* 删除群聊确认弹窗 */}
       {deleteGroupTarget && (
         <div
-          className="bot-modal-backdrop"
+          className="bot-modal-backdrop is-confirm"
           role="presentation"
           onClick={() => {
             if (!deletingGroup) setDeleteGroupTarget(null)

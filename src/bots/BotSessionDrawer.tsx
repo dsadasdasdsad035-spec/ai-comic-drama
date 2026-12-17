@@ -4,13 +4,14 @@ import {
   ArrowLeft,
   ArrowUp,
   Bot,
+  ChevronDown,
   GitBranch,
   History,
   Loader2,
   Lock,
   MessageSquare,
   MessageSquarePlus,
-  PanelLeft,
+  Plus,
   RefreshCw,
   Trash2,
   Users,
@@ -235,9 +236,10 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
 
   // 抽屉模式 Tab
   const [activeTab, setActiveTab] = useState<DrawerTabKey>('home')
-  // 内联模式类型筛选与窄屏目录开关
+  // 内联模式类型筛选与历史会话切换弹层
   const [filterKind, setFilterKind] = useState<SessionFilterKind>('all')
-  const [catalogOpen, setCatalogOpen] = useState(false)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const pickerRef = useRef<HTMLDivElement | null>(null)
 
   // 会话列表态
   const [sessions, setSessions] = useState<BotSessionSummary[]>([])
@@ -523,7 +525,7 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
     setSessionsError('')
     setSelectedError('')
     setFilterKind('all')
-    setCatalogOpen(false)
+    setPickerOpen(false)
     setLoadingSessions(true)
     setLoadingHome(!targetSid)
 
@@ -573,6 +575,10 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
           setLightboxImage(null)
           return
         }
+        if (pickerOpen) {
+          setPickerOpen(false)
+          return
+        }
         if (mode === 'drawer' && onClose) {
           onClose()
         }
@@ -588,7 +594,20 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
     lightboxImage,
     mode,
     onClose,
+    pickerOpen,
   ])
+
+  // 点击外部关闭历史会话切换弹层
+  useEffect(() => {
+    if (!pickerOpen) return
+    const onMouseDown = (e: MouseEvent) => {
+      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
+        setPickerOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onMouseDown)
+    return () => document.removeEventListener('mousedown', onMouseDown)
+  }, [pickerOpen])
 
   // 订阅 SSE bot.home_* 流式事件
   useEffect(() => {
@@ -771,7 +790,7 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
     async (session: BotSessionSummary) => {
       setSelectedSessionId(session.sessionId)
       setInspectSessionFallback(session)
-      setCatalogOpen(false)
+      setPickerOpen(false)
       const isHomeActive =
         session.kind === 'home' &&
         (Boolean(session.active) || session.sessionId === homeSessionIdRef.current)
@@ -986,7 +1005,11 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
   }
 
   // 统一消息项渲染（支持真实 senderName 与紧凑居中系统事件条）
-  const renderMessageItem = (msg: BotSessionMessage) => {
+  const renderMessageItem = (
+    msg: BotSessionMessage,
+    idx?: number,
+    list?: BotSessionMessage[],
+  ) => {
     if (isSystemActivityMessage(msg)) {
       const eventKind = String(msg.metadata?.eventKind || '').toLowerCase()
       return (
@@ -1011,6 +1034,15 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
     }
 
     const isUser = msg.role === 'user'
+    const prevMsg =
+      typeof idx === 'number' && Array.isArray(list) && idx > 0 ? list[idx - 1] : null
+    const prevIsSystem = !prevMsg || isSystemActivityMessage(prevMsg)
+    const isGrouped =
+      !prevIsSystem &&
+      prevMsg!.role === msg.role &&
+      (isUser ||
+        ((prevMsg!.senderId || '') === (msg.senderId || '') &&
+          (prevMsg!.senderName || bot.name) === (msg.senderName || bot.name)))
     const senderLabel = isUser
       ? msg.senderName || '我'
       : msg.senderName || bot.name
@@ -1022,7 +1054,9 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
     return (
       <div
         key={String(msg.id)}
-        className={`bp2-sd-msg ${isUser ? 'is-user' : 'is-assistant'}`}
+        className={`bp2-sd-msg ${isUser ? 'is-user' : 'is-assistant'}${
+          isGrouped ? ' is-grouped' : ''
+        }`}
       >
         <div className="bp2-sd-msg-meta">
           {!isUser && (
@@ -1393,7 +1427,7 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
   )
 
   // ============================================================================
-  // 1. 内联模式（mode="inline"）：顶部 48px 身份与筛选栏 + 主从双栏
+  // 1. 内联模式（mode="inline"）：单行 48px 极简顶栏 + 居中阅读流 + 历史会话切换 Popover
   // ============================================================================
   if (isInline) {
     const activeDetailSession = isSelectedActiveHome
@@ -1402,16 +1436,17 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
     const activeMessages = isSelectedActiveHome ? homeMessages : selectedSessionMessages
     const activeLoading = isSelectedActiveHome ? loadingHome : loadingSelected
     const activeError = isSelectedActiveHome ? homeError : selectedError
-    const detailMeta = sessionKindMeta(activeDetailSession?.kind || 'home')
+    const activeMsgCount = activeMessages.length || activeDetailSession?.messageCount || 0
+    const activeSessionTitle = activeDetailSession?.title || '当前 1v1 私聊'
 
     return (
       <div
-        className="bp2-session-inline"
+        className="bp2-session-inline orca-sd-inline"
         aria-label={`${bot.name} 专属会话与 1v1 私聊`}
       >
-        {/* 顶部 48px 身份与筛选栏 */}
-        <header className="bp2-sd-inline-bar">
-          <div className="bp2-sd-inline-identity">
+        {/* 单行 48px 极简顶栏 */}
+        <header className="bp2-sd-inline-bar orca-sd-header">
+          <div className="orca-sd-header-left">
             {onToggleSidebar && (
               <button
                 type="button"
@@ -1422,194 +1457,149 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
                 列表
               </button>
             )}
-            <button
-              type="button"
-              className="bp2-btn bp2-btn-sm bp2-btn-ghost bp2-sd-catalog-toggle"
-              onClick={() => setCatalogOpen((v) => !v)}
-              aria-label="折叠或展开会话目录"
-              title="会话目录"
-            >
-              <PanelLeft size={14} />
-              <span>目录</span>
-            </button>
-            <span className={`bp2-sd-avatar ${botToneClass}`} aria-hidden="true">
+            <span className={`bp2-sd-avatar orca-sd-avatar ${botToneClass}`} aria-hidden="true">
               {bot.iconUrl ? (
                 <img src={bot.iconUrl} alt={bot.name} />
               ) : (
                 avatarChar(bot.name, bot.id)
               )}
             </span>
-            <div className="bp2-sd-inline-info">
-              <h2 className="bp2-sd-inline-name" title={bot.name}>
-                {bot.name}
-              </h2>
-              <span className="bp2-sd-inline-desc" title={bot.description || bot.soul || ''}>
-                {soulSummary}
-              </span>
-            </div>
-          </div>
+            <h2 className="orca-sd-bot-name" title={bot.name}>
+              {bot.name}
+            </h2>
+            <span className="orca-sd-slash" aria-hidden="true">/</span>
 
-          <div className="bp2-sd-filter-pills" role="tablist" aria-label="会话类型筛选">
-            {FILTER_OPTIONS.map((opt) => (
+            {/* 紧凑历史会话切换按钮 + Popover */}
+            <div className="orca-session-picker-wrap" ref={pickerRef}>
               <button
-                key={opt.key}
                 type="button"
-                role="tab"
-                aria-selected={filterKind === opt.key}
-                className={`bp2-sd-filter-pill ${filterKind === opt.key ? 'is-active' : ''}`}
-                onClick={() => setFilterKind(opt.key)}
+                className={`orca-session-picker-btn ${pickerOpen ? 'is-open' : ''}`}
+                aria-expanded={pickerOpen}
+                aria-haspopup="dialog"
+                title="切换历史会话"
+                onClick={() => setPickerOpen((v) => !v)}
               >
-                {opt.label}
+                <span className="orca-session-picker-title">{activeSessionTitle}</span>
+                <span className="orca-session-picker-sep" aria-hidden="true">·</span>
+                <span className="orca-session-picker-count bp2-mono">{activeMsgCount} 条</span>
+                <ChevronDown
+                  size={13}
+                  className={`orca-session-picker-caret ${pickerOpen ? 'is-open' : ''}`}
+                  aria-hidden="true"
+                />
               </button>
-            ))}
+
+              {pickerOpen && (
+                <div
+                  className="orca-session-picker-popover"
+                  role="dialog"
+                  aria-label="切换历史会话"
+                >
+                  <div className="orca-session-picker-filters" role="tablist" aria-label="会话类型筛选">
+                    {FILTER_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={filterKind === opt.key}
+                        className={`orca-session-picker-filter-pill ${filterKind === opt.key ? 'is-active' : ''}`}
+                        onClick={() => setFilterKind(opt.key)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="orca-session-picker-list">
+                    {sessionsError && <div className="bp2-sd-error">{sessionsError}</div>}
+                    {loadingSessions && sessions.length === 0 ? (
+                      <CatalogSkeleton />
+                    ) : filteredSessions.length === 0 ? (
+                      <div className="bp2-sd-catalog-empty">
+                        <History size={18} />
+                        <span>{filterKind === 'all' ? '暂无会话记录' : '该类型下暂无会话'}</span>
+                      </div>
+                    ) : (
+                      filteredSessions.map((s) =>
+                        renderSessionCard(
+                          s,
+                          s.sessionId === (selectedSessionId || homeSessionId),
+                        ),
+                      )
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {!isSelectedActiveHome && (
+              <span className="bp2-sd-readonly-badge">历史只读</span>
+            )}
           </div>
 
-          <div className="bp2-sd-inline-actions">
+          <div className="orca-sd-header-actions">
             <button
               type="button"
-              className="bp2-btn bp2-btn-sm bp2-btn-primary bp2-sd-new-btn"
+              className="orca-sd-icon-btn"
               onClick={() => void handleResetHomeChat()}
               disabled={resetting || sending || clearingAllSessions}
-              title="归档当前 1v1 私聊并开启全新对话"
+              title="新建私聊（归档当前 1v1 私聊并开启全新对话）"
+              aria-label="新建私聊"
             >
-              {resetting ? <Loader2 size={13} className="bp2-spin" /> : <MessageSquarePlus size={13} />}
-              <span>+ 新建私聊</span>
+              {resetting ? <Loader2 size={14} className="bp2-spin" /> : <Plus size={15} />}
             </button>
             <button
               type="button"
-              className="bp2-btn bp2-btn-sm bp2-btn-danger"
+              className="orca-sd-icon-btn is-danger"
               onClick={() => {
                 setClearAllError('')
                 setConfirmClearAllOpen(true)
               }}
               disabled={clearingAllSessions || sending || resetting}
               title="清空该 Bot 全部历史会话并重置 1v1 私聊"
+              aria-label="清空全部会话"
             >
-              <Trash2 size={13} />
-              <span>清空全部</span>
-            </button>
-            <button
-              type="button"
-              className="bp2-btn bp2-btn-sm bp2-btn-ghost"
-              onClick={() => void loadSessions(bot.id)}
-              disabled={loadingSessions}
-              title="刷新会话与消息"
-              aria-label="刷新会话"
-            >
-              <RefreshCw size={13} className={loadingSessions ? 'bp2-spin' : ''} />
+              <Trash2 size={14} />
             </button>
           </div>
         </header>
 
-        {/* 主从双栏内容区 */}
-        <div className={`bp2-sd-master-detail ${catalogOpen ? 'is-catalog-open' : ''}`}>
-          {/* 左侧 260px 紧凑会话目录 */}
-          <aside className="bp2-sd-catalog" aria-label="会话历史目录">
-            {sessionsError && <div className="bp2-sd-error">{sessionsError}</div>}
-            {loadingSessions && sessions.length === 0 ? (
-              <CatalogSkeleton />
-            ) : filteredSessions.length === 0 ? (
-              <div className="bp2-sd-catalog-empty">
-                <History size={20} />
-                <span>{filterKind === 'all' ? '暂无会话记录' : '该类型下暂无会话'}</span>
-              </div>
-            ) : (
-              <div className="bp2-sd-catalog-list">
-                {filteredSessions.map((s) =>
-                  renderSessionCard(
-                    s,
-                    s.sessionId === (selectedSessionId || homeSessionId),
-                  ),
-                )}
-              </div>
-            )}
-          </aside>
+        {/* 单一通透主聊天视口（780px 居中阅读流） */}
+        <main className="bp2-sd-detail orca-sd-main">
+          {/* 消息流 */}
+          <div className="bp2-sd-messages is-inline" role="log" aria-live="polite">
+            <div className="bp2-sd-messages-inner">
+              {activeError && <div className="bp2-sd-error">{activeError}</div>}
 
-          {catalogOpen && (
-            <div
-              className="bp2-sd-catalog-backdrop"
-              role="presentation"
-              onClick={() => setCatalogOpen(false)}
-            />
-          )}
-
-          {/* 右侧 780px 居中阅读宽消息流 */}
-          <main className="bp2-sd-detail">
-            {/* 子会话顶条 (40px) */}
-            <div className="bp2-sd-detail-bar">
-              <div className="bp2-sd-detail-bar-left">
-                <span className={`bp2-sd-kind-badge ${detailMeta.cls}`}>
-                  {detailMeta.icon}
-                  <span>{detailMeta.label}</span>
-                </span>
-                <span
-                  className="bp2-sd-detail-title"
-                  title={activeDetailSession?.title || '当前 1v1 私聊'}
-                >
-                  {activeDetailSession?.title || '当前 1v1 私聊'}
-                </span>
-                <span className="bp2-sd-detail-count bp2-mono">
-                  {activeMessages.length || activeDetailSession?.messageCount || 0} 条
-                </span>
-              </div>
-
-              <div className="bp2-sd-detail-bar-right">
-                {!isSelectedActiveHome && (
-                  <span className="bp2-sd-readonly-badge">历史只读</span>
-                )}
-                {activeDetailSession && (
-                  <button
-                    type="button"
-                    className="bp2-btn bp2-btn-sm bp2-btn-ghost"
-                    onClick={() => {
-                      setDeleteSessionError('')
-                      setDeleteSessionTarget(activeDetailSession)
-                    }}
-                    title="删除当前会话"
-                    aria-label="删除当前会话"
-                  >
-                    <Trash2 size={12} />
-                    <span>删除</span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* 消息流 */}
-            <div className="bp2-sd-messages is-inline" role="log" aria-live="polite">
-              <div className="bp2-sd-messages-inner">
-                {activeError && <div className="bp2-sd-error">{activeError}</div>}
-
-                {activeLoading && activeMessages.length === 0 ? (
-                  <MessageSkeleton />
-                ) : activeMessages.length === 0 && !(isSelectedActiveHome && streamingDraft) ? (
-                  <div className="bp2-sd-empty">
-                    <Bot size={26} />
-                    <div className="bp2-sd-empty-title">
-                      {isSelectedActiveHome
-                        ? `与「${bot.name}」开始 1v1 私聊`
-                        : '该会话暂无消息记录'}
-                    </div>
-                    <div className="bp2-sd-empty-sub">
-                      {isSelectedActiveHome
-                        ? '此处的对话与群聊、后台委派会话隔离，可随时点击右上角「+ 新建私聊」归档重开。'
-                        : '可切换左侧其他会话，或点击下方按钮回到当前 1v1 私聊。'}
-                    </div>
+              {activeLoading && activeMessages.length === 0 ? (
+                <MessageSkeleton />
+              ) : activeMessages.length === 0 && !(isSelectedActiveHome && streamingDraft) ? (
+                <div className="bp2-sd-empty">
+                  <Bot size={26} />
+                  <div className="bp2-sd-empty-title">
+                    {isSelectedActiveHome
+                      ? `与「${bot.name}」开始 1v1 私聊`
+                      : '该会话暂无消息记录'}
                   </div>
-                ) : (
-                  <>
-                    {activeMessages.map(renderMessageItem)}
-                    {isSelectedActiveHome && renderStreamingBubble()}
-                  </>
-                )}
-                <div ref={messageEndRef} />
-              </div>
+                  <div className="bp2-sd-empty-sub">
+                    {isSelectedActiveHome
+                      ? '此处的对话与群聊、后台委派会话隔离，可随时点击右上角「+」归档重开。'
+                      : '可点击顶栏会话切换器查看其他会话，或点击下方按钮回到当前 1v1 私聊。'}
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {activeMessages.map(renderMessageItem)}
+                  {isSelectedActiveHome && renderStreamingBubble()}
+                </>
+              )}
+              <div ref={messageEndRef} />
             </div>
+          </div>
 
-            {/* 底部交互区：活跃 1v1 私聊显示流式输入框，其他显示只读引导条 */}
-            {isSelectedActiveHome ? renderComposer() : renderReadonlyFooter()}
-          </main>
-        </div>
+          {/* 底部交互区：活跃 1v1 私聊显示流式输入框，其他显示只读引导条 */}
+          {isSelectedActiveHome ? renderComposer() : renderReadonlyFooter()}
+        </main>
 
         {overlays}
       </div>

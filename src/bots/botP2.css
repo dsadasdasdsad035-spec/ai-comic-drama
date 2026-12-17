@@ -8305,3 +8305,1121 @@
   outline: none;
   box-shadow: var(--focus-ring);
 }
+
+/* ============================================================================
+ * Bots 群聊/私聊、过滤筛选与新建私聊布局优化（v2，对标 Orca）
+ * - 对齐 docs/ui-orca-bots-layout-v2.md
+ * - 100% 复用 ChatGPT Dark / Light 语义 Token，零硬编码色值
+ * ============================================================================ */
+
+/* ---------- 1. 左侧 248px 栏：统一新建下拉菜单（BotSidebarNewMenu） ---------- */
+.orca-new-menu-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.orca-conv-add-btn.is-open {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.orca-new-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 200px;
+  z-index: 40;
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  box-shadow: var(--shadow-md);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.orca-new-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.orca-new-menu-item:hover {
+  background: var(--panel-2);
+}
+
+.orca-new-menu-item:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.orca-new-menu-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.orca-new-menu-sub-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.orca-new-menu-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.orca-new-menu-back:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.orca-new-menu-sub-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.orca-new-menu-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px;
+  margin: 2px 2px 0;
+  border-radius: 6px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.orca-new-menu-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+}
+
+.orca-new-menu-search input::placeholder {
+  color: var(--muted);
+}
+
+.orca-new-menu-bot-list {
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.orca-new-menu-bot-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.orca-new-menu-bot-item:hover:not(:disabled) {
+  background: var(--panel-2);
+}
+
+.orca-new-menu-bot-item:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.orca-new-menu-bot-avatar {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.orca-new-menu-bot-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orca-new-menu-empty {
+  padding: 12px 8px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* ---------- 2. 左侧 248px 栏：紧凑过滤筛选区（总高 <= 68px） ---------- */
+.orca-conv-filter-bar {
+  padding: 6px 10px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-2);
+  flex-shrink: 0;
+}
+
+.orca-conv-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  transition: border-color var(--dur-fast) var(--ease);
+}
+
+.orca-conv-search:focus-within {
+  border-color: var(--line-2);
+}
+
+.orca-conv-search-ico {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.orca-conv-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1;
+  outline: none;
+}
+
+.orca-conv-search-input::placeholder {
+  color: var(--muted);
+}
+
+.orca-conv-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.orca-conv-search-clear:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.orca-conv-seg {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+  height: 26px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--panel);
+  box-sizing: border-box;
+}
+
+.orca-conv-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
+}
+
+.orca-conv-seg-btn:hover:not(.is-active) {
+  color: var(--text-2);
+}
+
+.orca-conv-seg-btn.is-active {
+  background: var(--panel-2);
+  color: var(--text);
+  font-weight: 600;
+  border-color: var(--line-2);
+}
+
+.orca-conv-seg-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* ---------- 3. 左侧列表 11px 分组标题 & Bot 行悬停原位快速 + ---------- */
+.orca-conv-section-title {
+  padding: 10px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--muted);
+  background: transparent;
+  border: none;
+  user-select: none;
+}
+
+.orca-conv-section-title:first-child {
+  padding-top: 4px;
+}
+
+.orca-conv-quick-dm-btn {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease),
+    background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.bot-gc-item.orca-conv-row.is-bot:hover .orca-conv-time,
+.bot-gc-item.orca-conv-row.is-bot:focus-within .orca-conv-time {
+  opacity: 0;
+}
+
+.bot-gc-item.orca-conv-row.is-bot:hover .orca-conv-quick-dm-btn,
+.bot-gc-item.orca-conv-row.is-bot:focus-within .orca-conv-quick-dm-btn {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.orca-conv-quick-dm-btn:hover:not(:disabled) {
+  background: var(--panel);
+  color: var(--text);
+}
+
+.orca-conv-quick-dm-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.orca-conv-quick-dm-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+/* ---------- 4. 私聊内联模式：单行 48px 极简顶栏 + 历史会话切换 Popover ---------- */
+.bp2-session-inline.orca-sd-inline {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--bg);
+}
+
+.bp2-sd-inline-bar.orca-sd-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 48px;
+  min-height: 48px;
+  padding: 0 20px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.orca-sd-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.bp2-sd-avatar.orca-sd-avatar {
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  border-radius: 7px;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.orca-sd-bot-name {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
+}
+
+.orca-sd-slash {
+  font-size: 13px;
+  color: var(--muted);
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.orca-session-picker-wrap {
+  position: relative;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
+.orca-session-picker-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  max-width: 300px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.orca-session-picker-btn:hover,
+.orca-session-picker-btn.is-open {
+  background: var(--panel-2);
+}
+
+.orca-session-picker-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.orca-session-picker-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.orca-session-picker-sep {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.orca-session-picker-count {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.orca-session-picker-caret {
+  color: var(--muted);
+  flex-shrink: 0;
+  transition: transform var(--dur-fast) var(--ease);
+}
+
+.orca-session-picker-caret.is-open {
+  transform: rotate(180deg);
+}
+
+.orca-session-picker-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 320px;
+  max-height: 420px;
+  z-index: 40;
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.orca-session-picker-filters {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.orca-session-picker-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
+}
+
+.orca-session-picker-filter-pill:hover:not(.is-active) {
+  background: var(--panel-2);
+  color: var(--text-2);
+}
+
+.orca-session-picker-filter-pill.is-active {
+  background: var(--panel-2);
+  color: var(--text);
+  font-weight: 600;
+  border-color: var(--line-2);
+}
+
+.orca-session-picker-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.orca-sd-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.orca-sd-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.orca-sd-icon-btn:hover:not(:disabled) {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.orca-sd-icon-btn.is-danger:hover:not(:disabled) {
+  background: var(--danger-dim);
+  color: var(--danger);
+}
+
+.orca-sd-icon-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.orca-sd-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.bp2-sd-detail.orca-sd-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+
+/* ============================================================================
+ * Bots 群聊 / 私聊聊天记录、气泡与弹窗浮层样式精修（v1.0）
+ * - 严格对齐 docs/ui-orca-chat-polish.md
+ * - 100% 语义 Token 兼容 ChatGPT Dark / Light 双主题
+ * ============================================================================ */
+
+/* ---------- 1. 聊天记录阅读列、底部 32px 缓冲与轮次节奏 ---------- */
+.bot-gc-stream-inner,
+.bp2-sd-messages-inner {
+  max-width: 780px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 20px 24px 32px;
+  gap: 20px;
+}
+
+.bp2-session-drawer .bp2-sd-messages-inner {
+  padding: 16px 16px 32px;
+  gap: 20px;
+}
+
+/* 同人连续消息：间距收敛为 8px（20px - 12px），隐藏重复头像与名称并保持 36px 左缩进 */
+.bot-gc-msg.is-grouped,
+.bp2-sd-msg.is-grouped {
+  margin-top: -12px;
+}
+
+.bot-gc-msg.is-bot.is-grouped .bot-gc-msg-avatar {
+  visibility: hidden;
+  height: 0;
+  overflow: hidden;
+  margin-top: 0;
+}
+
+.bot-gc-msg.is-grouped .bot-gc-msg-head,
+.bp2-sd-msg.is-grouped .bp2-sd-msg-meta {
+  display: none;
+}
+
+/* 元信息层级统一 */
+.bot-gc-msg.is-bot .bot-gc-msg-head,
+.bp2-sd-msg.is-assistant .bp2-sd-msg-meta {
+  gap: 8px;
+}
+
+.bot-gc-msg.is-bot .bot-gc-msg-name,
+.bp2-sd-msg.is-assistant .bp2-sd-msg-sender {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.bot-gc-msg.is-bot .bot-gc-msg-time,
+.bp2-sd-msg.is-assistant .bp2-sd-msg-time {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* ---------- 2. 长文 Markdown 排版精修 ---------- */
+.bot-gc-md {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.bot-gc-md h1,
+.bot-gc-md h2 {
+  margin: 16px 0 8px;
+  color: var(--text);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.bot-gc-md h3,
+.bot-gc-md h4 {
+  margin: 12px 0 6px;
+  color: var(--text);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.bot-gc-md h1 {
+  font-size: 18px;
+}
+
+.bot-gc-md h2 {
+  font-size: 16px;
+}
+
+.bot-gc-md h3 {
+  font-size: 14.5px;
+}
+
+.bot-gc-md h4 {
+  font-size: 14px;
+}
+
+.bot-gc-md ul,
+.bot-gc-md ol {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+
+.bot-gc-md li {
+  margin: 4px 0;
+}
+
+.bot-gc-md blockquote {
+  margin: 8px 0;
+  padding: 4px 12px;
+  border-left: 3px solid var(--line-2);
+  background: transparent;
+  border-radius: 0;
+  color: var(--text-2);
+}
+
+.bot-md-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 10px 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.bot-md-table-wrap table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0;
+  font-size: 13px;
+}
+
+.bot-md-table-wrap th {
+  background: var(--panel);
+  color: var(--text);
+  font-weight: 600;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.bot-md-table-wrap td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.bot-gc-md :not(pre) > code {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--panel-2);
+  border: none;
+  color: var(--text);
+}
+
+.bot-md-codeblock {
+  margin: 10px 0;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--code-bg);
+  overflow: hidden;
+}
+
+.bot-md-codeblock-head {
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.bot-md-pre {
+  background: var(--code-bg);
+  color: var(--code-fg);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+/* ---------- 3. 失败回复柔和警示条（去掉大红框） ---------- */
+.bot-gc-msg.is-failed,
+.bot-gc-msg.is-failed .bot-gc-msg-body {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+.bot-gc-error-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: none;
+  border-left: 3px solid var(--danger);
+  background: rgba(239, 68, 68, 0.08);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.bot-gc-error-bar-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.bot-gc-error-bar-icon {
+  color: var(--danger);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.bot-gc-error-bar-text {
+  min-width: 0;
+  word-break: break-word;
+  color: var(--text);
+}
+
+.bot-gc-error-bar .bot-gc-retry-btn {
+  height: 26px;
+  flex-shrink: 0;
+}
+
+/* ---------- 4. 用户气泡与 Bot 消息区精修 ---------- */
+.bot-gc-msg.is-owner .bot-gc-msg-body {
+  max-width: 75%;
+  padding: 10px 16px;
+  background: var(--panel-2);
+  border: none;
+  border-radius: 18px 18px 4px 18px;
+  box-shadow: none;
+}
+
+.bp2-sd-msg.is-user {
+  max-width: 75%;
+}
+
+.bp2-sd-msg.is-user .bp2-sd-msg-bubble {
+  padding: 10px 16px;
+  background: var(--panel-2);
+  border: none;
+  border-radius: 18px 18px 4px 18px;
+  box-shadow: none;
+}
+
+/* 悬浮操作条：固定 z-index: 12 + var(--shadow-md) + 24px 紧凑按钮 */
+.bot-gc-msg .bot-gc-hover-bar {
+  z-index: 12;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: var(--shadow-md);
+}
+
+.bot-gc-msg .bot-gc-hover-bar button {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  padding: 0;
+}
+
+/* BotTrajectoryBlock 极简折叠条 */
+.bot-traj-reasoning,
+.bot-traj-tools-group {
+  border: none;
+  background: transparent;
+  border-radius: 7px;
+  overflow: visible;
+}
+
+.bot-traj-reasoning-head,
+.bot-traj-tools-summary {
+  width: fit-content;
+  max-width: 100%;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: none;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.bot-traj-reasoning-head:hover,
+.bot-traj-tools-summary:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.bot-traj-reasoning-body {
+  margin-top: 6px;
+  margin-left: 6px;
+  padding: 6px 12px;
+  border: none;
+  border-left: 2px solid var(--line-2);
+  background: transparent;
+  color: var(--text-2);
+}
+
+.bot-traj-tools {
+  margin-top: 6px;
+  margin-left: 6px;
+  padding: 2px 0 2px 10px;
+  border: none;
+  border-left: 2px solid var(--line-2);
+  background: transparent;
+  gap: 4px;
+}
+
+.bot-traj-tool-card {
+  border: none;
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.bot-traj-tool-head {
+  padding: 5px 10px;
+}
+
+/* 引用回复与 1.5s 柔和背景脉冲高亮 */
+.bot-gc-reply-quote {
+  margin: 0 0 6px;
+  padding: 5px 10px;
+  border: none;
+  border-left: 2px solid var(--accent);
+  border-radius: 6px;
+  background: var(--panel);
+  font-size: 12px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+@keyframes orca-jump-pulse {
+  0% {
+    background: var(--accent-dim);
+  }
+  70% {
+    background: var(--accent-dim);
+  }
+  100% {
+    background: transparent;
+  }
+}
+
+.bot-gc-msg.is-jump-highlight {
+  border-radius: 10px;
+  box-shadow: none;
+  animation: orca-jump-pulse 1.5s var(--ease) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bot-gc-msg.is-jump-highlight {
+    animation: none;
+    background: var(--accent-dim);
+  }
+}
+
+/* ---------- 5. 弹窗与浮层三级标准统一（L1 / L2 / L3） ---------- */
+
+/* L1：轻量下拉 / 候选弹层（10px 圆角，z-index: 40，防溢出滚动） */
+.orca-new-menu,
+.bot-mention-popover {
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  box-shadow: var(--shadow-md);
+  z-index: 40;
+  max-height: min(320px, 50vh);
+  overflow-y: auto;
+}
+
+/* @ 提及候选弹层精修：260px 宽，36px 行高，22px 头像，左侧 2px 选中指示 */
+.bot-gc-composer-wrap .bot-mention-popover {
+  width: 260px;
+  max-width: calc(100% - 32px);
+  left: 24px;
+  right: auto;
+  transform: none;
+  padding: 4px;
+}
+
+.bot-mention-option {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border-left: 2px solid transparent;
+}
+
+.bot-mention-option .bot-gc-member-avatar {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+
+.bot-mention-option.is-selected,
+.bot-mention-option:hover {
+  background: var(--panel-2);
+  border-left-color: var(--accent);
+}
+
+/* L2：功能 Popover（12px 圆角，320px 宽，z-index: 40） */
+.orca-session-picker-popover {
+  width: 320px;
+  max-width: calc(100vw - 32px);
+  max-height: min(420px, 65vh);
+  border-radius: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  box-shadow: var(--shadow-md);
+  z-index: 40;
+}
+
+/* L3：居中 Modal（12px 圆角，z-index: 60，确认窗 z-index: 80） */
+.bot-modal-backdrop {
+  background: var(--overlay-bg);
+  z-index: 60;
+}
+
+.bot-modal-backdrop.is-confirm,
+.bot-modal-backdrop.bp2-sd-confirm-backdrop {
+  z-index: 80;
+}
+
+.bot-modal {
+  border-radius: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+
+[data-theme='light'] .bot-modal,
+[data-theme='day'] .bot-modal {
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.14);
+}
+
+.bot-modal-head {
+  height: 48px;
+  min-height: 48px;
+  padding: 0 20px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.bot-modal-head h3 {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.bot-modal-head .bot-icon-btn {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+}
+
+.bot-modal-head .bot-icon-btn:hover:not(:disabled) {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.bot-modal-foot {
+  height: 56px;
+  min-height: 56px;
+  padding: 0 20px;
+  gap: 8px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+
+.bot-modal-foot .bot-btn-accent {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.bot-modal-foot .bot-btn-accent:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.bot-modal-foot .bp2-btn-danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.bot-modal-foot .bp2-btn-danger:hover:not(:disabled) {
+  opacity: 0.9;
+  background: var(--danger);
+  border-color: var(--danger);
+}
