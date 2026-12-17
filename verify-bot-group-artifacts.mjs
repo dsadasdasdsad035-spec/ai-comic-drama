@@ -15,7 +15,13 @@ const {
   sendBotGroupMessage,
   extractLocalFileDeliverables,
 } = await import('./server/bot-group-chat.mjs')
-const { getBotArtifact, listBotArtifacts } = await import('./server/bot-artifacts.mjs')
+const {
+  createBotArtifact,
+  DISK_TEXT_TRUNCATED_NOTICE,
+  getBotArtifact,
+  listBotArtifacts,
+  MAX_DISK_TEXT_PREVIEW_BYTES,
+} = await import('./server/bot-artifacts.mjs')
 const { subscribeBotEvents } = await import('./server/bot-event-bus.mjs')
 const { registerOrchestrationTools } = await import('./server/dsh-plugins/bots-runtime/tool-registrations.mjs')
 
@@ -125,15 +131,22 @@ const group = createBotGroup({
 
   assert.equal(mdArt.filename, 'storyboard-plan.md')
   assert.equal(mdArt.sizeBytes, fs.statSync(mdFile).size)
-  assert.equal(getBotArtifact(mdArt.id).content, '', '不应把聊天正文塞进文件 Artifact 的 content')
+  assert.equal(mdArt.content, undefined, '列表接口不应预读填充文件 Artifact 的 content')
+  assert.equal(
+    getBotArtifact(mdArt.id).content,
+    '# 真实分镜文档\n内容正文',
+    '详情接口应自动从磁盘读取文本类文件 Artifact 的真实内容（而非聊天正文）',
+  )
 
   assert.equal(pdfArt.filename, 'shoot-report.pdf')
   assert.equal(pdfArt.mimeType, 'application/pdf')
   assert.equal(pdfArt.sizeBytes, fs.statSync(pdfFile).size)
+  assert.equal(getBotArtifact(pdfArt.id).content, '', 'PDF 二进制交付物不应触发文本读取')
 
   assert.equal(mp4Art.filename, 'preview-cut.mp4')
   assert.equal(mp4Art.mimeType, 'video/mp4')
   assert.equal(mp4Art.sizeBytes, fs.statSync(mp4File).size)
+  assert.equal(getBotArtifact(mp4Art.id).content, '', 'MP4 视频交付物不应触发文本读取')
 
   const persisted = listBotGroupMessages(group.id).find((m) => m.id === botMsg.id)
   assert.equal(persisted?.artifactId, mdArt.id, 'artifactId 应持久化到 bot_group_messages')
@@ -294,6 +307,70 @@ const group = createBotGroup({
   console.log('  [PASS] dsh create_artifact 工具注册与 /api/bots/artifacts 内部桥接通过')
 }
 
+// 5. 文件型文本交付物详情自动从磁盘读取填充 content（.md / .json / 超 512KB 截断 / 不存在静默降级）
+{
+  const diskDir = path.join(tmpDir, 'disk-hydrate')
+  fs.mkdirSync(diskDir, { recursive: true })
+
+  // 5.1 空 content + 本地 .md 文件
+  const mdPath = path.join(diskDir, 'notes.md')
+  const mdText = '# 自动填充测试\n\n- 支持中文与 Markdown\n'
+  fs.writeFileSync(mdPath, mdText, 'utf8')
+  const mdArt = createBotArtifact({
+    title: 'notes.md',
+    kind: 'markdown',
+    content: '   ',
+    metadata: { filePath: mdPath },
+    groupId: group.id,
+  })
+  const mdDetail = getBotArtifact(mdArt.id)
+  assert.equal(mdDetail.content, mdText, '.md 交付物空白 content 应自动从磁盘读取')
+  assert.notEqual(mdDetail.metadata?.contentTruncated, true, '未超 512KB 不应标记 contentTruncated')
+
+  // 5.2 空 content + 本地 .json 文件
+  const jsonPath = path.join(diskDir, 'shots.json')
+  const jsonText = JSON.stringify({ episode: 1, shots: [{ id: 1, duration: 4 }] }, null, 2)
+  fs.writeFileSync(jsonPath, jsonText, 'utf8')
+  const jsonArt = createBotArtifact({
+    title: 'shots.json',
+    kind: 'json',
+    content: '',
+    metadata: { filePath: jsonPath },
+    groupId: group.id,
+  })
+  const jsonDetail = getBotArtifact(jsonArt.id)
+  assert.equal(jsonDetail.content, jsonText, '.json 交付物空 content 应自动从磁盘读取')
+  assert.notEqual(jsonDetail.metadata?.contentTruncated, true)
+
+  // 5.3 超过 512KB 的文本文件安全截断并附加提示
+  const bigPath = path.join(diskDir, 'large-script.md')
+  const bigText = 'A'.repeat(MAX_DISK_TEXT_PREVIEW_BYTES + 4096)
+  fs.writeFileSync(bigPath, bigText, 'utf8')
+  const bigArt = createBotArtifact({
+    title: 'large-script.md',
+    kind: 'markdown',
+    content: '',
+    metadata: { filePath: bigPath },
+    groupId: group.id,
+  })
+  const bigDetail = getBotArtifact(bigArt.id)
+  assert.ok(bigDetail.content.startsWith('A'.repeat(1024)), '超限文件应保留前 512KB 内容')
+  assert.ok(bigDetail.content.endsWith(DISK_TEXT_TRUNCATED_NOTICE), '超限文件末尾应附加截断提示')
+  assert.equal(
+    bigDetail.content.length,
+    MAX_DISK_TEXT_PREVIEW_BYTES + DISK_TEXT_TRUNCATED_NOTICE.length,
+    '超限 ASCII 文件截断后长度应精确为 512KB + 提示长度',
+  )
+  assert.equal(bigDetail.metadata?.contentTruncated, true, '超限文件应在 metadata 中标记 contentTruncated: true')
+
+  // 5.4 文件被删除后静默降级不抛异常
+  fs.rmSync(mdPath, { force: true })
+  const missingDetail = getBotArtifact(mdArt.id)
+  assert.equal(missingDetail.content, '   ', '磁盘文件不存在时应静默降级保留原值且不抛异常')
+
+  console.log('  [PASS] 文件型文本交付物详情自动读取（.md/.json/超 512KB 截断/缺失降级）全部通过')
+}
+
 unsub()
 fs.rmSync(tmpDir, { recursive: true, force: true })
-console.log('=== verify-bot-group-artifacts.mjs 全部通过（4 组断言）===')
+console.log('=== verify-bot-group-artifacts.mjs 全部通过（5 组断言）===')

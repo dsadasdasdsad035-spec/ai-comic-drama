@@ -36,6 +36,7 @@ export type ArtifactPreviewKind =
   | 'html'
   | 'markdown'
   | 'table'
+  | 'json'
   | 'chart'
   | 'video'
   | 'audio'
@@ -53,6 +54,7 @@ export interface ResolvedArtifactMeta {
   previewKind: ArtifactPreviewKind
   badgeText: string
   hasLocalFile: boolean
+  isTextLike: boolean
 }
 
 const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'm4v'])
@@ -62,6 +64,22 @@ const PDF_EXTS = new Set(['pdf'])
 const MARKDOWN_EXTS = new Set(['md', 'markdown'])
 const HTML_EXTS = new Set(['html', 'htm'])
 const DELIMITED_EXTS = new Set(['csv', 'tsv'])
+const JSON_EXTS = new Set(['json'])
+const CODE_TEXT_EXTS = new Set([
+  'txt',
+  'js',
+  'mjs',
+  'ts',
+  'tsx',
+  'py',
+  'css',
+  'yml',
+  'yaml',
+  'xml',
+  'sh',
+  'sql',
+  'log',
+])
 const OFFICE_DOC_EXTS = new Set(['doc', 'docx', 'rtf', 'odt'])
 const OFFICE_SHEET_EXTS = new Set(['xls', 'xlsx', 'ods'])
 const OFFICE_SLIDE_EXTS = new Set(['ppt', 'pptx', 'odp', 'key'])
@@ -194,6 +212,20 @@ export function resolveArtifactMeta(artifact: BotArtifact): ResolvedArtifactMeta
   ) {
     previewKind = 'table'
   } else if (
+    rawKind === 'json' ||
+    JSON_EXTS.has(ext) ||
+    mimeType === 'application/json' ||
+    mimeType.endsWith('+json')
+  ) {
+    previewKind = 'json'
+  } else if (
+    rawKind === 'code' ||
+    rawKind === 'text' ||
+    CODE_TEXT_EXTS.has(ext) ||
+    mimeType.startsWith('text/')
+  ) {
+    previewKind = 'text'
+  } else if (
     rawKind === 'file' ||
     BINARY_EXTS.has(ext) ||
     mimeType.includes('officedocument') ||
@@ -205,18 +237,25 @@ export function resolveArtifactMeta(artifact: BotArtifact): ResolvedArtifactMeta
     (!artifact.content && hasLocalFile)
   ) {
     previewKind = 'binary'
-  } else if (rawKind === 'json' || ext === 'json' || mimeType === 'application/json') {
-    // 若 JSON 可解析为结构化表格，在渲染时自动走表格；否则退回源码
-    previewKind = 'table'
   }
 
+  const isTextLike =
+    previewKind === 'html' ||
+    previewKind === 'markdown' ||
+    previewKind === 'table' ||
+    previewKind === 'json' ||
+    previewKind === 'chart' ||
+    previewKind === 'text'
+
   let badgeText = KIND_BADGE[rawKind] || (rawKind ? rawKind.toUpperCase() : 'FILE')
-  if (ext && (previewKind === 'binary' || previewKind === 'video' || previewKind === 'audio' || previewKind === 'image' || previewKind === 'pdf' || DELIMITED_EXTS.has(ext))) {
+  if (ext && (previewKind === 'binary' || previewKind === 'video' || previewKind === 'audio' || previewKind === 'image' || previewKind === 'pdf' || DELIMITED_EXTS.has(ext) || CODE_TEXT_EXTS.has(ext))) {
     badgeText = ext.toUpperCase()
   } else if (previewKind === 'markdown') {
     badgeText = 'MD'
   } else if (previewKind === 'html') {
     badgeText = 'HTML'
+  } else if (previewKind === 'json') {
+    badgeText = 'JSON'
   } else if (previewKind === 'chart') {
     badgeText = 'CHART'
   }
@@ -230,6 +269,7 @@ export function resolveArtifactMeta(artifact: BotArtifact): ResolvedArtifactMeta
     previewKind,
     badgeText,
     hasLocalFile,
+    isTextLike,
   }
 }
 
@@ -469,6 +509,9 @@ export const InlineArtifactCard: React.FC<InlineArtifactCardProps> = ({
   const [openingFolder, setOpeningFolder] = useState(false)
   const [openingFile, setOpeningFile] = useState(false)
   const [actionToast, setActionToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
+  const [rawContent, setRawContent] = useState<string | null>(null)
+  const [rawLoading, setRawLoading] = useState(false)
+  const [rawError, setRawError] = useState<string | null>(null)
   const dragStartRef = useRef<{ y: number; h: number } | null>(null)
   const toastTimerRef = useRef<number | null>(null)
 
@@ -481,7 +524,50 @@ export const InlineArtifactCard: React.FC<InlineArtifactCardProps> = ({
     resolved.previewKind === 'image' ||
     resolved.previewKind === 'pdf' ||
     resolved.previewKind === 'binary'
-  const hasTextContent = Boolean(artifact.content && artifact.content.length > 0)
+  const hasInlineContent = Boolean(artifact.content && artifact.content.trim().length > 0)
+  const shouldFetchRaw = resolved.isTextLike && !hasInlineContent && Boolean(artifact.id)
+
+  useEffect(() => {
+    if (!shouldFetchRaw) {
+      setRawContent(null)
+      setRawLoading(false)
+      setRawError(null)
+      return
+    }
+    const controller = new AbortController()
+    setRawLoading(true)
+    setRawError(null)
+    setRawContent(null)
+
+    void (async () => {
+      try {
+        const res = await fetch(rawUrl, { signal: controller.signal })
+        if (!res.ok) {
+          throw new Error(`读取文件内容失败 (${res.status})`)
+        }
+        const text = await res.text()
+        if (!controller.signal.aborted) {
+          setRawContent(text)
+        }
+      } catch (err) {
+        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+          return
+        }
+        setRawError(err instanceof Error ? err.message : '加载正文失败')
+      } finally {
+        if (!controller.signal.aborted) {
+          setRawLoading(false)
+        }
+      }
+    })()
+
+    return () => {
+      controller.abort()
+    }
+  }, [shouldFetchRaw, rawUrl, artifact.id, artifact.version])
+
+  const effectiveContent = hasInlineContent ? artifact.content : (rawContent ?? artifact.content ?? '')
+  const hasTextContent = Boolean(effectiveContent && effectiveContent.length > 0)
   const canToggleSource = hasTextContent && !isMediaOrBinary
   const showSystemOpen = resolved.hasLocalFile || resolved.previewKind !== 'text'
 
@@ -500,7 +586,7 @@ export const InlineArtifactCard: React.FC<InlineArtifactCardProps> = ({
   useEffect(() => {
     setIframeLoaded(false)
     setRenderError(null)
-  }, [artifact.id, artifact.content, artifact.version])
+  }, [artifact.id, effectiveContent, artifact.version])
 
   useEffect(() => {
     if (!fullscreen) return
@@ -519,20 +605,32 @@ export const InlineArtifactCard: React.FC<InlineArtifactCardProps> = ({
   const tableParsed = useMemo(
     () =>
       resolved.previewKind === 'table'
-        ? parseAnyTable(artifact.content, resolved.ext, resolved.mimeType)
+        ? parseAnyTable(effectiveContent, resolved.ext, resolved.mimeType)
         : null,
-    [resolved.previewKind, resolved.ext, resolved.mimeType, artifact.content],
+    [resolved.previewKind, resolved.ext, resolved.mimeType, effectiveContent],
   )
 
+  const jsonFormatted = useMemo(() => {
+    if (resolved.previewKind !== 'json') return null
+    const trimmed = effectiveContent.trim()
+    if (!trimmed) return { text: '', error: null as string | null }
+    try {
+      const parsed = JSON.parse(trimmed)
+      return { text: JSON.stringify(parsed, null, 2), error: null as string | null }
+    } catch (err) {
+      return { text: effectiveContent, error: err instanceof Error ? err.message : 'JSON 解析失败' }
+    }
+  }, [resolved.previewKind, effectiveContent])
+
   const chartParsed = useMemo(
-    () => (resolved.previewKind === 'chart' ? parseChartData(artifact.content) : null),
-    [resolved.previewKind, artifact.content],
+    () => (resolved.previewKind === 'chart' ? parseChartData(effectiveContent) : null),
+    [resolved.previewKind, effectiveContent],
   )
 
   const handleCopy = async () => {
     if (!hasTextContent) return
     try {
-      await navigator.clipboard.writeText(artifact.content)
+      await navigator.clipboard.writeText(effectiveContent)
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1500)
     } catch {
@@ -553,7 +651,7 @@ export const InlineArtifactCard: React.FC<InlineArtifactCardProps> = ({
       return
     }
     const mime = resolved.mimeType || 'text/plain; charset=utf-8'
-    const blob = new Blob([artifact.content], { type: mime })
+    const blob = new Blob([effectiveContent], { type: mime })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
@@ -622,10 +720,31 @@ export const InlineArtifactCard: React.FC<InlineArtifactCardProps> = ({
   )
 
   const renderBody = (isFullscreenView: boolean) => {
+    if (resolved.isTextLike && rawLoading && !hasTextContent) {
+      return (
+        <div className="bp2-art-skeleton" aria-live="polite" aria-busy="true">
+          <div className="bp2-art-skeleton-bar" style={{ width: '42%' }} />
+          <div className="bp2-art-skeleton-bar" style={{ width: '78%' }} />
+          <div className="bp2-art-skeleton-bar" style={{ width: '64%' }} />
+        </div>
+      )
+    }
+
+    if (resolved.isTextLike && rawError && !hasTextContent) {
+      return (
+        <div className="bp2-art-error-bar" role="alert">
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <AlertTriangle size={14} />
+            <span>正文加载失败：{rawError}</span>
+          </span>
+        </div>
+      )
+    }
+
     if (mode === 'source' && canToggleSource) {
       return (
         <pre className="bp2-art-source" style={isFullscreenView ? { maxHeight: 'none', flex: 1 } : undefined}>
-          <code>{artifact.content}</code>
+          <code>{effectiveContent}</code>
         </pre>
       )
     }
@@ -652,7 +771,7 @@ export const InlineArtifactCard: React.FC<InlineArtifactCardProps> = ({
               className="bp2-art-iframe"
               title={artifact.title || 'HTML Artifact'}
               sandbox="allow-scripts"
-              srcDoc={artifact.content}
+              srcDoc={effectiveContent}
               onLoad={() => setIframeLoaded(true)}
               onError={() => setRenderError('HTML 沙箱加载异常')}
             />
@@ -801,9 +920,17 @@ export const InlineArtifactCard: React.FC<InlineArtifactCardProps> = ({
               },
             }}
           >
-            {artifact.content}
+            {effectiveContent}
           </ReactMarkdown>
         </div>
+      )
+    }
+
+    if (resolved.previewKind === 'json') {
+      return (
+        <pre className="bp2-art-source" style={isFullscreenView ? { maxHeight: 'none', flex: 1 } : undefined}>
+          <code>{jsonFormatted?.text ?? effectiveContent}</code>
+        </pre>
       )
     }
 
@@ -815,7 +942,7 @@ export const InlineArtifactCard: React.FC<InlineArtifactCardProps> = ({
         if (isPlainJson) {
           return (
             <pre className="bp2-art-source" style={isFullscreenView ? { maxHeight: 'none', flex: 1 } : undefined}>
-              <code>{artifact.content}</code>
+              <code>{effectiveContent}</code>
             </pre>
           )
         }
@@ -874,7 +1001,7 @@ export const InlineArtifactCard: React.FC<InlineArtifactCardProps> = ({
             </div>
           ) : (
             <pre className="bp2-art-source">
-              <code>{artifact.content}</code>
+              <code>{effectiveContent}</code>
             </pre>
           )}
         </div>
@@ -883,7 +1010,7 @@ export const InlineArtifactCard: React.FC<InlineArtifactCardProps> = ({
 
     return (
       <pre className="bp2-art-source" style={isFullscreenView ? { maxHeight: 'none', flex: 1 } : undefined}>
-        <code>{artifact.content}</code>
+        <code>{effectiveContent}</code>
       </pre>
     )
   }
@@ -899,7 +1026,7 @@ export const InlineArtifactCard: React.FC<InlineArtifactCardProps> = ({
             className={`bp2-seg-btn ${mode === 'render' ? 'is-active' : ''}`}
             onClick={() => setMode('render')}
           >
-            渲染
+            预览
           </button>
           <button
             type="button"

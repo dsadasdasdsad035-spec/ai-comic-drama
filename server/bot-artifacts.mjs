@@ -19,6 +19,83 @@ import { publishBotEvent } from './bot-event-bus.mjs'
 import { resolveStateRoot } from './paths.mjs'
 
 export const MAX_ARTIFACT_BYTES = 2 * 1024 * 1024 // 2 MiB
+export const MAX_DISK_TEXT_PREVIEW_BYTES = 512 * 1024 // 512 KiB
+export const DISK_TEXT_TRUNCATED_NOTICE =
+  '\n\n...（文件超过 512KB，已截断预览，请点击下载或打开原文件查看完整内容）'
+
+const TEXT_ARTIFACT_TYPES = new Set([
+  'markdown',
+  'html',
+  'json',
+  'json_table',
+  'chart',
+  'code',
+  'text',
+  'csv',
+  'table',
+])
+
+const TEXT_FILE_EXTS = new Set([
+  'md',
+  'markdown',
+  'html',
+  'htm',
+  'json',
+  'txt',
+  'log',
+  'csv',
+  'tsv',
+  'ts',
+  'tsx',
+  'js',
+  'jsx',
+  'mjs',
+  'cjs',
+  'py',
+  'css',
+  'scss',
+  'less',
+  'yml',
+  'yaml',
+  'xml',
+  'sh',
+  'bash',
+  'zsh',
+  'sql',
+  'ini',
+  'toml',
+  'env',
+  'conf',
+  'cfg',
+  'vue',
+  'svelte',
+  'go',
+  'rs',
+  'java',
+  'kt',
+  'swift',
+  'c',
+  'cc',
+  'cpp',
+  'h',
+  'hpp',
+  'rb',
+  'php',
+])
+
+const TEXT_MIME_BASES = new Set([
+  'application/json',
+  'text/json',
+  'application/xml',
+  'application/xhtml+xml',
+  'application/javascript',
+  'application/x-javascript',
+  'application/typescript',
+  'application/x-yaml',
+  'application/yaml',
+  'application/sql',
+  'application/x-sh',
+])
 
 export const MIME_BY_EXT = {
   md: 'text/markdown; charset=utf-8',
@@ -412,9 +489,83 @@ export function createBotArtifact({
   return artifact
 }
 
+function isTextDeliverableArtifact(artifact, rawFilePath = '') {
+  if (!artifact) return false
+  const filePath = String(rawFilePath || artifact.metadata?.filePath || artifact.filePath || '').trim()
+  const ext = filePath ? path.extname(filePath).slice(1).toLowerCase() : ''
+  if (ext && TEXT_FILE_EXTS.has(ext)) return true
+
+  const mimeBase = normalizeMimeBase(artifact.mimeType || (filePath ? mimeTypeForExt(filePath, '') : ''))
+  if (mimeBase.startsWith('text/') || TEXT_MIME_BASES.has(mimeBase)) return true
+
+  // 已有明确的非文本扩展名或二进制 MIME（如 .pdf / .mp4 / .png），绝不按文本读取
+  if (ext || (mimeBase && mimeBase !== 'application/octet-stream')) return false
+
+  const kind = String(artifact.kind || artifact.type || '').trim().toLowerCase()
+  return TEXT_ARTIFACT_TYPES.has(kind)
+}
+
+function readDiskTextContent(filePath, maxBytes = MAX_DISK_TEXT_PREVIEW_BYTES) {
+  const raw = String(filePath || '').trim()
+  if (!raw) return null
+  const resolved = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(process.cwd(), raw)
+  try {
+    const stat = fs.statSync(resolved)
+    if (!stat.isFile()) return null
+    if (stat.size <= maxBytes) {
+      return {
+        content: fs.readFileSync(resolved, 'utf8'),
+        truncated: false,
+      }
+    }
+    const buf = Buffer.alloc(maxBytes)
+    const fd = fs.openSync(resolved, 'r')
+    let bytesRead = 0
+    try {
+      bytesRead = fs.readSync(fd, buf, 0, maxBytes, 0)
+    } finally {
+      fs.closeSync(fd)
+    }
+    const text = buf.subarray(0, bytesRead).toString('utf8').replace(/\uFFFD+$/, '')
+    return {
+      content: `${text}${DISK_TEXT_TRUNCATED_NOTICE}`,
+      truncated: true,
+    }
+  } catch {
+    return null
+  }
+}
+
+function hydrateArtifactTextContentFromDisk(artifact) {
+  if (!artifact) return null
+  if (String(artifact.content ?? '').trim() !== '') return artifact
+  const rawFilePath =
+    artifact.metadata && typeof artifact.metadata === 'object' ? String(artifact.metadata.filePath || '').trim() : ''
+  if (!rawFilePath) return artifact
+  if (!isTextDeliverableArtifact(artifact, rawFilePath)) return artifact
+
+  const disk = readDiskTextContent(rawFilePath)
+  if (!disk) return artifact
+
+  const nextMeta =
+    disk.truncated && artifact.metadata && typeof artifact.metadata === 'object'
+      ? { ...artifact.metadata, contentTruncated: true }
+      : disk.truncated
+        ? { contentTruncated: true }
+        : artifact.metadata
+
+  return {
+    ...artifact,
+    content: disk.content,
+    ...(nextMeta !== artifact.metadata ? { metadata: nextMeta } : {}),
+  }
+}
+
 export function getBotArtifact(id, { includeContent = true } = {}) {
   const row = getBotArtifactRow(id, { includeContent })
-  return enrichArtifact(row)
+  const artifact = enrichArtifact(row)
+  if (!artifact || !includeContent) return artifact
+  return hydrateArtifactTextContentFromDisk(artifact)
 }
 
 export function listBotArtifacts({
@@ -562,7 +713,7 @@ export function ensureBotArtifactFile(id) {
 export function getBotArtifactPreview(id) {
   const row = getBotArtifactRow(id, { includeContent: true })
   if (!row) return null
-  const artifact = enrichArtifact(row)
+  const artifact = hydrateArtifactTextContentFromDisk(enrichArtifact(row))
 
   const preview = {
     id: artifact.id,
