@@ -52,6 +52,9 @@ const {
   PTC_RUNTIME_ENTRY_ID,
   PTC_EXECUTOR_ENTRY_ID,
   NATIVE_EXECUTOR_ENTRY_ID,
+  AGENT_PRESET_REGISTRY_ENTRY_ID,
+  DEFAULT_AGENT_PRESET_ID,
+  LEGACY_BLENDER_AGENT_PRESET_ID,
 } = await import('./server/studio-profile.mjs')
 
 const TEST_BOT_ID = listAllExperts()[0]?.id || 'expert-omni'
@@ -1306,7 +1309,77 @@ try {
         assert.equal(ptcRuntimeEntry?.disabled, false, 'cordis.patch.yml 必须显式启用 ptc-runtime (disabled: false)')
         assert.equal(toolsEntry?.config?.mode, undefined, 'cordis.patch.yml 必须清理遗留的 tools.config.mode 字段')
         assert.equal(toolsEntry, undefined, '仅含遗留 mode 的 tools 条目应在清理后移除')
-        ok('studio-profile.mjs 幂等写入新 PTC 开关（禁用 tool-executor-native、启用 tool-executor-ptc & ptc-runtime，并清理遗留 tools.config.mode）')
+        const defaultPresetEntry = patchEntries.find((e) => e?.id === AGENT_PRESET_REGISTRY_ENTRY_ID)
+        assert.equal(
+          defaultPresetEntry?.config?.selectedDefault,
+          DEFAULT_AGENT_PRESET_ID,
+          `首次写入时 agent-preset-registry.selectedDefault 应默认为 ${DEFAULT_AGENT_PRESET_ID}`,
+        )
+        assert.equal(
+          defaultPresetEntry?.config?.default,
+          DEFAULT_AGENT_PRESET_ID,
+          `首次写入时 agent-preset-registry.default 应补齐为 ${DEFAULT_AGENT_PRESET_ID}`,
+        )
+
+        // 10a-2. 历史残留 selectedDefault: expert-expert-blender 幂等迁移为 ptc，保留既有 default
+        const blenderLegacyHome = path.join(tmpRoot, 'ptc-blender-legacy-home')
+        const blenderPatchFile = profilePatchPath(blenderLegacyHome)
+        fs.mkdirSync(path.dirname(blenderPatchFile), { recursive: true })
+        fs.writeFileSync(
+          blenderPatchFile,
+          `- id: ${AGENT_PRESET_REGISTRY_ENTRY_ID}\n  name: "@deepseek-ai/dsh-agent-preset-registry"\n  config:\n    default: standard\n    selectedDefault: ${LEGACY_BLENDER_AGENT_PRESET_ID}\n`,
+          'utf8',
+        )
+        const baseRoutes = [
+          {
+            id: 'sb-minimax',
+            provider: 'minimax',
+            label: 'MiniMax',
+            models: [{ id: 'sb/minimax-text', key: 'minimax-text', label: 'MiniMax Text' }],
+          },
+        ]
+        writeStudioProfile({
+          dshHome: blenderLegacyHome,
+          gatewayBaseUrl: 'http://127.0.0.1:4199/v1',
+          routes: baseRoutes,
+          defaultModelId: 'sb/minimax-text',
+        })
+        const migratedEntries = readProfilePatch(blenderPatchFile)
+        const migratedPresetEntry = migratedEntries.find((e) => e?.id === AGENT_PRESET_REGISTRY_ENTRY_ID)
+        assert.equal(
+          migratedPresetEntry?.config?.selectedDefault,
+          DEFAULT_AGENT_PRESET_ID,
+          `历史残留 ${LEGACY_BLENDER_AGENT_PRESET_ID} 应迁移为 ${DEFAULT_AGENT_PRESET_ID}`,
+        )
+        assert.equal(
+          migratedPresetEntry?.config?.default,
+          'standard',
+          '迁移时应保留原有的 default 字段',
+        )
+
+        // 10a-3. 用户已显式选择其他非 Blender 预设时，保留不覆盖
+        const customPresetHome = path.join(tmpRoot, 'ptc-custom-preset-home')
+        const customPatchFile = profilePatchPath(customPresetHome)
+        fs.mkdirSync(path.dirname(customPatchFile), { recursive: true })
+        fs.writeFileSync(
+          customPatchFile,
+          `- id: ${AGENT_PRESET_REGISTRY_ENTRY_ID}\n  name: "@deepseek-ai/dsh-agent-preset-registry"\n  config:\n    default: standard\n    selectedDefault: expert-expert-omni\n`,
+          'utf8',
+        )
+        writeStudioProfile({
+          dshHome: customPresetHome,
+          gatewayBaseUrl: 'http://127.0.0.1:4199/v1',
+          routes: baseRoutes,
+          defaultModelId: 'sb/minimax-text',
+        })
+        const customEntries = readProfilePatch(customPatchFile)
+        const customPresetEntry = customEntries.find((e) => e?.id === AGENT_PRESET_REGISTRY_ENTRY_ID)
+        assert.equal(
+          customPresetEntry?.config?.selectedDefault,
+          'expert-expert-omni',
+          '用户显式选择的非 Blender 预设应保留不被覆盖',
+        )
+        ok('studio-profile.mjs 幂等写入新 PTC 开关（禁用 tool-executor-native、启用 tool-executor-ptc & ptc-runtime，清理遗留 tools.config.mode）与默认预设 ptc 及 expert-expert-blender 迁移')
 
         // 10b. DshBotRunner: agentPresets.mount('standard') + 非 Blender Bot 隔离 blender_* + run_code 轨迹透传 + PTC ask_owner 挂起
         const mountedPresets = []

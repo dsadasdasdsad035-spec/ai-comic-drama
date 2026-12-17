@@ -60,6 +60,16 @@ export const PTC_RUNTIME_ENTRY_ID = 'ptc-runtime'
 export const PTC_EXECUTOR_ENTRY_ID = 'tool-executor-ptc'
 export const NATIVE_EXECUTOR_ENTRY_ID = 'tool-executor-native'
 
+/**
+ * 宿主新建会话默认预设（`@deepseek-ai/dsh-agent-preset-registry`）：
+ * - 默认使用通用 PTC 预设 `ptc`（来自 `@deepseek-ai/dsh-web-app/presets/ptc.patch.yml`）；
+ * - 幂等迁移历史残留的 `expert-expert-blender` 默认值，重置为 `ptc`；
+ * - 若用户已显式选择其他非 Blender 预设（如 `standard` / `expert-expert-omni`），保留不覆盖。
+ */
+export const AGENT_PRESET_REGISTRY_ENTRY_ID = 'agent-preset-registry'
+export const DEFAULT_AGENT_PRESET_ID = 'ptc'
+export const LEGACY_BLENDER_AGENT_PRESET_ID = 'expert-expert-blender'
+
 export function profilePatchPath(dshHome) {
   return path.join(dshHome, 'profiles', 'web', 'cordis.patch.yml')
 }
@@ -514,6 +524,32 @@ export function writeStudioProfile({
   upsertEntry(entries, PTC_RUNTIME_ENTRY_ID, {
     disabled: false,
   })
+
+  // 新建会话默认预设：未设置或历史残留为 expert-expert-blender 时设为通用 PTC 预设（ptc）；
+  // 保留用户显式选择的其他非 Blender 预设。同时确保 required 字段 `default` 存在。
+  const presetEntry = entries.find(
+    (item) => item && typeof item === 'object' && item.id === AGENT_PRESET_REGISTRY_ENTRY_ID,
+  )
+  const existingPresetConfig =
+    presetEntry?.config && typeof presetEntry.config === 'object' ? presetEntry.config : {}
+  const existingSelectedDefault =
+    typeof existingPresetConfig.selectedDefault === 'string'
+      ? existingPresetConfig.selectedDefault.trim()
+      : ''
+  const shouldSetDefaultPreset =
+    !existingSelectedDefault || existingSelectedDefault === LEGACY_BLENDER_AGENT_PRESET_ID
+  if (shouldSetDefaultPreset) {
+    const existingDefault =
+      typeof existingPresetConfig.default === 'string' && existingPresetConfig.default.trim()
+        ? existingPresetConfig.default.trim()
+        : DEFAULT_AGENT_PRESET_ID
+    upsertEntry(entries, AGENT_PRESET_REGISTRY_ENTRY_ID, {
+      config: {
+        default: existingDefault,
+        selectedDefault: DEFAULT_AGENT_PRESET_ID,
+      },
+    })
+  }
 
   // 内容没变就不落盘：宿主的 watchConfig 靠文件改动触发重载，
   // 无意义的写入会让选择器跟着闪一下。
