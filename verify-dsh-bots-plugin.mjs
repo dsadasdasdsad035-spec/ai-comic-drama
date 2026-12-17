@@ -1100,6 +1100,67 @@ try {
         await askRunner.dispose()
       }
       ok('ask_owner 专项回归：tool_result ok===true 无失败、toolCalls 仅 1 条、needs_input 正常发出')
+
+      // 8. 跨会话只读查询工具（list_bot_chats / read_bot_chat）注册与转发回归
+      const chatRegistered = new Map()
+      const chatFakeCtx = {
+        logger: { info() {}, warn() {}, error() {} },
+        tools: {
+          register(def) {
+            chatRegistered.set(def.name, def)
+            return () => chatRegistered.delete(def.name)
+          },
+        },
+      }
+      const chatForwarded = []
+      const chatMockServer = http.createServer((req, res) => {
+        let body = ''
+        req.on('data', (c) => { body += c })
+        req.on('end', () => {
+          const parsed = JSON.parse(body || '{}')
+          chatForwarded.push(parsed)
+          res.writeHead(200, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ ok: true, summary: { ok: true, tool: parsed.name, args: parsed.args } }))
+        })
+      })
+      await new Promise((resolve) => chatMockServer.listen(0, '127.0.0.1', resolve))
+      const chatMockPort = chatMockServer.address().port
+      const disposeChatTools = registerOrchestrationTools(chatFakeCtx, realRunner, {
+        baseUrl: `http://127.0.0.1:${chatMockPort}`,
+        internalToken: INTERNAL_TOKEN,
+      })
+      try {
+        assert.ok(chatRegistered.has('list_bot_chats'), '应注册 list_bot_chats 工具')
+        assert.ok(chatRegistered.has('read_bot_chat'), '应注册 read_bot_chat 工具')
+
+        const listDef = chatRegistered.get('list_bot_chats')
+        const readDef = chatRegistered.get('read_bot_chat')
+
+        // 默认未传 botId/botName 时自动补 exec.agent.botId
+        const r1 = await listDef.execute({ kind: 'direct', limit: 10 }, { agent: { botId: dynBotId, session: { id: 'home:x' } } })
+        assert.equal(r1.failed, false)
+        assert.equal(chatForwarded[0].name, 'list_bot_chats')
+        assert.equal(chatForwarded[0].args.botId, dynBotId)
+        assert.equal(chatForwarded[0].args.kind, 'direct')
+
+        // 显式传 botName 时不应用当前 exec.agent.botId 覆盖
+        const r2 = await listDef.execute({ botName: '编剧' }, { agent: { botId: dynBotId, session: { id: 'home:x' } } })
+        assert.equal(r2.failed, false)
+        assert.equal(chatForwarded[1].args.botName, '编剧')
+        assert.equal(chatForwarded[1].args.botId, undefined)
+
+        // read_bot_chat 转发 groupId 与 limit
+        const r3 = await readDef.execute({ groupId: 'grp-1', limit: 15 }, { agent: { botId: dynBotId, session: { id: 'home:x' } } })
+        assert.equal(r3.failed, false)
+        assert.equal(chatForwarded[2].name, 'read_bot_chat')
+        assert.equal(chatForwarded[2].args.groupId, 'grp-1')
+        assert.equal(chatForwarded[2].args.botId, dynBotId)
+        assert.equal(chatForwarded[2].args.limit, 15)
+      } finally {
+        disposeChatTools()
+        await new Promise((resolve) => chatMockServer.close(resolve))
+      }
+      ok('list_bot_chats / read_bot_chat 注册与工具桥转发回归通过')
     } finally {
       try {
         deleteCustomExpert(dynBotId)
