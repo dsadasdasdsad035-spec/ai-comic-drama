@@ -834,3 +834,41 @@
   font-weight: 600;
   margin-right: 4px;
 }
+
+/* ---------- 详情抽屉状态切换与已计划语义样式 ---------- */
+.itd-status-select {
+  height: 26px;
+  padding: 0 20px 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  outline: none;
+  transition: border-color var(--dur-fast) var(--ease),
+    background var(--dur-fast) var(--ease);
+}
+
+.itd-status-select:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--panel-2);
+}
+
+.itd-status-select:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+.itd-status-select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.itd-drawer-orca .it-badge.status-planned,
+.itd-drawer-orca .it-badge[data-status='planned'] {
+  color: var(--text-2);
+  background: var(--panel-2);
+  border: 1px solid var(--line-2);
+}

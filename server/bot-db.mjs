@@ -16,7 +16,9 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { statePath } from './paths.mjs'
 
-const VALID_ITEM_STATUSES = new Set(['in_progress', 'needs_you', 'waiting', 'done', 'cancelled'])
+const VALID_ITEM_STATUSES = new Set(['planned', 'in_progress', 'needs_you', 'waiting', 'done', 'cancelled'])
+const ACTIVE_ITEM_STATUSES = ['planned', 'in_progress', 'waiting', 'needs_you']
+const CLOSED_ITEM_STATUSES = ['done', 'cancelled']
 const VALID_JOB_STATUSES = new Set(['queued', 'running', 'needs_input', 'done', 'failed', 'cancelled'])
 
 let cachedDb = null
@@ -58,7 +60,7 @@ function initSchema(db) {
       seen_at           TEXT NOT NULL DEFAULT '',
       links_json        TEXT NOT NULL DEFAULT '[]',
       status            TEXT NOT NULL DEFAULT 'in_progress'
-                        CHECK (status IN ('in_progress', 'needs_you', 'waiting', 'done', 'cancelled')),
+                        CHECK (status IN ('planned', 'in_progress', 'needs_you', 'waiting', 'done', 'cancelled')),
       waiting_note      TEXT NOT NULL DEFAULT '',
       version           INTEGER NOT NULL DEFAULT 1,
       created_at        TEXT NOT NULL,
@@ -332,6 +334,67 @@ function initSchema(db) {
   } catch {
     // 列已存在时忽略
   }
+  migrateBotItemsStatusCheckIfNeeded(db)
+}
+
+function migrateBotItemsStatusCheckIfNeeded(db) {
+  try {
+    const row = db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'bot_items'")
+      .get()
+    const ddl = String(row?.sql || '')
+    if (!ddl || ddl.includes("'planned'")) return
+    db.exec('PRAGMA foreign_keys = OFF;')
+    db.exec('BEGIN TRANSACTION;')
+    try {
+      db.exec(`
+        CREATE TABLE bot_items_new (
+          id                INTEGER PRIMARY KEY AUTOINCREMENT,
+          title             TEXT NOT NULL,
+          description       TEXT NOT NULL DEFAULT '',
+          done_means        TEXT NOT NULL DEFAULT '',
+          owner_bot_id      TEXT NOT NULL,
+          session_id        TEXT NOT NULL DEFAULT '',
+          source_group_id   TEXT NOT NULL DEFAULT '',
+          source_session_id TEXT NOT NULL DEFAULT '',
+          seen_at           TEXT NOT NULL DEFAULT '',
+          links_json        TEXT NOT NULL DEFAULT '[]',
+          status            TEXT NOT NULL DEFAULT 'in_progress'
+                            CHECK (status IN ('planned', 'in_progress', 'needs_you', 'waiting', 'done', 'cancelled')),
+          waiting_note      TEXT NOT NULL DEFAULT '',
+          version           INTEGER NOT NULL DEFAULT 1,
+          created_at        TEXT NOT NULL,
+          updated_at        TEXT NOT NULL
+        );
+        INSERT INTO bot_items_new (
+          id, title, description, done_means, owner_bot_id, session_id,
+          source_group_id, source_session_id, seen_at, links_json,
+          status, waiting_note, version, created_at, updated_at
+        )
+        SELECT
+          id, title, description, done_means, owner_bot_id, session_id,
+          source_group_id, source_session_id, seen_at, links_json,
+          status, waiting_note, version, created_at, updated_at
+        FROM bot_items;
+        DROP TABLE bot_items;
+        ALTER TABLE bot_items_new RENAME TO bot_items;
+        CREATE INDEX IF NOT EXISTS idx_bot_items_status ON bot_items(status, updated_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_bot_items_session ON bot_items(session_id);
+      `)
+      db.exec('COMMIT;')
+    } catch (err) {
+      try {
+        db.exec('ROLLBACK;')
+      } catch {
+        // ignore
+      }
+      throw err
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON;')
+    }
+  } catch {
+    // 迁移失败不阻断初始化
+  }
 }
 
 function migrateLegacyTriggersIfNeeded(db) {
@@ -591,9 +654,16 @@ export function listBotItems({
   const db = getBotDb()
   const filterClauses = []
   const filterParams = []
-  if (status && VALID_ITEM_STATUSES.has(status)) {
+  const normalizedStatus = String(status || '').trim()
+  if (normalizedStatus === 'active' || normalizedStatus === 'open') {
+    filterClauses.push(`status IN (${ACTIVE_ITEM_STATUSES.map(() => '?').join(', ')})`)
+    filterParams.push(...ACTIVE_ITEM_STATUSES)
+  } else if (normalizedStatus === 'closed') {
+    filterClauses.push(`status IN (${CLOSED_ITEM_STATUSES.map(() => '?').join(', ')})`)
+    filterParams.push(...CLOSED_ITEM_STATUSES)
+  } else if (normalizedStatus && VALID_ITEM_STATUSES.has(normalizedStatus)) {
     filterClauses.push('status = ?')
-    filterParams.push(status)
+    filterParams.push(normalizedStatus)
   }
   if (sessionId) {
     filterClauses.push('(session_id = ? OR source_session_id = ?)')

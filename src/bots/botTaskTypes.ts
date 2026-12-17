@@ -1,4 +1,4 @@
-export type BotItemStatus = 'in_progress' | 'needs_you' | 'waiting' | 'done' | 'cancelled'
+export type BotItemStatus = 'planned' | 'in_progress' | 'needs_you' | 'waiting' | 'done' | 'cancelled'
 
 export type BotJobStatus = 'queued' | 'pending' | 'running' | 'needs_input' | 'done' | 'completed' | 'failed' | 'cancelled' | 'blocked'
 

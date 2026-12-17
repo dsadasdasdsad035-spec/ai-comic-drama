@@ -346,6 +346,160 @@ try {
   )
   console.log('PASS 8: POST /seen 标记已读与 SSE 推送')
 
+  // 9. planned 状态支持：创建、筛选（status=planned / status=active）、PATCH 流转与乐观锁校验
+  const createPlanned = await api('POST', '/api/bots/items', {
+    title: '规划中的任务单',
+    doneMeans: '全部验收项通过',
+    ownerBotId: 'bot-planner',
+    status: 'planned',
+  })
+  assert.equal(createPlanned.status, 201)
+  const plannedItem = createPlanned.data.item
+  assert.equal(plannedItem.status, 'planned', '应支持以 planned 状态创建 Item')
+
+  const listPlanned = await api('GET', '/api/bots/items?status=planned&botId=bot-planner')
+  assert.equal(listPlanned.status, 200)
+  assert.ok(listPlanned.data.items.some((i) => i.id === plannedItem.id), 'status=planned 筛选应包含该 Item')
+
+  const listActive = await api('GET', '/api/bots/items?status=active&botId=bot-planner')
+  assert.equal(listActive.status, 200)
+  assert.ok(listActive.data.items.some((i) => i.id === plannedItem.id), 'status=active 筛选应包含 planned 状态的 Item')
+
+  const patchConflict = await api('PATCH', `/api/bots/items/${plannedItem.id}`, {
+    status: 'in_progress',
+    expectedVersion: plannedItem.version + 99,
+  })
+  assert.equal(patchConflict.status, 409, '版本号不匹配应返回 409 VERSION_CONFLICT')
+
+  const patchInProgress = await api('PATCH', `/api/bots/items/${plannedItem.id}`, {
+    status: 'in_progress',
+    expectedVersion: plannedItem.version,
+  })
+  assert.equal(patchInProgress.status, 200)
+  assert.equal(patchInProgress.data.item.status, 'in_progress')
+  assert.equal(patchInProgress.data.item.version, plannedItem.version + 1)
+  console.log('PASS 9: planned 状态创建、筛选（planned/active）、PATCH 流转与乐观锁校验')
+
+  // 10. 4 个 Bot 自主管单工具（create_item / list_my_items / update_item_status / comment_item）回归
+  const { StudioToolBridge } = await import('./server/studio-tool-bridge.mjs')
+  const toolBridge = new StudioToolBridge({ root: process.cwd(), baseUrl, internalToken: 'test-token' })
+  const executeStudioTool = ({ name, args, sessionId }) => toolBridge.invoke(name, args, { sessionId })
+
+  const beforeToolSeq = getLatestEventSeq()
+  const toolCreated = await executeStudioTool({
+    name: 'create_item',
+    args: {
+      title: 'Bot 自主建单测试',
+      doneMeans: '输出最终报告',
+      status: 'planned',
+      description: '由群聊会话触发',
+      links: [{ kind: 'doc', label: '需求文档', url: 'https://example.com/spec' }],
+    },
+    sessionId: 'group:grp-auto-1:bot:bot-auto',
+  })
+  assert.equal(toolCreated.ok, true, 'create_item 应成功')
+  const autoItem = toolCreated.item
+  assert.equal(autoItem.status, 'planned')
+  assert.equal(autoItem.ownerBotId, 'bot-auto', '应从 group:<gid>:bot:<bid> 自动解析 ownerBotId')
+  assert.equal(autoItem.sourceGroupId, 'grp-auto-1', '应自动关联 sourceGroupId')
+  assert.equal(autoItem.sourceSessionId, 'group:grp-auto-1:bot:bot-auto')
+  assert.ok(
+    listBotEventsAfter(beforeToolSeq, { limit: 50 }).some(
+      (e) => e.eventType === 'item.created' && e.itemId === autoItem.id,
+    ),
+    'create_item 应广播 item.created SSE',
+  )
+
+  const toolListed = await executeStudioTool({
+    name: 'list_my_items',
+    args: {},
+    sessionId: 'home:bot-auto:sess-1',
+  })
+  assert.equal(toolListed.ok, true)
+  assert.ok(toolListed.items.some((i) => i.id === autoItem.id && i.status === 'planned'), 'list_my_items 应返回活跃 Item')
+
+  // 禁止手动设 needs_you
+  const forbidNeedsYou = await executeStudioTool({
+    name: 'update_item_status',
+    args: { itemId: autoItem.id, status: 'needs_you' },
+    sessionId: 'home:bot-auto:sess-1',
+  })
+  assert.equal(forbidNeedsYou.ok, false)
+  assert.equal(forbidNeedsYou.code, 'FORBIDDEN_STATUS', 'update_item_status 应禁止手动设为 needs_you')
+
+  // 推进状态到 waiting 并带 waitingNote
+  const toWaiting = await executeStudioTool({
+    name: 'update_item_status',
+    args: { itemId: autoItem.id, status: 'waiting', waitingNote: '等待上游接口', expectedVersion: autoItem.version },
+    sessionId: 'home:bot-auto:sess-1',
+  })
+  assert.equal(toWaiting.ok, true)
+  assert.equal(toWaiting.item.status, 'waiting')
+  assert.equal(toWaiting.item.waitingNote, '等待上游接口')
+
+  // 挂载未完成 Job，校验防误关 409 item_has_open_work 及 force+reason 强关
+  insertBotJob({
+    jobId: 'job-open-guard-1',
+    itemId: autoItem.id,
+    kind: 'single',
+    botId: 'bot-auto',
+    task: '后台执行中',
+    status: 'running',
+  })
+  const blockedClose = await executeStudioTool({
+    name: 'update_item_status',
+    args: { itemId: autoItem.id, status: 'done', expectedVersion: toWaiting.item.version },
+    sessionId: 'home:bot-auto:sess-1',
+  })
+  assert.equal(blockedClose.ok, false)
+  assert.equal(blockedClose.status, 409)
+  assert.equal(blockedClose.error, 'item_has_open_work')
+
+  // comment_item 追加评论并持久化 links
+  const beforeCommentSeq = getLatestEventSeq()
+  const commented = await executeStudioTool({
+    name: 'comment_item',
+    args: {
+      itemId: autoItem.id,
+      content: '已完成阶段 1 产出',
+      links: [{ kind: 'artifact', label: '阶段报告', url: 'https://example.com/report' }],
+    },
+    sessionId: 'home:bot-auto:sess-1',
+  })
+  assert.equal(commented.ok, true)
+  assert.equal(commented.comment.body, '已完成阶段 1 产出')
+  assert.ok(commented.item.links.some((l) => l.target === 'https://example.com/report'), 'comment_item 应持久化 links')
+  assert.ok(
+    listBotEventsAfter(beforeCommentSeq, { limit: 50 }).some(
+      (e) => e.eventType === 'item.commented' && e.itemId === autoItem.id,
+    ),
+    'comment_item 应广播 item.commented SSE',
+  )
+
+  // force + reason 强关为 done
+  const forcedDone = await executeStudioTool({
+    name: 'update_item_status',
+    args: { itemId: autoItem.id, status: 'done', force: true, reason: '人工确认收口' },
+    sessionId: 'home:bot-auto:sess-1',
+  })
+  assert.equal(forcedDone.ok, true)
+  assert.equal(forcedDone.item.status, 'done')
+
+  // 默认 list_my_items 不含已关闭，includeClosed=true 包含
+  const activeAfterDone = await executeStudioTool({
+    name: 'list_my_items',
+    args: {},
+    sessionId: 'home:bot-auto:sess-1',
+  })
+  assert.ok(!activeAfterDone.items.some((i) => i.id === autoItem.id), '默认 list_my_items 不应包含已关闭 Item')
+  const allAfterDone = await executeStudioTool({
+    name: 'list_my_items',
+    args: { includeClosed: true },
+    sessionId: 'home:bot-auto:sess-1',
+  })
+  assert.ok(allAfterDone.items.some((i) => i.id === autoItem.id && i.status === 'done'), 'includeClosed=true 应包含已关闭 Item')
+  console.log('PASS 10: 4 个 Bot 自主管单工具（create_item/list_my_items/update_item_status/comment_item）全链路回归')
+
   console.log('ALL PASS: verify-task-center-orca-parity.mjs')
 } finally {
   server.close()

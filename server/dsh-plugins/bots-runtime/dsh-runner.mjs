@@ -9,6 +9,51 @@ import path from 'node:path'
 const DEFAULT_MAX_STEPS = 50
 const DEFAULT_GENERIC_PRESET = 'standard'
 const BLENDER_EXPERT_PRESET = 'expert-expert-blender'
+const DEFAULT_TOOL_EXECUTOR_MODE = 'ptc'
+const KNOWN_BLENDER_TOOL_NAMES = [
+  'blender_run',
+  'blender_py',
+  'blender_inspect',
+  'blender_op',
+  'blender_see',
+  'blender_session',
+]
+
+function isBlenderBot(botId = '', botConfig = {}) {
+  return resolveBotPreset(botId, botConfig) === BLENDER_EXPERT_PRESET
+}
+
+/** 收集当前 agentCtx.tools 中已注册的 blender_* 工具名，避免 tools.restrict({ deny }) 因未知工具名抛错 */
+function collectRegisteredBlenderTools(tools) {
+  if (!tools || typeof tools !== 'object') return []
+  const found = new Set()
+  if (typeof tools.schemas === 'function') {
+    try {
+      const schemas = tools.schemas()
+      if (Array.isArray(schemas)) {
+        for (const s of schemas) {
+          const name = String(s?.name || '').trim()
+          if (name.startsWith('blender_')) found.add(name)
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  if (typeof tools.get === 'function') {
+    for (const name of KNOWN_BLENDER_TOOL_NAMES) {
+      try {
+        if (tools.get(name)) found.add(name)
+      } catch {
+        /* ignore */
+      }
+    }
+  } else if (found.size === 0) {
+    // 兼容无 get/schemas 方法的测试 mock：直接返回已知 blender_* 列表
+    for (const name of KNOWN_BLENDER_TOOL_NAMES) found.add(name)
+  }
+  return [...found]
+}
 
 /**
  * 解析 Bot 在 dsh 宿主中使用的 preset：
@@ -858,6 +903,7 @@ export class DshBotRunner {
         const knowledgeBaseIds = resolveConfiguredKnowledgeBaseIds(botConfig)
         const skillIds = normalizeConfigList(botConfig?.skillIds ?? botConfig?.skills)
         const mcpServerIds = normalizeConfigList(botConfig?.mcpServerIds ?? botConfig?.mcpServers)
+        const toolExecutorMode = String(botConfig?.toolExecutorMode || DEFAULT_TOOL_EXECUTOR_MODE).trim() || DEFAULT_TOOL_EXECUTOR_MODE
 
         const created = await this.createAgentHandleSafely({
           dshSessionId,
@@ -866,13 +912,35 @@ export class DshBotRunner {
           signal: abortController.signal,
           meta: {
             origin: 'subagent',
+            agentPreset: resolvedPreset,
+            toolExecutorMode,
             cwd: typeof params?.context?.cwd === 'string' ? params.context.cwd : undefined,
             workspaceMode,
             knowledgeBaseIds,
             skillIds,
             mcpServerIds,
           },
-          setup: (agentCtx) => {
+          setup: async (agentCtx) => {
+            // 挂载 agentPresets（如 standard），确保 tool-bash / tool-fs / tool-fs-search 等标准工具进入当前 agent 作用域
+            let presets = null
+            try {
+              presets = typeof this.ctx?.get === 'function' ? this.ctx.get('agentPresets') : this.ctx?.agentPresets
+            } catch {
+              presets = null
+            }
+            if (presets && typeof presets.mount === 'function') {
+              try {
+                let targetPresetId = resolvedPreset
+                if (typeof presets.resolve === 'function') {
+                  const resolved = await presets.resolve(resolvedPreset)
+                  if (resolved?.id) targetPresetId = resolved.id
+                }
+                await presets.mount(agentCtx, targetPresetId)
+              } catch {
+                /* 容错：preset 不可用时不阻断基础执行 */
+              }
+            }
+
             if (sessionState.systemSectionText && agentCtx?.systemPrompt) {
               if (typeof agentCtx.systemPrompt.section === 'function') {
                 try {
@@ -911,16 +979,27 @@ export class DshBotRunner {
             const allowedTools = Array.isArray(botConfig?.toolIds)
               ? botConfig.toolIds.map(String).filter(Boolean)
               : []
-            if (
-              allowedTools.length > 0 &&
-              !allowedTools.includes('*') &&
-              agentCtx?.tools &&
-              typeof agentCtx.tools.restrict === 'function'
-            ) {
-              try {
-                agentCtx.tools.restrict({ allow: allowedTools })
-              } catch {
-                /* ignore */
+            if (agentCtx?.tools && typeof agentCtx.tools.restrict === 'function') {
+              const hasExplicitAllowList = allowedTools.length > 0 && !allowedTools.includes('*')
+              if (hasExplicitAllowList) {
+                try {
+                  agentCtx.tools.restrict({ allow: allowedTools })
+                } catch {
+                  /* ignore */
+                }
+              } else {
+                // 非 Blender Bot 且未显式指定白名单（或白名单为 *）时，默认隔离所有 blender_* 工具
+                const explicitlyAllowsBlender = allowedTools.some((name) => name.startsWith('blender_'))
+                if (!isBlenderBot(botId, botConfig) && !explicitlyAllowsBlender) {
+                  const blenderTools = collectRegisteredBlenderTools(agentCtx.tools)
+                  if (blenderTools.length > 0) {
+                    try {
+                      agentCtx.tools.restrict({ deny: blenderTools })
+                    } catch {
+                      /* ignore */
+                    }
+                  }
+                }
               }
             }
           },
@@ -1107,6 +1186,10 @@ export class DshBotRunner {
                 }
               }
               if (callId) pendingToolCalls.set(callId, { toolName, startedAt: Date.now() })
+              const description =
+                args && typeof args === 'object' && typeof args.description === 'string'
+                  ? args.description
+                  : undefined
               emit({
                 type: 'tool_call',
                 callId,
@@ -1114,6 +1197,7 @@ export class DshBotRunner {
                 name: toolName,
                 toolName,
                 args,
+                ...(description ? { description } : {}),
                 step: stepCount || 1,
                 jobId,
                 botId,
@@ -1127,8 +1211,9 @@ export class DshBotRunner {
               const pending = callId ? pendingToolCalls.get(callId) : undefined
               if (callId) pendingToolCalls.delete(callId)
               const toolName = String(msg?.toolName || data?.toolName || data?.name || pending?.toolName || '')
-              const isAskOwnerSuccess = toolName === 'ask_owner' && Boolean(pendingNeedsInput)
-              const failed = isAskOwnerSuccess
+              const isNeedsInputCompletion =
+                Boolean(pendingNeedsInput) && (toolName === 'ask_owner' || toolName === 'run_code')
+              const failed = isNeedsInputCompletion
                 ? false
                 : Boolean(
                     msg?.isError ||
@@ -1169,7 +1254,7 @@ export class DshBotRunner {
                 botId,
                 sessionId,
               })
-              if (isAskOwnerSuccess) {
+              if (isNeedsInputCompletion) {
                 finalizeNeedsInput()
               }
             } else if (type === 'assistant/message') {
@@ -1262,6 +1347,7 @@ export class DshBotRunner {
             reply: finalReply,
             text: finalReply,
             steps: stepCount,
+            toolExecutorMode: String(botConfig?.toolExecutorMode || DEFAULT_TOOL_EXECUTOR_MODE).trim() || DEFAULT_TOOL_EXECUTOR_MODE,
             aborted: abortController.signal.aborted,
             ...(maxStepsReached ? { maxStepsReached: true } : {}),
             ...(truncated ? { truncated: true } : {}),

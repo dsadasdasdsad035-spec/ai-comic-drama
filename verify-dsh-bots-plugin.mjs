@@ -44,6 +44,15 @@ const { writeBotMemory } = await import('./server/bot-memory.mjs')
 const { DshBotRunner, resolveBotModelSelection, resolveBotPreset, computeBotConfigHash } = await import('./server/dsh-plugins/bots-runtime/dsh-runner.mjs')
 const { registerInternalBotRoutes } = await import('./server/dsh-plugins/bots-runtime/internal-routes.mjs')
 const { registerOrchestrationTools } = await import('./server/dsh-plugins/bots-runtime/tool-registrations.mjs')
+const {
+  writeStudioProfile,
+  readProfilePatch,
+  profilePatchPath,
+  PTC_TOOLS_ENTRY_ID,
+  PTC_RUNTIME_ENTRY_ID,
+  PTC_EXECUTOR_ENTRY_ID,
+  NATIVE_EXECUTOR_ENTRY_ID,
+} = await import('./server/studio-profile.mjs')
 
 const TEST_BOT_ID = listAllExperts()[0]?.id || 'expert-omni'
 
@@ -1163,6 +1172,55 @@ try {
       }
       ok('list_bot_chats / read_bot_chat 注册与工具桥转发回归通过')
 
+      // 8b. Bot 自主管单工具（list_my_items / create_item / update_item_status / comment_item）注册与转发回归
+      {
+        const itemForwarded = []
+        const itemRegistered = new Map()
+        const mockItemCtx = {
+          tools: {
+            register(def) {
+              itemRegistered.set(def.name, def)
+              return () => itemRegistered.delete(def.name)
+            },
+          },
+          logger: { warn() {} },
+        }
+        const itemBridgeServer = http.createServer(async (req, res) => {
+          const chunks = []
+          for await (const c of req) chunks.push(c)
+          const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+          itemForwarded.push(parsed)
+          res.setHeader('Content-Type', 'application/json')
+          res.end(JSON.stringify({ ok: true, summary: { ok: true, tool: parsed.name } }))
+        })
+        await new Promise((resolve) => itemBridgeServer.listen(0, '127.0.0.1', resolve))
+        const itemPort = itemBridgeServer.address().port
+        const disposeItems = registerOrchestrationTools(mockItemCtx, realRunner, {
+          baseUrl: `http://127.0.0.1:${itemPort}`,
+          internalToken: 'tok-item',
+        })
+        try {
+          for (const tName of ['list_my_items', 'create_item', 'update_item_status', 'comment_item']) {
+            assert.ok(itemRegistered.has(tName), `应注册 ${tName} 工具`)
+          }
+          const execCtx = { agent: { botId: 'bot-item-owner', session: { id: 'group:g-99:bot:bot-item-owner' } } }
+          await itemRegistered.get('create_item').execute({ title: '测试单', status: 'planned', doneMeans: '完成' }, execCtx)
+          await itemRegistered.get('list_my_items').execute({ status: 'active' }, execCtx)
+          await itemRegistered.get('update_item_status').execute({ itemId: 1, status: 'waiting', waitingNote: '等确认' }, execCtx)
+          await itemRegistered.get('comment_item').execute({ itemId: 1, content: '进度更新' }, execCtx)
+          assert.deepEqual(
+            itemForwarded.map((x) => x.name),
+            ['create_item', 'list_my_items', 'update_item_status', 'comment_item'],
+          )
+          assert.equal(itemForwarded[0].sessionId, 'group:g-99:bot:bot-item-owner')
+          assert.equal(itemForwarded[0].args.botId, 'bot-item-owner')
+        } finally {
+          disposeItems()
+          await new Promise((resolve) => itemBridgeServer.close(resolve))
+        }
+      }
+      ok('list_my_items / create_item / update_item_status / comment_item 注册与工具桥转发回归通过')
+
       // 9. Preset 显式传递回归：普通 Bot 显式传 "standard" 隔绝 selectedDefault，显式 preset 与 Blender 专家保留专属 preset
       assert.equal(resolveBotPreset('expert-omni', {}), 'standard')
       assert.equal(resolveBotPreset('custom-bot-1', {}), 'standard')
@@ -1217,6 +1275,226 @@ try {
         `Blender 专家 Bot 应使用 expert-expert-blender，实际: ${String(blenderPresetRecord?.preset)}`,
       )
       ok('Preset 隔离回归：普通 Bot 显式传 standard，显式 preset 与 Blender 专家保留专属 preset，且纳入 configHash')
+
+      // 10. PTC 原生能力与非 Blender Bot 隔离回归
+      {
+        // 10a. studio-profile.mjs 幂等写入新 PTC 开关（禁用 tool-executor-native、启用 tool-executor-ptc 与 ptc-runtime，且清理遗留 tools.config.mode）
+        const ptcDshHome = path.join(tmpRoot, 'ptc-dsh-home')
+        const patchFile = profilePatchPath(ptcDshHome)
+        fs.mkdirSync(path.dirname(patchFile), { recursive: true })
+        fs.writeFileSync(patchFile, `- id: ${PTC_TOOLS_ENTRY_ID}\n  config:\n    mode: ptc\n`, 'utf8')
+        writeStudioProfile({
+          dshHome: ptcDshHome,
+          gatewayBaseUrl: 'http://127.0.0.1:4199/v1',
+          routes: [
+            {
+              id: 'sb-minimax',
+              provider: 'minimax',
+              label: 'MiniMax',
+              models: [{ id: 'sb/minimax-text', key: 'minimax-text', label: 'MiniMax Text' }],
+            },
+          ],
+          defaultModelId: 'sb/minimax-text',
+        })
+        const patchEntries = readProfilePatch(patchFile)
+        const toolsEntry = patchEntries.find((e) => e?.id === PTC_TOOLS_ENTRY_ID)
+        const nativeExecutorEntry = patchEntries.find((e) => e?.id === NATIVE_EXECUTOR_ENTRY_ID)
+        const ptcExecutorEntry = patchEntries.find((e) => e?.id === PTC_EXECUTOR_ENTRY_ID)
+        const ptcRuntimeEntry = patchEntries.find((e) => e?.id === PTC_RUNTIME_ENTRY_ID)
+        assert.equal(nativeExecutorEntry?.disabled, true, 'cordis.patch.yml 必须禁用 tool-executor-native (disabled: true)')
+        assert.equal(ptcExecutorEntry?.disabled, false, 'cordis.patch.yml 必须启用 tool-executor-ptc (disabled: false)')
+        assert.equal(ptcRuntimeEntry?.disabled, false, 'cordis.patch.yml 必须显式启用 ptc-runtime (disabled: false)')
+        assert.equal(toolsEntry?.config?.mode, undefined, 'cordis.patch.yml 必须清理遗留的 tools.config.mode 字段')
+        assert.equal(toolsEntry, undefined, '仅含遗留 mode 的 tools 条目应在清理后移除')
+        ok('studio-profile.mjs 幂等写入新 PTC 开关（禁用 tool-executor-native、启用 tool-executor-ptc & ptc-runtime，并清理遗留 tools.config.mode）')
+
+        // 10b. DshBotRunner: agentPresets.mount('standard') + 非 Blender Bot 隔离 blender_* + run_code 轨迹透传 + PTC ask_owner 挂起
+        const mountedPresets = []
+        const restrictCalls = []
+        const createdMetas = []
+        const cancelledReasons = []
+
+        const makePtcMockCtx = (scenario) => {
+          const eventHandlers = new Map()
+          const emitBus = (evName, ...args) => {
+            for (const fn of eventHandlers.get(evName) || []) fn(...args)
+          }
+          const mockTools = {
+            schemas: () => [
+              { name: 'bash' },
+              { name: 'fs_read' },
+              { name: 'blender_run' },
+              { name: 'blender_py' },
+            ],
+            get: (name) =>
+              ['bash', 'fs_read', 'blender_run', 'blender_py', 'blender_session'].includes(name)
+                ? { name }
+                : undefined,
+            restrict: (filter) => {
+              restrictCalls.push(filter)
+              return () => {}
+            },
+          }
+          return {
+            get: (key) => {
+              if (key === 'agentPresets') {
+                return {
+                  resolve: async (id) => ({ id: id || 'standard' }),
+                  mount: async (_agentCtx, id) => {
+                    mountedPresets.push(id)
+                  },
+                }
+              }
+              return undefined
+            },
+            on: (evName, fn) => {
+              if (!eventHandlers.has(evName)) eventHandlers.set(evName, new Set())
+              eventHandlers.get(evName).add(fn)
+              return () => eventHandlers.get(evName)?.delete(fn)
+            },
+            agents: {
+              create: async (opts) => {
+                createdMetas.push(opts.meta)
+                if (typeof opts.setup === 'function') {
+                  await opts.setup({ tools: mockTools, systemPrompt: { section: () => {} } })
+                }
+                const sess = { id: opts.sessionId || 'sess-ptc-1', events: [] }
+                let runnerRef = null
+                const agent = {
+                  id: sess.id,
+                  session: sess,
+                  cancel: (reason) => {
+                    cancelledReasons.push(reason)
+                  },
+                  followup: () => {},
+                  whenIdle: async () => {
+                    emitBus('session/event', sess, { type: 'step/start' })
+                    if (scenario === 'run_code_trajectory') {
+                      emitBus('session/event', sess, {
+                        type: 'tool/call',
+                        data: {
+                          toolCallId: 'tc_ptc_1',
+                          toolName: 'run_code',
+                          args: {
+                            description: '列出目录并读取 README',
+                            code: 'const out = await tools.bash({ command: "ls -la" }); return out;',
+                          },
+                        },
+                      })
+                      emitBus('session/event', sess, {
+                        type: 'tool/result',
+                        data: {
+                          toolCallId: 'tc_ptc_1',
+                          toolName: 'run_code',
+                          result: { stdout: 'README.md\npackage.json' },
+                          ok: true,
+                        },
+                      })
+                      emitBus('session/event', sess, {
+                        type: 'assistant/message',
+                        data: {
+                          message: {
+                            role: 'assistant',
+                            content: [{ type: 'text', text: '已通过 run_code 完成读取。' }],
+                          },
+                        },
+                      })
+                    } else if (scenario === 'run_code_ask_owner') {
+                      emitBus('session/event', sess, {
+                        type: 'tool/call',
+                        data: {
+                          toolCallId: 'tc_ptc_ask',
+                          toolName: 'run_code',
+                          args: {
+                            description: '向主人确认方案',
+                            code: 'await tools.ask_owner({ question: "确认使用水墨风吗？", options: ["水墨风", "赛博风"] });',
+                          },
+                        },
+                      })
+                      // 模拟 run_code 内部调用 ask_owner 触发 signalNeedsInput
+                      ptcRunnerAsk.signalNeedsInput(sess.id, {
+                        question: '确认使用水墨风吗？',
+                        options: ['水墨风', '赛博风'],
+                        callId: 'inner_ask_1',
+                      })
+                      emitBus('session/event', sess, {
+                        type: 'tool/result',
+                        data: {
+                          toolCallId: 'tc_ptc_ask',
+                          toolName: 'run_code',
+                          result: { status: 'waiting_owner' },
+                          ok: true,
+                        },
+                      })
+                    }
+                  },
+                }
+                return { agent, dispose: async () => {} }
+              },
+            },
+          }
+        }
+
+        // 10b-1. 普通 Bot：挂载 standard preset + 隔离 blender_* + run_code 轨迹透传 + toolExecutorMode=ptc
+        const ptcFrames1 = []
+        const ptcRunner1 = new DshBotRunner(makePtcMockCtx('run_code_trajectory'))
+        await ptcRunner1.execute(
+          {
+            botId: 'general-ptc-bot',
+            botConfig: { name: '通用PTC助手' },
+            task: '读取目录',
+            sessionId: 'sess-ptc-traj',
+          },
+          (ev) => ptcFrames1.push(ev),
+        )
+        assert.equal(mountedPresets[0], 'standard', '普通 Bot 应通过 agentPresets.mount 挂载 standard preset')
+        assert.equal(createdMetas[0]?.toolExecutorMode, 'ptc', 'Bot 运行元信息应记录 toolExecutorMode: ptc')
+        const denyCall = restrictCalls.find((f) => Array.isArray(f?.deny))
+        assert.ok(denyCall, '普通 Bot 应调用 tools.restrict({ deny: [...] }) 隔离 blender_* 工具')
+        assert.ok(denyCall.deny.includes('blender_run') && denyCall.deny.includes('blender_py'), 'deny 列表应包含 blender_run / blender_py')
+        const tcFrame = ptcFrames1.find((f) => f.type === 'tool_call' && f.toolName === 'run_code')
+        const trFrame = ptcFrames1.find((f) => f.type === 'tool_result' && f.toolName === 'run_code')
+        const doneFrame = ptcFrames1.find((f) => f.type === 'done')
+        assert.equal(tcFrame?.args?.description, '列出目录并读取 README', 'run_code tool_call 应透传 description')
+        assert.ok(String(tcFrame?.args?.code || '').includes('tools.bash'), 'run_code tool_call 应透传 code')
+        assert.deepEqual(trFrame?.result, { stdout: 'README.md\npackage.json' }, 'run_code tool_result 应透传 result')
+        assert.equal(doneFrame?.toolExecutorMode, 'ptc', 'done 帧应携带 toolExecutorMode: ptc')
+
+        // 10b-2. Blender 专家 Bot：不得隔离 blender_* 工具
+        const restrictCountBeforeBlender = restrictCalls.length
+        const ptcRunnerBlender = new DshBotRunner(makePtcMockCtx('run_code_trajectory'))
+        await ptcRunnerBlender.execute(
+          {
+            botId: 'expert-blender',
+            botConfig: { name: 'Blender 专家' },
+            task: '检查 blender 工具可用性',
+            sessionId: 'sess-ptc-blender',
+          },
+          () => {},
+        )
+        const blenderDenyCall = restrictCalls.slice(restrictCountBeforeBlender).find((f) => Array.isArray(f?.deny))
+        assert.equal(blenderDenyCall, undefined, 'Blender 专家 Bot 不得被 deny blender_* 工具')
+
+        // 10b-3. PTC run_code 内部调用 ask_owner 触发 needs_input 挂起并优雅 cancel
+        const ptcFramesAsk = []
+        const cancelCountBeforeAsk = cancelledReasons.length
+        const ptcRunnerAsk = new DshBotRunner(makePtcMockCtx('run_code_ask_owner'))
+        await ptcRunnerAsk.execute(
+          {
+            botId: 'general-ptc-ask',
+            botConfig: { name: 'PTC提问助手' },
+            task: '确认画风',
+            sessionId: 'sess-ptc-ask',
+          },
+          (ev) => ptcFramesAsk.push(ev),
+        )
+        const askTrFrame = ptcFramesAsk.find((f) => f.type === 'tool_result' && f.toolName === 'run_code')
+        const needsInputFrame = ptcFramesAsk.find((f) => f.type === 'needs_input')
+        assert.equal(askTrFrame?.failed, false, 'run_code 内触发 ask_owner 时 tool_result 不应标记为 failed')
+        assert.equal(needsInputFrame?.question, '确认使用水墨风吗？', 'run_code 结束后应正常发出 needs_input 帧')
+        assert.ok(cancelledReasons.length > cancelCountBeforeAsk, '发出 needs_input 后应优雅 cancel 结束当前轮')
+        ok('PTC 回归：standard preset 挂载、非 Blender Bot 隔离 blender_*、run_code 轨迹透传与 ask_owner 挂起全部通过')
+      }
     } finally {
       try {
         deleteCustomExpert(dynBotId)

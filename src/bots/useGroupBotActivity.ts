@@ -43,14 +43,15 @@ export interface UseGroupBotActivityResult {
   loading: boolean
 }
 
-const ACTIVE_ITEM_STATUSES = new Set(['in_progress', 'needs_you', 'waiting'])
+const ACTIVE_ITEM_STATUSES = new Set<BotItem['status']>(['planned', 'in_progress', 'needs_you', 'waiting'])
 const ACTIVE_JOB_STATUSES = new Set(['running', 'queued', 'pending', 'needs_input'])
 
 function itemPriority(status: BotItem['status']): number {
   if (status === 'needs_you') return 0
   if (status === 'in_progress') return 1
   if (status === 'waiting') return 2
-  return 3
+  if (status === 'planned') return 3
+  return 4
 }
 
 function truncateText(text: string, maxLen = 28): string {
@@ -188,7 +189,7 @@ export function useGroupBotActivity(
     for (const entry of filteredGroupItems) {
       if (entry.item.status === 'needs_you' || entry.pendingDelegationCount > 0) {
         needsYouCnt += 1
-      } else {
+      } else if (entry.item.status === 'in_progress' || entry.item.status === 'waiting') {
         workingCnt += 1
       }
     }

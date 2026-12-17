@@ -44,6 +44,22 @@ export const WELCOME_NOTICE_ENTRY_ID = 'ui-settings-general'
 export const WELCOME_NOTICE_FIELD = 'welcomeNoticeVersion'
 export const WELCOME_NOTICE_VERSION = '2026-09-28.1'
 
+/**
+ * 宿主工具执行器默认启用 PTC（Programmatic Tool Calling）模式：
+ * - `tool-executor-native` 置为 `disabled: true`，停用原生直接工具执行器；
+ * - `tool-executor-ptc` 置为 `disabled: false`，启用 PTC 执行器（将直接调用收口为 `run_code`）；
+ * - `ptc-runtime` 显式保持 `disabled: false`，确保 `ctx.ptcRuntime` 正常挂载。
+ *
+ * 注：`@deepseek-ai/dsh-tools`（`id: tools`）的 schema 不接受 `config.mode` 字段，
+ * 写入 `mode: ptc` 会触发 `ValidationError: $.mode expected nullable` 并阻断宿主启动；
+ * `PTC_TOOLS_ENTRY_ID` / `PTC_TOOLS_MODE` 仅保留导出兼容并用于幂等清理历史遗留字段。
+ */
+export const PTC_TOOLS_ENTRY_ID = 'tools'
+export const PTC_TOOLS_MODE = 'ptc'
+export const PTC_RUNTIME_ENTRY_ID = 'ptc-runtime'
+export const PTC_EXECUTOR_ENTRY_ID = 'tool-executor-ptc'
+export const NATIVE_EXECUTOR_ENTRY_ID = 'tool-executor-native'
+
 export function profilePatchPath(dshHome) {
   return path.join(dshHome, 'profiles', 'web', 'cordis.patch.yml')
 }
@@ -318,7 +334,11 @@ function upsertEntry(entries, id, patch) {
     return entries
   }
   const current = entries[index] && typeof entries[index] === 'object' ? entries[index] : { id }
-  entries[index] = { ...current, ...patch, config: { ...(current.config || {}), ...(patch.config || {}) } }
+  const next = { ...current, ...patch }
+  if (current.config || patch.config) {
+    next.config = { ...(current.config || {}), ...(patch.config || {}) }
+  }
+  entries[index] = next
   return entries
 }
 
@@ -462,6 +482,37 @@ export function writeStudioProfile({
   // 预览版说明预置成已确认：不这么做，首次进入创意会话会被宿主的引导弹窗挡住
   upsertEntry(entries, WELCOME_NOTICE_ENTRY_ID, {
     config: { [WELCOME_NOTICE_FIELD]: WELCOME_NOTICE_VERSION },
+  })
+
+  // 清理历史版本误写入 tools.config.mode 的非法字段，避免 @deepseek-ai/dsh-tools schema 校验失败
+  const legacyToolsIdx = entries.findIndex((item) => item && typeof item === 'object' && item.id === PTC_TOOLS_ENTRY_ID)
+  if (legacyToolsIdx >= 0) {
+    const toolsEntry = { ...entries[legacyToolsIdx] }
+    if (toolsEntry.config && typeof toolsEntry.config === 'object' && 'mode' in toolsEntry.config) {
+      const nextConfig = { ...toolsEntry.config }
+      delete nextConfig.mode
+      if (Object.keys(nextConfig).length > 0) {
+        toolsEntry.config = nextConfig
+      } else {
+        delete toolsEntry.config
+      }
+      if (Object.keys(toolsEntry).length === 1 && toolsEntry.id === PTC_TOOLS_ENTRY_ID) {
+        entries.splice(legacyToolsIdx, 1)
+      } else {
+        entries[legacyToolsIdx] = toolsEntry
+      }
+    }
+  }
+
+  // 默认启用宿主级 PTC 工具执行器，停用原生执行器，并确保 ptc-runtime 处于启用状态
+  upsertEntry(entries, NATIVE_EXECUTOR_ENTRY_ID, {
+    disabled: true,
+  })
+  upsertEntry(entries, PTC_EXECUTOR_ENTRY_ID, {
+    disabled: false,
+  })
+  upsertEntry(entries, PTC_RUNTIME_ENTRY_ID, {
+    disabled: false,
   })
 
   // 内容没变就不落盘：宿主的 watchConfig 靠文件改动触发重载，

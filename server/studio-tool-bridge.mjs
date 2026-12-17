@@ -21,6 +21,15 @@ import { listBotSessionMessages, listBotSessions } from './bot-direct-chat.mjs'
 import { callMcpTool, listMcpToolsForBot } from './mcp-hub.mjs'
 import { cancelBotJob, delegateToBot, getBotJob, listBotJobs, replyToDelegatedTask, runBotDag, startBotJob } from './bot-orchestrator.mjs'
 import { appendBotMemory, forgetBotMemory, readBotMemory, readBotMemoryTopic, searchBotMemory } from './bot-memory.mjs'
+import {
+  addBotItemComment,
+  createBotItem,
+  getBotItem,
+  listBotItems,
+  updateBotItem,
+  upsertBotItemLinks,
+} from './bot-db.mjs'
+import { publishBotEvent } from './bot-event-bus.mjs'
 import { attachMcpToBot, attachSkillToBot } from './bot-self-extend.mjs'
 import {
   resolveExpertSkillAllowlist,
@@ -444,6 +453,75 @@ export class StudioToolBridge {
         },
       },
       {
+        name: "list_my_items",
+        description: "列出当前 Bot 名下的任务单（Item），默认返回活跃状态（planned / in_progress / waiting / needs_you）",
+        parameters: {
+          type: "object",
+          properties: {
+            status: {
+              type: "string",
+              enum: ["active", "planned", "in_progress", "waiting", "needs_you", "done", "cancelled", "closed"],
+              description: "可选：按状态过滤；不传时默认仅返回活跃任务（除非 includeClosed=true）",
+            },
+            includeClosed: { type: "boolean", description: "可选：是否包含已关闭任务（done / cancelled），默认 false" },
+            limit: { type: "number", description: "可选：最大返回条数，默认 50" },
+            botId: { type: "string", description: "可选：显式指定目标 Bot ID，默认当前会话 Bot" },
+          },
+        },
+      },
+      {
+        name: "create_item",
+        description: "创建任务单（Item），支持 planned / in_progress（默认 in_progress），自动关联当前会话与群聊来源并广播 item.created 事件",
+        parameters: {
+          type: "object",
+          properties: {
+            title: { type: "string", description: "任务单标题（必填）" },
+            doneMeans: { type: "string", description: "验收标准 / 完成定义" },
+            status: { type: "string", enum: ["planned", "in_progress"], description: "初始状态，默认 in_progress" },
+            description: { type: "string", description: "可选：任务描述" },
+            links: { type: "array", description: "可选：关联链接列表", items: { type: "object" } },
+            botId: { type: "string", description: "可选：显式指定归属 Bot ID，默认当前会话 Bot" },
+          },
+          required: ["title"],
+        },
+      },
+      {
+        name: "update_item_status",
+        description: "推进任务单状态（允许 planned / in_progress / waiting / done / cancelled；禁止手动设 needs_you），支持 waitingNote、expectedVersion 与防误关护栏",
+        parameters: {
+          type: "object",
+          properties: {
+            itemId: { type: "integer", description: "任务单 ID（必填）" },
+            status: {
+              type: "string",
+              enum: ["planned", "in_progress", "waiting", "done", "cancelled"],
+              description: "目标状态（禁止设为 needs_you）",
+            },
+            waitingNote: { type: "string", description: "可选：waiting 状态的等待原因说明" },
+            expectedVersion: { type: "integer", description: "可选：乐观锁版本号" },
+            force: { type: "boolean", description: "可选：存在未完成工作时是否强制关闭" },
+            reason: { type: "string", description: "可选：状态变更或强制关闭原因" },
+            botId: { type: "string", description: "可选：显式指定操作 Bot ID" },
+          },
+          required: ["itemId", "status"],
+        },
+      },
+      {
+        name: "comment_item",
+        description: "对任务单追加进度评论，可选附带 links 持久化并广播 SSE 事件",
+        parameters: {
+          type: "object",
+          properties: {
+            itemId: { type: "integer", description: "任务单 ID（必填）" },
+            content: { type: "string", description: "评论正文（与 text 二选一）" },
+            text: { type: "string", description: "评论正文别名（与 content 二选一）" },
+            links: { type: "array", description: "可选：需要持久化到任务单的关联链接列表", items: { type: "object" } },
+            botId: { type: "string", description: "可选：显式指定评论者 Bot ID，默认当前会话 Bot" },
+          },
+          required: ["itemId"],
+        },
+      },
+      {
         name: "reply_to_bot",
         description: "回复挂起中正在反向追问（needs_input）的子 Bot 任务并继续执行",
         parameters: {
@@ -619,6 +697,160 @@ export class StudioToolBridge {
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }
+    }
+    if (resolvedName === "list_my_items") {
+      const targetBotId = resolveMemoryTargetBotId(sessionId, expertId, args?.botId)
+      if (!targetBotId) return { ok: false, error: "当前会话未绑定 Bot，请传入 botId" }
+      const rawStatus = String(args?.status || "").trim()
+      const includeClosed = Boolean(args?.includeClosed)
+      const effectiveStatus = rawStatus || (includeClosed ? "" : "active")
+      const limit = Number.isFinite(Number(args?.limit)) && Number(args.limit) > 0 ? Math.min(200, Math.floor(Number(args.limit))) : 50
+      const res = listBotItems({
+        botId: targetBotId,
+        status: effectiveStatus,
+        limit,
+      })
+      const items = (res.items || []).map((item) => ({
+        id: item.id,
+        title: item.title,
+        status: item.status,
+        version: item.version,
+        doneMeans: item.doneMeans || "",
+        waitingNote: item.waitingNote || "",
+        ownerBotId: item.ownerBotId,
+        sourceGroupId: item.sourceGroupId || "",
+        sourceSessionId: item.sourceSessionId || "",
+        openJobsCount: Number(item.openJobsCount || 0),
+        openDelegationsCount: Number(item.openDelegationsCount || 0),
+        updatedAt: item.updatedAt,
+      }))
+      return {
+        ok: true,
+        botId: targetBotId,
+        total: res.total,
+        items,
+      }
+    }
+    if (resolvedName === "create_item") {
+      const targetBotId = resolveMemoryTargetBotId(sessionId, expertId, args?.botId)
+      if (!targetBotId) return { ok: false, error: "当前会话未绑定 Bot，请传入 botId" }
+      const title = String(args?.title || "").trim()
+      if (!title) return { ok: false, error: "create_item 缺少必填参数 title" }
+      const requestedStatus = String(args?.status || "in_progress").trim()
+      if (requestedStatus !== "planned" && requestedStatus !== "in_progress") {
+        return { ok: false, code: "INVALID_STATUS", error: `create_item 仅允许 status 为 planned 或 in_progress，收到：${requestedStatus}` }
+      }
+      const sid = String(sessionId || "").trim()
+      const groupMatch = sid.match(/^group:([^:]+)(?::bot:[^:]+)?$/)
+      const derivedGroupId = groupMatch?.[1] ? groupMatch[1].trim() : ""
+      const sourceGroupId = String(args?.groupId || args?.sourceGroupId || derivedGroupId).trim()
+      const sourceSessionId = String(args?.sourceSessionId || sid).trim()
+      const normalizedLinks = Array.isArray(args?.links)
+        ? args.links.map((l) => (l && typeof l === "object" ? { ...l, target: l.target || l.url || l.ref || "" } : l))
+        : []
+      const item = createBotItem({
+        title,
+        description: String(args?.description || ""),
+        doneMeans: String(args?.doneMeans || ""),
+        ownerBotId: targetBotId,
+        sessionId: String(args?.sessionId || sid).trim(),
+        sourceGroupId,
+        sourceSessionId,
+        links: normalizedLinks,
+        status: requestedStatus,
+      })
+      publishBotEvent({
+        eventType: "item.created",
+        itemId: item.id,
+        sessionId: item.sessionId,
+        payload: { action: "created", item },
+      })
+      return { ok: true, item }
+    }
+    if (resolvedName === "update_item_status") {
+      const itemId = Number(args?.itemId ?? args?.id)
+      if (!Number.isInteger(itemId) || itemId <= 0) {
+        return { ok: false, code: "INVALID_ITEM_ID", error: "update_item_status 缺少有效的 itemId" }
+      }
+      const nextStatus = String(args?.status || "").trim()
+      if (nextStatus === "needs_you") {
+        return {
+          ok: false,
+          code: "FORBIDDEN_STATUS",
+          status: 400,
+          error: "禁止手动将 Item 状态设为 needs_you；需要用户拍板时请调用 ask_owner，系统会自动托管 needs_you 状态",
+        }
+      }
+      const allowedStatuses = new Set(["planned", "in_progress", "waiting", "done", "cancelled"])
+      if (!allowedStatuses.has(nextStatus)) {
+        return {
+          ok: false,
+          code: "INVALID_STATUS",
+          status: 400,
+          error: `非法状态：${nextStatus}（仅允许 planned / in_progress / waiting / done / cancelled）`,
+        }
+      }
+      const updated = updateBotItem(itemId, {
+        status: nextStatus,
+        waitingNote: args?.waitingNote !== undefined ? String(args.waitingNote) : undefined,
+        expectedVersion: args?.expectedVersion ?? args?.version,
+        force: Boolean(args?.force),
+        reason: args?.reason !== undefined ? String(args.reason) : "",
+      })
+      if (!updated.ok) {
+        return updated
+      }
+      publishBotEvent({
+        eventType: "item.updated",
+        itemId: updated.item.id,
+        sessionId: updated.item.sessionId,
+        payload: { action: "updated", item: updated.item },
+      })
+      return { ok: true, item: updated.item }
+    }
+    if (resolvedName === "comment_item") {
+      const itemId = Number(args?.itemId ?? args?.id)
+      if (!Number.isInteger(itemId) || itemId <= 0) {
+        return { ok: false, code: "INVALID_ITEM_ID", error: "comment_item 缺少有效的 itemId" }
+      }
+      const existing = getBotItem(itemId)
+      if (!existing) {
+        return { ok: false, code: "NOT_FOUND", status: 404, error: `Item 不存在：${itemId}` }
+      }
+      const bodyText = String(args?.content ?? args?.text ?? args?.body ?? "").trim()
+      if (!bodyText) {
+        return { ok: false, code: "EMPTY_CONTENT", status: 400, error: "comment_item 缺少评论正文 content/text" }
+      }
+      const targetBotId = resolveMemoryTargetBotId(sessionId, expertId, args?.botId) || existing.ownerBotId || "bot"
+      const comment = addBotItemComment({
+        itemId,
+        authorKind: "bot",
+        authorId: targetBotId,
+        body: bodyText,
+      })
+      let latestItem = existing
+      if (Array.isArray(args?.links) && args.links.length > 0) {
+        const normalizedLinks = args.links.map((l) =>
+          l && typeof l === "object" ? { ...l, target: l.target || l.url || l.ref || "" } : l,
+        )
+        const linked = upsertBotItemLinks(itemId, { add: normalizedLinks })
+        if (linked.ok && linked.item) {
+          latestItem = linked.item
+          publishBotEvent({
+            eventType: "item.updated",
+            itemId: latestItem.id,
+            sessionId: latestItem.sessionId,
+            payload: { action: "links_updated", item: latestItem },
+          })
+        }
+      }
+      publishBotEvent({
+        eventType: "item.commented",
+        itemId,
+        sessionId: latestItem.sessionId,
+        payload: { comment },
+      })
+      return { ok: true, comment, item: latestItem }
     }
     if (resolvedName === "reply_to_bot") {
       return replyToDelegatedTask({ taskId: args?.taskId, reply: args?.reply })

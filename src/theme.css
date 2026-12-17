@@ -24386,6 +24386,13 @@ button.crumb:hover {
   background: transparent;
   border: 1px dashed var(--line);
 }
+.it-badge.tone-planned,
+.it-badge.status-planned,
+.it-badge[data-status='planned'] {
+  color: var(--text-2);
+  background: var(--panel-2);
+  border: 1px solid var(--line-2);
+}
 
 .it-badge-ico.is-spin,
 .dag-dot.is-spin {

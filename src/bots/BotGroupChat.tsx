@@ -2452,7 +2452,10 @@ export default function BotGroupChat({
                                 }}
                               >
                                 <div className="bot-gc-task-popover-item-top">
-                                  <span className={`it-badge tone-${meta.tone}`}>
+                                  <span
+                                    className={`it-badge tone-${meta.tone} status-${entry.item.status}`}
+                                    data-status={entry.item.status}
+                                  >
                                     <span
                                       className={`it-badge-ico ${
                                         entry.item.status === 'in_progress' ? 'is-spin' : ''

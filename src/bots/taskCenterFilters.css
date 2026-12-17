@@ -224,3 +224,25 @@
   font-size: 12px;
   color: var(--muted);
 }
+
+/* 已计划状态卡片与快捷启动按钮（100% 语义 Token） */
+.item-row-card.is-planned,
+.item-row-card[data-status='planned'] {
+  border-style: dashed;
+  border-color: var(--line-2);
+}
+
+.item-row-card.is-planned:hover,
+.item-row-card[data-status='planned']:hover {
+  border-color: var(--accent);
+}
+
+.irc-act-btn.is-primary {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+
+.irc-act-btn.is-primary:hover:not(:disabled) {
+  background: var(--panel-2);
+}

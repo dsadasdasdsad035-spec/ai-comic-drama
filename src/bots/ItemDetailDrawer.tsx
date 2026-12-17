@@ -226,8 +226,9 @@ function readFileAsDataUrl(file: File): Promise<string> {
 
 export const ITEM_STATUS_META: Record<
   BotItemStatus,
-  { label: string; icon: string; tone: 'warn' | 'accent' | 'muted' | 'ok' | 'cancelled' }
+  { label: string; icon: string; tone: 'warn' | 'accent' | 'muted' | 'ok' | 'cancelled' | 'planned' }
 > = {
+  planned: { label: '已计划', icon: '◇', tone: 'planned' },
   needs_you: { label: '待你决策', icon: '●', tone: 'warn' },
   in_progress: { label: '进行中', icon: '◌', tone: 'accent' },
   waiting: { label: '等待外部', icon: '○', tone: 'muted' },
@@ -462,6 +463,34 @@ export default function ItemDetailDrawer({
     }
   }
 
+  const handleChangeStatus = async (nextStatus: BotItemStatus) => {
+    if (!item || mutating || nextStatus === item.status) return
+    if (nextStatus === 'done') {
+      await handleMarkDone()
+      return
+    }
+    if (nextStatus === 'cancelled') {
+      setCancelPromptOpen(true)
+      return
+    }
+    setMutating(true)
+    setError('')
+    try {
+      await patchBotItemLocal(item.id, { status: nextStatus, expectedVersion: item.version })
+      showToast(`状态已切换为「${ITEM_STATUS_META[nextStatus].label}」`)
+      await Promise.all([loadDetail(), refreshBotTaskData()])
+    } catch (e) {
+      if (isConflictError(e)) {
+        setError('任务已被他人或 Bot 更新（版本冲突），已自动刷新最新状态，请确认后再操作')
+        await Promise.all([loadDetail({ preserveError: true }), refreshBotTaskData()])
+      } else {
+        setError(e instanceof Error ? e.message : String(e))
+      }
+    } finally {
+      setMutating(false)
+    }
+  }
+
   const handleMarkDone = async () => {
     if (!item || mutating) return
     setMutating(true)
@@ -678,10 +707,13 @@ export default function ItemDetailDrawer({
         {/* 1. Sticky 头部概览 */}
         <header className="itd-header">
           <div className="itd-header-top">
-            {statusMeta && (
-              <span className={`it-badge tone-${statusMeta.tone}`}>
+            {statusMeta && item && (
+              <span
+                className={`it-badge tone-${statusMeta.tone} status-${item.status}`}
+                data-status={item.status}
+              >
                 <span
-                  className={`it-badge-ico ${item?.status === 'in_progress' ? 'is-spin' : ''}`}
+                  className={`it-badge-ico ${item.status === 'in_progress' ? 'is-spin' : ''}`}
                   aria-hidden="true"
                 >
                   {statusMeta.icon}
@@ -782,9 +814,34 @@ export default function ItemDetailDrawer({
 
               {item.status !== 'done' && item.status !== 'cancelled' && (
                 <div className="itd-collab-right">
+                  {item.status === 'planned' && (
+                    <button
+                      type="button"
+                      className="itd-btn primary"
+                      disabled={mutating}
+                      onClick={() => void handleChangeStatus('in_progress')}
+                    >
+                      ▶ 开始执行
+                    </button>
+                  )}
+                  <select
+                    className="itd-status-select"
+                    value={item.status}
+                    disabled={mutating}
+                    aria-label="切换任务状态"
+                    title="切换任务状态"
+                    onChange={(e) => void handleChangeStatus(e.target.value as BotItemStatus)}
+                  >
+                    <option value="planned">已计划</option>
+                    <option value="in_progress">进行中</option>
+                    <option value="waiting">等待外部</option>
+                    {item.status === 'needs_you' && <option value="needs_you">待你决策</option>}
+                    <option value="done">已完成</option>
+                    <option value="cancelled">已取消</option>
+                  </select>
                   <button
                     type="button"
-                    className="itd-btn primary"
+                    className={`itd-btn ${item.status === 'planned' ? '' : 'primary'}`}
                     disabled={mutating}
                     onClick={() => void handleMarkDone()}
                   >

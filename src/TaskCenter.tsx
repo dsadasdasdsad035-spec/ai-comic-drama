@@ -21,13 +21,14 @@ import ItemDetailDrawer, { ITEM_STATUS_META } from './bots/ItemDetailDrawer'
 import NeedsYouCard from './bots/NeedsYouCard'
 import './bots/taskCenterFilters.css'
 
-type TabKey = 'needs_you' | 'all' | 'in_progress' | 'waiting' | 'done' | 'cancelled'
+type TabKey = 'needs_you' | 'all' | 'planned' | 'in_progress' | 'waiting' | 'done' | 'cancelled'
 
 const PAGE_LIMIT = 20
 
 const TABS: { key: TabKey; label: string }[] = [
   { key: 'needs_you', label: '待我决策' },
   { key: 'all', label: '全部' },
+  { key: 'planned', label: '已计划' },
   { key: 'in_progress', label: '进行中' },
   { key: 'waiting', label: '等待外部' },
   { key: 'done', label: '已完成' },
@@ -237,13 +238,15 @@ export default function TaskCenter() {
     const counts: Record<TabKey, number> = {
       needs_you: needsYouCount,
       all: botStore.items.length,
+      planned: 0,
       in_progress: 0,
       waiting: 0,
       done: 0,
       cancelled: 0,
     }
     for (const it of botStore.items) {
-      if (it.status === 'in_progress') counts.in_progress += 1
+      if (it.status === 'planned') counts.planned += 1
+      else if (it.status === 'in_progress') counts.in_progress += 1
       else if (it.status === 'waiting') counts.waiting += 1
       else if (it.status === 'done') counts.done += 1
       else if (it.status === 'cancelled') counts.cancelled += 1
@@ -605,7 +608,8 @@ export default function TaskCenter() {
                       return (
                         <div
                           key={it.id}
-                          className={`item-row-card ${it.status === 'needs_you' ? 'is-needs-you' : ''} ${it.status === 'cancelled' ? 'is-cancelled' : ''}`}
+                          className={`item-row-card ${it.status === 'needs_you' ? 'is-needs-you' : ''} ${it.status === 'planned' ? 'is-planned' : ''} ${it.status === 'cancelled' ? 'is-cancelled' : ''}`}
+                          data-status={it.status}
                           onClick={() => handleOpenItem(it.id)}
                           role="button"
                           tabIndex={0}
@@ -618,7 +622,10 @@ export default function TaskCenter() {
                         >
                           {/* 第一行：状态徽章 + 未读圆点 + 标题 + 更新时间 */}
                           <div className="irc-row-1">
-                            <span className={`it-badge tone-${meta.tone}`}>
+                            <span
+                              className={`it-badge tone-${meta.tone} status-${it.status}`}
+                              data-status={it.status}
+                            >
                               <span
                                 className={`it-badge-ico ${it.status === 'in_progress' ? 'is-spin' : ''}`}
                                 aria-hidden="true"
@@ -658,6 +665,10 @@ export default function TaskCenter() {
                                   DAG {progress.done}/{progress.total}
                                 </span>
                               </span>
+                            ) : it.status === 'planned' ? (
+                              <span className="irc-wait-note">
+                                {it.waitingNote || '已计划，待启动'}
+                              </span>
                             ) : it.status === 'waiting' ? (
                               <span className="irc-wait-note">
                                 {it.waitingNote || '等待定时触发 / Webhook'}
@@ -679,6 +690,16 @@ export default function TaskCenter() {
                             </button>
                             {it.status !== 'done' && it.status !== 'cancelled' && (
                               <>
+                                {it.status === 'planned' && (
+                                  <button
+                                    type="button"
+                                    className="irc-act-btn is-primary"
+                                    disabled={mutatingItemId === it.id}
+                                    onClick={() => void handleQuickStatus(it, 'in_progress')}
+                                  >
+                                    {mutatingItemId === it.id ? '处理中…' : '开始执行'}
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   className="irc-act-btn"

@@ -580,6 +580,170 @@ export function registerOrchestrationTools(ctx, runner, options = {}) {
     execute: (args, exec) => forwardBotChatTool('read_bot_chat', args, exec),
   })
 
+  // 11~14. Bot 自主管单工具：list_my_items / create_item / update_item_status / comment_item
+  const forwardItemTool = async (toolName, args, exec) => {
+    if (!baseUrl || !internalToken) {
+      const err = { ok: false, error: `未配置主应用工具桥（SB_STUDIO_BASE_URL），无法执行 ${toolName}` }
+      return { summary: err, details: err, failed: true }
+    }
+    try {
+      const rawArgs = args && typeof args === 'object' ? args : {}
+      const fallbackBotId = String(exec?.agent?.botId || exec?.botId || '').trim()
+      const enrichedArgs = {
+        ...rawArgs,
+        ...(!String(rawArgs.botId || '').trim() && fallbackBotId ? { botId: fallbackBotId } : {}),
+      }
+      const payload = await forwardToApp(baseUrl, internalToken, toolName, enrichedArgs, exec)
+      return {
+        summary: payload?.summary ?? payload,
+        details: payload,
+        failed: payload?.ok === false,
+      }
+    } catch (err) {
+      const fail = { ok: false, error: err instanceof Error ? err.message : String(err) }
+      return { summary: fail, details: fail, failed: true }
+    }
+  }
+
+  // 11. list_my_items：列出当前 Bot 名下的 Item
+  safeRegister({
+    name: 'list_my_items',
+    description:
+      '列出当前 Bot 名下的任务单（Item），默认返回活跃状态（planned / in_progress / waiting / needs_you），包含 id、title、status、version、doneMeans 等字段。',
+    parameters: {
+      type: 'object',
+      properties: {
+        status: {
+          type: 'string',
+          enum: ['active', 'planned', 'in_progress', 'waiting', 'needs_you', 'done', 'cancelled', 'closed'],
+          description: '可选：按状态过滤；不传时默认仅返回活跃任务（除非 includeClosed=true）',
+        },
+        includeClosed: {
+          type: 'boolean',
+          description: '可选：是否包含已关闭（done / cancelled）任务，默认 false',
+        },
+        limit: { type: 'number', description: '可选：最大返回条数，默认 50' },
+        botId: { type: 'string', description: '可选：显式指定目标 Bot ID，默认使用当前会话 Bot' },
+      },
+    },
+    output: makeToolOutput(),
+    presentCall: (args) => ({
+      card: 'generic',
+      title: `查看我的任务单${args?.status ? `（${String(args.status)}）` : ''}`,
+      kind: 'search',
+    }),
+    execute: (args, exec) => forwardItemTool('list_my_items', args, exec),
+  })
+
+  // 12. create_item：Bot 自主创建任务单
+  safeRegister({
+    name: 'create_item',
+    description:
+      '为复杂任务或委派任务创建一条任务单（Item），自动关联当前会话与群聊来源并广播 item.created 事件。简单问答不要建单。',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: '任务单标题（必填）' },
+        doneMeans: { type: 'string', description: '验收标准 / 完成定义' },
+        status: {
+          type: 'string',
+          enum: ['planned', 'in_progress'],
+          description: '初始状态，默认 in_progress，仅允许 planned 或 in_progress',
+        },
+        description: { type: 'string', description: '可选：任务背景与详细说明' },
+        links: {
+          type: 'array',
+          description: '可选：关联链接列表（如文档、产物、PR 链接）',
+          items: {
+            type: 'object',
+            properties: {
+              kind: { type: 'string' },
+              label: { type: 'string' },
+              url: { type: 'string' },
+              ref: { type: 'string' },
+            },
+          },
+        },
+        botId: { type: 'string', description: '可选：显式指定归属 Bot ID，默认使用当前会话 Bot' },
+      },
+      required: ['title'],
+    },
+    output: makeToolOutput(),
+    presentCall: (args) => ({
+      card: 'generic',
+      title: `创建任务单：${String(args?.title || '').slice(0, 32)}`,
+      kind: 'other',
+    }),
+    execute: (args, exec) => forwardItemTool('create_item', args, exec),
+  })
+
+  // 13. update_item_status：推进任务单状态
+  safeRegister({
+    name: 'update_item_status',
+    description:
+      '更新任务单状态（允许 planned / in_progress / waiting / done / cancelled；禁止手动设为 needs_you，needs_you 由 ask_owner 系统托管）。支持 waitingNote、expectedVersion 乐观锁与防误关护栏。',
+    parameters: {
+      type: 'object',
+      properties: {
+        itemId: { type: 'integer', description: '任务单 ID（必填）' },
+        status: {
+          type: 'string',
+          enum: ['planned', 'in_progress', 'waiting', 'done', 'cancelled'],
+          description: '目标状态（禁止设为 needs_you）',
+        },
+        waitingNote: { type: 'string', description: '可选：进入 waiting 状态时的等待原因说明' },
+        expectedVersion: { type: 'integer', description: '可选：乐观锁版本号，不匹配时返回版本冲突' },
+        force: { type: 'boolean', description: '可选：存在未完成子任务/委派时是否强制关闭（done/cancelled）' },
+        reason: { type: 'string', description: '可选：状态变更或强制关闭原因' },
+        botId: { type: 'string', description: '可选：显式指定操作 Bot ID' },
+      },
+      required: ['itemId', 'status'],
+    },
+    output: makeToolOutput(),
+    presentCall: (args) => ({
+      card: 'generic',
+      title: `更新任务单 #${args?.itemId ?? ''} → ${String(args?.status || '')}`,
+      kind: 'other',
+    }),
+    execute: (args, exec) => forwardItemTool('update_item_status', args, exec),
+  })
+
+  // 14. comment_item：对任务单追加进度评论
+  safeRegister({
+    name: 'comment_item',
+    description: '对指定任务单（Item）追加进度评论，可选附带 links 持久化并广播 SSE 事件。',
+    parameters: {
+      type: 'object',
+      properties: {
+        itemId: { type: 'integer', description: '任务单 ID（必填）' },
+        content: { type: 'string', description: '评论正文（与 text 二选一）' },
+        text: { type: 'string', description: '评论正文别名（与 content 二选一）' },
+        links: {
+          type: 'array',
+          description: '可选：需要同时持久化到任务单的关联链接列表',
+          items: {
+            type: 'object',
+            properties: {
+              kind: { type: 'string' },
+              label: { type: 'string' },
+              url: { type: 'string' },
+              ref: { type: 'string' },
+            },
+          },
+        },
+        botId: { type: 'string', description: '可选：显式指定评论者 Bot ID，默认当前会话 Bot' },
+      },
+      required: ['itemId'],
+    },
+    output: makeToolOutput(),
+    presentCall: (args) => ({
+      card: 'generic',
+      title: `评论任务单 #${args?.itemId ?? ''}`,
+      kind: 'other',
+    }),
+    execute: (args, exec) => forwardItemTool('comment_item', args, exec),
+  })
+
   return () => {
     for (const dispose of disposers) {
       try {
