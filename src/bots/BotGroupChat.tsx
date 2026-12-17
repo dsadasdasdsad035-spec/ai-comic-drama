@@ -15,7 +15,7 @@ import {
   FolderOpen,
   ListPlus,
   Loader2,
-  MessageSquarePlus,
+  MessagesSquare,
   PanelRightClose,
   PanelRightOpen,
   Paperclip,
@@ -146,6 +146,22 @@ function formatShortTime(iso?: string): string {
   const hh = String(d.getHours()).padStart(2, '0')
   const mm = String(d.getMinutes()).padStart(2, '0')
   return `${hh}:${mm}`
+}
+
+function formatRelativeTime(iso?: string): string {
+  if (!iso) return ''
+  const ms = Date.parse(iso)
+  if (!Number.isFinite(ms)) return ''
+  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000))
+  if (diffSec < 60) return '刚刚'
+  const diffMin = Math.floor(diffSec / 60)
+  if (diffMin < 60) return `${diffMin}m`
+  const diffHr = Math.floor(diffMin / 60)
+  if (diffHr < 24) return `${diffHr}h`
+  const diffDay = Math.floor(diffHr / 24)
+  if (diffDay < 30) return `${diffDay}d`
+  const d = new Date(ms)
+  return `${d.getMonth() + 1}/${d.getDate()}`
 }
 
 function avatarChar(name?: string, id?: string): string {
@@ -1909,31 +1925,62 @@ export default function BotGroupChat({
 
   return (
     <div className={`bot-group-chat ${isBotMode ? 'is-bot-session-mode' : ''}`}>
-      {/* 左侧 240px 单一统一会话列表（群聊会话 + 成员会话 Bot） */}
-      <aside className={`bot-gc-sidebar ${groupListOpen ? 'is-open' : ''}`} aria-label="群聊与成员会话列表">
-        <div className="bot-gc-sidebar-head">
-          <button type="button" className="bot-gc-new-btn" onClick={openCreateModal}>
-            <MessageSquarePlus size={15} />
-            <span>+ 新建群聊</span>
+      {/* 左侧 248px Orca 极简统一会话列表（群聊会话 + 成员会话 Bot） */}
+      <aside
+        className={`bot-gc-sidebar orca-conv-sidebar ${groupListOpen ? 'is-open' : ''}`}
+        aria-label="群聊与成员会话列表"
+      >
+        <div className="bot-gc-sidebar-head orca-conv-head">
+          <div className="orca-conv-head-title">
+            <span className="orca-conv-heading">会话</span>
+            {(groups.length > 0 || sortedBotSessions.length > 0) && (
+              <span className="orca-conv-count bp2-mono">
+                {groups.length + sortedBotSessions.length}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            className="orca-conv-add-btn"
+            title="新建群聊"
+            aria-label="新建群聊"
+            onClick={openCreateModal}
+          >
+            <Plus size={15} />
           </button>
         </div>
-        <div className="bot-gc-list is-unified">
+        <div className="bot-gc-list is-unified orca-conv-list">
           {loadingGroups && groups.length === 0 && sortedBotSessions.length === 0 ? (
-            <div className="bot-gc-empty">正在加载会话列表…</div>
-          ) : groups.length === 0 && sortedBotSessions.length === 0 ? (
-            <div className="bot-gc-empty">暂无群聊或成员会话，点击上方按钮新建群聊</div>
+            <div className="orca-conv-empty">正在加载会话列表…</div>
           ) : (
             <>
+              {groups.length === 0 && (
+                <div className="orca-conv-empty-guide">
+                  <span className="orca-conv-empty-label">暂无群聊</span>
+                  <button
+                    type="button"
+                    className="orca-conv-empty-link"
+                    onClick={openCreateModal}
+                  >
+                    + 新建群聊
+                  </button>
+                </div>
+              )}
+
               {groups.map((g) => {
                 const active =
                   activeConversation?.kind === 'group' && activeConversation.groupId === g.id
+                const relTime = formatRelativeTime(g.updatedAt || g.createdAt)
+                const groupSub = relTime
+                  ? `${g.memberBotIds.length} 成员 · ${relTime}活跃`
+                  : `${g.memberBotIds.length} 成员`
                 return (
                   <div
                     key={`group:${g.id}`}
-                    className={`bot-gc-item is-group-item ${active ? 'is-active' : ''}`}
+                    className={`bot-gc-item is-group-item orca-conv-row is-group ${active ? 'is-active' : ''}`}
                     role="button"
                     tabIndex={0}
-                    aria-current={active ? 'page' : undefined}
+                    aria-current={active ? 'true' : undefined}
                     onClick={() => {
                       setActiveConversation({ kind: 'group', groupId: g.id })
                       setGroupListOpen(false)
@@ -1946,16 +1993,26 @@ export default function BotGroupChat({
                       }
                     }}
                   >
-                    <div className="bot-gc-item-top">
-                      <span className="bot-gc-type-badge is-group">群</span>
-                      <span className="bot-gc-item-name">{g.name}</span>
-                      <span className="bot-gc-item-time">{formatShortTime(g.updatedAt || g.createdAt)}</span>
+                    <div className="orca-conv-avatar-wrap">
+                      <span className="orca-conv-group-icon" aria-hidden="true">
+                        <MessagesSquare size={14} />
+                      </span>
                     </div>
-                    <div className="bot-gc-item-meta">
-                      <span className="bot-gc-count-pill">{g.memberBotIds.length} Bots</span>
+                    <div className="orca-conv-info">
+                      <div className="orca-conv-top">
+                        <span className="orca-conv-name">{g.name}</span>
+                      </div>
+                      <div className="orca-conv-sub">
+                        <span className="orca-conv-summary">{groupSub}</span>
+                      </div>
+                    </div>
+                    <div className="orca-conv-trailing">
+                      {relTime && (
+                        <span className="orca-conv-time bp2-mono">{relTime}</span>
+                      )}
                       <button
                         type="button"
-                        className="bot-gc-item-del"
+                        className="orca-conv-del-btn"
                         title={`删除群聊「${g.name}」`}
                         aria-label={`删除群聊 ${g.name}`}
                         onClick={(e) => {
@@ -1964,7 +2021,7 @@ export default function BotGroupChat({
                           setDeleteGroupTarget(g)
                         }}
                       >
-                        <Trash2 size={12} />
+                        <Trash2 size={13} />
                       </button>
                     </div>
                   </div>
@@ -1982,38 +2039,54 @@ export default function BotGroupChat({
                   detail: busyBotIds.includes(b.id) ? '群聊思考中' : '空闲',
                 }
                 const sessionCount = stats?.sessionCount ?? 0
+                const isWorking =
+                  activity.kind === 'streaming' || activity.kind === 'background'
                 const subText =
                   activity.kind !== 'idle'
                     ? activity.detail
-                    : stats?.summary || (loadingMemberSessions && !stats ? '正在同步会话…' : b.description || '点击打开 1v1 私聊')
-                const activeTime = stats?.lastActiveAt ? formatShortTime(stats.lastActiveAt) : ''
+                    : stats?.summary ||
+                      (loadingMemberSessions && !stats
+                        ? '正在同步会话…'
+                        : sessionCount > 0
+                          ? `${sessionCount} 条会话`
+                          : b.description || '点击打开 1v1 私聊')
+                const relTime = stats?.lastActiveAt ? formatRelativeTime(stats.lastActiveAt) : ''
                 return (
                   <button
                     key={`bot:${b.id}`}
                     type="button"
-                    className={`bot-gc-item is-bot-item is-act-${activity.kind} ${active ? 'is-active' : ''}`}
-                    aria-current={active ? 'page' : undefined}
+                    className={`bot-gc-item is-bot-item orca-conv-row is-bot is-act-${activity.kind} ${active ? 'is-active' : ''}`}
+                    aria-current={active ? 'true' : undefined}
                     title={`打开「${b.name}」的 1v1 私聊与全部会话`}
                     onClick={() => {
                       setActiveConversation({ kind: 'bot', botId: b.id })
                       setGroupListOpen(false)
                     }}
                   >
-                    <div className="bot-gc-ms-top">
-                      <span className="bot-gc-type-badge is-bot">Bot</span>
+                    <div className="orca-conv-avatar-wrap">
+                      <span className="orca-conv-bot-avatar">
+                        {avatarChar(b.name, b.id)}
+                      </span>
                       <span
-                        className={`bot-gc-act-dot is-${activity.kind}`}
+                        className={`orca-conv-status-dot is-${activity.kind}`}
                         aria-hidden="true"
                       />
-                      <span className="bot-gc-ms-name">{b.name}</span>
-                      <span className="bot-gc-ms-count bp2-mono">
-                        {sessionCount} 会话
-                      </span>
                     </div>
-                    <div className="bot-gc-ms-bottom">
-                      <span className={`bot-gc-ms-summary is-${activity.kind}`}>{subText}</span>
-                      {activeTime && <span className="bot-gc-ms-time bp2-mono">{activeTime}</span>}
+                    <div className="orca-conv-info">
+                      <div className="orca-conv-top">
+                        <span className="orca-conv-name">{b.name}</span>
+                      </div>
+                      <div
+                        className={`orca-conv-sub is-${activity.kind} ${isWorking ? 'is-working' : ''}`}
+                      >
+                        <span className="orca-conv-summary">{subText}</span>
+                      </div>
                     </div>
+                    {relTime && (
+                      <div className="orca-conv-trailing">
+                        <span className="orca-conv-time bp2-mono">{relTime}</span>
+                      </div>
+                    )}
                   </button>
                 )
               })}
