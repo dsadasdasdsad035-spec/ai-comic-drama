@@ -2907,7 +2907,7 @@ export default function BotGroupChat({
                             title="转为 Item 追踪"
                           >
                             <ListPlus size={13} />
-                            <span>转为 Item 追踪</span>
+                            <span>转 Item</span>
                           </button>
                         )}
                       </div>

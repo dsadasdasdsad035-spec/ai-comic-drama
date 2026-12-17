@@ -6811,14 +6811,19 @@
   padding: 0;
 }
 
-/* 悬浮操作条：高 z-index 浮于右上角，不被头部行遮挡 */
+/* 悬浮操作条：高 z-index 浮于右上角，非负 top 避免首条消息被滚动容器切顶 */
 .bot-gc-msg .bot-gc-hover-bar {
   position: absolute;
-  top: -4px;
-  right: 0;
+  top: 2px;
+  right: 4px;
   z-index: 12;
   display: inline-flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
   align-items: center;
+  width: max-content;
+  max-width: none;
+  white-space: nowrap;
   gap: 2px;
   padding: 3px;
   border-radius: 8px;
@@ -6954,8 +6959,8 @@
 }
 
 .bot-gc-msg.is-owner .bot-gc-hover-bar {
-  top: -14px;
-  right: 8px;
+  top: 2px;
+  right: 4px;
   left: auto;
 }
 
@@ -9167,20 +9172,36 @@
   box-shadow: none;
 }
 
-/* 悬浮操作条：固定 z-index: 12 + var(--shadow-md) + 24px 紧凑按钮 */
+/* 悬浮操作条：固定 z-index: 12 + 单行不折行 + 非负 top 避免切顶 */
 .bot-gc-msg .bot-gc-hover-bar {
+  top: 2px;
+  right: 4px;
   z-index: 12;
+  display: inline-flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  width: max-content;
+  max-width: none;
+  white-space: nowrap;
+  gap: 2px;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 8px;
   box-shadow: var(--shadow-md);
 }
 
-.bot-gc-msg .bot-gc-hover-bar button {
-  width: 24px;
-  height: 24px;
-  min-width: 24px;
-  padding: 0;
+.bot-gc-msg .bot-gc-hover-bar button,
+.bot-gc-msg .bot-gc-hover-bar .bot-gc-hover-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  width: auto;
+  min-width: auto;
+  height: 26px;
+  padding: 0 8px;
 }
 
 /* BotTrajectoryBlock 极简折叠条 */
