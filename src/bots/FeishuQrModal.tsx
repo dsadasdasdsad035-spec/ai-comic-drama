@@ -17,7 +17,7 @@ import {
   upsertBotConnectorApi,
 } from './botP2Api'
 import type { BotConnector, BotConnectorOAuthUrlResponse } from './botP2Types'
-import { renderQrSvgData } from './qrSvg'
+import { renderQrDataUrl } from './qrSvg'
 
 export interface FeishuQrModalProps {
   connector?: BotConnector
@@ -132,12 +132,40 @@ export const FeishuQrModal: React.FC<FeishuQrModalProps> = ({
 
   const hasValidQr = Boolean(oauthData?.hasCredentials && oauthData?.oauthUrl)
 
-  const qrSvg = useMemo(() => {
-    if (!hasValidQr || !oauthData?.oauthUrl) return null
-    try {
-      return renderQrSvgData(oauthData.oauthUrl, 4)
-    } catch {
-      return null
+  const isLocalRedirectUri = useMemo(() => {
+    const uri = (oauthData?.redirectUri || '').toLowerCase()
+    return uri.includes('127.0.0.1') || uri.includes('localhost')
+  }, [oauthData?.redirectUri])
+
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null)
+  const [qrRenderError, setQrRenderError] = useState(false)
+
+  useEffect(() => {
+    if (!hasValidQr || !oauthData?.oauthUrl) {
+      setQrDataUrl(null)
+      setQrRenderError(false)
+      return
+    }
+    let cancelled = false
+    setQrRenderError(false)
+    void renderQrDataUrl(oauthData.oauthUrl, {
+      errorCorrectionLevel: 'M',
+      margin: 4,
+      scale: 6,
+      dark: '#000000',
+      light: '#ffffff',
+    })
+      .then((url) => {
+        if (!cancelled) setQrDataUrl(url)
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setQrDataUrl(null)
+          setQrRenderError(true)
+        }
+      })
+    return () => {
+      cancelled = true
     }
   }, [hasValidQr, oauthData?.oauthUrl])
 
@@ -404,32 +432,48 @@ export const FeishuQrModal: React.FC<FeishuQrModalProps> = ({
             </form>
           ) : (
             <>
+              {isLocalRedirectUri && (
+                <div className="bp2-feishu-qr-local-notice" role="status">
+                  <AlertCircle size={15} className="bp2-feishu-qr-local-notice-icon" />
+                  <span>
+                    当前回调地址为本机 127.0.0.1，手机扫码确认后无法直接回调到电脑本机；建议直接点击下方「在浏览器打开授权」在电脑端扫码完成绑定，或在配置公网回调地址后使用手机扫码。
+                  </span>
+                </div>
+              )}
+
               <div className="bp2-feishu-qr-stage">
                 <div className="bp2-feishu-qr-box" aria-label="飞书 OAuth 授权二维码">
-                  {qrSvg ? (
-                    <svg
+                  {qrDataUrl ? (
+                    <img
                       className="bp2-feishu-qr-svg"
-                      viewBox={qrSvg.viewBox}
-                      shapeRendering="crispEdges"
-                      role="img"
-                      aria-label="使用手机飞书扫描此二维码完成授权"
-                    >
-                      <rect width="100%" height="100%" fill="#ffffff" />
-                      <path d={qrSvg.pathD} fill="#000000" />
-                    </svg>
-                  ) : (
+                      src={qrDataUrl}
+                      width={240}
+                      height={240}
+                      alt="使用手机飞书扫描此二维码完成授权"
+                    />
+                  ) : qrRenderError ? (
                     <div className="bp2-feishu-qr-fallback">二维码生成失败，请点击下方在浏览器打开授权</div>
+                  ) : (
+                    <Loader2 size={22} className="bp2-spin" />
                   )}
                 </div>
 
                 <div className="bp2-feishu-qr-caption">
                   <Loader2 size={12} className="bp2-spin" />
-                  <span>请使用手机飞书扫一扫，授权后将自动完成绑定</span>
+                  <span>
+                    {isLocalRedirectUri
+                      ? '推荐点击下方按钮在电脑浏览器中打开并扫码授权，授权后将自动完成绑定'
+                      : '请使用手机飞书扫一扫，授权后将自动完成绑定'}
+                  </span>
                 </div>
 
-                <div className="bp2-feishu-qr-actions">
-                  <button type="button" className="bp2-btn bp2-btn-primary" onClick={handleOpenInBrowser}>
-                    <ExternalLink size={13} />
+                <div className={`bp2-feishu-qr-actions${isLocalRedirectUri ? ' is-local-primary' : ''}`}>
+                  <button
+                    type="button"
+                    className={`bp2-btn bp2-btn-primary${isLocalRedirectUri ? ' bp2-feishu-qr-primary-cta' : ''}`}
+                    onClick={handleOpenInBrowser}
+                  >
+                    <ExternalLink size={14} />
                     <span>在浏览器打开授权</span>
                   </button>
                   <button

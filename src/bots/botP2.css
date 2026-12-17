@@ -9890,6 +9890,39 @@
   gap: 8px;
 }
 
+.bp2-feishu-qr-actions.is-local-primary {
+  width: 100%;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.bp2-feishu-qr-primary-cta {
+  width: 100%;
+  justify-content: center;
+  padding: 9px 16px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.bp2-feishu-qr-local-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.bp2-feishu-qr-local-notice-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: #f59e0b;
+}
+
 .bp2-feishu-qr-copy-row {
   display: flex;
   align-items: center;
