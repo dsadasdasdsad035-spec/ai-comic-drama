@@ -601,11 +601,62 @@ async function run() {
     assert.ok(updatedEv, '应广播 SSE connector.updated 事件')
     assert.equal(updatedEv.payload.oauthConnected, true)
     assert.equal(updatedEv.payload.authorizedUserName, '张三')
+
+    // OAuth 模式 testConnection 应优先走 authen/v1/user_info 而非 bot/v3/info/
+    const oauthTestCalls = []
+    const oauthTestRes = await testBotConnectorConnection('conn-fs-oauth', {
+      fetchImpl: async (url, init = {}) => {
+        oauthTestCalls.push({ url, method: init.method || 'GET', headers: init.headers || {} })
+        if (url.endsWith('/open-apis/authen/v1/user_info')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ code: 0, msg: 'ok', data: { name: '张三', open_id: 'ou_oauth_999' } }),
+          }
+        }
+        return {
+          ok: false,
+          status: 400,
+          text: async () => JSON.stringify({ code: 99991663, msg: 'should not call bot/v3/info with user_access_token' }),
+        }
+      },
+    })
+    assert.equal(oauthTestRes.ok, true)
+    assert.equal(oauthTestCalls.length, 1)
+    assert.ok(oauthTestCalls[0].url.endsWith('/open-apis/authen/v1/user_info'))
+    assert.equal(oauthTestRes.detail?.mode, 'oauth')
+    assert.equal(oauthTestRes.detail?.userName, '张三')
+
+    // OpenAPI 返回非 2xx 时应透出精确 HTTP 状态码、code 与 msg
+    upsertBotConnector({
+      id: 'conn-fs-err',
+      provider: 'feishu',
+      name: '飞书错误透出测试',
+      credentials: { token: 't-invalid-tenant-token' },
+    })
+    try {
+      const errTestRes = await testBotConnectorConnection('conn-fs-err', {
+        fetchImpl: async () => ({
+          ok: false,
+          status: 400,
+          text: async () => JSON.stringify({ code: 99991663, msg: 'Invalid access token for authorization' }),
+        }),
+      })
+      assert.equal(errTestRes.ok, false)
+      assert.ok(errTestRes.error.includes('HTTP 400'), `期望包含 HTTP 400，实际：${errTestRes.error}`)
+      assert.ok(errTestRes.error.includes('code=99991663'), `期望包含 code=99991663，实际：${errTestRes.error}`)
+      assert.ok(
+        errTestRes.error.includes('Invalid access token for authorization'),
+        `期望包含精确 msg，实际：${errTestRes.error}`,
+      )
+    } finally {
+      deleteBotConnector('conn-fs-err')
+    }
   } finally {
     await new Promise((resolve) => oauthServer.close(resolve))
     deleteBotConnector('conn-fs-oauth')
   }
-  ok('飞书 OAuth 扫码授权闭环（oauth-url、state 一次性校验、callback 三步换 Token、脱敏透出与 SSE 广播）正常')
+  ok('飞书 OAuth 扫码授权闭环（oauth-url、state 一次性校验、callback 三步换 Token、OAuth testConnection 与精确错误透出）正常')
 
   // --------------------------------------------------------------------------
   // 3. Look-around 巡检、建议生成、去重、采纳转 Item 与忽略

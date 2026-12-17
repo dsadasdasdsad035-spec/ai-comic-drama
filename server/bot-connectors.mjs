@@ -312,6 +312,55 @@ registerConnectorProvider('github', {
 // 内置 Provider 2：飞书（Feishu）
 // ============================================================================
 
+async function readFeishuResponse(res) {
+  let body = null
+  let rawText = ''
+  if (typeof res?.text === 'function') {
+    rawText = await res.text().catch(() => '')
+    if (rawText) {
+      try {
+        body = JSON.parse(rawText)
+      } catch {
+        body = null
+      }
+    }
+  } else if (typeof res?.json === 'function') {
+    body = await res.json().catch(() => null)
+  }
+  return { body: body && typeof body === 'object' ? body : null, rawText: String(rawText || '').trim() }
+}
+
+function formatFeishuOpenApiError(prefix, res, body, rawText = '') {
+  const status = res?.status ?? 'unknown'
+  const code = body?.code
+  const msg = String(body?.msg || body?.message || body?.error_description || '').trim()
+  const snippet = !msg && rawText ? rawText.slice(0, 200) : ''
+  if (code !== undefined && code !== null) {
+    return `${prefix} HTTP ${status} (code=${code}): ${msg || snippet || '未知错误'}`
+  }
+  if (msg || snippet) {
+    return `${prefix} HTTP ${status}: ${msg || snippet}`
+  }
+  return `${prefix} HTTP ${status}`
+}
+
+async function fetchFeishuTenantAccessToken({ baseUrl, appId, appSecret, fetchImpl = globalThis.fetch }) {
+  const res = await fetchImpl(`${baseUrl}/open-apis/auth/v3/tenant_access_token/internal`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    body: JSON.stringify({ app_id: appId, app_secret: appSecret }),
+  })
+  const { body, rawText } = await readFeishuResponse(res)
+  const tenantAccessToken = String(body?.tenant_access_token || '').trim()
+  if (!res.ok || (body?.code !== undefined && body.code !== 0) || !tenantAccessToken) {
+    return {
+      ok: false,
+      error: formatFeishuOpenApiError('获取飞书 tenant_access_token 失败，飞书 OpenAPI 返回', res, body, rawText),
+    }
+  }
+  return { ok: true, token: tenantAccessToken }
+}
+
 registerConnectorProvider('feishu', {
   displayName: '飞书 (Feishu)',
   supportedAuthModes: ['token', 'oauth'],
@@ -334,9 +383,11 @@ registerConnectorProvider('feishu', {
   },
   async testConnection({ config = {}, credentials = {}, fetchImpl = globalThis.fetch } = {}) {
     const webhookUrl = String(config.webhookUrl || '').trim()
-    const token = credentials.accessToken || credentials.token || ''
-    if (!webhookUrl && !token) {
-      return { ok: false, error: '缺少飞书 webhookUrl 或 accessToken' }
+    const token = String(credentials.accessToken || credentials.token || '').trim()
+    const appId = String(config.appId || config.oauthClientId || credentials.appId || '').trim()
+    const appSecret = String(credentials.appSecret || credentials.oauthClientSecret || config.appSecret || '').trim()
+    if (!webhookUrl && !token && !(appId && appSecret)) {
+      return { ok: false, error: '缺少飞书 webhookUrl、accessToken 或 App ID / App Secret' }
     }
     if (webhookUrl) {
       const res = await fetchImpl(webhookUrl, {
@@ -344,16 +395,62 @@ registerConnectorProvider('feishu', {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ msg_type: 'text', content: { text: '[连通性测试] Bot 连接器测试成功' } }),
       })
-      if (!res.ok) return { ok: false, error: `飞书 Webhook 返回 HTTP ${res.status}` }
+      const { body, rawText } = await readFeishuResponse(res)
+      if (!res.ok || (body?.code !== undefined && body.code !== 0)) {
+        return { ok: false, error: formatFeishuOpenApiError('飞书 Webhook 返回', res, body, rawText) }
+      }
       return { ok: true, detail: { mode: 'webhook' } }
     }
     const baseUrl = String(config.baseUrl || 'https://open.feishu.cn').replace(/\/+$/, '')
+    const isOAuthUserToken = Boolean(token) && (Boolean(config.oauthConnected) || token.startsWith('u-'))
+    let oauthError = ''
+    if (isOAuthUserToken) {
+      const userRes = await fetchImpl(`${baseUrl}/open-apis/authen/v1/user_info`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      const { body: userBody, rawText: userRaw } = await readFeishuResponse(userRes)
+      if (userRes.ok && (userBody?.code === undefined || userBody.code === 0)) {
+        const userData = userBody?.data || {}
+        return {
+          ok: true,
+          detail: {
+            mode: 'oauth',
+            userName: String(userData?.name || userData?.en_name || '').trim(),
+            openId: String(userData?.open_id || '').trim(),
+          },
+        }
+      }
+      oauthError = formatFeishuOpenApiError('飞书 OpenAPI 返回', userRes, userBody, userRaw)
+      if (!(appId && appSecret)) {
+        return { ok: false, error: oauthError }
+      }
+    }
+
+    let botToken = isOAuthUserToken ? '' : token
+    if (!botToken && appId && appSecret) {
+      const tenantRes = await fetchFeishuTenantAccessToken({ baseUrl, appId, appSecret, fetchImpl })
+      if (!tenantRes.ok) {
+        return { ok: false, error: oauthError || tenantRes.error }
+      }
+      botToken = tenantRes.token
+    }
+
     const res = await fetchImpl(`${baseUrl}/open-apis/bot/v3/info/`, {
       method: 'GET',
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${botToken}` },
     })
-    if (!res.ok) return { ok: false, error: `飞书 OpenAPI 返回 HTTP ${res.status}` }
-    return { ok: true, detail: { mode: 'openapi' } }
+    const { body, rawText } = await readFeishuResponse(res)
+    if (!res.ok || (body?.code !== undefined && body.code !== 0)) {
+      return { ok: false, error: formatFeishuOpenApiError('飞书 OpenAPI 返回', res, body, rawText) }
+    }
+    return {
+      ok: true,
+      detail: {
+        mode: 'openapi',
+        botName: String(body?.bot?.app_name || '').trim(),
+      },
+    }
   },
   async sendNotification({ config = {}, credentials = {}, message = '', title = '', fetchImpl = globalThis.fetch } = {}) {
     const webhookUrl = String(config.webhookUrl || '').trim()
@@ -373,7 +470,10 @@ registerConnectorProvider('feishu', {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     })
-    if (!res.ok) return { ok: false, error: `飞书通知发送失败：HTTP ${res.status}` }
+    const { body, rawText } = await readFeishuResponse(res)
+    if (!res.ok || (body?.code !== undefined && body.code !== 0)) {
+      return { ok: false, error: formatFeishuOpenApiError('飞书通知发送失败，飞书 OpenAPI 返回', res, body, rawText) }
+    }
     return { ok: true }
   },
   normalizeEvent({ eventName = '', payload = {} }) {
@@ -829,13 +929,13 @@ export async function handleFeishuOAuthCallback({
       headers: { 'Content-Type': 'application/json; charset=utf-8' },
       body: JSON.stringify({ app_id: appId, app_secret: appSecret }),
     })
-    const appTokenJson = await appTokenRes.json().catch(() => ({}))
+    const { body: appTokenJson, rawText: appTokenRaw } = await readFeishuResponse(appTokenRes)
     const appAccessToken = String(appTokenJson?.app_access_token || '').trim()
     if (!appTokenRes.ok || (appTokenJson?.code !== undefined && appTokenJson.code !== 0) || !appAccessToken) {
       return {
         ok: false,
         statusCode: 502,
-        error: `获取飞书 app_access_token 失败：${appTokenJson?.msg || `HTTP ${appTokenRes.status}`}`,
+        error: formatFeishuOpenApiError('获取飞书 app_access_token 失败，飞书 OpenAPI 返回', appTokenRes, appTokenJson, appTokenRaw),
       }
     }
 
@@ -851,7 +951,7 @@ export async function handleFeishuOAuthCallback({
         code: cleanCode,
       }),
     })
-    const oidcJson = await oidcRes.json().catch(() => ({}))
+    const { body: oidcJson, rawText: oidcRaw } = await readFeishuResponse(oidcRes)
     const oidcData = oidcJson?.data || {}
     const userAccessToken = String(oidcData?.access_token || '').trim()
     const refreshToken = String(oidcData?.refresh_token || '').trim()
@@ -860,7 +960,7 @@ export async function handleFeishuOAuthCallback({
       return {
         ok: false,
         statusCode: 502,
-        error: `换取飞书 user_access_token 失败：${oidcJson?.msg || `HTTP ${oidcRes.status}`}`,
+        error: formatFeishuOpenApiError('换取飞书 user_access_token 失败，飞书 OpenAPI 返回', oidcRes, oidcJson, oidcRaw),
       }
     }
 
@@ -871,13 +971,13 @@ export async function handleFeishuOAuthCallback({
         Authorization: `Bearer ${userAccessToken}`,
       },
     })
-    const userJson = await userRes.json().catch(() => ({}))
+    const { body: userJson, rawText: userRaw } = await readFeishuResponse(userRes)
     const userData = userJson?.data || {}
     if (!userRes.ok || (userJson?.code !== undefined && userJson.code !== 0)) {
       return {
         ok: false,
         statusCode: 502,
-        error: `获取飞书用户信息失败：${userJson?.msg || `HTTP ${userRes.status}`}`,
+        error: formatFeishuOpenApiError('获取飞书用户信息失败，飞书 OpenAPI 返回', userRes, userJson, userRaw),
       }
     }
 
