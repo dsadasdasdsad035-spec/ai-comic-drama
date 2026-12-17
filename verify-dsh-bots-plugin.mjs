@@ -1494,6 +1494,159 @@ try {
         assert.equal(needsInputFrame?.question, '确认使用水墨风吗？', 'run_code 结束后应正常发出 needs_input 帧')
         assert.ok(cancelledReasons.length > cancelCountBeforeAsk, '发出 needs_input 后应优雅 cancel 结束当前轮')
         ok('PTC 回归：standard preset 挂载、非 Blender Bot 隔离 blender_*、run_code 轨迹透传与 ask_owner 挂起全部通过')
+
+        // 10c. complete prompt section 冲突回归：expert-expert-blender 自带 deployment:persona-prefix (complete: true) 不冲突，普通 standard Bot 保持 complete: true
+        {
+          const runPromptSectionScenario = async ({ botId, botConfig, presetHasPersonaPrefixComplete = false }) => {
+            const sectionsMap = new Map()
+            const eventHandlers = new Map()
+            const emitBus = (evName, ...args) => {
+              for (const fn of eventHandlers.get(evName) || []) fn(...args)
+            }
+            const mockSystemPrompt = {
+              layers: {
+                global: { sections: sectionsMap },
+                chainLayers: () => [],
+              },
+              section(def) {
+                sectionsMap.set(def.name, def)
+              },
+              assemble() {
+                const defs = [...sectionsMap.values()]
+                const completes = defs.filter((s) => s.complete === true)
+                if (completes.length > 1) {
+                  throw new Error(
+                    `multiple complete prompt sections are active: ${completes.map((s) => JSON.stringify(s.name)).join(', ')}`,
+                  )
+                }
+                return defs.map((s) => ({
+                  name: s.name,
+                  complete: s.complete === true,
+                  text: typeof s.text === 'function' ? s.text({}) : String(s.text || ''),
+                }))
+              },
+            }
+            const ctx = {
+              get: (key) => {
+                if (key === 'agentPresets') {
+                  return {
+                    resolve: async (id) => ({ id: id || 'standard' }),
+                    mount: async (agentCtx, id) => {
+                      if (id === 'expert-expert-blender' || presetHasPersonaPrefixComplete) {
+                        agentCtx.systemPrompt.section({
+                          name: 'deployment:persona-prefix',
+                          order: 0,
+                          text: () => 'Blender Expert Persona Prefix',
+                          complete: true,
+                        })
+                      }
+                    },
+                  }
+                }
+                return undefined
+              },
+              on: (evName, fn) => {
+                if (!eventHandlers.has(evName)) eventHandlers.set(evName, new Set())
+                eventHandlers.get(evName).add(fn)
+                return () => eventHandlers.get(evName)?.delete(fn)
+              },
+              agents: {
+                create: async (opts) => {
+                  if (typeof opts.setup === 'function') {
+                    await opts.setup({ tools: {}, systemPrompt: mockSystemPrompt })
+                  }
+                  const sess = { id: opts.sessionId || `sess-${botId}`, events: [] }
+                  let assembled = null
+                  const agent = {
+                    id: sess.id,
+                    session: sess,
+                    cancel: () => {},
+                    followup: () => {},
+                    whenIdle: async () => {
+                      // 模拟真实 dsh 在 turn 执行时调用 systemPrompt.assemble()
+                      assembled = mockSystemPrompt.assemble()
+                      emitBus('session/event', sess, { type: 'step/start' })
+                      emitBus('session/event', sess, {
+                        type: 'assistant/message',
+                        data: {
+                          message: {
+                            role: 'assistant',
+                            content: [{ type: 'text', text: `[ok:${botId}]` }],
+                          },
+                        },
+                      })
+                    },
+                  }
+                  return { agent, dispose: async () => {}, getAssembled: () => assembled }
+                },
+              },
+            }
+            const frames = []
+            const runner = new DshBotRunner(ctx)
+            await runner.execute(
+              {
+                botId,
+                botConfig,
+                task: '测试 systemPrompt section 合并',
+                sessionId: `sess-sp-${botId}`,
+              },
+              (ev) => frames.push(ev),
+            )
+            return { frames, sectionsMap }
+          }
+
+          // 场景 1：expert-expert-blender preset 已存在 deployment:persona-prefix (complete: true)
+          const blenderRes = await runPromptSectionScenario({
+            botId: 'expert-blender',
+            botConfig: { name: 'Blender 三维', soul: '你是专业三维建模专家。' },
+            presetHasPersonaPrefixComplete: true,
+          })
+          const blenderErr = blenderRes.frames.find((f) => f.type === 'error')
+          const blenderDone = blenderRes.frames.find((f) => f.type === 'done')
+          assert.equal(blenderErr, undefined, `expert-blender 不应触发 complete section 冲突，实际错误: ${blenderErr?.message}`)
+          assert.equal(blenderDone?.output, '[ok:expert-blender]')
+          assert.equal(
+            blenderRes.sectionsMap.get('bots-runtime:expert-blender')?.complete,
+            false,
+            'expert-blender 应以 complete: false 非冲突模式注册 section',
+          )
+          assert.equal(
+            blenderRes.sectionsMap.get('deployment:persona-prefix')?.complete,
+            true,
+            'deployment:persona-prefix 应保持原有 complete: true',
+          )
+
+          // 场景 2：普通自定义 Bot（standard preset，无已有 complete section）保持 complete: true 且 SOUL 生效
+          const stdRes = await runPromptSectionScenario({
+            botId: 'custom-std-bot',
+            botConfig: { name: '普通自定义助手', soul: 'CUSTOM_STD_SOUL_TOKEN' },
+            presetHasPersonaPrefixComplete: false,
+          })
+          const stdErr = stdRes.frames.find((f) => f.type === 'error')
+          const stdDone = stdRes.frames.find((f) => f.type === 'done')
+          assert.equal(stdErr, undefined, `普通 Bot 不应报错，实际错误: ${stdErr?.message}`)
+          assert.equal(stdDone?.output, '[ok:custom-std-bot]')
+          const stdSection = stdRes.sectionsMap.get('bots-runtime:custom-std-bot')
+          assert.equal(stdSection?.complete, true, '普通 standard preset Bot 应保持 complete: true')
+          assert.ok(
+            String(stdSection?.text?.() || '').includes('CUSTOM_STD_SOUL_TOKEN'),
+            '普通 Bot 的 SOUL/systemPrompt 内容应完整注入',
+          )
+
+          // 场景 3：standard preset 但宿主动态存在 complete section 时自动降级为 complete: false
+          const stdFallbackRes = await runPromptSectionScenario({
+            botId: 'custom-std-fallback',
+            botConfig: { name: '降级测试助手', soul: 'FALLBACK_SOUL' },
+            presetHasPersonaPrefixComplete: true,
+          })
+          assert.equal(stdFallbackRes.frames.find((f) => f.type === 'error'), undefined)
+          assert.equal(
+            stdFallbackRes.sectionsMap.get('bots-runtime:custom-std-fallback')?.complete,
+            false,
+            '宿主已存在 complete section 时，standard Bot 亦应动态降级为 complete: false',
+          )
+          ok('complete section 冲突回归：expert-blender 与 deployment:persona-prefix 无冲突，普通 Bot 保持 complete: true 且动态降级生效')
+        }
       }
     } finally {
       try {

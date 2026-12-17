@@ -23,6 +23,50 @@ function isBlenderBot(botId = '', botConfig = {}) {
   return resolveBotPreset(botId, botConfig) === BLENDER_EXPERT_PRESET
 }
 
+/**
+ * 动态检测当前 agentCtx.systemPrompt 中是否已注册 complete: true 的 section（例如专家 preset 自带的 deployment:persona-prefix），
+ * 避免在 assemble() 阶段触发 "multiple complete prompt sections are active" 冲突。
+ */
+function hasExistingCompletePromptSection(agentCtx) {
+  try {
+    const sp = agentCtx?.systemPrompt
+    if (!sp || typeof sp !== 'object') return false
+    if (typeof sp.hasCompleteSection === 'function' && sp.hasCompleteSection()) return true
+    const checkEntries = (entries) => {
+      if (!entries) return false
+      const iter =
+        typeof entries.values === 'function'
+          ? entries.values()
+          : Array.isArray(entries)
+            ? entries
+            : null
+      if (!iter) return false
+      for (const entry of iter) {
+        if (entry && entry.complete === true) return true
+      }
+      return false
+    }
+    if (Array.isArray(sp.sections) && checkEntries(sp.sections)) return true
+    const layers = sp.layers
+    if (!layers || typeof layers !== 'object') return false
+    if (checkEntries(layers.global?.sections)) return true
+    if (typeof layers.chainLayers === 'function') {
+      const scope = agentCtx?.scope ?? agentCtx?.session?.id
+      for (const layer of layers.chainLayers(scope) || []) {
+        if (checkEntries(layer?.sections)) return true
+      }
+    }
+    if (layers.scoped && typeof layers.scoped.values === 'function') {
+      for (const layer of layers.scoped.values()) {
+        if (checkEntries(layer?.sections)) return true
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return false
+}
+
 /** 收集当前 agentCtx.tools 中已注册的 blender_* 工具名，避免 tools.restrict({ deny }) 因未知工具名抛错 */
 function collectRegisteredBlenderTools(tools) {
   if (!tools || typeof tools !== 'object') return []
@@ -943,22 +987,41 @@ export class DshBotRunner {
 
             if (sessionState.systemSectionText && agentCtx?.systemPrompt) {
               if (typeof agentCtx.systemPrompt.section === 'function') {
-                try {
-                  agentCtx.systemPrompt.section({
-                    name: `bots-runtime:${botId}`,
-                    order: 0,
-                    text: () => sessionState.systemSectionText,
-                    interpolate: false,
-                    complete: true,
-                  })
-                } catch {
-                  /* 若宿主已存在其他 complete section，降级为普通高优先级 section */
+                const isStandardPreset = resolvedPreset === DEFAULT_GENERIC_PRESET
+                const hasCompleteAlready = hasExistingCompletePromptSection(agentCtx)
+                const useCompleteMode = isStandardPreset && !hasCompleteAlready
+                if (useCompleteMode) {
                   try {
                     agentCtx.systemPrompt.section({
                       name: `bots-runtime:${botId}`,
-                      order: -1000,
+                      order: 0,
                       text: () => sessionState.systemSectionText,
                       interpolate: false,
+                      complete: true,
+                    })
+                  } catch {
+                    /* 若宿主已存在其他 complete section，降级为普通高优先级 section */
+                    try {
+                      agentCtx.systemPrompt.section({
+                        name: `bots-runtime:${botId}`,
+                        order: -100,
+                        text: () => sessionState.systemSectionText,
+                        interpolate: false,
+                        complete: false,
+                      })
+                    } catch {
+                      /* ignore */
+                    }
+                  }
+                } else {
+                  /* 非 standard 专家 preset（如 expert-expert-blender）或已存在 complete section 时，改用非冲突追加模式 */
+                  try {
+                    agentCtx.systemPrompt.section({
+                      name: `bots-runtime:${botId}`,
+                      order: -100,
+                      text: () => sessionState.systemSectionText,
+                      interpolate: false,
+                      complete: false,
                     })
                   } catch {
                     /* ignore */
