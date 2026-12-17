@@ -23,6 +23,7 @@ import {
 } from './bot-db.mjs'
 import { publishBotEvent } from './bot-event-bus.mjs'
 import { replyToDelegatedTask } from './bot-orchestrator.mjs'
+import { getFeishuWsStatus } from './feishu-ws-bridge.mjs'
 import { statePath } from './paths.mjs'
 
 // ============================================================================
@@ -122,6 +123,10 @@ function sanitizeConfigForApi(config = {}) {
   safe.authorizedUserName = String(src.authorizedUserName || '')
   safe.authorizedOpenId = String(src.authorizedOpenId || '')
   safe.tokenExpiresAt = String(src.tokenExpiresAt || '')
+  safe.targetGroupId = String(src.targetGroupId || '')
+  if (src.wsEnabled !== undefined) {
+    safe.wsEnabled = Boolean(src.wsEnabled)
+  }
   return safe
 }
 
@@ -130,6 +135,10 @@ function sanitizeConnectorForApi(row) {
   const creds = decryptCredentials(row.credentialsEnc)
   const { credentialsEnc: _removed, ...rest } = row
   const safeConfig = sanitizeConfigForApi(row.config)
+  const wsState =
+    row.provider === 'feishu'
+      ? getFeishuWsStatus(row.id)
+      : { wsStatus: 'disconnected', wsLastError: '', wsReceivedCount: 0, wsConnectedAt: '' }
   return {
     ...rest,
     config: safeConfig,
@@ -137,6 +146,11 @@ function sanitizeConnectorForApi(row) {
     authorizedUserName: safeConfig.authorizedUserName,
     authorizedOpenId: safeConfig.authorizedOpenId,
     tokenExpiresAt: safeConfig.tokenExpiresAt,
+    targetGroupId: safeConfig.targetGroupId,
+    wsStatus: wsState.wsStatus,
+    wsLastError: wsState.wsLastError,
+    wsReceivedCount: wsState.wsReceivedCount,
+    wsConnectedAt: wsState.wsConnectedAt,
     hasCredentials: Object.keys(creds).length > 0,
     credentialsMasked: maskCredentialsObject(creds),
   }
@@ -668,6 +682,8 @@ export function upsertBotConnector({
   appId = undefined,
   appSecret = undefined,
   oauthRedirectUri = undefined,
+  targetGroupId = undefined,
+  wsEnabled = undefined,
 } = {}) {
   const existing = id ? getBotConnectorRow(String(id).trim()) : null
   const prov = String(provider || existing?.provider || '').trim().toLowerCase()
@@ -686,6 +702,12 @@ export function upsertBotConnector({
   }
   if (oauthRedirectUri !== undefined) {
     incomingConfig.oauthRedirectUri = String(oauthRedirectUri || '').trim()
+  }
+  if (targetGroupId !== undefined) {
+    incomingConfig.targetGroupId = String(targetGroupId || '').trim()
+  }
+  if (wsEnabled !== undefined) {
+    incomingConfig.wsEnabled = Boolean(wsEnabled)
   }
   if (appSecret !== undefined && String(appSecret).trim()) {
     incomingCreds.appSecret = String(appSecret).trim()

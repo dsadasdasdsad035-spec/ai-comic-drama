@@ -110,6 +110,8 @@ export type ConnectorAuthMode = 'token' | 'oauth'
 
 export type ConnectorStatus = 'connected' | 'configured' | 'unconfigured' | 'disabled' | 'disconnected' | 'error'
 
+export type FeishuWsStatus = 'connected' | 'connecting' | 'disconnected' | 'error'
+
 export interface ConnectorProviderInfo {
   id: ConnectorProviderId
   displayName: string
@@ -137,6 +139,10 @@ export interface BotConnector {
   authorizedUserName?: string
   authorizedOpenId?: string
   tokenExpiresAt?: string
+  wsStatus?: FeishuWsStatus
+  wsLastError?: string | null
+  targetGroupId?: string | null
+  wsReceivedCount?: number
   lastTestedAt?: string
   lastError?: string
   lastTestAt?: string
@@ -145,6 +151,16 @@ export interface BotConnector {
   lastTestLatencyMs?: number
   createdAt?: string
   updatedAt?: string
+}
+
+export interface FeishuWsReconnectResult {
+  ok: boolean
+  wsStatus?: FeishuWsStatus
+  wsLastError?: string | null
+  wsReceivedCount?: number
+  message?: string
+  error?: string
+  connector?: BotConnector
 }
 
 export interface BotConnectorOAuthUrlResponse {
@@ -161,6 +177,7 @@ export interface UpsertConnectorPayload {
   name?: string
   authMode: ConnectorAuthMode
   enabled?: boolean
+  targetGroupId?: string | null
   config?: Record<string, unknown>
   credentials?: Record<string, string>
 }

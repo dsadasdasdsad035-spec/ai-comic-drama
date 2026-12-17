@@ -353,6 +353,8 @@ import { clearBotArtifacts, createBotArtifact, deleteBotArtifact, ensureBotArtif
 // @ts-ignore 宿主 .mjs
 import { createConnectorOAuthUrl, deleteBotConnector, getBotConnector, handleBotConnectorEvent, handleFeishuOAuthCallback, listBotConnectors, listConnectorProviders, renderOAuthCallbackHtml, sendBotConnectorNotification, testBotConnectorConnection, upsertBotConnector } from './bot-connectors.mjs'
 // @ts-ignore 宿主 .mjs
+import { bootstrapFeishuWsBridges, reconnectFeishuWsBridge, stopAllFeishuWsBridges, stopFeishuWsBridge } from './feishu-ws-bridge.mjs'
+// @ts-ignore 宿主 .mjs
 import { acceptLookAroundSuggestion, dismissLookAroundSuggestion, getLookAroundConfig, listLookAroundSuggestions, runLookAroundNow, startLookAroundScheduler, updateLookAroundConfig } from './bot-look-around.mjs'
 // @ts-ignore 宿主 .mjs
 import { expertToZipBuffer, expertsFromZipBuffer } from './expertZip.mjs'
@@ -3384,12 +3386,24 @@ export function runServerStartupTasks(root: string) {
   } catch {
     /* 只读环境忽略；安装时会给出可读错误 */
   }
+  try {
+    void bootstrapFeishuWsBridges().catch((err: any) => {
+      console.warn('[feishu-ws] 启动引导失败:', err?.message || err)
+    })
+  } catch {
+    /* 启动引导失败不阻塞主服务 */
+  }
 }
 
 /** 退出前释放渲染作业与草稿 */
 export function runServerShutdownTasks() {
   shutdownRenderJobs()
   discardAllDrafts()
+  try {
+    void stopAllFeishuWsBridges().catch(() => {})
+  } catch {
+    /* ignore */
+  }
 }
 
 /**
@@ -5773,8 +5787,13 @@ export function createAppHandler({ root }: { root: string }) {
             if (!subPath && req.method === 'POST') {
               const body = await readJson(req)
               const connector = upsertBotConnector(body || {})
+              if (connector?.provider === 'feishu') {
+                void reconnectFeishuWsBridge(connector.id).catch((err: any) => {
+                  console.warn(`[feishu-ws:${connector.id}] 创建后同步长连接失败:`, err?.message || err)
+                })
+              }
               res.statusCode = 201
-              res.end(JSON.stringify({ ok: true, connector }))
+              res.end(JSON.stringify({ ok: true, connector: getBotConnector(connector.id) || connector }))
               return
             }
             if (parts.length === 1 && req.method === 'GET') {
@@ -5796,10 +5815,19 @@ export function createAppHandler({ root }: { root: string }) {
               }
               const body = await readJson(req)
               const connector = upsertBotConnector({ ...(body || {}), id: parts[0] })
-              res.end(JSON.stringify({ ok: true, connector }))
+              if (connector?.provider === 'feishu') {
+                void reconnectFeishuWsBridge(connector.id).catch((err: any) => {
+                  console.warn(`[feishu-ws:${connector.id}] 更新后同步长连接失败:`, err?.message || err)
+                })
+              }
+              res.end(JSON.stringify({ ok: true, connector: getBotConnector(connector.id) || connector }))
               return
             }
             if (parts.length === 1 && req.method === 'DELETE') {
+              const existing = getBotConnector(parts[0])
+              if (existing?.provider === 'feishu') {
+                await stopFeishuWsBridge(parts[0])
+              }
               const deleted = deleteBotConnector(parts[0])
               if (!deleted) {
                 res.statusCode = 404
@@ -5807,6 +5835,19 @@ export function createAppHandler({ root }: { root: string }) {
                 return
               }
               res.end(JSON.stringify({ ok: true }))
+              return
+            }
+            if (parts.length === 3 && parts[1] === 'ws' && parts[2] === 'reconnect' && req.method === 'POST') {
+              const existing = getBotConnector(parts[0])
+              if (!existing) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: '连接器不存在' }))
+                return
+              }
+              const result = await reconnectFeishuWsBridge(parts[0])
+              const connector = getBotConnector(parts[0])
+              res.statusCode = result.ok ? 200 : 400
+              res.end(JSON.stringify({ ...result, connector }))
               return
             }
             if (parts.length === 2 && parts[1] === 'oauth-url' && req.method === 'GET') {
@@ -5899,7 +5940,7 @@ export function createAppHandler({ root }: { root: string }) {
               return
             }
             res.statusCode = 405
-            res.end(JSON.stringify({ ok: false, message: '支持 /api/bots/connectors CRUD (GET/POST/PATCH/DELETE), /providers, /<id>/test, /<id>/notify, /<id>/events, /<id>/oauth-url, /<id|feishu>/oauth/callback' }))
+            res.end(JSON.stringify({ ok: false, message: '支持 /api/bots/connectors CRUD (GET/POST/PATCH/DELETE), /providers, /<id>/test, /<id>/notify, /<id>/events, /<id>/oauth-url, /<id|feishu>/oauth/callback, /<id>/ws/reconnect' }))
           } catch (e: any) {
             res.statusCode = 400
             res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))

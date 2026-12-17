@@ -51,6 +51,7 @@
     "@deepseek-ai/dsh": "0.2.2-rc.5",
     "@earendil-works/pi-agent-core": "1.4.0",
     "@earendil-works/pi-ai": "1.4.0",
+    "@larksuiteoapi/node-sdk": "^1.78.0",
     "@radix-ui/react-collapsible": "^1.2.1",
     "@radix-ui/react-separator": "^1.2.0",
     "@radix-ui/react-slot": "^1.5.0",

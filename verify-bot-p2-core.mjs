@@ -46,6 +46,15 @@ const {
   upsertBotConnector,
 } = await import('./server/bot-connectors.mjs')
 const {
+  clearFeishuMessageDedup,
+  getFeishuWsStatus,
+  handleFeishuIncomingMessage,
+  parseFeishuMessageEvent,
+  reconnectFeishuWsBridge,
+  startFeishuWsBridge,
+  stopFeishuWsBridge,
+} = await import('./server/feishu-ws-bridge.mjs')
+const {
   acceptLookAroundSuggestion,
   dismissLookAroundSuggestion,
   getLookAroundConfig,
@@ -702,6 +711,208 @@ async function run() {
   assert.equal(dismissRes.ok, true)
   assert.equal(dismissRes.suggestion.status, 'dismissed')
   ok('Look-around 建议忽略正常')
+
+  // --------------------------------------------------------------------------
+  // 4. 飞书官方长连接（WSClient）桥接回归：去重、私聊/群聊@解析、路由、回发、状态透出与 reconnect 接口
+  // --------------------------------------------------------------------------
+  clearFeishuMessageDedup()
+  const fsWsConn = upsertBotConnector({
+    id: 'conn-fs-ws-1',
+    provider: 'feishu',
+    name: '飞书长连接测试',
+    appId: 'cli_ws_test_001',
+    appSecret: 'sec_ws_test_001',
+    targetGroupId: 'grp-feishu-target',
+    wsEnabled: true,
+    enabled: true,
+  })
+  assert.equal(fsWsConn.targetGroupId, 'grp-feishu-target')
+  assert.equal(fsWsConn.config.targetGroupId, 'grp-feishu-target')
+  assert.equal(fsWsConn.wsStatus, 'disconnected')
+
+  // 4.1 解析私聊、群聊未@过滤、群聊@清理占位符
+  const parsedP2p = parseFeishuMessageEvent({
+    sender: { sender_type: 'user', sender_id: { open_id: 'ou_alice123' } },
+    message: {
+      message_id: 'om_p2p_1',
+      chat_id: 'oc_p2p_1',
+      chat_type: 'p2p',
+      message_type: 'text',
+      content: JSON.stringify({ text: '你好，帮我写分镜' }),
+    },
+  })
+  assert.equal(parsedP2p.text, '你好，帮我写分镜')
+  assert.equal(parsedP2p.chatType, 'p2p')
+
+  const parsedGroupNoMention = parseFeishuMessageEvent({
+    sender: { sender_type: 'user', sender_id: { open_id: 'ou_bob' } },
+    message: {
+      message_id: 'om_grp_skip',
+      chat_id: 'oc_grp_1',
+      chat_type: 'group',
+      message_type: 'text',
+      content: JSON.stringify({ text: '普通群聊消息不@机器人' }),
+      mentions: [],
+    },
+  })
+  assert.equal(parsedGroupNoMention, null)
+
+  const parsedGroupMention = parseFeishuMessageEvent({
+    sender: { sender_type: 'user', sender_id: { open_id: 'ou_bob' } },
+    message: {
+      message_id: 'om_grp_1',
+      chat_id: 'oc_grp_1',
+      chat_type: 'group',
+      message_type: 'text',
+      content: JSON.stringify({ text: '@_user_1   帮我总结一下今天的进度' }),
+      mentions: [{ key: '@_user_1', name: '小助手' }],
+    },
+  })
+  assert.equal(parsedGroupMention.text, '帮我总结一下今天的进度')
+  ok('飞书 WS 消息解析（私聊直通、群聊未@忽略、群聊@清理占位符）正常')
+
+  // 4.2 启动 mock WSClient 并验证连接状态透出、去重、路由与回发（reply 优先 + create 回退）
+  let registeredHandler = null
+  const routedCalls = []
+  const replyCalls = []
+  const createCalls = []
+  let failReplyOnce = false
+
+  const mockApiClient = {
+    im: {
+      v1: {
+        message: {
+          reply: async (req) => {
+            replyCalls.push(req)
+            if (failReplyOnce) {
+              failReplyOnce = false
+              throw new Error('reply failed simulated')
+            }
+            return { code: 0, data: { message_id: 'om_reply_ok' } }
+          },
+          create: async (req) => {
+            createCalls.push(req)
+            return { code: 0, data: { message_id: 'om_create_ok' } }
+          },
+        },
+      },
+    },
+  }
+
+  const startRes = await startFeishuWsBridge('conn-fs-ws-1', {
+    createApiClient: () => mockApiClient,
+    createEventDispatcher: () => ({
+      register(map) {
+        registeredHandler = map['im.message.receive_v1']
+      },
+    }),
+    createWsClient: () => ({
+      async start() {},
+      async close() {},
+    }),
+    router: async (params) => {
+      routedCalls.push(params)
+      if (params.content.includes('静默')) {
+        return { ok: true, replies: [{ senderName: '编剧 Bot', content: 'NO_REPLY' }] }
+      }
+      return {
+        ok: true,
+        replies: [{ senderName: '编剧 Bot', content: `已收到：${params.content}` }],
+      }
+    },
+  })
+  assert.equal(startRes.ok, true)
+  assert.equal(startRes.wsStatus, 'connected')
+  assert.ok(typeof registeredHandler === 'function')
+
+  const connView = getBotConnector('conn-fs-ws-1')
+  assert.equal(connView.wsStatus, 'connected')
+  assert.equal(connView.targetGroupId, 'grp-feishu-target')
+  assert.equal(connView.wsReceivedCount, 0)
+  const listView = listBotConnectors({ provider: 'feishu' }).find((c) => c.id === 'conn-fs-ws-1')
+  assert.equal(listView.wsStatus, 'connected')
+  assert.equal(listView.targetGroupId, 'grp-feishu-target')
+
+  // 发送一条私聊消息并重复投递同一 message_id（验证去重）
+  const p2pEvent = {
+    sender: { sender_type: 'user', sender_id: { open_id: 'ou_alice123' } },
+    message: {
+      message_id: 'om_dup_001',
+      chat_id: 'oc_chat_001',
+      chat_type: 'p2p',
+      message_type: 'text',
+      content: JSON.stringify({ text: '第一条私聊消息' }),
+    },
+  }
+  await registeredHandler(p2pEvent)
+  await registeredHandler(p2pEvent)
+  assert.equal(routedCalls.length, 1)
+  assert.equal(routedCalls[0].groupId, 'grp-feishu-target')
+  assert.equal(routedCalls[0].content, '第一条私聊消息')
+  assert.equal(replyCalls.length, 1)
+  assert.equal(replyCalls[0].path.message_id, 'om_dup_001')
+  assert.equal(JSON.parse(replyCalls[0].data.content).text, '已收到：第一条私聊消息')
+  assert.equal(getFeishuWsStatus('conn-fs-ws-1').wsReceivedCount, 1)
+
+  // reply 失败时回退 create
+  failReplyOnce = true
+  await registeredHandler({
+    sender: { sender_type: 'user', sender_id: { open_id: 'ou_alice123' } },
+    message: {
+      message_id: 'om_fallback_002',
+      chat_id: 'oc_chat_001',
+      chat_type: 'p2p',
+      message_type: 'text',
+      content: JSON.stringify({ text: '测试回退create' }),
+    },
+  })
+  assert.equal(createCalls.length, 1)
+  assert.equal(createCalls[0].data.receive_id, 'oc_chat_001')
+
+  // NO_REPLY 过滤：不回发飞书
+  const prevReplyLen = replyCalls.length
+  const prevCreateLen = createCalls.length
+  await registeredHandler({
+    sender: { sender_type: 'user', sender_id: { open_id: 'ou_alice123' } },
+    message: {
+      message_id: 'om_noreply_003',
+      chat_id: 'oc_chat_001',
+      chat_type: 'p2p',
+      message_type: 'text',
+      content: JSON.stringify({ text: '请保持静默' }),
+    },
+  })
+  assert.equal(replyCalls.length, prevReplyLen)
+  assert.equal(createCalls.length, prevCreateLen)
+  assert.equal(getBotConnector('conn-fs-ws-1').wsReceivedCount, 3)
+  ok('飞书 WS 去重、路由、reply/create 回退、NO_REPLY 过滤与 wsStatus 透出正常')
+
+  // 4.3 HTTP 路由 POST /api/bots/connectors/:id/ws/reconnect 验证
+  const wsAppHandler = createAppHandler({ root: process.cwd() })
+  const wsServer = http.createServer((req, res) => {
+    void wsAppHandler(req, res)
+  })
+  await new Promise((resolve) => wsServer.listen(0, '127.0.0.1', resolve))
+  const wsAddr = wsServer.address()
+  const wsBaseUrl = `http://127.0.0.1:${wsAddr.port}`
+  try {
+    // 禁用 wsEnabled 后调用 reconnect 应安全返回 disconnected（不连外网）
+    upsertBotConnector({ id: 'conn-fs-ws-1', wsEnabled: false })
+    const recRes = await fetch(`${wsBaseUrl}/api/bots/connectors/conn-fs-ws-1/ws/reconnect`, {
+      method: 'POST',
+    })
+    const recJson = await recRes.json()
+    assert.equal(recRes.status, 200)
+    assert.equal(recJson.ok, true)
+    assert.equal(recJson.wsStatus, 'disconnected')
+    assert.equal(recJson.connector.wsStatus, 'disconnected')
+    assert.equal(recJson.connector.targetGroupId, 'grp-feishu-target')
+  } finally {
+    await new Promise((resolve) => wsServer.close(resolve))
+    await stopFeishuWsBridge('conn-fs-ws-1')
+    deleteBotConnector('conn-fs-ws-1')
+  }
+  ok('POST /api/bots/connectors/:id/ws/reconnect 路由正常')
 
   stopLookAroundScheduler()
   closeBotDb()

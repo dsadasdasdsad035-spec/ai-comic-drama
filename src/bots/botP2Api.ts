@@ -13,6 +13,8 @@ import type {
   ConnectorProviderInfo,
   ConnectorTestResult,
   CreateBotArtifactPayload,
+  FeishuWsReconnectResult,
+  FeishuWsStatus,
   LookAroundConfig,
   LookAroundRunResult,
   LookAroundSuggestion,
@@ -231,6 +233,31 @@ export async function getBotConnectorOAuthUrlApi(id: string): Promise<BotConnect
     state: String(j.state || ''),
     appId: typeof j.appId === 'string' ? j.appId : undefined,
     hasCredentials: typeof j.hasCredentials === 'boolean' ? j.hasCredentials : Boolean(oauthUrl),
+  }
+}
+
+export async function reconnectFeishuWsApi(id: string): Promise<FeishuWsReconnectResult> {
+  const j = await readJson(
+    await fetch(`/api/bots/connectors/${encodeURIComponent(id)}/ws/reconnect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  )
+  const rawStatus = j.wsStatus
+  const wsStatus: FeishuWsStatus | undefined =
+    rawStatus === 'connected' ||
+    rawStatus === 'connecting' ||
+    rawStatus === 'disconnected' ||
+    rawStatus === 'error'
+      ? rawStatus
+      : undefined
+  return {
+    ok: true,
+    wsStatus,
+    wsLastError: typeof j.wsLastError === 'string' || j.wsLastError === null ? j.wsLastError : undefined,
+    wsReceivedCount: typeof j.wsReceivedCount === 'number' ? j.wsReceivedCount : undefined,
+    message: typeof j.message === 'string' ? j.message : undefined,
+    connector: j.connector && typeof j.connector === 'object' ? (j.connector as BotConnector) : undefined,
   }
 }
 

@@ -14,12 +14,17 @@ import {
   Settings,
   ShieldCheck,
   Unplug,
+  Wifi,
+  WifiOff,
   X,
 } from 'lucide-react'
 import { FeishuQrModal } from './FeishuQrModal'
+import { listBotGroupsApi } from './botP1Api'
+import type { BotGroup } from './botP1Types'
 import {
   deleteBotConnectorApi,
   listBotConnectorsApi,
+  reconnectFeishuWsApi,
   testBotConnectorApi,
   upsertBotConnectorApi,
 } from './botP2Api'
@@ -27,8 +32,8 @@ import type {
   BotConnector,
   ConnectorAuthMode,
   ConnectorProviderId,
-  ConnectorStatus,
   ConnectorTestResult,
+  FeishuWsStatus,
 } from './botP2Types'
 import './botP2.css'
 
@@ -101,6 +106,29 @@ function getConnectorWorkspaceLabel(conn?: BotConnector): string {
   return String(conn.workspace || conn.account || cfg.workspace || cfg.repo || '').trim()
 }
 
+function getFeishuWsStatus(conn?: BotConnector): FeishuWsStatus {
+  const raw = conn?.wsStatus ?? conn?.config?.wsStatus
+  if (raw === 'connected' || raw === 'connecting' || raw === 'disconnected' || raw === 'error') {
+    return raw
+  }
+  return 'disconnected'
+}
+
+function getFeishuWsLastError(conn?: BotConnector): string {
+  const raw = conn?.wsLastError ?? conn?.config?.wsLastError
+  return typeof raw === 'string' ? raw.trim() : ''
+}
+
+function getFeishuWsReceivedCount(conn?: BotConnector): number {
+  const raw = conn?.wsReceivedCount ?? conn?.config?.wsReceivedCount
+  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : 0
+}
+
+function getConnectorTargetGroupId(conn?: BotConnector): string {
+  const raw = conn?.targetGroupId ?? conn?.config?.targetGroupId
+  return typeof raw === 'string' ? raw.trim() : ''
+}
+
 interface SecretInputProps {
   id: string
   label: string
@@ -147,6 +175,7 @@ const SecretInput: React.FC<SecretInputProps> = ({ id, label, value, placeholder
 interface ConnectorConfigModalProps {
   meta: ProviderMeta
   existing?: BotConnector
+  botGroups: BotGroup[]
   onClose: () => void
   onSaved: (conn: BotConnector) => void
   onTested?: (connId: string, result: ConnectorTestResult) => void
@@ -156,6 +185,7 @@ interface ConnectorConfigModalProps {
 const ConnectorConfigModal: React.FC<ConnectorConfigModalProps> = ({
   meta,
   existing,
+  botGroups,
   onClose,
   onSaved,
   onTested,
@@ -165,6 +195,7 @@ const ConnectorConfigModal: React.FC<ConnectorConfigModalProps> = ({
   const initialName = existing?.name || meta.name
   const initialWorkspace = getConnectorWorkspaceLabel(existing)
   const initialWebhookUrl = String(existing?.config?.webhookUrl || '')
+  const initialTargetGroupId = getConnectorTargetGroupId(existing)
   const initialClientId = String(
     existing?.config?.appId || existing?.config?.oauthClientId || existing?.config?.clientId || '',
   )
@@ -175,6 +206,7 @@ const ConnectorConfigModal: React.FC<ConnectorConfigModalProps> = ({
   const [name, setName] = useState(initialName)
   const [workspace, setWorkspace] = useState(initialWorkspace)
   const [webhookUrl, setWebhookUrl] = useState(initialWebhookUrl)
+  const [targetGroupId, setTargetGroupId] = useState(initialTargetGroupId)
   const [token, setToken] = useState('')
   const [secret, setSecret] = useState('')
   const [clientId, setClientId] = useState(initialClientId)
@@ -191,6 +223,7 @@ const ConnectorConfigModal: React.FC<ConnectorConfigModalProps> = ({
       name !== initialName ||
       workspace !== initialWorkspace ||
       (meta.id === 'feishu' && webhookUrl !== initialWebhookUrl) ||
+      (meta.id === 'feishu' && targetGroupId !== initialTargetGroupId) ||
       clientId !== initialClientId ||
       redirectUri !== initialRedirectUri ||
       token.trim().length > 0 ||
@@ -207,6 +240,8 @@ const ConnectorConfigModal: React.FC<ConnectorConfigModalProps> = ({
     meta.id,
     webhookUrl,
     initialWebhookUrl,
+    targetGroupId,
+    initialTargetGroupId,
     clientId,
     initialClientId,
     redirectUri,
@@ -239,11 +274,14 @@ const ConnectorConfigModal: React.FC<ConnectorConfigModalProps> = ({
       }
       if (secret.trim()) credentials.signingSecret = secret.trim()
     }
+    const normalizedTargetGroupId = targetGroupId.trim() || null
     const baseConfig: Record<string, unknown> = {
       ...(existing?.config || {}),
       workspace: workspace.trim(),
       ...(meta.id === 'github' && workspace.trim() ? { repo: workspace.trim() } : {}),
-      ...(meta.id === 'feishu' ? { webhookUrl: webhookUrl.trim() } : {}),
+      ...(meta.id === 'feishu'
+        ? { webhookUrl: webhookUrl.trim(), targetGroupId: normalizedTargetGroupId }
+        : {}),
     }
     if (authMode === 'oauth') {
       baseConfig.oauthClientId = clientId.trim()
@@ -256,6 +294,7 @@ const ConnectorConfigModal: React.FC<ConnectorConfigModalProps> = ({
       name: name.trim() || meta.name,
       authMode,
       enabled: true,
+      ...(meta.id === 'feishu' ? { targetGroupId: normalizedTargetGroupId } : {}),
       config: baseConfig,
       credentials: Object.keys(credentials).length > 0 ? credentials : undefined,
     }
@@ -375,19 +414,42 @@ const ConnectorConfigModal: React.FC<ConnectorConfigModalProps> = ({
           </div>
 
           {meta.id === 'feishu' && (
-            <div className="bp2-field">
-              <label className="bp2-field-label" htmlFor="bp2-conn-feishu-webhook">
-                机器人 Webhook URL
-              </label>
-              <input
-                id="bp2-conn-feishu-webhook"
-                type="url"
-                className="bp2-input bp2-mono"
-                value={webhookUrl}
-                placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."
-                onChange={(e) => setWebhookUrl(e.target.value)}
-              />
-            </div>
+            <>
+              <div className="bp2-field">
+                <label className="bp2-field-label" htmlFor="bp2-conn-feishu-webhook">
+                  机器人 Webhook URL
+                </label>
+                <input
+                  id="bp2-conn-feishu-webhook"
+                  type="url"
+                  className="bp2-input bp2-mono"
+                  value={webhookUrl}
+                  placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."
+                  onChange={(e) => setWebhookUrl(e.target.value)}
+                />
+              </div>
+              <div className="bp2-field">
+                <label className="bp2-field-label" htmlFor="bp2-conn-feishu-group">
+                  绑定目标 Bots 群聊（targetGroupId）
+                </label>
+                <select
+                  id="bp2-conn-feishu-group"
+                  className="bp2-input"
+                  value={targetGroupId}
+                  onChange={(e) => setTargetGroupId(e.target.value)}
+                >
+                  <option value="">默认路由到首个活跃群聊</option>
+                  {botGroups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                  {targetGroupId && !botGroups.some((g) => g.id === targetGroupId) && (
+                    <option value={targetGroupId}>{targetGroupId}（当前绑定）</option>
+                  )}
+                </select>
+              </div>
+            </>
           )}
 
           {authMode === 'token' ? (
@@ -546,11 +608,14 @@ export const ConnectorManagerPanel: React.FC<ConnectorManagerPanelProps> = ({
   onChanged,
 }) => {
   const [connectors, setConnectors] = useState<BotConnector[]>([])
+  const [botGroups, setBotGroups] = useState<BotGroup[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [editingMeta, setEditingMeta] = useState<{ meta: ProviderMeta; existing?: BotConnector } | null>(null)
   const [feishuQrModal, setFeishuQrModal] = useState<{ open: boolean; connector?: BotConnector }>({ open: false })
   const [testingIds, setTestingIds] = useState<Record<string, boolean>>({})
+  const [reconnectingIds, setReconnectingIds] = useState<Record<string, boolean>>({})
+  const [wsFeedbacks, setWsFeedbacks] = useState<Record<string, { ok: boolean; text: string }>>({})
   const [testResults, setTestResults] = useState<Record<string, ConnectorTestResult>>({})
   const [confirmDisconnectId, setConfirmDisconnectId] = useState<string | null>(null)
 
@@ -558,8 +623,12 @@ export const ConnectorManagerPanel: React.FC<ConnectorManagerPanelProps> = ({
     setLoading(true)
     setError(null)
     try {
-      const list = await listBotConnectorsApi()
+      const [list, groups] = await Promise.all([
+        listBotConnectorsApi(),
+        listBotGroupsApi().catch(() => [] as BotGroup[]),
+      ])
       setConnectors(list)
+      setBotGroups(groups)
       onChanged?.(list)
     } catch (err) {
       setError(err instanceof Error ? err.message : '加载连接器列表失败')
@@ -571,6 +640,14 @@ export const ConnectorManagerPanel: React.FC<ConnectorManagerPanelProps> = ({
   useEffect(() => {
     void loadConnectors()
   }, [loadConnectors])
+
+  const groupNameById = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const g of botGroups) {
+      map.set(g.id, g.name)
+    }
+    return map
+  }, [botGroups])
 
   const cards = useMemo(() => {
     const byProvider = new Map<string, BotConnector>()
@@ -596,6 +673,32 @@ export const ConnectorManagerPanel: React.FC<ConnectorManagerPanelProps> = ({
       }))
     } finally {
       setTestingIds((prev) => ({ ...prev, [conn.id]: false }))
+    }
+  }
+
+  const handleReconnectWs = async (conn: BotConnector) => {
+    if (reconnectingIds[conn.id]) return
+    setReconnectingIds((prev) => ({ ...prev, [conn.id]: true }))
+    try {
+      const result = await reconnectFeishuWsApi(conn.id)
+      setWsFeedbacks((prev) => ({
+        ...prev,
+        [conn.id]: {
+          ok: true,
+          text: result.message || '已触发飞书长连接重连',
+        },
+      }))
+      await loadConnectors()
+    } catch (err) {
+      setWsFeedbacks((prev) => ({
+        ...prev,
+        [conn.id]: {
+          ok: false,
+          text: err instanceof Error ? err.message : '重连飞书长连接失败',
+        },
+      }))
+    } finally {
+      setReconnectingIds((prev) => ({ ...prev, [conn.id]: false }))
     }
   }
 
@@ -640,8 +743,17 @@ export const ConnectorManagerPanel: React.FC<ConnectorManagerPanelProps> = ({
         {cards.map(({ meta, connector }) => {
           const status = resolveStatus(connector)
           const isTesting = connector ? Boolean(testingIds[connector.id]) : false
+          const isReconnecting = connector ? Boolean(reconnectingIds[connector.id]) : false
           const feedback = connector ? testResults[connector.id] : undefined
+          const wsFeedback = connector ? wsFeedbacks[connector.id] : undefined
           const isConfirming = connector ? confirmDisconnectId === connector.id : false
+          const wsStatus = meta.id === 'feishu' ? getFeishuWsStatus(connector) : 'disconnected'
+          const wsLastError = meta.id === 'feishu' ? getFeishuWsLastError(connector) : ''
+          const wsReceivedCount = meta.id === 'feishu' ? getFeishuWsReceivedCount(connector) : 0
+          const boundGroupId = meta.id === 'feishu' ? getConnectorTargetGroupId(connector) : ''
+          const boundGroupLabel = boundGroupId
+            ? groupNameById.get(boundGroupId) || boundGroupId
+            : '默认（首个活跃群聊）'
 
           return (
             <article
@@ -699,6 +811,54 @@ export const ConnectorManagerPanel: React.FC<ConnectorManagerPanelProps> = ({
                   >
                     {connector.authorizedUserName || connector.authorizedOpenId || '已绑定飞书账号'}
                   </span>
+                </div>
+              )}
+
+              {meta.id === 'feishu' && connector && (
+                <div className="bp2-feishu-ws-box">
+                  <div className="bp2-feishu-ws-row">
+                    {wsStatus === 'connected' && (
+                      <span className="bp2-status-pill is-ok">
+                        <Wifi size={11} />
+                        <span>长连接在线</span>
+                      </span>
+                    )}
+                    {wsStatus === 'connecting' && (
+                      <span className="bp2-status-pill is-accent">
+                        <Loader2 size={11} className="bp2-spin" />
+                        <span>连接中</span>
+                      </span>
+                    )}
+                    {wsStatus === 'disconnected' && (
+                      <span className="bp2-status-pill is-muted">
+                        <WifiOff size={11} />
+                        <span>未连接</span>
+                      </span>
+                    )}
+                    {wsStatus === 'error' && (
+                      <span className="bp2-status-pill is-danger" title={wsLastError || '长连接异常'}>
+                        <AlertCircle size={11} />
+                        <span>长连接异常</span>
+                      </span>
+                    )}
+                    <span className="bp2-feishu-ws-count bp2-mono">已处理 {wsReceivedCount} 条</span>
+                  </div>
+                  <div className="bp2-feishu-ws-group" title={boundGroupLabel}>
+                    目标群聊：{boundGroupLabel}
+                  </div>
+                  {wsStatus === 'error' && wsLastError && (
+                    <div className="bp2-feishu-ws-error" title={wsLastError}>
+                      <AlertCircle size={12} />
+                      <span>{wsLastError}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {wsFeedback && (
+                <div className={`bp2-conn-test-feedback ${wsFeedback.ok ? 'is-ok' : 'is-danger'}`}>
+                  {wsFeedback.ok ? <Check size={13} /> : <AlertCircle size={13} />}
+                  <span>{wsFeedback.text}</span>
                 </div>
               )}
 
@@ -783,14 +943,25 @@ export const ConnectorManagerPanel: React.FC<ConnectorManagerPanelProps> = ({
                       <span>配置</span>
                     </button>
                     {meta.id === 'feishu' && (
-                      <button
-                        type="button"
-                        className="bp2-btn bp2-btn-sm"
-                        onClick={() => setFeishuQrModal({ open: true, connector })}
-                      >
-                        <QrCode size={12} />
-                        <span>飞书扫码连接</span>
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          className="bp2-btn bp2-btn-sm"
+                          disabled={isReconnecting}
+                          onClick={() => void handleReconnectWs(connector)}
+                        >
+                          {isReconnecting ? <Loader2 size={12} className="bp2-spin" /> : <Wifi size={12} />}
+                          <span>{isReconnecting ? '重连中…' : '重连长连接'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="bp2-btn bp2-btn-sm"
+                          onClick={() => setFeishuQrModal({ open: true, connector })}
+                        >
+                          <QrCode size={12} />
+                          <span>飞书扫码连接</span>
+                        </button>
+                      </>
                     )}
                     <button
                       type="button"
@@ -813,6 +984,7 @@ export const ConnectorManagerPanel: React.FC<ConnectorManagerPanelProps> = ({
         <ConnectorConfigModal
           meta={editingMeta.meta}
           existing={editingMeta.existing}
+          botGroups={botGroups}
           onClose={() => setEditingMeta(null)}
           onSaved={() => {
             setEditingMeta(null)
