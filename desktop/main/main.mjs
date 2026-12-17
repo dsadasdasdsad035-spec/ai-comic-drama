@@ -6,7 +6,7 @@
  * 它不实现任何业务接口，也不碰数据；服务端代码在 dev / 独立进程 / 桌面端三种
  * 形态下共用同一份实现。
  */
-import { app, BrowserWindow, ipcMain, Menu, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, shell, Tray } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { resolveDataRoots } from './data-roots.mjs'
@@ -42,6 +42,8 @@ const USER_DATA_NAME = 'storyboard-canvas'
 
 /** @type {import('electron').BrowserWindow | null} */
 let win = null
+/** @type {import('electron').Tray | null} */
+let tray = null
 /** @type {Awaited<ReturnType<typeof startService>> | null} */
 let service = null
 /** 是否正在退出：避免退出流程里把「主动停止」误判成崩溃 */
@@ -76,9 +78,71 @@ if (!app.requestSingleInstanceLock()) {
   boot()
 }
 
+function resolveAppIcon() {
+  const candidates = [
+    path.resolve(import.meta.dirname, '..', 'build', 'icon.png'),
+    path.join(RENDERER_DIR, 'icon.png'),
+  ]
+  for (const file of candidates) {
+    if (fs.existsSync(file)) {
+      const img = nativeImage.createFromPath(file)
+      if (!img.isEmpty()) return img
+    }
+  }
+  return undefined
+}
+
+function resolveTrayIcon() {
+  const candidates = [
+    path.join(RENDERER_DIR, 'tray-icon.png'),
+    path.resolve(import.meta.dirname, '..', 'build', 'tray-icon.png'),
+    path.join(RENDERER_DIR, 'icon.png'),
+  ]
+  for (const file of candidates) {
+    if (fs.existsSync(file)) {
+      const img = nativeImage.createFromPath(file)
+      if (!img.isEmpty()) {
+        return img.getSize().width > 22 ? img.resize({ width: 22, height: 22 }) : img
+      }
+    }
+  }
+  return undefined
+}
+
+function installTray() {
+  if (tray) return
+  const icon = resolveTrayIcon()
+  if (!icon) return
+  tray = new Tray(icon)
+  tray.setToolTip('分镜画布 · Storyboard Canvas')
+  const showMainWindow = () => {
+    if (!win) {
+      createWindow()
+      void ensureService()
+      return
+    }
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+  }
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: '显示主窗口', click: showMainWindow },
+      { type: 'separator' },
+      { label: '退出', click: () => app.quit() },
+    ]),
+  )
+  tray.on('click', showMainWindow)
+}
+
 function boot() {
   app.whenReady().then(() => {
+    const appIcon = resolveAppIcon()
+    if (appIcon && process.platform === 'darwin') {
+      app.dock?.setIcon(appIcon)
+    }
     installMenu()
+    installTray()
     createWindow()
     void ensureService()
   })
@@ -96,6 +160,10 @@ function boot() {
   })
 
   app.on('before-quit', (event) => {
+    if (tray) {
+      tray.destroy()
+      tray = null
+    }
     if (quitting || !service) return
     // 先拦一次，等子进程真正退出后再放行，避免留下孤儿监听进程
     event.preventDefault()
@@ -191,12 +259,14 @@ function installMenu() {
 const TITLEBAR_STYLE = process.env.SB_TITLEBAR || 'default'
 
 function createWindow() {
+  const appIcon = resolveAppIcon()
   const winOptions = {
     width: 1440,
     height: 960,
     minWidth: 1024,
     minHeight: 700,
     show: false,
+    ...(appIcon ? { icon: appIcon } : {}),
     backgroundColor: '#101012',
     // macOS 默认会把「窗口未激活时」的第一次点击吞掉，用来激活窗口：
     // 用户从别的应用切回来单击按钮毫无反应，必须再点一次才生效，体感就是“单击失效、双击才行”。

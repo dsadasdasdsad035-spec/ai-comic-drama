@@ -113,6 +113,12 @@ mac:
     NSCameraUsageDescription: 拍摄参考素材时需要使用摄像头。
     NSHumanReadableCopyright: Copyright © 2026 IIDP
 
+win:
+  icon: desktop/build/icon.ico
+
+linux:
+  icon: desktop/build/icon.png
+
 dmg:
   # Blender + presets 让安装包很大，ULFO 压缩换体积
   format: ULFO
