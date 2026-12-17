@@ -665,7 +665,14 @@ export class DshBotRunner {
    * @returns {boolean} 是否命中了活跃的 bots-runtime 任务
    */
   signalNeedsInput(sessionId, payload) {
-    const handler = this.sessionNeedsInputHandlers.get(String(sessionId || ''))
+    const key = String(sessionId || '')
+    let handler = key ? this.sessionNeedsInputHandlers.get(key) : null
+    if (!handler && this.sessionNeedsInputHandlers.size > 0) {
+      const uniqueHandlers = new Set(this.sessionNeedsInputHandlers.values())
+      if (uniqueHandlers.size === 1) {
+        handler = [...uniqueHandlers][0]
+      }
+    }
     if (!handler) return false
     handler(payload)
     return true
@@ -754,6 +761,7 @@ export class DshBotRunner {
     let lastNonEmptyStepText = ''
     let finalAssistantText = ''
     let lastAssistantText = ''
+    let pendingNeedsInput = null
     let needsInputTriggered = false
     let lastTurnError = null
     let maxStepsReached = false
@@ -988,9 +996,11 @@ export class DshBotRunner {
         }
       }
 
-      // 注册 ask_owner 挂起回调（同时索引逻辑 sessionId 与底层 dshSessionId）
-      const needsInputHandler = (payload) => {
+      // 优雅结束当前轮并发出 needs_input 帧（必须在 ask_owner 的 tool/result 正常落帧后调用，避免 tool 被 cancel 标为 isError）
+      const finalizeNeedsInput = (fallbackPayload = null) => {
         if (needsInputTriggered) return
+        const payload = pendingNeedsInput || fallbackPayload
+        if (!payload) return
         needsInputTriggered = true
         jobEntry.needsInputTriggered = true
         emit({
@@ -1013,6 +1023,12 @@ export class DshBotRunner {
           /* ignore */
         }
       }
+
+      // 注册 ask_owner 挂起回调（仅记录待挂起载荷，不立即 cancel，待 ask_owner 正常返回并产生 tool/result 后再优雅结束）
+      const needsInputHandler = (payload) => {
+        if (needsInputTriggered || pendingNeedsInput) return
+        pendingNeedsInput = payload || { question: '需要你的确认或补充信息' }
+      }
       registeredNeedsInputKeys = [...new Set([sessionId, targetSessionId, activeDshSessionId].filter(Boolean))]
       for (const key of registeredNeedsInputKeys) {
         this.sessionNeedsInputHandlers.set(key, needsInputHandler)
@@ -1029,6 +1045,10 @@ export class DshBotRunner {
             if (!isOwnSessionEvent(session)) return
             const type = String(event?.type || '')
             if (type === 'step/start') {
+              if (pendingNeedsInput || needsInputTriggered) {
+                finalizeNeedsInput()
+                return
+              }
               stepCount += 1
               currentStepText = ''
               finalAssistantText = ''
@@ -1042,6 +1062,7 @@ export class DshBotRunner {
                 }
               }
             } else if (type === 'tool/call' || type === 'tool_call') {
+              if (needsInputTriggered) return
               const data = event?.data || event
               const callId = String(data?.toolCallId || data?.callId || data?.id || '')
               const toolName = String(data?.toolName || data?.name || data?.tool || '')
@@ -1072,19 +1093,23 @@ export class DshBotRunner {
                 sessionId,
               })
             } else if (type === 'tool/result' || type === 'tool_result') {
+              if (needsInputTriggered) return
               const data = event?.data || event
               const msg = data?.message && typeof data.message === 'object' ? data.message : null
               const callId = String(msg?.toolCallId || data?.toolCallId || data?.callId || data?.id || '')
               const pending = callId ? pendingToolCalls.get(callId) : undefined
               if (callId) pendingToolCalls.delete(callId)
               const toolName = String(msg?.toolName || data?.toolName || data?.name || pending?.toolName || '')
-              const failed = Boolean(
-                msg?.isError ||
-                data?.isError ||
-                data?.failed ||
-                data?.error ||
-                data?.ok === false,
-              )
+              const isAskOwnerSuccess = toolName === 'ask_owner' && Boolean(pendingNeedsInput)
+              const failed = isAskOwnerSuccess
+                ? false
+                : Boolean(
+                    msg?.isError ||
+                    data?.isError ||
+                    data?.failed ||
+                    data?.error ||
+                    data?.ok === false,
+                  )
               const startedAt = pending?.startedAt
               const durationMs = Number.isFinite(Number(data?.durationMs))
                 ? Number(data.durationMs)
@@ -1117,6 +1142,9 @@ export class DshBotRunner {
                 botId,
                 sessionId,
               })
+              if (isAskOwnerSuccess) {
+                finalizeNeedsInput()
+              }
             } else if (type === 'assistant/message') {
               const msg = event?.data?.message || event?.message
               if (msg?.finishReason != null && String(msg.finishReason).trim()) {
@@ -1177,6 +1205,10 @@ export class DshBotRunner {
 
       if (typeof agent.whenIdle === 'function') {
         await agent.whenIdle()
+      }
+
+      if (pendingNeedsInput && !needsInputTriggered) {
+        finalizeNeedsInput()
       }
 
       if (!needsInputTriggered) {

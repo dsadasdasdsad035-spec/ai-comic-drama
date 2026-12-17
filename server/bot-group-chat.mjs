@@ -1049,6 +1049,7 @@ export async function sendBotGroupMessage({
               context: groupContext,
               jobId,
               sessionId: botSessionId,
+              groupId: group.id,
               recordDelegation: false,
               signal: groupAbortController.signal,
               ...(normalizedModelOverride ? { modelOverride: normalizedModelOverride } : {}),
@@ -1224,6 +1225,13 @@ export async function sendBotGroupMessage({
           if (finalReasoning) botMetadata.reasoning = finalReasoning
           if (finalToolCalls.length > 0) botMetadata.toolCalls = finalToolCalls
           if (finalAttachments.length > 0) botMetadata.attachments = finalAttachments
+          if (res?.status === 'needs_input') {
+            botMetadata.needsInput = true
+            if (res.taskId) botMetadata.taskId = res.taskId
+            if (res.itemId != null) botMetadata.itemId = res.itemId
+            if (res.question) botMetadata.question = res.question
+            if (Array.isArray(res.options) && res.options.length > 0) botMetadata.options = res.options
+          }
           if (!res.ok) {
             botMetadata.failed = true
             botMetadata.error = String(res.error || '未知错误')
@@ -1245,6 +1253,15 @@ export async function sendBotGroupMessage({
             metadata: botMetadata,
           })
           groupBotHistoryCursor.set(historyCursorKey(group.id, current.botId), botMsg.id)
+
+          if (res?.status === 'needs_input' && res?.itemId != null) {
+            try {
+              const linked = linkGroupMessageItem(botMsg.id, res.itemId)
+              if (linked) botMsg = linked
+            } catch {
+              /* ignore */
+            }
+          }
 
           if (res.ok) {
             try {

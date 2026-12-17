@@ -87,6 +87,14 @@ export function registerOrchestrationTools(ctx, runner, options = {}) {
           items: { type: 'string' },
           description: '可选的快捷选项列表',
         },
+        recommendedIndex: {
+          type: 'integer',
+          description: '推荐选项在 options 中的 0-based 索引（可选）',
+        },
+        contextSummary: {
+          type: 'string',
+          description: '当前进展与需要用户决策的背景摘要（可选）',
+        },
         reason: { type: 'string', description: '需要用户介入的原因' },
       },
       required: ['question'],
@@ -99,19 +107,34 @@ export function registerOrchestrationTools(ctx, runner, options = {}) {
     }),
     execute: async (args, exec) => {
       const sessionId = String(exec?.agent?.session?.id || exec?.session?.id || exec?.sessionId || '')
+      const question = String(args?.question || '请确认下一步操作').trim() || '请确认下一步操作'
+      const options = Array.isArray(args?.options) ? args.options.map(String) : undefined
+      const recommendedIndex =
+        Number.isInteger(args?.recommendedIndex) && args.recommendedIndex >= 0
+          ? args.recommendedIndex
+          : undefined
+      const contextSummary = args?.contextSummary ? String(args.contextSummary) : undefined
+      const reason = args?.reason ? String(args.reason) : undefined
+      const callId = String(exec?.rootCallId || exec?.callId || exec?.toolCallId || '')
       const payload = {
-        question: String(args?.question || '请确认下一步操作'),
-        options: Array.isArray(args?.options) ? args.options : undefined,
-        reason: args?.reason ? String(args.reason) : undefined,
-        callId: String(exec?.rootCallId || ''),
+        question,
+        ...(options ? { options } : {}),
+        ...(recommendedIndex !== undefined ? { recommendedIndex } : {}),
+        ...(contextSummary ? { contextSummary } : {}),
+        ...(reason ? { reason } : {}),
+        ...(callId ? { callId, askToolCallId: callId } : {}),
       }
       const signaled = runner.signalNeedsInput(sessionId, payload)
       const summary = {
         ok: true,
+        status: 'needs_input',
         needsInput: true,
         signaled,
-        question: payload.question,
-        options: payload.options,
+        question,
+        ...(options ? { options } : {}),
+        ...(recommendedIndex !== undefined ? { recommendedIndex } : {}),
+        ...(contextSummary ? { contextSummary } : {}),
+        message: '已向用户发起追问并挂起当前任务，等待用户回复，请勿重复调用 ask_owner。',
       }
       return { summary, details: summary, failed: false }
     },

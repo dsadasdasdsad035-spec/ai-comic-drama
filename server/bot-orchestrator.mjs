@@ -17,6 +17,7 @@ import {
   createBotDelegation,
   getBotDelegation,
   markBotDelegationAnswered,
+  createBotItem,
   updateBotItem,
   addBotItemComment,
   getBotGroupRow,
@@ -301,10 +302,35 @@ export async function delegateToBot({
       const recommendedIdx =
         Number.isInteger(res.recommendedIndex) && res.recommendedIndex >= 0 ? res.recommendedIndex : null
 
+      let effectiveItemId = itemId
+      if (effectiveItemId == null && resolvedGroupId) {
+        try {
+          const groupRow = getBotGroupRow(resolvedGroupId)
+          const createdItem = createBotItem({
+            title: String(res.question).trim().slice(0, 60) || `来自群聊的待决策追问`,
+            description: [
+              groupRow?.name ? `来源群聊：${groupRow.name}` : `来源群聊：${resolvedGroupId}`,
+              `发起 Bot：${bot.name}（${bot.id}）`,
+              `追问内容：${String(res.question)}`,
+              res.contextSummary ? `背景摘要：${String(res.contextSummary)}` : '',
+            ]
+              .filter(Boolean)
+              .join('\n'),
+            doneMeans: '完成用户决策并继续执行群聊任务',
+            ownerBotId: bot.id,
+            sessionId: groupRow?.sessionId || sessionId || '',
+            status: 'needs_you',
+          })
+          effectiveItemId = createdItem?.id ?? null
+        } catch {
+          effectiveItemId = itemId
+        }
+      }
+
       createBotDelegation({
         taskId,
         jobId: effectiveJobId,
-        itemId,
+        itemId: effectiveItemId,
         botId: bot.id,
         task: taskText,
         context: String(context || '').trim(),
@@ -332,10 +358,10 @@ export async function delegateToBot({
       }
 
       // 联动：若关联 Item，自动置为 needs_you 并写入决策卡片评论
-      if (itemId != null) {
-        updateBotItem(itemId, { status: 'needs_you' })
+      if (effectiveItemId != null) {
+        updateBotItem(effectiveItemId, { status: 'needs_you' })
         addBotItemComment({
-          itemId,
+          itemId: effectiveItemId,
           authorKind: 'bot',
           authorId: bot.id,
           body: res.contextSummary || `子 Bot「${bot.name}」需要你拍板：${res.question}`,
@@ -351,7 +377,7 @@ export async function delegateToBot({
         })
         publishBotEvent({
           eventType: 'item.needs_you',
-          itemId,
+          itemId: effectiveItemId,
           jobId,
           sessionId,
           payload: {
@@ -367,7 +393,7 @@ export async function delegateToBot({
 
       publishBotEvent({
         eventType: 'delegation.needs_input',
-        itemId,
+        itemId: effectiveItemId,
         jobId,
         sessionId,
         payload: {
@@ -384,6 +410,7 @@ export async function delegateToBot({
         ok: true,
         status: 'needs_input',
         taskId,
+        ...(effectiveItemId != null ? { itemId: effectiveItemId } : {}),
         botId: bot.id,
         botName: bot.name,
         ...(resolvedFromBotId ? { fromBotId: resolvedFromBotId } : {}),
@@ -395,6 +422,7 @@ export async function delegateToBot({
         card: {
           kind: 'bot-delegation',
           taskId,
+          ...(effectiveItemId != null ? { itemId: effectiveItemId } : {}),
           botId: bot.id,
           botName: bot.name,
           modelId: res?.modelUsed || bot.modelId || 'default',

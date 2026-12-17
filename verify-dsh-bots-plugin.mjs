@@ -981,6 +981,125 @@ try {
       const memPromptOff = buildBotSystemPrompt({ id: dynBotId, name: '测试Bot', soul: '基础设定', memoryEnabled: false })
       assert.ok(!memPromptOff.includes('save_memory'), 'memoryEnabled=false 时提示词不应注入记忆工具说明')
       ok('分层记忆 4 工具注册与 Orca 安全铁律提示词门控验证通过')
+
+      // (d) ask_owner 专项回归：
+      // 校验 ask_owner 正常返回 ok: true（不 throw、不在 execute 内提前 cancel 导致 isError）、
+      // tool_result 帧 ok === true 且无 failed/error、toolCalls 仅 1 条、needs_input 帧正常发出 1 次
+      const askToolDefs = new Map()
+      let askCancelCount = 0
+      const askListeners = new Map()
+      const askFakeCtx = {
+        tools: {
+          register: (def) => {
+            askToolDefs.set(def.name, def)
+            return () => askToolDefs.delete(def.name)
+          },
+        },
+        logger: { warn: () => {} },
+        on: (eventName, fn) => {
+          if (!askListeners.has(eventName)) askListeners.set(eventName, new Set())
+          askListeners.get(eventName).add(fn)
+          return () => askListeners.get(eventName)?.delete(fn)
+        },
+        emit: (eventName, ...args) => {
+          for (const fn of askListeners.get(eventName) || []) fn(...args)
+        },
+        agents: {
+          create: async ({ sessionId }) => {
+            const session = { id: sessionId }
+            let idleResolve = null
+            const agent = {
+              id: sessionId,
+              session,
+              ctx: askFakeCtx,
+              cancel: () => {
+                askCancelCount += 1
+              },
+              followup: () => {
+                queueMicrotask(async () => {
+                  askFakeCtx.emit('session/event', session, { type: 'step/start' })
+                  askFakeCtx.emit('session/event', session, {
+                    type: 'tool/call',
+                    data: {
+                      toolCallId: 'call_ask_real_1',
+                      toolName: 'ask_owner',
+                      args: { question: '请确认镜头风格？', options: ['赛博朋克', '水墨国风'] },
+                    },
+                  })
+                  const askTool = askToolDefs.get('ask_owner')
+                  assert.ok(askTool, 'ask_owner 工具应已注册')
+                  const toolRet = await askTool.execute(
+                    { question: '请确认镜头风格？', options: ['赛博朋克', '水墨国风'], recommendedIndex: 0 },
+                    { agent, rootCallId: 'call_ask_real_1' },
+                  )
+                  // 关键断言：execute 执行完时不应提前 cancel 导致 dsh 标为 isError
+                  assert.equal(askCancelCount, 0, 'ask_owner.execute 返回前不得提前调用 agent.cancel')
+                  assert.equal(toolRet.failed, false, 'ask_owner.execute 应返回 failed: false')
+                  assert.equal(toolRet.summary?.ok, true, 'ask_owner.execute 应返回 summary.ok === true')
+                  assert.equal(toolRet.summary?.status, 'needs_input', 'ask_owner.execute 应返回 status: needs_input')
+
+                  // dsh 发出正常 tool/result 后，runner 才发出 needs_input 并 cancel
+                  askFakeCtx.emit('session/event', session, {
+                    type: 'tool/result',
+                    data: {
+                      toolCallId: 'call_ask_real_1',
+                      toolName: 'ask_owner',
+                      result: toolRet.summary,
+                      failed: toolRet.failed,
+                    },
+                  })
+                  // 模拟极端竞态：若底层试图开启第 2 步或重复调用 ask_owner，应被拦截
+                  askFakeCtx.emit('session/event', session, { type: 'step/start' })
+                  askFakeCtx.emit('session/event', session, {
+                    type: 'tool/call',
+                    data: {
+                      toolCallId: 'call_ask_real_2',
+                      toolName: 'ask_owner',
+                      args: { question: '重复追问' },
+                    },
+                  })
+                  if (idleResolve) idleResolve()
+                })
+              },
+              whenIdle: () => new Promise((resolve) => { idleResolve = resolve }),
+            }
+            return { agent, dispose: async () => {} }
+          },
+        },
+      }
+      const askRunner = new DshBotRunner(askFakeCtx)
+      const disposeAskTools = registerOrchestrationTools(askFakeCtx, askRunner, {
+        baseUrl: 'http://127.0.0.1:1',
+        internalToken: INTERNAL_TOKEN,
+      })
+      try {
+        const askEvents = []
+        await askRunner.execute(
+          { botId: dynBotId, task: '请帮我确认镜头风格', sessionId: 'sess-ask-owner-regression' },
+          (ev) => askEvents.push(ev),
+        )
+        const toolCallFrames = askEvents.filter((e) => e.type === 'tool_call')
+        const toolResultFrames = askEvents.filter((e) => e.type === 'tool_result')
+        const needsInputFrames = askEvents.filter((e) => e.type === 'needs_input')
+        const errorFrames = askEvents.filter((e) => e.type === 'error')
+        const doneFrames = askEvents.filter((e) => e.type === 'done')
+
+        assert.equal(toolCallFrames.length, 1, `ask_owner tool_call 应仅 1 条，实际 ${toolCallFrames.length}`)
+        assert.equal(toolResultFrames.length, 1, `ask_owner tool_result 应仅 1 条，实际 ${toolResultFrames.length}`)
+        assert.equal(toolResultFrames[0].ok, true, 'ask_owner tool_result 帧 ok 必须为 true')
+        assert.equal(toolResultFrames[0].failed, false, 'ask_owner tool_result 帧 failed 必须为 false')
+        assert.equal(toolResultFrames[0].status, 'done', 'ask_owner tool_result 帧 status 必须为 done')
+        assert.equal(toolResultFrames[0].error, undefined, 'ask_owner tool_result 帧不应有 error')
+        assert.equal(needsInputFrames.length, 1, 'needs_input 帧应正常发出 1 次')
+        assert.equal(needsInputFrames[0].question, '请确认镜头风格？')
+        assert.equal(errorFrames.length, 0, '不应发出 error 帧')
+        assert.equal(doneFrames.length, 0, 'needs_input 挂起后不应再发 done 帧')
+        assert.ok(askCancelCount >= 1, 'tool_result 落帧后应优雅调用 agent.cancel 结束当前轮')
+      } finally {
+        disposeAskTools()
+        await askRunner.dispose()
+      }
+      ok('ask_owner 专项回归：tool_result ok===true 无失败、toolCalls 仅 1 条、needs_input 正常发出')
     } finally {
       try {
         deleteCustomExpert(dynBotId)
