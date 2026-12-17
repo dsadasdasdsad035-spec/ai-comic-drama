@@ -11,6 +11,13 @@ export interface BotModelOption {
   isDefault?: boolean
 }
 
+export interface BotToolOption {
+  id: string
+  name: string
+  description?: string
+  category?: string
+}
+
 export interface BotSkillOption {
   id: string
   name: string
@@ -41,12 +48,14 @@ export interface BotOptionsResponse {
   mcpServers: BotMcpServerOption[]
   knowledgeBases: BotKnowledgeBaseOption[]
   workspaceModes: BotWorkspaceModeOption[]
+  tools?: BotToolOption[]
 }
 
 export type BotProfile = CreativeExpert & {
   memoryEnabled?: boolean
   knowledgeBaseIds?: string[]
   workspaceMode?: BotWorkspaceMode
+  toolIds?: string[]
 }
 
 export interface BotUpsertPayload {

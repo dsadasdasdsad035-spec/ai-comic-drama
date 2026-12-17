@@ -1039,8 +1039,9 @@ export class DshBotRunner {
                 }
               }
             }
-            const allowedTools = Array.isArray(botConfig?.toolIds)
-              ? botConfig.toolIds.map(String).filter(Boolean)
+            const rawAllowedTools = botConfig?.toolIds ?? botConfig?.allowedTools
+            const allowedTools = Array.isArray(rawAllowedTools)
+              ? [...new Set(rawAllowedTools.map((t) => String(t || '').trim()).filter(Boolean))]
               : []
             if (agentCtx?.tools && typeof agentCtx.tools.restrict === 'function') {
               const hasExplicitAllowList = allowedTools.length > 0 && !allowedTools.includes('*')
@@ -1048,7 +1049,26 @@ export class DshBotRunner {
                 try {
                   agentCtx.tools.restrict({ allow: allowedTools })
                 } catch {
-                  /* ignore */
+                  // 若 dsh restrict 对未注册工具名抛错，降级为已注册子集，避免整个白名单静默失效
+                  const registeredAllowed = allowedTools.filter((name) => {
+                    try {
+                      if (typeof agentCtx.tools.get === 'function') return Boolean(agentCtx.tools.get(name))
+                      if (typeof agentCtx.tools.schemas === 'function') {
+                        const schemas = agentCtx.tools.schemas()
+                        return Array.isArray(schemas) && schemas.some((s) => String(s?.name || '').trim() === name)
+                      }
+                    } catch {
+                      /* ignore */
+                    }
+                    return false
+                  })
+                  if (registeredAllowed.length > 0) {
+                    try {
+                      agentCtx.tools.restrict({ allow: registeredAllowed })
+                    } catch {
+                      /* ignore */
+                    }
+                  }
                 }
               } else {
                 // 非 Blender Bot 且未显式指定白名单（或白名单为 *）时，默认隔离所有 blender_* 工具

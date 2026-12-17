@@ -155,160 +155,9 @@ function installFetchShim(baseUrl, getContext) {
   }
 }
 
-export class StudioToolBridge {
-  constructor({ root, baseUrl, internalToken, onProjectWrite, log = () => {} }) {
-    this.root = root
-    this.baseUrl = baseUrl.replace(/\/+$/, '')
-    this.internalToken = internalToken
-    /** 写库成功后登记 revision，供浏览器壳轮询 */
-    this.onProjectWrite =
-      typeof onProjectWrite === 'function' ? onProjectWrite : () => {}
-    this.log = log
-    this.context = { internalToken, sessionToken: '' }
-    /** 建表时用的会话标识初值；每次 invoke 会用现建闭包覆盖它 */
-    this.invokeSessionId = ''
-    this.module = null
-    this.tools = new Map()
-    this.loadedProject = ''
-    /** 已加载产物的时间戳：用来发现「产物被重建」 */
-    this.bundleMtimeMs = null
-    /**
-     * 工具表代号：每次重建 `this.tools` 都 +1。
-     * 声明缓存失效只看它——缓存依据是工具表本身，而不是时间或调用次数。
-     */
-    this.toolsGeneration = 0
-    /** 声明缓存：{ generation, list } */
-    this.catalogCache = { generation: -1, list: null }
-    /** 真正跑过 schema 推导的轮数（测试断言缓存生效，排障也能一眼看到） */
-    this.catalogBuilds = 0
-    /** 当前 invoke 的专家技能白名单（供 stageTools 闭包读取） */
-    this.invokeExpertAllowlist = null
-    /** 读工具快照重置：跨 invoke 前清空，避免进程级工具表钉死旧项目 */
-    this.resetReadSnapshot = null
-  }
 
-  canvasHooks(projectName) {
-    const want = String(projectName || '').trim()
-    if (!want) return {}
-    return {
-      getCanvasContext: () => {
-        const ctx = canvasContextForProject(want)
-        if (!ctx) return undefined
-        return {
-          nodes: ctx.nodes,
-          characters: ctx.characters,
-          missingMedia: new Set(ctx.missingMedia || []),
-          projectRevision: Number(ctx.projectRevision) || 0,
-          canvasRevision: Number(ctx.canvasRevision) || 0,
-        }
-      },
-      getSelectedVideoModel: () => canvasContextForProject(want)?.videoModel ?? null,
-      getVideoResolution: () => String(canvasContextForProject(want)?.resolution || ''),
-    }
-  }
-
-  /** 当前调用上下文（会话令牌随每次调用更新，供垫片使用） */
-  setSessionToken(token) {
-    this.context.sessionToken = String(token || '')
-  }
-
-  /**
-   * 知识库工具的作用域来源。
-   *
-   * 这里只是「建表时的初值」：多会话并发时这个字段会互相覆盖，所以 invoke
-   * 命中知识库工具时**不用**这份工具表里的闭包，而是按本次 sessionId 现建
-   * （见 invoke）。留这个字段是为了让工具表在无会话上下文时也有确定行为，
-   * 不至于建出一个永远回「没有会话」的表。
-   */
-  setInvokeSessionId(sessionId) {
-    this.invokeSessionId = String(sessionId || '').trim()
-  }
-
-  /**
-   * 按会话标识现建三个知识库工具。
-   *
-   * 为什么不用工厂里的 `input.sessionId` 那一份：那是建表时捕获的旧值。
-   * 这里每次传入本次调用的 sessionId，闭包只活一次调用。
-   * 产物里没有这个工厂（老 bundle / 精简产物）时返回 null，调用方退回原工具。
-   */
-  createKnowledgeToolset(sessionId) {
-    const factory = this.module?.createKnowledgeTools
-    if (typeof factory !== 'function') return null
-    try {
-      const tools = factory({ sessionId: () => String(sessionId || '') })
-      return new Map(tools.map((tool) => [tool.name, tool]))
-    } catch (e) {
-      this.log(`[studio-tools] 现建知识库工具失败，退回工具表：${e?.message || String(e)}`)
-      return null
-    }
-  }
-
-  /** 加载工具 bundle 并建好工具表；产物被重建或项目上下文变化时重建 */
-  async ensureLoaded(projectName, epNo) {
-    const bundle = path.join(this.root, 'server-build', 'studio-tools.mjs')
-    let mtimeMs = null
-    try {
-      mtimeMs = fs.statSync(bundle).mtimeMs
-    } catch {
-      // 缺产物时不在这里报错：交给下面的 import 抛，错误信息更直接
-      mtimeMs = null
-    }
-    // 只有「之前加载过」且时间戳真的变了才算重建；首次加载走普通路径
-    const rebuilt = mtimeMs !== null && this.bundleMtimeMs !== null && mtimeMs !== this.bundleMtimeMs
-    if (!this.module || rebuilt) {
-      installFetchShim(this.baseUrl, () => this.context)
-      // `?v=<mtime>` 让 ESM 的模块缓存失效：重建产物后不必重启应用就能拿到新实现。
-      // 只在时间戳变化时换 URL，否则每次调用都会新增一份模块实例。
-      const href = pathToFileURL(bundle).href
-      this.module = await import(mtimeMs === null ? href : `${href}?v=${Math.round(mtimeMs)}`)
-      this.bundleMtimeMs = mtimeMs
-      // 旧工具表里的 run 闭包指向旧模块，必须整表重建
-      this.tools = new Map()
-      this.toolsGeneration += 1
-      this.loadedProject = ''
-      if (rebuilt) this.log('[studio-tools] 工具实现已更新，已重新加载模块')
-    }
-    const key = `${projectName || ''}\u0000${epNo || 1}`
-    if (key === this.loadedProject && this.tools.size) return this.tools
-
-    const notifyWrite = () => {
-      const pn = String(projectName || '').trim()
-      if (pn) this.onProjectWrite(pn)
-    }
-    const platform = this.module.createBuiltinPlatformTools({
-      projectName: projectName || '',
-      epNo: epNo || 1,
-      // 知识库工具的作用域依赖会话标识；每次 invoke 还会现建一份（见 invoke 里的说明）
-      sessionId: this.invokeSessionId,
-      onProjectDataChanged: notifyWrite,
-      expertAllowlist: () => this.invokeExpertAllowlist,
-      ...this.canvasHooks(projectName),
-    })
-    this.resetReadSnapshot =
-      typeof platform.resetReadSnapshot === 'function' ? platform.resetReadSnapshot : null
-    const pi = [
-      ...this.module.createPiNativeToolSet({ expertAllowlist: () => this.invokeExpertAllowlist }).byName.values(),
-    ]
-    const all = this.module.mergeBuiltinWithSkillTools(platform, pi)
-    this.tools = new Map(all.map((tool) => [tool.name, tool]))
-    this.toolsGeneration += 1
-    this.loadedProject = key
-    return this.tools
-  }
-
-  /**
-   * 生成模型可见的工具声明（JSON Schema 顶层强制 object，与 APIMart 的严格要求一致）。
-   *
-   * 声明只取决于工具表，而工具表只在「产物重建 / 项目上下文变化」时变化，
-   * 所以按代号缓存：一次会话里模型清单会被反复请求（每次宿主刷新页面都会要），
-   * 每次都把几十个 zod schema 转一遍 JSON Schema 纯属重复劳动。
-   */
-  async catalog(projectName, epNo) {
-    const tools = await this.ensureLoaded(projectName, epNo)
-    if (this.catalogCache.generation === this.toolsGeneration && this.catalogCache.list) {
-      return this.catalogCache.list
-    }
-    const extraBotTools = [
+/** 桥接层内置 Bot 工具清单（供 StudioToolBridge.catalog 与 /api/bots/options 共享单一来源） */
+export const BRIDGE_EXTRA_BOT_TOOLS = [
       {
         name: "list_mcp_tools",
         description: "列出当前 Bot 已授权的自定义 MCP Server 提供的全部可用工具",
@@ -596,7 +445,161 @@ export class StudioToolBridge {
         },
       },
     ]
-    const list = [...expandStudioToolCatalog(catalogFromTools([...tools.values()], this.log)), ...extraBotTools]
+
+export class StudioToolBridge {
+  constructor({ root, baseUrl, internalToken, onProjectWrite, log = () => {} }) {
+    this.root = root
+    this.baseUrl = baseUrl.replace(/\/+$/, '')
+    this.internalToken = internalToken
+    /** 写库成功后登记 revision，供浏览器壳轮询 */
+    this.onProjectWrite =
+      typeof onProjectWrite === 'function' ? onProjectWrite : () => {}
+    this.log = log
+    this.context = { internalToken, sessionToken: '' }
+    /** 建表时用的会话标识初值；每次 invoke 会用现建闭包覆盖它 */
+    this.invokeSessionId = ''
+    this.module = null
+    this.tools = new Map()
+    this.loadedProject = ''
+    /** 已加载产物的时间戳：用来发现「产物被重建」 */
+    this.bundleMtimeMs = null
+    /**
+     * 工具表代号：每次重建 `this.tools` 都 +1。
+     * 声明缓存失效只看它——缓存依据是工具表本身，而不是时间或调用次数。
+     */
+    this.toolsGeneration = 0
+    /** 声明缓存：{ generation, list } */
+    this.catalogCache = { generation: -1, list: null }
+    /** 真正跑过 schema 推导的轮数（测试断言缓存生效，排障也能一眼看到） */
+    this.catalogBuilds = 0
+    /** 当前 invoke 的专家技能白名单（供 stageTools 闭包读取） */
+    this.invokeExpertAllowlist = null
+    /** 读工具快照重置：跨 invoke 前清空，避免进程级工具表钉死旧项目 */
+    this.resetReadSnapshot = null
+  }
+
+  canvasHooks(projectName) {
+    const want = String(projectName || '').trim()
+    if (!want) return {}
+    return {
+      getCanvasContext: () => {
+        const ctx = canvasContextForProject(want)
+        if (!ctx) return undefined
+        return {
+          nodes: ctx.nodes,
+          characters: ctx.characters,
+          missingMedia: new Set(ctx.missingMedia || []),
+          projectRevision: Number(ctx.projectRevision) || 0,
+          canvasRevision: Number(ctx.canvasRevision) || 0,
+        }
+      },
+      getSelectedVideoModel: () => canvasContextForProject(want)?.videoModel ?? null,
+      getVideoResolution: () => String(canvasContextForProject(want)?.resolution || ''),
+    }
+  }
+
+  /** 当前调用上下文（会话令牌随每次调用更新，供垫片使用） */
+  setSessionToken(token) {
+    this.context.sessionToken = String(token || '')
+  }
+
+  /**
+   * 知识库工具的作用域来源。
+   *
+   * 这里只是「建表时的初值」：多会话并发时这个字段会互相覆盖，所以 invoke
+   * 命中知识库工具时**不用**这份工具表里的闭包，而是按本次 sessionId 现建
+   * （见 invoke）。留这个字段是为了让工具表在无会话上下文时也有确定行为，
+   * 不至于建出一个永远回「没有会话」的表。
+   */
+  setInvokeSessionId(sessionId) {
+    this.invokeSessionId = String(sessionId || '').trim()
+  }
+
+  /**
+   * 按会话标识现建三个知识库工具。
+   *
+   * 为什么不用工厂里的 `input.sessionId` 那一份：那是建表时捕获的旧值。
+   * 这里每次传入本次调用的 sessionId，闭包只活一次调用。
+   * 产物里没有这个工厂（老 bundle / 精简产物）时返回 null，调用方退回原工具。
+   */
+  createKnowledgeToolset(sessionId) {
+    const factory = this.module?.createKnowledgeTools
+    if (typeof factory !== 'function') return null
+    try {
+      const tools = factory({ sessionId: () => String(sessionId || '') })
+      return new Map(tools.map((tool) => [tool.name, tool]))
+    } catch (e) {
+      this.log(`[studio-tools] 现建知识库工具失败，退回工具表：${e?.message || String(e)}`)
+      return null
+    }
+  }
+
+  /** 加载工具 bundle 并建好工具表；产物被重建或项目上下文变化时重建 */
+  async ensureLoaded(projectName, epNo) {
+    const bundle = path.join(this.root, 'server-build', 'studio-tools.mjs')
+    let mtimeMs = null
+    try {
+      mtimeMs = fs.statSync(bundle).mtimeMs
+    } catch {
+      // 缺产物时不在这里报错：交给下面的 import 抛，错误信息更直接
+      mtimeMs = null
+    }
+    // 只有「之前加载过」且时间戳真的变了才算重建；首次加载走普通路径
+    const rebuilt = mtimeMs !== null && this.bundleMtimeMs !== null && mtimeMs !== this.bundleMtimeMs
+    if (!this.module || rebuilt) {
+      installFetchShim(this.baseUrl, () => this.context)
+      // `?v=<mtime>` 让 ESM 的模块缓存失效：重建产物后不必重启应用就能拿到新实现。
+      // 只在时间戳变化时换 URL，否则每次调用都会新增一份模块实例。
+      const href = pathToFileURL(bundle).href
+      this.module = await import(mtimeMs === null ? href : `${href}?v=${Math.round(mtimeMs)}`)
+      this.bundleMtimeMs = mtimeMs
+      // 旧工具表里的 run 闭包指向旧模块，必须整表重建
+      this.tools = new Map()
+      this.toolsGeneration += 1
+      this.loadedProject = ''
+      if (rebuilt) this.log('[studio-tools] 工具实现已更新，已重新加载模块')
+    }
+    const key = `${projectName || ''}\u0000${epNo || 1}`
+    if (key === this.loadedProject && this.tools.size) return this.tools
+
+    const notifyWrite = () => {
+      const pn = String(projectName || '').trim()
+      if (pn) this.onProjectWrite(pn)
+    }
+    const platform = this.module.createBuiltinPlatformTools({
+      projectName: projectName || '',
+      epNo: epNo || 1,
+      // 知识库工具的作用域依赖会话标识；每次 invoke 还会现建一份（见 invoke 里的说明）
+      sessionId: this.invokeSessionId,
+      onProjectDataChanged: notifyWrite,
+      expertAllowlist: () => this.invokeExpertAllowlist,
+      ...this.canvasHooks(projectName),
+    })
+    this.resetReadSnapshot =
+      typeof platform.resetReadSnapshot === 'function' ? platform.resetReadSnapshot : null
+    const pi = [
+      ...this.module.createPiNativeToolSet({ expertAllowlist: () => this.invokeExpertAllowlist }).byName.values(),
+    ]
+    const all = this.module.mergeBuiltinWithSkillTools(platform, pi)
+    this.tools = new Map(all.map((tool) => [tool.name, tool]))
+    this.toolsGeneration += 1
+    this.loadedProject = key
+    return this.tools
+  }
+
+  /**
+   * 生成模型可见的工具声明（JSON Schema 顶层强制 object，与 APIMart 的严格要求一致）。
+   *
+   * 声明只取决于工具表，而工具表只在「产物重建 / 项目上下文变化」时变化，
+   * 所以按代号缓存：一次会话里模型清单会被反复请求（每次宿主刷新页面都会要），
+   * 每次都把几十个 zod schema 转一遍 JSON Schema 纯属重复劳动。
+   */
+  async catalog(projectName, epNo) {
+    const tools = await this.ensureLoaded(projectName, epNo)
+    if (this.catalogCache.generation === this.toolsGeneration && this.catalogCache.list) {
+      return this.catalogCache.list
+    }
+    const list = [...expandStudioToolCatalog(catalogFromTools([...tools.values()], this.log)), ...BRIDGE_EXTRA_BOT_TOOLS]
     this.catalogBuilds += 1
     this.catalogCache = { generation: this.toolsGeneration, list }
     return list

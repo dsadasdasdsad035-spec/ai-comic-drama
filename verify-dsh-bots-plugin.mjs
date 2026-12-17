@@ -1957,6 +1957,95 @@ try {
               await new Promise((resolve) => ptcServer.close(resolve))
             }
             ok('PTC description 提取透传、subCalls 聚合与对象类型 error/ContentBlock 安全序列化回归通过')
+
+            // 22. dsh-runner toolIds 过滤与热生效回归：空数组默认标准工具+隔离 blender_*、非空白名单精准 allow、显式勾选 blender_* 不被误杀
+            {
+              const restrictLog = []
+              const registeredTools = new Map([
+                ['read_shots', { name: 'read_shots' }],
+                ['generate_keyframe', { name: 'generate_keyframe' }],
+                ['blender_run', { name: 'blender_run' }],
+                ['blender_py', { name: 'blender_py' }],
+              ])
+              const fakeToolIdsCtx = {
+                agents: {
+                  async create(spec) {
+                    const agentCtx = {
+                      systemPrompt: { register() {} },
+                      tools: {
+                        get(name) {
+                          return registeredTools.get(name) || null
+                        },
+                        schemas() {
+                          return [...registeredTools.values()]
+                        },
+                        restrict(rule) {
+                          restrictLog.push(rule)
+                        },
+                      },
+                    }
+                    if (typeof spec.setup === 'function') await spec.setup(agentCtx)
+                    return {
+                      id: `sess_${restrictLog.length}`,
+                      async prompt() {
+                        return { text: 'ok', steps: 1, finishReason: 'stop' }
+                      },
+                      async dispose() {},
+                    }
+                  },
+                },
+                llm: { resolveModel: () => ({ id: 'sb/gpt-4.1' }) },
+              }
+              const toolIdsRunner = new DshBotRunner(fakeToolIdsCtx, {
+                studioBaseUrl: 'http://127.0.0.1:1',
+                internalToken: INTERNAL_TOKEN,
+              })
+              try {
+                // (a) 留空 []：默认全部标准工具可用，仅隔离 blender_*
+                await toolIdsRunner.execute(
+                  {
+                    botId: 'normal-tool-bot',
+                    sessionId: 'sess-toolids-hot',
+                    task: 'run default',
+                    botConfig: { id: 'normal-tool-bot', name: '普通 Bot', toolIds: [] },
+                  },
+                  () => {},
+                )
+                assert.equal(restrictLog.length, 1)
+                assert.ok(Array.isArray(restrictLog[0].deny) && restrictLog[0].deny.includes('blender_run'), '空 toolIds 应默认隔离 blender_*')
+                assert.equal(restrictLog[0].allow, undefined, '空 toolIds 不应设置 allow 白名单')
+
+                // (b) 同一 sessionId 热切换为非空白名单：精准 allow
+                await toolIdsRunner.execute(
+                  {
+                    botId: 'normal-tool-bot',
+                    sessionId: 'sess-toolids-hot',
+                    task: 'run allowlist',
+                    botConfig: { id: 'normal-tool-bot', name: '普通 Bot', toolIds: ['read_shots', 'generate_keyframe'] },
+                  },
+                  () => {},
+                )
+                assert.equal(restrictLog.length, 2, 'toolIds 变更后应触发 configHash 刷新并重建 session')
+                assert.deepEqual(restrictLog[1], { allow: ['read_shots', 'generate_keyframe'] })
+
+                // (c) 非 Blender Bot 显式勾选 blender_run：精准 allow 且不被非 Blender 隔离误杀
+                await toolIdsRunner.execute(
+                  {
+                    botId: 'normal-tool-bot',
+                    sessionId: 'sess-toolids-hot',
+                    task: 'run with blender',
+                    botConfig: { id: 'normal-tool-bot', name: '普通 Bot', toolIds: ['read_shots', 'blender_run'] },
+                  },
+                  () => {},
+                )
+                assert.equal(restrictLog.length, 3)
+                assert.deepEqual(restrictLog[2], { allow: ['read_shots', 'blender_run'] })
+                assert.equal(restrictLog[2].deny, undefined, '显式勾选 blender_run 时不应触发 deny 误杀')
+              } finally {
+                await toolIdsRunner.dispose()
+              }
+              ok('dsh-runner toolIds 过滤与热生效回归通过（空数组默认隔离 blender_* / 白名单精准 allow / 显式 blender_* 不误杀）')
+            }
           }
         }
       }

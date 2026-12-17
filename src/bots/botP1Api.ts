@@ -12,6 +12,7 @@ import type {
   BotSessionMessage,
   BotSessionSummary,
   BotSkillOption,
+  BotToolOption,
   BotTrigger,
   BotTriggerRun,
   BotUpsertPayload,
@@ -51,6 +52,7 @@ export function getFallbackBotOptions(): BotOptionsResponse {
     mcpServers: [],
     knowledgeBases: [],
     workspaceModes: DEFAULT_BOT_WORKSPACE_MODES,
+    tools: [],
   }
 }
 
@@ -67,6 +69,23 @@ export async function fetchBotOptionsApi(): Promise<BotOptionsResponse> {
     const knowledgeBases = Array.isArray(j.knowledgeBases)
       ? (j.knowledgeBases as BotKnowledgeBaseOption[])
       : []
+    const rawTools = Array.isArray(j.tools) ? j.tools : []
+    const tools: BotToolOption[] = rawTools
+      .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
+      .map((t) => {
+        const id = String(t.id ?? '').trim()
+        if (!id) return null
+        const name = String(t.name ?? id).trim() || id
+        const description = typeof t.description === 'string' ? t.description.trim() : ''
+        const category = typeof t.category === 'string' ? t.category.trim() : ''
+        return {
+          id,
+          name,
+          ...(description ? { description } : {}),
+          ...(category ? { category } : {}),
+        }
+      })
+      .filter((t): t is BotToolOption => t !== null)
     const rawModes = Array.isArray(j.workspaceModes)
       ? (j.workspaceModes as BotWorkspaceModeOption[]).filter(
           (m) => m && (m.id === 'inherit' || m.id === 'sandbox_dir' || m.id === 'git_worktree'),
@@ -78,6 +97,7 @@ export async function fetchBotOptionsApi(): Promise<BotOptionsResponse> {
       mcpServers,
       knowledgeBases,
       workspaceModes: rawModes.length > 0 ? rawModes : DEFAULT_BOT_WORKSPACE_MODES,
+      tools,
     }
   } catch {
     return getFallbackBotOptions()

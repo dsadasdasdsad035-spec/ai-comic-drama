@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertCircle, BookOpen, Check, Search, Server, Wrench, X } from 'lucide-react'
+import { AlertCircle, Blocks, BookOpen, Check, Search, Server, Wrench, X } from 'lucide-react'
 import type {
   BotKnowledgeBaseOption,
   BotMcpServerOption,
   BotSkillOption,
+  BotToolOption,
 } from './botP1Types'
 
 function highlightText(text: string, keyword: string) {
@@ -615,6 +616,305 @@ export function KnowledgeBasePickerModal({
           <span className="bot-picker-count bp2-mono">
             已选 {draftIds.length} / 共 {knowledgeBases.length} 项
           </span>
+          <div className="bot-picker-foot-actions">
+            <button type="button" className="bp2-btn bp2-btn-ghost" onClick={onClose}>
+              取消
+            </button>
+            <button
+              type="button"
+              className="bp2-btn bp2-btn-primary"
+              onClick={() => onConfirm(draftIds)}
+            >
+              确认选择
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ============================================================================
+// 4. 内置分镜平台能力 / 工具选择器（640px，z-index: 80，按 category 分类多选）
+// ============================================================================
+
+export interface ToolPickerModalProps {
+  open: boolean
+  tools: BotToolOption[]
+  selectedIds: string[]
+  loading?: boolean
+  onConfirm: (nextIds: string[]) => void
+  onClose: () => void
+}
+
+export function ToolPickerModal({
+  open,
+  tools,
+  selectedIds,
+  loading,
+  onConfirm,
+  onClose,
+}: ToolPickerModalProps) {
+  const [search, setSearch] = useState('')
+  const [draftIds, setDraftIds] = useState<string[]>([])
+  const inputRef = useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => {
+    if (!open) return
+    setSearch('')
+    setDraftIds([...selectedIds])
+    const timer = window.setTimeout(() => {
+      inputRef.current?.focus()
+    }, 30)
+    return () => window.clearTimeout(timer)
+  }, [open, selectedIds])
+
+  const toolMap = useMemo(() => {
+    const map = new Map<string, BotToolOption>()
+    for (const t of tools) map.set(t.id, t)
+    return map
+  }, [tools])
+
+  const draftSet = useMemo(() => new Set(draftIds), [draftIds])
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    if (!q) return tools
+    return tools.filter(
+      (t) =>
+        t.name.toLowerCase().includes(q) ||
+        t.id.toLowerCase().includes(q) ||
+        (t.description || '').toLowerCase().includes(q) ||
+        (t.category || '').toLowerCase().includes(q),
+    )
+  }, [tools, search])
+
+  const grouped = useMemo(() => {
+    const map = new Map<string, BotToolOption[]>()
+    for (const t of filtered) {
+      const cat = (t.category || '').trim() || '其他'
+      const list = map.get(cat)
+      if (list) list.push(t)
+      else map.set(cat, [t])
+    }
+    return Array.from(map.entries()).map(([category, items]) => ({ category, items }))
+  }, [filtered])
+
+  if (!open) return null
+
+  const toggle = (id: string) => {
+    setDraftIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+  }
+
+  const selectAllFiltered = () => {
+    setDraftIds((prev) => {
+      const set = new Set(prev)
+      for (const t of filtered) set.add(t.id)
+      return Array.from(set)
+    })
+  }
+
+  const clearAll = () => setDraftIds([])
+
+  const selectGroup = (items: BotToolOption[]) => {
+    setDraftIds((prev) => {
+      const set = new Set(prev)
+      for (const t of items) set.add(t.id)
+      return Array.from(set)
+    })
+  }
+
+  const clearGroup = (items: BotToolOption[]) => {
+    const removeSet = new Set(items.map((t) => t.id))
+    setDraftIds((prev) => prev.filter((id) => !removeSet.has(id)))
+  }
+
+  return (
+    <div className="bot-picker-backdrop" role="presentation" onClick={onClose}>
+      <div
+        className="bot-picker-modal"
+        style={{ width: 640 }}
+        role="dialog"
+        aria-modal="true"
+        aria-label="选择内置分镜平台能力 / 工具"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="bot-picker-head">
+          <div className="bot-picker-title-row">
+            <Blocks size={15} className="bot-picker-title-icon" />
+            <h3>选择内置分镜平台能力 / 工具</h3>
+          </div>
+          <button
+            type="button"
+            className="bot-icon-btn"
+            onClick={onClose}
+            aria-label="关闭内置工具选择器"
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        {/* 顶部搜索与全局快捷栏 */}
+        <div className="bot-picker-search-bar">
+          <div className="bot-picker-search-input">
+            <Search size={14} />
+            <input
+              ref={inputRef}
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="按工具名称、ID、分类或简介实时搜索…"
+            />
+            {search && (
+              <button
+                type="button"
+                className="bot-roster-search-clear"
+                onClick={() => {
+                  setSearch('')
+                  inputRef.current?.focus()
+                }}
+                aria-label="清空搜索"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+          <div className="bot-picker-quick-ops">
+            <button
+              type="button"
+              className="bot-picker-quick-btn"
+              disabled={filtered.length === 0}
+              onClick={selectAllFiltered}
+            >
+              全选当前结果
+            </button>
+            <button
+              type="button"
+              className="bot-picker-quick-btn"
+              disabled={draftIds.length === 0}
+              onClick={clearAll}
+            >
+              清空已选
+            </button>
+          </div>
+        </div>
+
+        {/* 已选标签栏（条件展示） */}
+        {draftIds.length > 0 && (
+          <div className="bot-picker-selected-bar" aria-label="已选内置工具">
+            {draftIds.map((id) => {
+              const item = toolMap.get(id)
+              return (
+                <span key={id} className="bot-cap-chip">
+                  <span className="bot-cap-chip-label">{item?.name || id}</span>
+                  <button
+                    type="button"
+                    className="bot-cap-chip-remove"
+                    onClick={() => toggle(id)}
+                    aria-label={`移除 ${item?.name || id}`}
+                  >
+                    <X size={11} />
+                  </button>
+                </span>
+              )
+            })}
+          </div>
+        )}
+
+        {/* 按分类分组的工具列表区 */}
+        <div className="bot-picker-list">
+          {loading && tools.length === 0 ? (
+            <div className="bot-picker-empty">正在加载内置平台工具…</div>
+          ) : tools.length === 0 ? (
+            <div className="bot-picker-empty">
+              <AlertCircle size={15} />
+              <span>暂无可选内置工具</span>
+            </div>
+          ) : grouped.length === 0 ? (
+            <div className="bot-picker-empty">未找到包含「{search.trim()}」的内置工具</div>
+          ) : (
+            grouped.map(({ category, items }) => {
+              const groupSelectedCount = items.reduce(
+                (acc, item) => (draftSet.has(item.id) ? acc + 1 : acc),
+                0,
+              )
+              const allGroupSelected = groupSelectedCount === items.length && items.length > 0
+              return (
+                <section key={category} className="bot-picker-group">
+                  <div className="bot-picker-group-head">
+                    <div className="bot-picker-group-title">
+                      <span>{highlightText(category, search)}</span>
+                      <span className="bot-picker-group-count bp2-mono">
+                        {groupSelectedCount} / {items.length}
+                      </span>
+                    </div>
+                    <div className="bot-picker-group-ops">
+                      <button
+                        type="button"
+                        className="bot-picker-quick-btn"
+                        disabled={allGroupSelected}
+                        onClick={() => selectGroup(items)}
+                      >
+                        全选
+                      </button>
+                      <button
+                        type="button"
+                        className="bot-picker-quick-btn"
+                        disabled={groupSelectedCount === 0}
+                        onClick={() => clearGroup(items)}
+                      >
+                        清空
+                      </button>
+                    </div>
+                  </div>
+                  <div className="bot-picker-group-items">
+                    {items.map((tool) => {
+                      const checked = draftSet.has(tool.id)
+                      return (
+                        <button
+                          key={tool.id}
+                          type="button"
+                          role="checkbox"
+                          aria-checked={checked}
+                          className={`bot-picker-skill-card ${checked ? 'is-checked' : ''}`}
+                          onClick={() => toggle(tool.id)}
+                        >
+                          <span className={`bot-roster-check-box ${checked ? 'is-checked' : ''}`}>
+                            {checked && <Check size={11} />}
+                          </span>
+                          <span className="bot-picker-skill-main">
+                            <span className="bot-picker-skill-top">
+                              <span className="bot-picker-skill-name">
+                                {highlightText(tool.name, search)}
+                              </span>
+                              <span className="bot-picker-skill-tag bp2-mono">
+                                {highlightText(tool.id, search)}
+                              </span>
+                            </span>
+                            {tool.description && (
+                              <span className="bot-picker-skill-desc">
+                                {highlightText(tool.description, search)}
+                              </span>
+                            )}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </section>
+              )
+            })
+          )}
+        </div>
+
+        {/* 底部确认栏 */}
+        <div className="bot-picker-foot">
+          <div className="bot-picker-foot-meta">
+            <span className="bot-picker-count bp2-mono">
+              已选 {draftIds.length} / 共 {tools.length} 项
+            </span>
+            <span className="bot-picker-foot-hint">留空则默认启用全部标准内置工具</span>
+          </div>
           <div className="bot-picker-foot-actions">
             <button type="button" className="bp2-btn bp2-btn-ghost" onClick={onClose}>
               取消

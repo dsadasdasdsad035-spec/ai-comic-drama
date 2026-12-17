@@ -56,7 +56,25 @@ try {
   for (const s of optsRes.data.skills) {
     assert.ok(typeof s.id === 'string' && s.id.length > 0 && typeof s.name === 'string')
   }
-  console.log('  [PASS] GET /api/bots/options 返回结构断言通过')
+  assert.ok(Array.isArray(optsRes.data.tools) && optsRes.data.tools.length > 0, 'options.tools 应为非空数组')
+  const seenToolIds = new Set()
+  const toolCategories = new Set()
+  for (const t of optsRes.data.tools) {
+    assert.ok(typeof t.id === 'string' && t.id.length > 0, 'tool.id 应为非空字符串')
+    assert.ok(typeof t.name === 'string' && t.name.length > 0, 'tool.name 应为非空字符串')
+    assert.equal(typeof t.description, 'string', 'tool.description 应为字符串')
+    assert.ok(typeof t.category === 'string' && t.category.length > 0, 'tool.category 应为非空字符串')
+    assert.ok(!seenToolIds.has(t.id), `options.tools 不应包含重复 id: ${t.id}`)
+    seenToolIds.add(t.id)
+    toolCategories.add(t.category)
+  }
+  for (const cat of ['分镜与画布', '媒体生成', '知识库', '编排与任务', '记忆与跨会话', 'Blender 专家']) {
+    assert.ok(toolCategories.has(cat), `options.tools 应包含分类: ${cat}`)
+  }
+  for (const expectedId of ['read_shots', 'generate_keyframe', 'search_knowledge', 'delegate_to_bot', 'save_memory', 'blender_run']) {
+    assert.ok(seenToolIds.has(expectedId), `options.tools 应包含内置工具: ${expectedId}`)
+  }
+  console.log(`  [PASS] GET /api/bots/options 返回结构断言通过（tools=${optsRes.data.tools.length}, categories=${toolCategories.size}）`)
 
   // 1. /api/bots 列表与内置 Bot 保护
   const list1 = await reqJson('GET', '/api/bots')
@@ -126,11 +144,12 @@ try {
   assert.deepEqual(viaExperts.data.expert.knowledgeBaseIds, ['kb-alpha', 'kb-beta'])
   assert.equal(viaExperts.data.expert.workspaceMode, 'sandbox_dir')
 
-  // PATCH 部分更新
+  // PATCH 部分更新（含 toolIds 更新与回显）
   const patched = await reqJson('PATCH', '/api/bots/qa-bot-alpha', {
     name: '高级审查官',
     model: 'claude-3-7-sonnet',
     mcpServers: ['mcp-git', 'mcp-db'],
+    toolIds: ['read_shots', 'generate_keyframe', 'blender_run'],
     memoryEnabled: true,
     knowledgeBaseIds: ['kb-gamma'],
     workspaceMode: 'git_worktree',
@@ -139,10 +158,20 @@ try {
   assert.equal(patched.data.bot.name, '高级审查官')
   assert.equal(patched.data.bot.modelId, 'claude-3-7-sonnet')
   assert.deepEqual(patched.data.bot.mcpServerIds, ['mcp-git', 'mcp-db'])
+  assert.deepEqual(patched.data.bot.toolIds, ['read_shots', 'generate_keyframe', 'blender_run'])
   assert.equal(patched.data.bot.memoryEnabled, true)
   assert.deepEqual(patched.data.bot.knowledgeBaseIds, ['kb-gamma'])
   assert.equal(patched.data.bot.workspaceMode, 'git_worktree')
   assert.equal(patched.data.bot.soul, '你是严格的 QA 审查官。', '未传字段应保持原值')
+
+  const afterPatchGet = await reqJson('GET', '/api/bots/qa-bot-alpha')
+  assert.equal(afterPatchGet.status, 200)
+  assert.deepEqual(afterPatchGet.data.bot.toolIds, ['read_shots', 'generate_keyframe', 'blender_run'], 'GET /api/bots/:id 应完整回显 toolIds')
+
+  // PATCH 清空 toolIds 为 [] 代表恢复默认全部标准工具
+  const patchedClearTools = await reqJson('PATCH', '/api/bots/qa-bot-alpha', { toolIds: [] })
+  assert.equal(patchedClearTools.status, 200)
+  assert.deepEqual(patchedClearTools.data.bot.toolIds, [], 'PATCH toolIds=[] 应持久化为空数组')
 
   // PUT 更新
   const putRes = await reqJson('PUT', '/api/bots/qa-bot-alpha', {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
+  Blocks,
   BookOpen,
   Bot,
   Brain,
@@ -31,6 +32,7 @@ import type {
   BotOptionsResponse,
   BotProfile,
   BotSkillOption,
+  BotToolOption,
   BotUpsertPayload,
   BotWorkspaceMode,
 } from './botP1Types'
@@ -38,13 +40,14 @@ import {
   KnowledgeBasePickerModal,
   McpPickerModal,
   SkillPickerModal,
+  ToolPickerModal,
 } from './BotCapabilityPickers'
 import { BotEditorMemoryTab } from './BotEditorMemoryTab'
 
 const CUSTOM_MODEL_SENTINEL = '__custom_model__'
 
 type EditTabKey = 'basic' | 'capabilities' | 'memory'
-type ActivePicker = 'skills' | 'mcps' | 'kbs' | null
+type ActivePicker = 'tools' | 'skills' | 'mcps' | 'kbs' | null
 
 function avatarChar(name?: string, id?: string): string {
   const s = String(name || id || '?').trim()
@@ -91,6 +94,7 @@ interface BotFormState {
   customModelMode: boolean
   skillIds: string[]
   mcpServerIds: string[]
+  toolIds: string[]
   knowledgeBaseIds: string[]
   workspaceMode: BotWorkspaceMode
   memoryEnabled: boolean
@@ -104,6 +108,7 @@ const EMPTY_FORM: BotFormState = {
   customModelMode: false,
   skillIds: [],
   mcpServerIds: [],
+  toolIds: [],
   knowledgeBaseIds: [],
   workspaceMode: 'inherit',
   memoryEnabled: true,
@@ -117,6 +122,7 @@ function serializeComparableForm(f: BotFormState): string {
     modelId: f.modelId.trim(),
     skillIds: [...f.skillIds].sort(),
     mcpServerIds: [...f.mcpServerIds].sort(),
+    toolIds: [...f.toolIds].sort(),
     knowledgeBaseIds: [...f.knowledgeBaseIds].sort(),
     workspaceMode: f.workspaceMode,
     memoryEnabled: f.memoryEnabled,
@@ -320,6 +326,20 @@ export default function BotRosterPanel({
     return Array.from(map.values())
   }, [options.knowledgeBases, form.knowledgeBaseIds])
 
+  const mergedTools = useMemo<BotToolOption[]>(() => {
+    const map = new Map<string, BotToolOption>()
+    for (const t of options.tools || []) {
+      map.set(t.id, t)
+    }
+    for (const id of form.toolIds) {
+      if (id && !map.has(id)) {
+        map.set(id, { id, name: id, description: '已配置的内置工具 ID', category: '其他' })
+      }
+    }
+    return Array.from(map.values())
+  }, [options.tools, form.toolIds])
+
+  const toolMap = useMemo(() => new Map(mergedTools.map((t) => [t.id, t])), [mergedTools])
   const skillMap = useMemo(() => new Map(mergedSkills.map((s) => [s.id, s])), [mergedSkills])
   const mcpMap = useMemo(() => new Map(mergedMcps.map((m) => [m.id, m])), [mergedMcps])
   const kbMap = useMemo(() => new Map(mergedKbs.map((k) => [k.id, k])), [mergedKbs])
@@ -350,6 +370,7 @@ export default function BotRosterPanel({
       customModelMode: hasCustomModel,
       skillIds: Array.isArray(bot.skillIds) ? [...bot.skillIds] : [],
       mcpServerIds: Array.isArray(bot.mcpServerIds) ? [...bot.mcpServerIds] : [],
+      toolIds: Array.isArray(bot.toolIds) ? [...bot.toolIds] : [],
       knowledgeBaseIds: kbIds,
       workspaceMode: bot.workspaceMode || 'inherit',
       memoryEnabled: bot.memoryEnabled !== false,
@@ -379,6 +400,7 @@ export default function BotRosterPanel({
         description: form.description.trim(),
         soul: form.soul.trim(),
         modelId: form.modelId.trim() || undefined,
+        toolIds: form.toolIds,
         workspaceMode: form.workspaceMode,
       }
       const created = await createBotApi(payload)
@@ -416,6 +438,7 @@ export default function BotRosterPanel({
         modelId: form.modelId.trim() || undefined,
         skillIds: form.skillIds,
         mcpServerIds: form.mcpServerIds,
+        toolIds: form.toolIds,
         knowledgeBaseIds: form.knowledgeBaseIds,
         workspaceMode: form.workspaceMode,
         memoryEnabled: form.memoryEnabled,
@@ -459,7 +482,7 @@ export default function BotRosterPanel({
     ? mergedSkills.length || 1
     : form.skillIds.length
   const totalCapabilitiesCount =
-    selectedSkillCount + form.mcpServerIds.length + form.knowledgeBaseIds.length
+    form.toolIds.length + selectedSkillCount + form.mcpServerIds.length + form.knowledgeBaseIds.length
   const isEditDirty =
     editorOpen && serializeComparableForm(form) !== initialFormSnapshot
 
@@ -719,6 +742,7 @@ export default function BotRosterPanel({
                 const skills = Array.isArray(bot.skillIds) ? bot.skillIds : []
                 const hasAllSkills = skills.includes('*')
                 const skillCount = skills.length
+                const toolCount = Array.isArray(bot.toolIds) ? bot.toolIds.length : 0
                 const mcpCount = Array.isArray(bot.mcpServerIds) ? bot.mcpServerIds.length : 0
                 const kbCount = Array.isArray(bot.knowledgeBaseIds)
                   ? bot.knowledgeBaseIds.length
@@ -790,6 +814,16 @@ export default function BotRosterPanel({
                       </div>
 
                       <div className="bot-roster-caps-row">
+                        {toolCount > 0 && (
+                          <span
+                            className="bot-roster-cap-pill is-active"
+                            title={`已指定 ${toolCount} 项内置分镜平台能力 / 工具`}
+                          >
+                            <Blocks size={11} aria-hidden="true" />
+                            <span>工具</span>
+                            <span className="bp2-mono">{toolCount}</span>
+                          </span>
+                        )}
                         <span
                           className={`bot-roster-cap-pill ${skillCount > 0 ? 'is-active' : ''}`}
                           title={hasAllSkills ? '全部已安装技能 (*)' : `已挂载 ${skillCount} 项技能`}
@@ -883,7 +917,7 @@ export default function BotRosterPanel({
           className="bot-modal-backdrop"
           role="presentation"
           onClick={() => {
-            if (!saving) setCreateOpen(false)
+            if (!saving && !activePicker) setCreateOpen(false)
           }}
         >
           <div
@@ -930,6 +964,49 @@ export default function BotRosterPanel({
               </label>
 
               {renderModelAndWorkspaceFields()}
+
+              <div className="bot-field">
+                <div className="bot-field-head-row">
+                  <span>内置分镜平台能力 / 工具</span>
+                  <button
+                    type="button"
+                    className="bp2-btn bp2-btn-sm"
+                    onClick={() => setActivePicker('tools')}
+                  >
+                    <SlidersHorizontal size={12} />
+                    <span>选择</span>
+                  </button>
+                </div>
+                <div className="bot-create-cap-row">
+                  {form.toolIds.length === 0 ? (
+                    <span className="bot-cap-empty">默认启用全部标准内置工具（留空）</span>
+                  ) : (
+                    <div className="bot-cap-chip-list">
+                      {form.toolIds.map((id) => {
+                        const item = toolMap.get(id)
+                        return (
+                          <span key={id} className="bot-cap-chip">
+                            <span className="bot-cap-chip-label">{item?.name || id}</span>
+                            <button
+                              type="button"
+                              className="bot-cap-chip-remove"
+                              onClick={() =>
+                                setForm((f) => ({
+                                  ...f,
+                                  toolIds: f.toolIds.filter((x) => x !== id),
+                                }))
+                              }
+                              aria-label={`移除工具 ${item?.name || id}`}
+                            >
+                              <X size={11} />
+                            </button>
+                          </span>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
 
               <label className="bot-field">
                 <span>角色设定（SOUL）</span>
@@ -1107,7 +1184,57 @@ export default function BotRosterPanel({
 
               {editTab === 'capabilities' && (
                 <div className="bot-editor-pane bot-cap-cards">
-                  {/* 卡片 1：技能 Skills */}
+                  {/* 卡片 1：内置分镜平台能力 / 工具 */}
+                  <section className="bot-cap-card">
+                    <div className="bot-cap-card-head">
+                      <div className="bot-cap-card-title-row">
+                        <Blocks size={14} className="bot-cap-card-icon" />
+                        <h4>内置分镜平台能力 / 工具</h4>
+                        <span className="bot-cap-count bp2-mono">
+                          {form.toolIds.length === 0 ? '默认全部' : `已选 ${form.toolIds.length}`}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="bp2-btn bp2-btn-sm"
+                        onClick={() => setActivePicker('tools')}
+                      >
+                        <SlidersHorizontal size={12} />
+                        <span>选择 / 管理</span>
+                      </button>
+                    </div>
+                    <div className="bot-cap-card-body">
+                      {form.toolIds.length === 0 ? (
+                        <span className="bot-cap-empty">默认启用全部标准内置工具（留空）</span>
+                      ) : (
+                        <div className="bot-cap-chip-list">
+                          {form.toolIds.map((id) => {
+                            const item = toolMap.get(id)
+                            return (
+                              <span key={id} className="bot-cap-chip">
+                                <span className="bot-cap-chip-label">{item?.name || id}</span>
+                                <button
+                                  type="button"
+                                  className="bot-cap-chip-remove"
+                                  onClick={() =>
+                                    setForm((f) => ({
+                                      ...f,
+                                      toolIds: f.toolIds.filter((x) => x !== id),
+                                    }))
+                                  }
+                                  aria-label={`移除工具 ${item?.name || id}`}
+                                >
+                                  <X size={11} />
+                                </button>
+                              </span>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </section>
+
+                  {/* 卡片 2：技能 Skills */}
                   <section className="bot-cap-card">
                     <div className="bot-cap-card-head">
                       <div className="bot-cap-card-title-row">
@@ -1323,7 +1450,18 @@ export default function BotRosterPanel({
         </div>
       )}
 
-      {/* 三大能力选择器子弹窗（z-index: 80） */}
+      {/* 四大能力选择器子弹窗（z-index: 80） */}
+      <ToolPickerModal
+        open={activePicker === 'tools'}
+        tools={mergedTools}
+        selectedIds={form.toolIds}
+        loading={optionsLoading}
+        onConfirm={(nextIds) => {
+          setForm((f) => ({ ...f, toolIds: nextIds }))
+          setActivePicker(null)
+        }}
+        onClose={() => setActivePicker(null)}
+      />
       <SkillPickerModal
         open={activePicker === 'skills'}
         skills={mergedSkills}

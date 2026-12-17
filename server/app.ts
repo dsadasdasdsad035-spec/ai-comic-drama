@@ -102,6 +102,8 @@ import {
   getMcpServerWithSecret,
 } from './mcpStore.mjs'
 import { callMcpTool, listCreativeMcpToolDescriptors, parseMcpToolExternalName } from './mcpHttp.mjs'
+// @ts-ignore
+import { listBotPlatformTools } from './bot-tools-catalog.mjs'
 import { manifestNameFromSkillText, parseSkillPackage } from './skillZip.mjs'
 import { classifySkillProfile } from '../src/skills/agentPack'
 import { parseSkillText } from '../src/skills/parse'
@@ -5908,6 +5910,7 @@ export function createAppHandler({ root }: { root: string }) {
           let skills: Array<{ id: string; name: string; description?: string }> = []
           let mcpServers: Array<{ id: string; name: string; transport?: string; status?: string }> = []
           let knowledgeBases: Array<{ id: string; name: string; docCount?: number }> = []
+          let tools: Array<{ id: string; name: string; description: string; category: string }> = []
           const workspaceModes = [
             { id: 'inherit', label: '继承默认工作区' },
             { id: 'sandbox_dir', label: '独立沙箱目录' },
@@ -6004,7 +6007,13 @@ export function createAppHandler({ root }: { root: string }) {
             knowledgeBases = []
           }
 
-          res.end(JSON.stringify({ ok: true, models, skills, mcpServers, knowledgeBases, workspaceModes }))
+          try {
+            tools = await listBotPlatformTools(root)
+          } catch {
+            tools = []
+          }
+
+          res.end(JSON.stringify({ ok: true, models, skills, mcpServers, knowledgeBases, workspaceModes, tools }))
           return
         }
 
