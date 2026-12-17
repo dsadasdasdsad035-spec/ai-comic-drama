@@ -9,6 +9,7 @@ import type {
   BotArtifact,
   BotArtifactPreview,
   BotConnector,
+  BotConnectorOAuthUrlResponse,
   ConnectorProviderInfo,
   ConnectorTestResult,
   CreateBotArtifactPayload,
@@ -218,7 +219,19 @@ export async function testBotConnectorApi(id: string): Promise<ConnectorTestResu
 export async function getConnectorOAuthUrlApi(id: string, state = ''): Promise<string> {
   const qs = state ? `?state=${encodeURIComponent(state)}` : ''
   const j = await readJson(await fetch(`/api/bots/connectors/${encodeURIComponent(id)}/oauth-url${qs}`))
-  return String(j.url || '')
+  return String(j.oauthUrl || j.url || '')
+}
+
+export async function getBotConnectorOAuthUrlApi(id: string): Promise<BotConnectorOAuthUrlResponse> {
+  const j = await readJson(await fetch(`/api/bots/connectors/${encodeURIComponent(id)}/oauth-url`))
+  const oauthUrl = String(j.oauthUrl || j.url || '')
+  return {
+    oauthUrl,
+    redirectUri: String(j.redirectUri || ''),
+    state: String(j.state || ''),
+    appId: typeof j.appId === 'string' ? j.appId : undefined,
+    hasCredentials: typeof j.hasCredentials === 'boolean' ? j.hasCredentials : Boolean(oauthUrl),
+  }
 }
 
 // ============================================================================

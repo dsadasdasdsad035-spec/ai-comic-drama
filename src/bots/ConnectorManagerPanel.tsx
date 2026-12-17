@@ -8,12 +8,15 @@ import {
   Loader2,
   MessageSquare,
   Plug,
+  QrCode,
   RefreshCw,
   Send,
   Settings,
+  ShieldCheck,
   Unplug,
   X,
 } from 'lucide-react'
+import { FeishuQrModal } from './FeishuQrModal'
 import {
   deleteBotConnectorApi,
   listBotConnectorsApi,
@@ -147,6 +150,7 @@ interface ConnectorConfigModalProps {
   onClose: () => void
   onSaved: (conn: BotConnector) => void
   onTested?: (connId: string, result: ConnectorTestResult) => void
+  onOpenFeishuQr?: (conn?: BotConnector) => void
 }
 
 const ConnectorConfigModal: React.FC<ConnectorConfigModalProps> = ({
@@ -155,12 +159,15 @@ const ConnectorConfigModal: React.FC<ConnectorConfigModalProps> = ({
   onClose,
   onSaved,
   onTested,
+  onOpenFeishuQr,
 }) => {
   const initialAuthMode: ConnectorAuthMode = existing?.authMode || 'token'
   const initialName = existing?.name || meta.name
   const initialWorkspace = getConnectorWorkspaceLabel(existing)
   const initialWebhookUrl = String(existing?.config?.webhookUrl || '')
-  const initialClientId = String(existing?.config?.oauthClientId || existing?.config?.clientId || '')
+  const initialClientId = String(
+    existing?.config?.appId || existing?.config?.oauthClientId || existing?.config?.clientId || '',
+  )
   const initialRedirectUri = String(existing?.config?.oauthRedirectUri || existing?.config?.redirectUri || '')
 
   const [persistedId, setPersistedId] = useState<string | undefined>(existing?.id)
@@ -226,7 +233,10 @@ const ConnectorConfigModal: React.FC<ConnectorConfigModalProps> = ({
       if (token.trim()) credentials.token = token.trim()
       if (secret.trim()) credentials.webhookSecret = secret.trim()
     } else {
-      if (clientSecret.trim()) credentials.clientSecret = clientSecret.trim()
+      if (clientSecret.trim()) {
+        credentials.clientSecret = clientSecret.trim()
+        if (meta.id === 'feishu') credentials.appSecret = clientSecret.trim()
+      }
       if (secret.trim()) credentials.signingSecret = secret.trim()
     }
     const baseConfig: Record<string, unknown> = {
@@ -237,6 +247,7 @@ const ConnectorConfigModal: React.FC<ConnectorConfigModalProps> = ({
     }
     if (authMode === 'oauth') {
       baseConfig.oauthClientId = clientId.trim()
+      if (meta.id === 'feishu') baseConfig.appId = clientId.trim()
       baseConfig.oauthRedirectUri = redirectUri.trim()
     }
     return {
@@ -473,15 +484,44 @@ const ConnectorConfigModal: React.FC<ConnectorConfigModalProps> = ({
         </div>
 
         <div className="bp2-modal-footer">
-          <button
-            type="button"
-            className="bp2-btn"
-            onClick={() => void handlePreTest()}
-            disabled={testing || saving}
-          >
-            {testing ? <Loader2 size={13} className="bp2-spin" /> : <RefreshCw size={13} />}
-            <span>{testing ? '测试中…' : '测试连通'}</span>
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="bp2-btn"
+              onClick={() => void handlePreTest()}
+              disabled={testing || saving}
+            >
+              {testing ? <Loader2 size={13} className="bp2-spin" /> : <RefreshCw size={13} />}
+              <span>{testing ? '测试中…' : '测试连通'}</span>
+            </button>
+            {meta.id === 'feishu' && onOpenFeishuQr && (
+              <button
+                type="button"
+                className="bp2-btn"
+                disabled={saving || testing}
+                onClick={async () => {
+                  if (hasUnsavedChanges) {
+                    setSaving(true)
+                    setError(null)
+                    try {
+                      const saved = await upsertBotConnectorApi(buildPayload())
+                      setPersistedId(saved.id)
+                      onOpenFeishuQr(saved)
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : '保存连接器配置失败')
+                    } finally {
+                      setSaving(false)
+                    }
+                  } else {
+                    onOpenFeishuQr(existing)
+                  }
+                }}
+              >
+                <QrCode size={13} />
+                <span>飞书扫码连接</span>
+              </button>
+            )}
+          </div>
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" className="bp2-btn bp2-btn-ghost" onClick={onClose}>
               取消
@@ -509,6 +549,7 @@ export const ConnectorManagerPanel: React.FC<ConnectorManagerPanelProps> = ({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [editingMeta, setEditingMeta] = useState<{ meta: ProviderMeta; existing?: BotConnector } | null>(null)
+  const [feishuQrModal, setFeishuQrModal] = useState<{ open: boolean; connector?: BotConnector }>({ open: false })
   const [testingIds, setTestingIds] = useState<Record<string, boolean>>({})
   const [testResults, setTestResults] = useState<Record<string, ConnectorTestResult>>({})
   const [confirmDisconnectId, setConfirmDisconnectId] = useState<string | null>(null)
@@ -646,6 +687,21 @@ export const ConnectorManagerPanel: React.FC<ConnectorManagerPanelProps> = ({
                 工作区：{getConnectorWorkspaceLabel(connector) || '未绑定'}
               </div>
 
+              {meta.id === 'feishu' && connector?.oauthConnected && (
+                <div className="bp2-feishu-oauth-row">
+                  <span className="bp2-oauth-badge">
+                    <ShieldCheck size={11} />
+                    <span>OAuth 已授权</span>
+                  </span>
+                  <span
+                    className="bp2-feishu-oauth-user bp2-mono"
+                    title={connector.authorizedUserName || connector.authorizedOpenId || ''}
+                  >
+                    {connector.authorizedUserName || connector.authorizedOpenId || '已绑定飞书账号'}
+                  </span>
+                </div>
+              )}
+
               {feedback && (
                 <div className={`bp2-conn-test-feedback ${feedback.ok ? 'is-ok' : 'is-danger'}`}>
                   {feedback.ok ? (
@@ -669,14 +725,26 @@ export const ConnectorManagerPanel: React.FC<ConnectorManagerPanelProps> = ({
 
               <div className="bp2-conn-footer">
                 {status === 'disconnected' || !connector ? (
-                  <button
-                    type="button"
-                    className="bp2-btn bp2-btn-primary"
-                    onClick={() => setEditingMeta({ meta, existing: connector })}
-                  >
-                    <Plug size={13} />
-                    <span>配置连接</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="bp2-btn bp2-btn-primary"
+                      onClick={() => setEditingMeta({ meta, existing: connector })}
+                    >
+                      <Plug size={13} />
+                      <span>配置连接</span>
+                    </button>
+                    {meta.id === 'feishu' && (
+                      <button
+                        type="button"
+                        className="bp2-btn"
+                        onClick={() => setFeishuQrModal({ open: true, connector })}
+                      >
+                        <QrCode size={13} />
+                        <span>飞书扫码连接</span>
+                      </button>
+                    )}
+                  </>
                 ) : isConfirming ? (
                   <>
                     <span style={{ fontSize: 12, color: 'var(--danger)' }}>确认断开并清除凭据？</span>
@@ -714,6 +782,16 @@ export const ConnectorManagerPanel: React.FC<ConnectorManagerPanelProps> = ({
                       <Settings size={12} />
                       <span>配置</span>
                     </button>
+                    {meta.id === 'feishu' && (
+                      <button
+                        type="button"
+                        className="bp2-btn bp2-btn-sm"
+                        onClick={() => setFeishuQrModal({ open: true, connector })}
+                      >
+                        <QrCode size={12} />
+                        <span>飞书扫码连接</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="bp2-btn bp2-btn-sm bp2-btn-ghost"
@@ -742,6 +820,24 @@ export const ConnectorManagerPanel: React.FC<ConnectorManagerPanelProps> = ({
           }}
           onTested={(connId, result) => {
             setTestResults((prev) => ({ ...prev, [connId]: result }))
+            void loadConnectors()
+          }}
+          onOpenFeishuQr={(savedConn) => {
+            setEditingMeta(null)
+            void loadConnectors()
+            setFeishuQrModal({ open: true, connector: savedConn })
+          }}
+        />
+      )}
+
+      {feishuQrModal.open && (
+        <FeishuQrModal
+          connector={feishuQrModal.connector}
+          onClose={() => setFeishuQrModal({ open: false })}
+          onConnectorSaved={() => {
+            void loadConnectors()
+          }}
+          onBound={() => {
             void loadConnectors()
           }}
         />

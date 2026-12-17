@@ -109,12 +109,34 @@ export function maskCredentialsObject(creds = {}) {
   return masked
 }
 
+const SAFE_CONFIG_KEYS = new Set(['tokenExpiresAt'])
+
+function sanitizeConfigForApi(config = {}) {
+  const src = config && typeof config === 'object' ? config : {}
+  const safe = {}
+  for (const [k, v] of Object.entries(src)) {
+    if (!SAFE_CONFIG_KEYS.has(k) && (SENSITIVE_KEYS.has(k) || /secret|token|password/i.test(k))) continue
+    safe[k] = v
+  }
+  safe.oauthConnected = Boolean(src.oauthConnected)
+  safe.authorizedUserName = String(src.authorizedUserName || '')
+  safe.authorizedOpenId = String(src.authorizedOpenId || '')
+  safe.tokenExpiresAt = String(src.tokenExpiresAt || '')
+  return safe
+}
+
 function sanitizeConnectorForApi(row) {
   if (!row) return null
   const creds = decryptCredentials(row.credentialsEnc)
   const { credentialsEnc: _removed, ...rest } = row
+  const safeConfig = sanitizeConfigForApi(row.config)
   return {
     ...rest,
+    config: safeConfig,
+    oauthConnected: safeConfig.oauthConnected,
+    authorizedUserName: safeConfig.authorizedUserName,
+    authorizedOpenId: safeConfig.authorizedOpenId,
+    tokenExpiresAt: safeConfig.tokenExpiresAt,
     hasCredentials: Object.keys(creds).length > 0,
     credentialsMasked: maskCredentialsObject(creds),
   }
@@ -294,10 +316,14 @@ registerConnectorProvider('feishu', {
   displayName: '飞书 (Feishu)',
   supportedAuthModes: ['token', 'oauth'],
   description: '飞书机器人消息通知、事件订阅与审批卡片回调',
-  getAuthUrl({ config = {}, state = '' } = {}) {
-    const appId = String(config.oauthClientId || config.appId || '').trim()
-    const redirectUri = String(config.oauthRedirectUri || '').trim()
-    const params = new URLSearchParams({ app_id: appId, redirect_uri: redirectUri, state: String(state || '') })
+  getAuthUrl({ config = {}, credentials = {}, state = '', redirectUri = '' } = {}) {
+    const appId = String(config.appId || config.oauthClientId || credentials.appId || '').trim()
+    const resolvedRedirectUri = String(redirectUri || config.oauthRedirectUri || '').trim()
+    const params = new URLSearchParams({
+      app_id: appId,
+      redirect_uri: resolvedRedirectUri,
+      state: String(state || ''),
+    })
     return `https://open.feishu.cn/open-apis/authen/v1/authorize?${params.toString()}`
   },
   verifyWebhook({ credentials = {}, rawBody = '', headers = {} }) {
@@ -535,40 +561,71 @@ export function upsertBotConnector({
   id,
   provider,
   name,
-  authMode = 'token',
-  config = {},
+  authMode,
+  config = undefined,
   credentials = undefined,
-  enabled = true,
+  enabled = undefined,
+  appId = undefined,
+  appSecret = undefined,
+  oauthRedirectUri = undefined,
 } = {}) {
-  const prov = String(provider || '').trim().toLowerCase()
+  const existing = id ? getBotConnectorRow(String(id).trim()) : null
+  const prov = String(provider || existing?.provider || '').trim().toLowerCase()
   if (!prov) throw new Error('provider 不能为空')
   const impl = getConnectorProvider(prov)
   if (!impl) {
     throw new Error(`未注册的连接器 Provider：${prov}`)
   }
   const cid = String(id || `${prov}-${crypto.randomBytes(3).toString('hex')}`).trim()
-  const existing = getBotConnectorRow(cid)
+
+  const incomingConfig = config && typeof config === 'object' ? { ...config } : {}
+  const incomingCreds = credentials && typeof credentials === 'object' ? { ...credentials } : {}
+
+  if (appId !== undefined && String(appId).trim()) {
+    incomingConfig.appId = String(appId).trim()
+  }
+  if (oauthRedirectUri !== undefined) {
+    incomingConfig.oauthRedirectUri = String(oauthRedirectUri || '').trim()
+  }
+  if (appSecret !== undefined && String(appSecret).trim()) {
+    incomingCreds.appSecret = String(appSecret).trim()
+  }
+  if (typeof incomingConfig.appSecret === 'string' && incomingConfig.appSecret.trim()) {
+    incomingCreds.appSecret = incomingConfig.appSecret.trim()
+    delete incomingConfig.appSecret
+  }
+  if (typeof incomingConfig.oauthClientSecret === 'string' && incomingConfig.oauthClientSecret.trim()) {
+    incomingCreds.oauthClientSecret = incomingConfig.oauthClientSecret.trim()
+    delete incomingConfig.oauthClientSecret
+  }
+
+  const mergedConfig = {
+    ...(existing?.config && typeof existing.config === 'object' ? existing.config : {}),
+    ...incomingConfig,
+  }
 
   let nextCredsEnc = existing?.credentialsEnc || ''
-  if (credentials && typeof credentials === 'object') {
+  if (Object.keys(incomingCreds).length > 0) {
     const mergedCreds = {
       ...decryptCredentials(existing?.credentialsEnc || ''),
-      ...credentials,
+      ...incomingCreds,
     }
     nextCredsEnc = encryptCredentials(mergedCreds)
   }
 
-  const hasCreds = Object.keys(decryptCredentials(nextCredsEnc)).length > 0 || Boolean(config?.webhookUrl)
-  const status = !enabled ? 'disabled' : hasCreds ? existing?.status || 'configured' : 'unconfigured'
+  const nextEnabled = enabled === undefined ? (existing ? Boolean(existing.enabled) : true) : Boolean(enabled)
+  const nextAuthMode = authMode === undefined ? (existing?.authMode || 'token') : authMode === 'oauth' ? 'oauth' : 'token'
+  const hasCreds = Object.keys(decryptCredentials(nextCredsEnc)).length > 0 || Boolean(mergedConfig?.webhookUrl)
+  const status = !nextEnabled ? 'disabled' : hasCreds ? existing?.status || 'configured' : 'unconfigured'
 
   const row = upsertBotConnectorRow({
     id: cid,
     provider: prov,
-    name: String(name || `${impl.displayName} (${cid})`),
-    authMode: authMode === 'oauth' ? 'oauth' : 'token',
-    config: config && typeof config === 'object' ? config : existing?.config || {},
+    name: String(name || existing?.name || `${impl.displayName} (${cid})`),
+    authMode: nextAuthMode,
+    config: mergedConfig,
     credentialsEnc: nextCredsEnc,
-    enabled: Boolean(enabled),
+    enabled: nextEnabled,
     status,
     lastTestedAt: existing?.lastTestedAt || '',
     lastError: existing?.lastError || '',
@@ -588,14 +645,307 @@ export function deleteBotConnector(id) {
   return deleteBotConnectorRow(id)
 }
 
-export function getConnectorOAuthUrl(id, { state = '' } = {}) {
+// ============================================================================
+// OAuth State 管理与飞书 OAuth 扫码授权闭环
+// ============================================================================
+
+const OAUTH_STATE_TTL_MS = 5 * 60 * 1000
+const oauthStateStore = new Map()
+
+function pruneExpiredOAuthStates(now = Date.now()) {
+  for (const [k, rec] of oauthStateStore.entries()) {
+    if (!rec || rec.expiresAt <= now) {
+      oauthStateStore.delete(k)
+    }
+  }
+}
+
+function resolveConnectorAppCredentials(row) {
+  const config = row?.config && typeof row.config === 'object' ? row.config : {}
+  const creds = decryptCredentials(row?.credentialsEnc || '')
+  const appId = String(config.appId || config.oauthClientId || creds.appId || '').trim()
+  const appSecret = String(creds.appSecret || creds.oauthClientSecret || config.appSecret || '').trim()
+  return { appId, appSecret, creds, config }
+}
+
+function resolveOAuthRedirectUri(row, { redirectUri = '', origin = '' } = {}) {
+  const explicit = String(redirectUri || '').trim()
+  if (explicit) return explicit
+  const configured = String(row?.config?.oauthRedirectUri || '').trim()
+  if (configured) return configured
+  const cleanOrigin = String(origin || '').trim().replace(/\/+$/, '')
+  if (!cleanOrigin) return ''
+  const routeSegment = row?.provider === 'feishu' ? 'feishu' : encodeURIComponent(String(row?.id || ''))
+  return `${cleanOrigin}/api/bots/connectors/${routeSegment}/oauth/callback`
+}
+
+export function createConnectorOAuthUrl(id, { state = '', redirectUri = '', origin = '' } = {}) {
   const row = getBotConnectorRow(id)
   if (!row) throw new Error(`连接器不存在：${id}`)
   const impl = getConnectorProvider(row.provider)
   if (!impl || typeof impl.getAuthUrl !== 'function') {
     throw new Error(`Provider ${row.provider} 不支持 OAuth`)
   }
-  return impl.getAuthUrl({ config: row.config, state: state || crypto.randomBytes(8).toString('hex') })
+  pruneExpiredOAuthStates()
+  const { appId, appSecret, creds, config } = resolveConnectorAppCredentials(row)
+  const resolvedRedirectUri = resolveOAuthRedirectUri(row, { redirectUri, origin })
+  const resolvedState = String(state || '').trim() || crypto.randomBytes(16).toString('hex')
+  const now = Date.now()
+  oauthStateStore.set(resolvedState, {
+    connectorId: row.id,
+    provider: row.provider,
+    redirectUri: resolvedRedirectUri,
+    createdAt: now,
+    expiresAt: now + OAUTH_STATE_TTL_MS,
+  })
+  const oauthUrl = impl.getAuthUrl({
+    config: { ...config, oauthRedirectUri: resolvedRedirectUri },
+    credentials: creds,
+    state: resolvedState,
+    redirectUri: resolvedRedirectUri,
+  })
+  const hasCredentials = Boolean(appId && appSecret)
+  return {
+    ok: true,
+    oauthUrl,
+    url: oauthUrl,
+    redirectUri: resolvedRedirectUri,
+    state: resolvedState,
+    appId,
+    hasCredentials,
+  }
+}
+
+export function getConnectorOAuthUrl(id, { state = '', redirectUri = '', origin = '' } = {}) {
+  return createConnectorOAuthUrl(id, { state, redirectUri, origin }).oauthUrl
+}
+
+function escapeHtml(str = '') {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+export function renderOAuthCallbackHtml({
+  ok = false,
+  title = '',
+  message = '',
+  connectorId = '',
+  provider = 'feishu',
+  userName = '',
+  openId = '',
+} = {}) {
+  const safeTitle = escapeHtml(title || (ok ? '飞书授权成功' : '飞书授权失败'))
+  const safeMsg = escapeHtml(message || (ok ? '已完成飞书账号授权，窗口即将自动关闭。' : '授权未完成，请关闭窗口后重试。'))
+  const payload = JSON.stringify({
+    type: 'bot-connector-oauth-result',
+    ok: Boolean(ok),
+    provider: String(provider || 'feishu'),
+    connectorId: String(connectorId || ''),
+    authorizedUserName: String(userName || ''),
+    authorizedOpenId: String(openId || ''),
+    message: String(message || ''),
+  })
+  const badgeColor = ok ? '#10b981' : '#ef4444'
+  const badgeIcon = ok ? '✓' : '✕'
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>${safeTitle}</title>
+  <style>
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif; background: #0f172a; color: #f8fafc; display: flex; align-items: center; justify-content: center; min-height: 100vh; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 16px; padding: 32px 28px; max-width: 420px; width: 90%; text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,0.4); }
+    .icon { width: 52px; height: 52px; border-radius: 999px; background: ${badgeColor}; color: #fff; font-size: 26px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 16px; }
+    h1 { margin: 0 0 10px; font-size: 20px; font-weight: 600; }
+    p { margin: 0 0 20px; font-size: 14px; color: #cbd5e1; line-height: 1.6; }
+    .btn { background: #334155; color: #f8fafc; border: 0; border-radius: 8px; padding: 9px 18px; font-size: 13px; cursor: pointer; }
+    .btn:hover { background: #475569; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="icon">${badgeIcon}</div>
+    <h1>${safeTitle}</h1>
+    <p>${safeMsg}</p>
+    <button class="btn" onclick="window.close()">关闭窗口</button>
+  </div>
+  <script>
+    (function () {
+      try {
+        if (window.opener && !window.opener.closed) {
+          window.opener.postMessage(${payload}, '*')
+        }
+      } catch (e) {}
+      ${ok ? 'setTimeout(function () { try { window.close() } catch (e) {} }, 1500)' : ''}
+    })()
+  </script>
+</body>
+</html>`
+}
+
+export async function handleFeishuOAuthCallback({
+  connectorIdOrProvider = 'feishu',
+  code = '',
+  state = '',
+  fetchImpl = globalThis.fetch,
+} = {}) {
+  pruneExpiredOAuthStates()
+  const cleanCode = String(code || '').trim()
+  const cleanState = String(state || '').trim()
+  if (!cleanCode || !cleanState) {
+    return { ok: false, statusCode: 400, error: '缺少必要参数 code 或 state' }
+  }
+  const stateRecord = oauthStateStore.get(cleanState)
+  if (!stateRecord) {
+    return { ok: false, statusCode: 400, error: '授权 state 无效或已过期，请重新发起授权' }
+  }
+  const target = String(connectorIdOrProvider || '').trim()
+  if (target && target !== stateRecord.connectorId && target !== stateRecord.provider) {
+    return { ok: false, statusCode: 400, error: '授权 state 与目标连接器不匹配' }
+  }
+  // 一次性消费 state
+  oauthStateStore.delete(cleanState)
+
+  const row = getBotConnectorRow(stateRecord.connectorId)
+  if (!row) {
+    return { ok: false, statusCode: 400, error: `连接器不存在：${stateRecord.connectorId}` }
+  }
+  const { appId, appSecret, creds, config } = resolveConnectorAppCredentials(row)
+  if (!appId || !appSecret) {
+    return { ok: false, statusCode: 400, error: '连接器未配置飞书 App ID 或 App Secret' }
+  }
+
+  const baseUrl = String(config.baseUrl || 'https://open.feishu.cn').replace(/\/+$/, '')
+
+  try {
+    // 1. 换取 app_access_token
+    const appTokenRes = await fetchImpl(`${baseUrl}/open-apis/auth/v3/app_access_token/internal`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      body: JSON.stringify({ app_id: appId, app_secret: appSecret }),
+    })
+    const appTokenJson = await appTokenRes.json().catch(() => ({}))
+    const appAccessToken = String(appTokenJson?.app_access_token || '').trim()
+    if (!appTokenRes.ok || (appTokenJson?.code !== undefined && appTokenJson.code !== 0) || !appAccessToken) {
+      return {
+        ok: false,
+        statusCode: 502,
+        error: `获取飞书 app_access_token 失败：${appTokenJson?.msg || `HTTP ${appTokenRes.status}`}`,
+      }
+    }
+
+    // 2. 用 authorization_code 换取 user_access_token / refresh_token
+    const oidcRes = await fetchImpl(`${baseUrl}/open-apis/authen/v1/oidc/access_token`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        Authorization: `Bearer ${appAccessToken}`,
+      },
+      body: JSON.stringify({
+        grant_type: 'authorization_code',
+        code: cleanCode,
+      }),
+    })
+    const oidcJson = await oidcRes.json().catch(() => ({}))
+    const oidcData = oidcJson?.data || {}
+    const userAccessToken = String(oidcData?.access_token || '').trim()
+    const refreshToken = String(oidcData?.refresh_token || '').trim()
+    const expiresInSec = Number(oidcData?.expires_in || 7200)
+    if (!oidcRes.ok || (oidcJson?.code !== undefined && oidcJson.code !== 0) || !userAccessToken) {
+      return {
+        ok: false,
+        statusCode: 502,
+        error: `换取飞书 user_access_token 失败：${oidcJson?.msg || `HTTP ${oidcRes.status}`}`,
+      }
+    }
+
+    // 3. 获取授权用户信息
+    const userRes = await fetchImpl(`${baseUrl}/open-apis/authen/v1/user_info`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${userAccessToken}`,
+      },
+    })
+    const userJson = await userRes.json().catch(() => ({}))
+    const userData = userJson?.data || {}
+    if (!userRes.ok || (userJson?.code !== undefined && userJson.code !== 0)) {
+      return {
+        ok: false,
+        statusCode: 502,
+        error: `获取飞书用户信息失败：${userJson?.msg || `HTTP ${userRes.status}`}`,
+      }
+    }
+
+    const authorizedUserName = String(userData?.name || userData?.en_name || '').trim()
+    const authorizedOpenId = String(userData?.open_id || '').trim()
+    const authorizedAvatarUrl = String(userData?.avatar_url || userData?.avatar_thumb || '').trim()
+    const now = Date.now()
+    const nowIso = new Date(now).toISOString()
+    const tokenExpiresAt = new Date(now + Math.max(60, expiresInSec) * 1000).toISOString()
+
+    const nextCreds = {
+      ...creds,
+      accessToken: userAccessToken,
+      ...(refreshToken ? { refreshToken } : {}),
+    }
+    const nextConfig = {
+      ...config,
+      oauthConnected: true,
+      authorizedUserName,
+      authorizedOpenId,
+      authorizedAvatarUrl,
+      tokenExpiresAt,
+      oauthAuthorizedAt: nowIso,
+    }
+
+    const updatedRow = upsertBotConnectorRow({
+      id: row.id,
+      provider: row.provider,
+      name: row.name,
+      authMode: 'oauth',
+      config: nextConfig,
+      credentialsEnc: encryptCredentials(nextCreds),
+      enabled: true,
+      status: 'connected',
+      lastTestedAt: nowIso,
+      lastError: '',
+    })
+    const connector = sanitizeConnectorForApi(updatedRow)
+
+    publishBotEvent({
+      eventType: 'connector.updated',
+      payload: {
+        connectorId: row.id,
+        provider: row.provider,
+        oauthConnected: true,
+        authorizedUserName,
+        authorizedOpenId,
+        tokenExpiresAt,
+      },
+    })
+
+    return {
+      ok: true,
+      statusCode: 200,
+      connector,
+      user: {
+        name: authorizedUserName,
+        openId: authorizedOpenId,
+        avatarUrl: authorizedAvatarUrl,
+      },
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      statusCode: 502,
+      error: `飞书 OAuth 回调处理异常：${err instanceof Error ? err.message : String(err)}`,
+    }
+  }
 }
 
 export async function testBotConnectorConnection(id, { fetchImpl = globalThis.fetch } = {}) {

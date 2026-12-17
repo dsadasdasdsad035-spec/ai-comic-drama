@@ -33,10 +33,12 @@ const {
 const { replayBotEvents } = await import('./server/bot-event-bus.mjs')
 const { createAppHandler } = await import('./server-build/app.mjs')
 const {
+  createConnectorOAuthUrl,
   deleteBotConnector,
   getBotConnector,
   getConnectorOAuthUrl,
   handleBotConnectorEvent,
+  handleFeishuOAuthCallback,
   listBotConnectors,
   listConnectorProviders,
   sendBotConnectorNotification,
@@ -425,6 +427,185 @@ async function run() {
   assert.equal(deleteBotConnector('conn-fs-1'), true)
   assert.equal(getBotConnector('conn-fs-1'), null)
   ok('Connector 删除正常')
+
+  // 飞书 OAuth 扫码授权闭环（PATCH 保存、oauth-url 自动推导 redirectUri、callback 换 token、脱敏透出、state 一次性消费）
+  const oauthServer = http.createServer((req, res) => {
+    middleware(req, res, () => {
+      res.statusCode = 404
+      res.end('not found')
+    })
+  })
+  await new Promise((resolve) => oauthServer.listen(0, '127.0.0.1', resolve))
+  const oauthPort = oauthServer.address().port
+  const oauthBase = `http://127.0.0.1:${oauthPort}`
+  try {
+    const createFsRes = await fetch(`${oauthBase}/api/bots/connectors`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'conn-fs-oauth',
+        provider: 'feishu',
+        name: '飞书 OAuth 测试',
+        authMode: 'oauth',
+        appId: 'cli_test_app_001',
+      }),
+    })
+    assert.equal(createFsRes.status, 201)
+    const createFsJson = await createFsRes.json()
+    assert.equal(createFsJson.ok, true)
+    assert.equal(createFsJson.connector.oauthConnected, false)
+
+    // 通过 PATCH 补全 appSecret
+    const patchFsRes = await fetch(`${oauthBase}/api/bots/connectors/conn-fs-oauth`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        appSecret: 'sec_feishu_super_secret_8899',
+      }),
+    })
+    assert.equal(patchFsRes.status, 200)
+    const patchFsJson = await patchFsRes.json()
+    assert.equal(patchFsJson.ok, true)
+    assert.equal(patchFsJson.connector.credentialsMasked.appSecret, 'sec****8899')
+    assert.equal('appSecret' in patchFsJson.connector.config, false)
+
+    // GET /api/bots/connectors/:id/oauth-url 自动推导 redirectUri 与 state
+    const oauthUrlRes = await fetch(`${oauthBase}/api/bots/connectors/conn-fs-oauth/oauth-url`)
+    assert.equal(oauthUrlRes.status, 200)
+    const oauthUrlJson = await oauthUrlRes.json()
+    assert.equal(oauthUrlJson.ok, true)
+    assert.equal(oauthUrlJson.oauthUrl, oauthUrlJson.url)
+    assert.equal(oauthUrlJson.appId, 'cli_test_app_001')
+    assert.equal(oauthUrlJson.hasCredentials, true)
+    assert.equal(oauthUrlJson.redirectUri, `${oauthBase}/api/bots/connectors/feishu/oauth/callback`)
+    assert.ok(oauthUrlJson.state && oauthUrlJson.state.length >= 16)
+    assert.ok(oauthUrlJson.oauthUrl.startsWith('https://open.feishu.cn/open-apis/authen/v1/authorize?'))
+    assert.ok(oauthUrlJson.oauthUrl.includes('app_id=cli_test_app_001'))
+    assert.ok(oauthUrlJson.oauthUrl.includes(`state=${oauthUrlJson.state}`))
+
+    // 无效 state 访问 HTTP callback 应返回 400 HTML
+    const badCbRes = await fetch(`${oauthBase}/api/bots/connectors/feishu/oauth/callback?code=bad&state=nonexistent`)
+    assert.equal(badCbRes.status, 400)
+    assert.ok((badCbRes.headers.get('content-type') || '').includes('text/html'))
+    const badCbHtml = await badCbRes.text()
+    assert.ok(badCbHtml.includes('飞书授权失败'))
+
+    // 注入 mock fetchImpl 测试 handleFeishuOAuthCallback 完整三步换 Token
+    const oauthEventsBefore = replayBotEvents(0, { limit: 500 })
+    const lastSeqBeforeOAuth = oauthEventsBefore.length > 0 ? oauthEventsBefore[oauthEventsBefore.length - 1].seq : 0
+
+    const feishuCalls = []
+    const mockFeishuFetch = async (url, init = {}) => {
+      feishuCalls.push({ url, method: init.method || 'GET', headers: init.headers || {}, body: init.body || '' })
+      if (url.endsWith('/open-apis/auth/v3/app_access_token/internal')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ code: 0, msg: 'ok', app_access_token: 't-app-token-123456' }),
+        }
+      }
+      if (url.endsWith('/open-apis/authen/v1/oidc/access_token')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            code: 0,
+            msg: 'ok',
+            data: {
+              access_token: 'u-user-secret-access-token-9988',
+              refresh_token: 'ur-user-secret-refresh-token-7766',
+              expires_in: 7200,
+            },
+          }),
+        }
+      }
+      if (url.endsWith('/open-apis/authen/v1/user_info')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            code: 0,
+            msg: 'ok',
+            data: {
+              name: '张三',
+              open_id: 'ou_oauth_999',
+              avatar_url: 'https://example.com/avatar.png',
+            },
+          }),
+        }
+      }
+      return { ok: false, status: 404, json: async () => ({ code: 404, msg: 'not found' }) }
+    }
+
+    // 通过同模块 createConnectorOAuthUrl 生成 state，注入 mock fetchImpl 测试 handleFeishuOAuthCallback 完整三步换 Token
+    const directOAuth = createConnectorOAuthUrl('conn-fs-oauth', { origin: oauthBase })
+    assert.equal(directOAuth.ok, true)
+    assert.equal(directOAuth.hasCredentials, true)
+    assert.equal(directOAuth.redirectUri, `${oauthBase}/api/bots/connectors/feishu/oauth/callback`)
+
+    const cbRes = await handleFeishuOAuthCallback({
+      connectorIdOrProvider: 'feishu',
+      code: 'auth-code-001',
+      state: directOAuth.state,
+      fetchImpl: mockFeishuFetch,
+    })
+    assert.equal(cbRes.ok, true)
+    assert.equal(cbRes.statusCode, 200)
+    assert.equal(feishuCalls.length, 3)
+
+    // state 一次性消费：再次使用同一 state 必须失败
+    const replayCbRes = await handleFeishuOAuthCallback({
+      connectorIdOrProvider: 'feishu',
+      code: 'auth-code-001',
+      state: directOAuth.state,
+      fetchImpl: mockFeishuFetch,
+    })
+    assert.equal(replayCbRes.ok, false)
+    assert.equal(replayCbRes.statusCode, 400)
+
+    // 校验脱敏状态透出（顶层与 config 均透出，且不泄露明文 secret/token）
+    const detail = getBotConnector('conn-fs-oauth')
+    assert.equal(detail.status, 'connected')
+    assert.equal(detail.enabled, true)
+    assert.equal(detail.oauthConnected, true)
+    assert.equal(detail.authorizedUserName, '张三')
+    assert.equal(detail.authorizedOpenId, 'ou_oauth_999')
+    assert.ok(detail.tokenExpiresAt && !Number.isNaN(Date.parse(detail.tokenExpiresAt)))
+    assert.equal(detail.config.oauthConnected, true)
+    assert.equal(detail.config.authorizedUserName, '张三')
+    assert.equal(detail.config.authorizedOpenId, 'ou_oauth_999')
+    assert.equal(detail.config.tokenExpiresAt, detail.tokenExpiresAt)
+    assert.equal(detail.credentialsMasked.accessToken, 'u-u****9988')
+    assert.equal(detail.credentialsMasked.refreshToken, 'ur-****7766')
+    const detailStr = JSON.stringify(detail)
+    assert.equal(detailStr.includes('u-user-secret-access-token-9988'), false)
+    assert.equal(detailStr.includes('ur-user-secret-refresh-token-7766'), false)
+    assert.equal(detailStr.includes('sec_feishu_super_secret_8899'), false)
+
+    // 校验列表接口同样透出脱敏状态
+    const listRes = await fetch(`${oauthBase}/api/bots/connectors?provider=feishu`)
+    assert.equal(listRes.status, 200)
+    const listJson = await listRes.json()
+    const listed = listJson.connectors.find((c) => c.id === 'conn-fs-oauth')
+    assert.ok(listed)
+    assert.equal(listed.oauthConnected, true)
+    assert.equal(listed.authorizedUserName, '张三')
+    assert.equal(listed.authorizedOpenId, 'ou_oauth_999')
+    assert.equal(listed.tokenExpiresAt, detail.tokenExpiresAt)
+
+    // 校验 SSE 广播 connector.updated
+    const oauthEventsAfter = replayBotEvents(lastSeqBeforeOAuth, { limit: 100 })
+    const updatedEv = oauthEventsAfter.find(
+      (ev) => ev.eventType === 'connector.updated' && ev.payload?.connectorId === 'conn-fs-oauth',
+    )
+    assert.ok(updatedEv, '应广播 SSE connector.updated 事件')
+    assert.equal(updatedEv.payload.oauthConnected, true)
+    assert.equal(updatedEv.payload.authorizedUserName, '张三')
+  } finally {
+    await new Promise((resolve) => oauthServer.close(resolve))
+    deleteBotConnector('conn-fs-oauth')
+  }
+  ok('飞书 OAuth 扫码授权闭环（oauth-url、state 一次性校验、callback 三步换 Token、脱敏透出与 SSE 广播）正常')
 
   // --------------------------------------------------------------------------
   // 3. Look-around 巡检、建议生成、去重、采纳转 Item 与忽略

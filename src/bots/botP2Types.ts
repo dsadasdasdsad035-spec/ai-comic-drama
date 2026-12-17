@@ -133,6 +133,10 @@ export interface BotConnector {
   config?: Record<string, unknown>
   hasCredentials?: boolean
   credentialsMasked?: Record<string, string>
+  oauthConnected?: boolean
+  authorizedUserName?: string
+  authorizedOpenId?: string
+  tokenExpiresAt?: string
   lastTestedAt?: string
   lastError?: string
   lastTestAt?: string
@@ -141,6 +145,14 @@ export interface BotConnector {
   lastTestLatencyMs?: number
   createdAt?: string
   updatedAt?: string
+}
+
+export interface BotConnectorOAuthUrlResponse {
+  oauthUrl: string
+  redirectUri: string
+  state: string
+  appId?: string
+  hasCredentials: boolean
 }
 
 export interface UpsertConnectorPayload {

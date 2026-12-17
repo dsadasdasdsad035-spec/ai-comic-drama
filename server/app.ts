@@ -351,7 +351,7 @@ import { formatSseFrame, publishBotEvent, replayBotEvents, subscribeBotEvents } 
 // @ts-ignore 宿主 .mjs
 import { clearBotArtifacts, createBotArtifact, deleteBotArtifact, ensureBotArtifactFile, getBotArtifact, getBotArtifactPreview, getBotArtifactsRoot, listBotArtifacts, updateBotArtifact } from './bot-artifacts.mjs'
 // @ts-ignore 宿主 .mjs
-import { deleteBotConnector, getBotConnector, getConnectorOAuthUrl, handleBotConnectorEvent, listBotConnectors, listConnectorProviders, sendBotConnectorNotification, testBotConnectorConnection, upsertBotConnector } from './bot-connectors.mjs'
+import { createConnectorOAuthUrl, deleteBotConnector, getBotConnector, handleBotConnectorEvent, handleFeishuOAuthCallback, listBotConnectors, listConnectorProviders, renderOAuthCallbackHtml, sendBotConnectorNotification, testBotConnectorConnection, upsertBotConnector } from './bot-connectors.mjs'
 // @ts-ignore 宿主 .mjs
 import { acceptLookAroundSuggestion, dismissLookAroundSuggestion, getLookAroundConfig, listLookAroundSuggestions, runLookAroundNow, startLookAroundScheduler, updateLookAroundConfig } from './bot-look-around.mjs'
 // @ts-ignore 宿主 .mjs
@@ -5787,6 +5787,18 @@ export function createAppHandler({ root }: { root: string }) {
               res.end(JSON.stringify({ ok: true, connector }))
               return
             }
+            if (parts.length === 1 && req.method === 'PATCH') {
+              const existing = getBotConnector(parts[0])
+              if (!existing) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: '连接器不存在' }))
+                return
+              }
+              const body = await readJson(req)
+              const connector = upsertBotConnector({ ...(body || {}), id: parts[0] })
+              res.end(JSON.stringify({ ok: true, connector }))
+              return
+            }
             if (parts.length === 1 && req.method === 'DELETE') {
               const deleted = deleteBotConnector(parts[0])
               if (!deleted) {
@@ -5799,8 +5811,53 @@ export function createAppHandler({ root }: { root: string }) {
             }
             if (parts.length === 2 && parts[1] === 'oauth-url' && req.method === 'GET') {
               const q = new URL(req.url || '/', 'http://local').searchParams
-              const authUrl = getConnectorOAuthUrl(parts[0], { state: q.get('state') || '' })
-              res.end(JSON.stringify({ ok: true, url: authUrl }))
+              const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim() || 'http'
+              const host = String(req.headers['x-forwarded-host'] || req.headers.host || '127.0.0.1').split(',')[0].trim()
+              const origin = `${proto}://${host}`
+              const oauthInfo = createConnectorOAuthUrl(parts[0], {
+                state: q.get('state') || '',
+                redirectUri: q.get('redirectUri') || '',
+                origin,
+              })
+              res.end(JSON.stringify(oauthInfo))
+              return
+            }
+            if (parts.length === 3 && parts[1] === 'oauth' && parts[2] === 'callback' && req.method === 'GET') {
+              const q = new URL(req.url || '/', 'http://local').searchParams
+              const code = q.get('code') || ''
+              const state = q.get('state') || ''
+              const result = await handleFeishuOAuthCallback({
+                connectorIdOrProvider: parts[0],
+                code,
+                state,
+              })
+              res.setHeader('Content-Type', 'text/html; charset=utf-8')
+              res.statusCode = result.statusCode || (result.ok ? 200 : 400)
+              if (result.ok) {
+                const userName = result.user?.name || ''
+                const openId = result.user?.openId || ''
+                res.end(
+                  renderOAuthCallbackHtml({
+                    ok: true,
+                    title: '飞书授权成功',
+                    message: userName ? `已成功授权飞书账号「${userName}」，窗口即将自动关闭。` : '已完成飞书账号授权，窗口即将自动关闭。',
+                    connectorId: result.connector?.id || parts[0],
+                    provider: result.connector?.provider || 'feishu',
+                    userName,
+                    openId,
+                  }),
+                )
+              } else {
+                res.end(
+                  renderOAuthCallbackHtml({
+                    ok: false,
+                    title: '飞书授权失败',
+                    message: result.error || '授权校验未通过，请关闭窗口后重试。',
+                    connectorId: parts[0],
+                    provider: 'feishu',
+                  }),
+                )
+              }
               return
             }
             if (parts.length === 2 && parts[1] === 'test' && req.method === 'POST') {
@@ -5842,7 +5899,7 @@ export function createAppHandler({ root }: { root: string }) {
               return
             }
             res.statusCode = 405
-            res.end(JSON.stringify({ ok: false, message: '支持 /api/bots/connectors CRUD, /providers, /<id>/test, /<id>/notify, /<id>/events, /<id>/oauth-url' }))
+            res.end(JSON.stringify({ ok: false, message: '支持 /api/bots/connectors CRUD (GET/POST/PATCH/DELETE), /providers, /<id>/test, /<id>/notify, /<id>/events, /<id>/oauth-url, /<id|feishu>/oauth/callback' }))
           } catch (e: any) {
             res.statusCode = 400
             res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
