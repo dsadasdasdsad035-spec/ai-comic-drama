@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, FolderOpen, RefreshCw, Trash2, X } from 'lucide-react'
+import { FolderOpen, RefreshCw, Trash2, X } from 'lucide-react'
 import {
   clearBotArtifactsApi,
   deleteBotArtifactApi,
@@ -87,6 +87,7 @@ export const ArtifactDrawer: React.FC<ArtifactDrawerProps> = ({
   const [keyword, setKeyword] = useState('')
   const [selected, setSelected] = useState<BotArtifact | null>(null)
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null)
+  const [loadingDetail, setLoadingDetail] = useState(false)
   const [openingRootFolder, setOpeningRootFolder] = useState(false)
   const [clearing, setClearing] = useState(false)
   const [deletingId, setDeletingId] = useState<string | null>(null)
@@ -94,6 +95,9 @@ export const ArtifactDrawer: React.FC<ArtifactDrawerProps> = ({
   const [drawerNotice, setDrawerNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
   const noticeTimerRef = useRef<number | null>(null)
   const appliedInitialIdRef = useRef<string | null>(null)
+  const selectReqIdRef = useRef(0)
+  const selectedIdRef = useRef<string | null>(null)
+  selectedIdRef.current = selected?.id ?? null
   const filterStateRef = useRef({ filterKind, keyword })
   filterStateRef.current = { filterKind, keyword }
 
@@ -124,16 +128,26 @@ export const ArtifactDrawer: React.FC<ArtifactDrawerProps> = ({
 
   const handleSelectArtifact = useCallback(
     async (art: BotArtifact) => {
+      const reqId = ++selectReqIdRef.current
       setSelected(art)
       setSelectedVersion(art.version ?? 1)
       if (!art.content && !externalArtifacts) {
+        setLoadingDetail(true)
         try {
           const full = await getBotArtifactApi(art.id)
+          if (selectReqIdRef.current !== reqId) return
           setSelected(full)
           setSelectedVersion(full.version ?? 1)
+          setItems((prev) => prev.map((item) => (item.id === full.id ? { ...item, ...full } : item)))
         } catch {
           // 保留已有摘要
+        } finally {
+          if (selectReqIdRef.current === reqId) {
+            setLoadingDetail(false)
+          }
         }
+      } else {
+        setLoadingDetail(false)
       }
     },
     [externalArtifacts],
@@ -190,7 +204,9 @@ export const ArtifactDrawer: React.FC<ArtifactDrawerProps> = ({
             setKeyword('')
           }
           void handleSelectArtifact(found)
-        } else if (!externalArtifacts) {
+          return
+        }
+        if (!externalArtifacts) {
           setFilterKind('all')
           setKeyword('')
           try {
@@ -198,11 +214,19 @@ export const ArtifactDrawer: React.FC<ArtifactDrawerProps> = ({
             if (!cancelled && full) {
               setSelected(full)
               setSelectedVersion(full.version ?? 1)
+              return
             }
           } catch {
-            // 未找到则停留在列表态
+            // 未找到则回退到自动选中第一条
           }
         }
+      }
+      if (list.length > 0) {
+        const current = selectedIdRef.current ? list.find((art) => art.id === selectedIdRef.current) : null
+        void handleSelectArtifact(current || list[0])
+      } else {
+        setSelected(null)
+        setSelectedVersion(null)
       }
     })()
     return () => {
@@ -234,14 +258,16 @@ export const ArtifactDrawer: React.FC<ArtifactDrawerProps> = ({
       setDeletingId(art.id)
       try {
         await deleteBotArtifactApi(art.id)
-        setItems((prev) => prev.filter((item) => item.id !== art.id))
-        setSelected((prev) => {
-          if (prev && prev.id === art.id) {
+        const nextList = items.filter((item) => item.id !== art.id)
+        setItems(nextList)
+        if (selectedIdRef.current === art.id) {
+          if (nextList.length > 0) {
+            void handleSelectArtifact(nextList[0])
+          } else {
+            setSelected(null)
             setSelectedVersion(null)
-            return null
           }
-          return prev
-        })
+        }
         setConfirmState(null)
         onArtifactsChanged?.()
         showDrawerNotice('ok', '已删除交付物')
@@ -251,7 +277,7 @@ export const ArtifactDrawer: React.FC<ArtifactDrawerProps> = ({
         setDeletingId(null)
       }
     },
-    [deletingId, onArtifactsChanged, showDrawerNotice],
+    [deletingId, items, handleSelectArtifact, onArtifactsChanged, showDrawerNotice],
   )
 
   useEffect(() => {
@@ -273,7 +299,16 @@ export const ArtifactDrawer: React.FC<ArtifactDrawerProps> = ({
   const filtered = useMemo(() => {
     const q = keyword.trim().toLowerCase()
     return items.filter((art) => {
-      if (filterKind !== 'all' && art.kind !== filterKind) return false
+      if (filterKind !== 'all') {
+        const resolved = resolveArtifactMeta(art)
+        const matchKind =
+          art.kind === filterKind ||
+          (filterKind === 'html' && resolved.previewKind === 'html') ||
+          (filterKind === 'markdown' && resolved.previewKind === 'markdown') ||
+          (filterKind === 'json_table' && resolved.previewKind === 'table') ||
+          (filterKind === 'chart' && resolved.previewKind === 'chart')
+        if (!matchKind) return false
+      }
       if (!q) return true
       return (
         (art.title || '').toLowerCase().includes(q) ||
@@ -310,24 +345,14 @@ export const ArtifactDrawer: React.FC<ArtifactDrawerProps> = ({
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <aside className="bp2-drawer">
+      <aside className="bp2-drawer bp2-artifact-drawer">
         <div className="bp2-drawer-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            {selected && (
-              <button
-                type="button"
-                className="bp2-btn bp2-btn-sm bp2-btn-ghost"
-                onClick={() => setSelected(null)}
-                title="返回列表"
-              >
-                <ArrowLeft size={14} />
-              </button>
-            )}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
             <h3 className="bp2-drawer-title">
-              {selected ? 'Artifact 详情预览' : `Artifact 交付物 (${filtered.length})`}
+              Artifact 交付物 ({filtered.length})
             </h3>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
             <button
               type="button"
               className="bp2-btn bp2-btn-sm"
@@ -378,134 +403,152 @@ export const ArtifactDrawer: React.FC<ArtifactDrawerProps> = ({
           </div>
         )}
 
-        {!selected && (
-          <div className="bp2-drawer-controls">
-            <div className="bp2-filter-row" role="tablist" aria-label="按类型筛选">
-              {FILTER_TABS.map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={filterKind === tab.id}
-                  className={`bp2-chip ${filterKind === tab.id ? 'is-active' : ''}`}
-                  onClick={() => setFilterKind(tab.id)}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-            <input
-              type="search"
-              className="bp2-input"
-              placeholder="搜索标题、来源或类型…"
-              value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
-            />
-          </div>
-        )}
+        {error && <div className="bp2-art-error-bar">{error}</div>}
 
-        <div className="bp2-drawer-content">
-          {error && <div className="bp2-art-error-bar">{error}</div>}
-
-          {selected && activeArtifact ? (
-            <>
-              <div className="bp2-version-bar">
-                <span style={{ fontSize: 12, color: 'var(--text-2)' }}>
-                  来源：{formatSource(selected)}
-                </span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  {selected.versions && selected.versions.length > 1 ? (
-                    <div className="bp2-filter-row">
-                      {selected.versions.map((v) => (
-                        <button
-                          key={v.version}
-                          type="button"
-                          className={`bp2-chip bp2-mono ${selectedVersion === v.version ? 'is-active' : ''}`}
-                          onClick={() => setSelectedVersion(v.version)}
-                        >
-                          v{v.version}
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    <span className="bp2-art-version">v{selected.version ?? 1}</span>
-                  )}
-                  {!externalArtifacts && (
-                    <button
-                      type="button"
-                      className="bp2-btn bp2-btn-sm bp2-btn-danger"
-                      onClick={() => setConfirmState({ mode: 'delete', artifact: selected })}
-                      disabled={clearing || deletingId === selected.id}
-                      title="删除此交付物"
-                    >
-                      <Trash2 size={12} />
-                      <span>{deletingId === selected.id ? '删除中…' : '删除'}</span>
-                    </button>
-                  )}
-                </div>
+        <div className="bp2-artifact-split">
+          <div className="bp2-artifact-sidebar">
+            <div className="bp2-drawer-controls">
+              <input
+                type="search"
+                className="bp2-input"
+                placeholder="搜索标题、来源或类型…"
+                value={keyword}
+                onChange={(e) => setKeyword(e.target.value)}
+              />
+              <div className="bp2-filter-row" role="tablist" aria-label="按类型筛选">
+                {FILTER_TABS.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={filterKind === tab.id}
+                    className={`bp2-chip ${filterKind === tab.id ? 'is-active' : ''}`}
+                    onClick={() => setFilterKind(tab.id)}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
               </div>
-              <InlineArtifactCard artifact={activeArtifact} defaultHeight={380} />
-            </>
-          ) : loading && items.length === 0 ? (
-            <div className="bp2-empty">加载中…</div>
-          ) : filtered.length === 0 ? (
-            <div className="bp2-empty">暂无匹配的 Artifact 交付物</div>
-          ) : (
-            filtered.map((art) => {
-              const resolved = resolveArtifactMeta(art)
-              const sizeStr = formatFileSize(resolved.sizeBytes)
-              const isDeletingThis = deletingId === art.id
-              return (
-                <div
-                  key={art.id}
-                  role="button"
-                  tabIndex={0}
-                  className="bp2-art-list-item"
-                  onClick={() => void handleSelectArtifact(art)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      void handleSelectArtifact(art)
-                    }
-                  }}
-                >
-                  <div className="bp2-art-list-top">
-                    <span className="bp2-art-badge">
-                      {resolved.badgeText || KIND_BADGE[art.kind] || art.kind.toUpperCase()}
-                    </span>
-                    <span className="bp2-art-title" style={{ flex: 1, minWidth: 0 }}>
-                      {art.title || resolved.filename || '未命名 Artifact'}
-                    </span>
-                    <span className="bp2-art-version">v{art.version ?? 1}</span>
+            </div>
+
+            <div className="bp2-artifact-list">
+              {loading && items.length === 0 ? (
+                <div className="bp2-empty">加载中…</div>
+              ) : filtered.length === 0 ? (
+                <div className="bp2-empty">暂无匹配的 Artifact 交付物</div>
+              ) : (
+                filtered.map((art) => {
+                  const resolved = resolveArtifactMeta(art)
+                  const sizeStr = formatFileSize(resolved.sizeBytes)
+                  const isDeletingThis = deletingId === art.id
+                  const isSelected = selected?.id === art.id
+                  return (
+                    <div
+                      key={art.id}
+                      role="button"
+                      tabIndex={0}
+                      aria-current={isSelected ? 'true' : undefined}
+                      className={`bp2-art-list-item bp2-art-list-item-compact ${isSelected ? 'is-selected' : ''}`}
+                      onClick={() => void handleSelectArtifact(art)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          void handleSelectArtifact(art)
+                        }
+                      }}
+                    >
+                      <div className="bp2-art-list-top">
+                        <span className="bp2-art-badge">
+                          {resolved.badgeText || KIND_BADGE[art.kind] || art.kind.toUpperCase()}
+                        </span>
+                        <span className="bp2-art-title" style={{ flex: 1, minWidth: 0 }}>
+                          {art.title || resolved.filename || '未命名 Artifact'}
+                        </span>
+                        {!externalArtifacts && (
+                          <button
+                            type="button"
+                            className="bp2-btn bp2-btn-sm bp2-btn-ghost bp2-art-item-del"
+                            disabled={clearing || Boolean(deletingId)}
+                            title="删除此交付物"
+                            aria-label={`删除 ${art.title || resolved.filename || 'Artifact'}`}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              setConfirmState({ mode: 'delete', artifact: art })
+                            }}
+                          >
+                            <Trash2 size={12} />
+                            {isDeletingThis && <span>…</span>}
+                          </button>
+                        )}
+                      </div>
+                      <div className="bp2-art-list-bottom">
+                        <span className="bp2-art-list-source">
+                          {formatSource(art)}
+                          {sizeStr ? ` · ${sizeStr}` : ''}
+                        </span>
+                        <span className="bp2-mono">
+                          v{art.version ?? 1} · {formatTime(art.updatedAt || art.createdAt)}
+                        </span>
+                      </div>
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          </div>
+
+          <div className="bp2-artifact-preview-pane">
+            {selected && activeArtifact ? (
+              <>
+                <div className="bp2-version-bar">
+                  <span className="bp2-artifact-preview-source">
+                    来源：{formatSource(selected)}
+                    {loadingDetail ? ' · 正在加载详情…' : ''}
+                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                    {selected.versions && selected.versions.length > 1 ? (
+                      <div className="bp2-filter-row">
+                        {selected.versions.map((v) => (
+                          <button
+                            key={v.version}
+                            type="button"
+                            className={`bp2-chip bp2-mono ${selectedVersion === v.version ? 'is-active' : ''}`}
+                            onClick={() => setSelectedVersion(v.version)}
+                          >
+                            v{v.version}
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="bp2-art-version">v{selected.version ?? 1}</span>
+                    )}
                     {!externalArtifacts && (
                       <button
                         type="button"
-                        className="bp2-btn bp2-btn-sm bp2-btn-ghost"
-                        style={{ color: 'var(--danger)' }}
-                        disabled={clearing || Boolean(deletingId)}
+                        className="bp2-btn bp2-btn-sm bp2-btn-danger"
+                        onClick={() => setConfirmState({ mode: 'delete', artifact: selected })}
+                        disabled={clearing || deletingId === selected.id}
                         title="删除此交付物"
-                        aria-label={`删除 ${art.title || resolved.filename || 'Artifact'}`}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          setConfirmState({ mode: 'delete', artifact: art })
-                        }}
                       >
                         <Trash2 size={12} />
-                        <span>{isDeletingThis ? '删除中…' : '删除'}</span>
+                        <span>{deletingId === selected.id ? '删除中…' : '删除'}</span>
                       </button>
                     )}
                   </div>
-                  <div className="bp2-art-list-bottom">
-                    <span>
-                      {formatSource(art)}
-                      {sizeStr ? ` · ${sizeStr}` : ''}
-                    </span>
-                    <span className="bp2-mono">{formatTime(art.updatedAt || art.createdAt)}</span>
-                  </div>
                 </div>
-              )
-            })
-          )}
+                <InlineArtifactCard
+                  key={activeArtifact.id}
+                  artifact={activeArtifact}
+                  defaultHeight={520}
+                  className="bp2-artifact-preview-card"
+                />
+              </>
+            ) : loading && items.length === 0 ? (
+              <div className="bp2-empty">加载交付物中…</div>
+            ) : (
+              <div className="bp2-empty">请从左侧选择一个交付物进行即时预览</div>
+            )}
+          </div>
         </div>
       </aside>
 
