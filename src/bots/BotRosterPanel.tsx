@@ -5,7 +5,6 @@ import {
   Brain,
   Cpu,
   FolderGit2,
-  MessageSquare,
   Pencil,
   Plus,
   RefreshCw,
@@ -82,8 +81,6 @@ export interface BotRosterPanelProps {
   onBotsChanged?: () => void | Promise<void>
   /** 点击卡片或编辑态「分层记忆」快捷按钮时跳转至分层记忆面板并选中该 Bot */
   onOpenMemory?: (botId: string) => void
-  /** 点击「会话 / 私聊」按钮时打开该 Bot 的专属会话抽屉 */
-  onOpenBotSession?: (bot: BotProfile) => void
 }
 
 interface BotFormState {
@@ -130,7 +127,6 @@ export default function BotRosterPanel({
   bots: externalBots,
   onBotsChanged,
   onOpenMemory,
-  onOpenBotSession,
 }: BotRosterPanelProps) {
   const [bots, setBots] = useState<BotProfile[]>(externalBots || [])
   const [loading, setLoading] = useState(!externalBots || externalBots.length === 0)
@@ -851,17 +847,6 @@ export default function BotRosterPanel({
                           >
                             <Brain size={12} aria-hidden="true" />
                             <span>分层记忆</span>
-                          </button>
-                        )}
-                        {onOpenBotSession && (
-                          <button
-                            type="button"
-                            className="bot-roster-op-btn is-ghost"
-                            onClick={() => onOpenBotSession(bot)}
-                            title={`打开「${bot.name}」的专属会话`}
-                          >
-                            <MessageSquare size={12} aria-hidden="true" />
-                            <span>会话</span>
                           </button>
                         )}
                       </div>

@@ -182,7 +182,6 @@ export default function BotWorkspaceView() {
             bots={experts}
             onBotsChanged={refreshBots}
             onOpenMemory={handleOpenMemory}
-            onOpenBotSession={handleOpenBotSession}
           />
         )}
         {activeTab === 'triggers' && <TriggerManagerPanel experts={experts} />}
