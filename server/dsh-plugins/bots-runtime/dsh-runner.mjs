@@ -6,7 +6,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
-const DEFAULT_MAX_STEPS = 12
+const DEFAULT_MAX_STEPS = 50
 
 /** 从 dsh 宿主服务或 studio-default.json 解析默认模型选择（provider + model） */
 function resolveDefaultModelSelection(ctx) {
@@ -627,7 +627,7 @@ export class DshBotRunner {
 
       // 4. 仍不可复用：追加短唯一后缀创建新 session
       this._sessionSeq += 1
-      const fallbackSessionId = `${dshSessionId}::${Date.now().toString(36)}-${this._sessionSeq}`
+      const fallbackSessionId = `${dshSessionId}::${Date.now().toString(36)}-${this._sessionSeq}-${crypto.randomBytes(2).toString('hex')}`
       const handle = await this.ctx.agents.create({
         ...baseOpts,
         sessionId: fallbackSessionId,
@@ -715,7 +715,7 @@ export class DshBotRunner {
     const botConfig = params?.botConfig && typeof params.botConfig === 'object' ? params.botConfig : {}
     const sessionId = String(params?.sessionId || `bot-${botId}-${crypto.randomUUID().slice(0, 8)}`)
     const maxSteps = Number.isFinite(Number(params?.maxSteps)) && Number(params.maxSteps) > 0
-      ? Math.min(Number(params.maxSteps), 40)
+      ? Math.min(Number(params.maxSteps), 50)
       : DEFAULT_MAX_STEPS
 
     if (!this.ctx?.agents || typeof this.ctx.agents.create !== 'function') {
@@ -759,7 +759,7 @@ export class DshBotRunner {
     let maxStepsReached = false
     let lastFinishReason = undefined
     const listeners = []
-    const toolCallStartTimes = new Map()
+    const pendingToolCalls = new Map()
 
     const jobEntry = {
       jobId,
@@ -1043,16 +1043,29 @@ export class DshBotRunner {
               }
             } else if (type === 'tool/call' || type === 'tool_call') {
               const data = event?.data || event
-              const callId = String(data?.callId || data?.toolCallId || data?.id || '')
-              const toolName = String(data?.name || data?.toolName || '')
-              if (callId) toolCallStartTimes.set(callId, Date.now())
+              const callId = String(data?.toolCallId || data?.callId || data?.id || '')
+              const toolName = String(data?.toolName || data?.name || data?.tool || '')
+              const rawArgs = data?.args ?? data?.input ?? data?.arguments
+              let args = {}
+              if (rawArgs !== undefined && rawArgs !== null) {
+                if (typeof rawArgs === 'string') {
+                  try {
+                    args = JSON.parse(rawArgs)
+                  } catch {
+                    args = rawArgs
+                  }
+                } else {
+                  args = rawArgs
+                }
+              }
+              if (callId) pendingToolCalls.set(callId, { toolName, startedAt: Date.now() })
               emit({
                 type: 'tool_call',
                 callId,
                 toolCallId: callId,
                 name: toolName,
                 toolName,
-                args: data?.args ?? data?.input ?? {},
+                args,
                 step: stepCount || 1,
                 jobId,
                 botId,
@@ -1060,18 +1073,32 @@ export class DshBotRunner {
               })
             } else if (type === 'tool/result' || type === 'tool_result') {
               const data = event?.data || event
-              const callId = String(data?.callId || data?.toolCallId || data?.id || '')
-              const toolName = String(data?.name || data?.toolName || '')
-              const failed = Boolean(data?.failed || data?.isError || data?.ok === false)
-              const startedAt = callId ? toolCallStartTimes.get(callId) : undefined
-              if (callId) toolCallStartTimes.delete(callId)
+              const msg = data?.message && typeof data.message === 'object' ? data.message : null
+              const callId = String(msg?.toolCallId || data?.toolCallId || data?.callId || data?.id || '')
+              const pending = callId ? pendingToolCalls.get(callId) : undefined
+              if (callId) pendingToolCalls.delete(callId)
+              const toolName = String(msg?.toolName || data?.toolName || data?.name || pending?.toolName || '')
+              const failed = Boolean(
+                msg?.isError ||
+                data?.isError ||
+                data?.failed ||
+                data?.error ||
+                data?.ok === false,
+              )
+              const startedAt = pending?.startedAt
               const durationMs = Number.isFinite(Number(data?.durationMs))
                 ? Number(data.durationMs)
                 : startedAt != null
                   ? Math.max(0, Date.now() - startedAt)
                   : undefined
               const errorText = failed
-                ? String(data?.error?.message || data?.error || data?.message || '')
+                ? String(
+                    data?.error?.message ||
+                    data?.error ||
+                    (typeof msg?.content === 'string' ? msg.content : '') ||
+                    (typeof data?.message === 'string' ? data.message : '') ||
+                    '',
+                  )
                 : undefined
               emit({
                 type: 'tool_result',
@@ -1079,7 +1106,7 @@ export class DshBotRunner {
                 toolCallId: callId,
                 name: toolName,
                 toolName,
-                result: data?.result ?? data?.output ?? data?.summary,
+                result: msg?.content ?? data?.result ?? data?.output ?? data?.summary,
                 ...(errorText ? { error: errorText } : {}),
                 failed,
                 ok: !failed,

@@ -573,6 +573,36 @@ try {
                 }
                 return
               }
+              if (text.includes('__REAL_DSH_TOOL_SHAPE__')) {
+                emitCtxEvent('session/event', agent.session, {
+                  type: 'tool/call',
+                  data: {
+                    toolCallId: 'dsh_call_42',
+                    toolName: 'read_project_script',
+                    arguments: '{"episode":1,"detail":true}',
+                  },
+                })
+                emitCtxEvent('session/event', agent.session, {
+                  type: 'tool/result',
+                  data: {
+                    message: {
+                      toolCallId: 'dsh_call_42',
+                      content: '第1集剧本内容',
+                      isError: false,
+                    },
+                  },
+                })
+                emitCtxEvent('agent/stream', {
+                  agent,
+                  frame: { type: 'chunk', chunk: { type: 'text-delta', delta: '[real-dsh-shape] ok' } },
+                })
+                if (idleResolve) {
+                  const r = idleResolve
+                  idleResolve = null
+                  r()
+                }
+                return
+              }
               if (text.includes('__REAL_ASK__')) {
                 realRunner.signalNeedsInput(agentId, {
                   question: '真实插件追问：确认发布？',
@@ -721,7 +751,35 @@ try {
     assert.equal(maxStepsRes.truncated, true)
     assert.ok(maxStepsRes.output.includes('达到步数上限前的输出'))
 
-    ok('真实轨道 A 插件联调：health / 401 鉴权 / execute NDJSON / needs_input / cancel / 后续步骤报错与 maxSteps 透传全部通过')
+    // 4e-4. 真实 dsh 事件结构回归：tool/call 传 arguments JSON 字符串，tool/result 传 message.{toolCallId, content, isError}
+    const capturedToolCalls = []
+    const capturedToolResults = []
+    const realShapeRes = await executeDshBot({
+      botId: TEST_BOT_ID,
+      task: '__REAL_DSH_TOOL_SHAPE__',
+      sessionId: 'sess-real-dsh-tool-shape',
+      jobId: 'job-real-dsh-tool-shape',
+      onToolCall: (frame) => capturedToolCalls.push(frame),
+      onToolResult: (frame) => capturedToolResults.push(frame),
+    })
+    assert.equal(realShapeRes.output, '[real-dsh-shape] ok')
+    assert.equal(capturedToolCalls.length, 1, '应收到 1 条 tool_call 帧')
+    assert.equal(capturedToolCalls[0].callId, 'dsh_call_42')
+    assert.equal(capturedToolCalls[0].toolCallId, 'dsh_call_42')
+    assert.equal(capturedToolCalls[0].toolName, 'read_project_script')
+    assert.deepEqual(capturedToolCalls[0].args, { episode: 1, detail: true })
+    assert.equal(capturedToolResults.length, 1, '应收到 1 条 tool_result 帧')
+    assert.equal(capturedToolResults[0].callId, 'dsh_call_42')
+    assert.equal(capturedToolResults[0].toolCallId, 'dsh_call_42')
+    assert.equal(capturedToolResults[0].toolName, 'read_project_script', 'tool_result 应按 callId 回查到原 toolName')
+    assert.equal(capturedToolResults[0].result, '第1集剧本内容')
+    assert.equal(capturedToolResults[0].ok, true)
+    assert.equal(capturedToolResults[0].failed, false)
+    assert.equal(realShapeRes.toolLogs.length, 1, '下游收集的 toolCalls/toolLogs 数组长度应严格为 1（不翻倍）')
+    assert.equal(realShapeRes.toolLogs[0].name, 'read_project_script')
+    assert.equal(realShapeRes.toolLogs[0].ok, true)
+
+    ok('真实轨道 A 插件联调：health / 401 鉴权 / execute NDJSON / needs_input / cancel / 后续步骤报错与 maxSteps / dsh 工具事件配对全部通过')
 
     // 4f. 动态生效（免重启）：修改 SOUL / model / memoryEnabled / knowledgeBaseIds / skills / mcpServers / workspaceMode
     const dynBotId = 'dyn-hot-reload-bot'

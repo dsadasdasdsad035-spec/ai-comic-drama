@@ -115,11 +115,14 @@ export interface GroupMessageAttachment {
 
 export interface GroupToolCallRecord {
   id?: string
+  callId?: string
   toolCallId?: string
-  name: string
+  name?: string
+  toolName?: string
   status: 'running' | 'success' | 'error'
   args?: unknown
   input?: unknown
+  arguments?: unknown
   result?: unknown
   output?: unknown
   error?: string

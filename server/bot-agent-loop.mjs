@@ -12,7 +12,7 @@ import { readBotMemory } from './bot-memory.mjs'
 import { publishBotEvent } from './bot-event-bus.mjs'
 import { executeDshBot } from './dsh-bots-client.mjs'
 
-export const DEFAULT_MAX_STEPS = 12
+export const DEFAULT_MAX_STEPS = 50
 export const DEFAULT_TOOL_TIMEOUT_MS = 30_000
 export const DEFAULT_MAX_CONTEXT_CHARS = 48_000
 

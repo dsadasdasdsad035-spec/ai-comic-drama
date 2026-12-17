@@ -45,10 +45,28 @@ function formatPayload(value: unknown): string {
   }
 }
 
+function resolveToolName(call: GroupToolCallRecord): string {
+  const raw = call.toolName ?? call.name
+  if (typeof raw === 'string' && raw.trim()) return raw.trim()
+  return 'tool'
+}
+
+function resolveCallId(call: GroupToolCallRecord, fallbackIndex: number): string {
+  const raw = call.callId ?? call.toolCallId ?? call.id
+  if (typeof raw === 'string' && raw.trim()) return raw.trim()
+  return `${resolveToolName(call)}-${fallbackIndex}`
+}
+
 const ToolCallCard: React.FC<{ call: GroupToolCallRecord }> = ({ call }) => {
   const [expanded, setExpanded] = useState(false)
 
-  const inputVal = call.args !== undefined ? call.args : call.input
+  const toolName = resolveToolName(call)
+  const inputVal =
+    call.args !== undefined
+      ? call.args
+      : call.input !== undefined
+        ? call.input
+        : call.arguments
   const outputVal = call.result !== undefined ? call.result : call.output
   const formattedInput = useMemo(() => formatPayload(inputVal), [inputVal])
   const formattedOutput = useMemo(
@@ -76,7 +94,7 @@ const ToolCallCard: React.FC<{ call: GroupToolCallRecord }> = ({ call }) => {
       >
         <span className="bot-traj-tool-left">
           <Wrench size={12} className="bot-traj-tool-ico" />
-          <span className="bot-traj-tool-name bp2-mono">{call.name || 'tool'}</span>
+          <span className="bot-traj-tool-name bp2-mono">{toolName}</span>
         </span>
         <span className="bot-traj-tool-right">
           <span className={`bot-traj-status-badge ${statusMeta.cls}`}>
@@ -129,7 +147,14 @@ export const BotTrajectoryBlock: React.FC<BotTrajectoryBlockProps> = React.memo(
       let errorCount = 0
       let totalDurationMs = 0
       let hasDuration = false
+      const uniqueNames: string[] = []
+      const seenNames = new Set<string>()
       for (const call of safeToolCalls) {
+        const name = resolveToolName(call)
+        if (!seenNames.has(name)) {
+          seenNames.add(name)
+          uniqueNames.push(name)
+        }
         if (call.status === 'running') runningCount += 1
         else if (call.status === 'error') errorCount += 1
         if (typeof call.durationMs === 'number' && Number.isFinite(call.durationMs) && call.durationMs >= 0) {
@@ -144,6 +169,13 @@ export const BotTrajectoryBlock: React.FC<BotTrajectoryBlockProps> = React.memo(
         runningCount > 0
           ? `调用工具中 · ${doneCount}/${total}`
           : `工具调用 · ${total} 项`
+      const previewNames = uniqueNames.slice(0, 3)
+      const extraNameCount = Math.max(0, uniqueNames.length - previewNames.length)
+      const namesPreview =
+        previewNames.length > 0
+          ? `${previewNames.join('、')}${extraNameCount > 0 ? ` +${extraNameCount}` : ''}`
+          : ''
+      const namesTooltip = uniqueNames.join(', ')
       const durationText = hasDuration ? formatDurationMs(totalDurationMs) : ''
       const statusMeta =
         status === 'running'
@@ -151,7 +183,7 @@ export const BotTrajectoryBlock: React.FC<BotTrajectoryBlockProps> = React.memo(
           : status === 'error'
             ? { cls: 'is-error', label: '异常', icon: <XCircle size={12} /> }
             : { cls: 'is-success', label: '成功', icon: <CheckCircle2 size={12} /> }
-      return { title, durationText, statusMeta }
+      return { title, namesPreview, namesTooltip, durationText, statusMeta }
     }, [safeToolCalls])
 
     if (!trimmedReasoning && safeToolCalls.length === 0) {
@@ -203,6 +235,23 @@ export const BotTrajectoryBlock: React.FC<BotTrajectoryBlockProps> = React.memo(
                 </span>
                 <Wrench size={12} className="bot-traj-tool-ico" />
                 <span className="bot-traj-tools-summary-title">{toolsSummary.title}</span>
+                {toolsSummary.namesPreview && (
+                  <span
+                    className="bot-traj-tools-summary-names bp2-mono"
+                    title={toolsSummary.namesTooltip}
+                    style={{
+                      opacity: 0.75,
+                      fontSize: '0.9em',
+                      marginLeft: 6,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      maxWidth: 260,
+                    }}
+                  >
+                    {toolsSummary.namesPreview}
+                  </span>
+                )}
               </span>
               <span className="bot-traj-tools-summary-right">
                 <span className={`bot-traj-status-badge ${toolsSummary.statusMeta.cls}`}>
@@ -218,7 +267,7 @@ export const BotTrajectoryBlock: React.FC<BotTrajectoryBlockProps> = React.memo(
               <div className="bot-traj-tools" role="list" aria-label="工具调用记录">
                 {safeToolCalls.map((call, idx) => (
                   <ToolCallCard
-                    key={call.toolCallId || call.id || `${call.name}-${idx}`}
+                    key={resolveCallId(call, idx)}
                     call={call}
                   />
                 ))}

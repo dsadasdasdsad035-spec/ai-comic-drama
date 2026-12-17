@@ -649,18 +649,28 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
           p.toolCall && typeof p.toolCall === 'object'
             ? (p.toolCall as Record<string, unknown>)
             : p
-        const toolCallId = String(rawCall.toolCallId || rawCall.id || `tc-${Date.now()}`)
-        const name = String(rawCall.name || 'tool')
-        const args = rawCall.args !== undefined ? rawCall.args : rawCall.input
+        const callId = String(rawCall.callId ?? rawCall.toolCallId ?? rawCall.id ?? `tc-${Date.now()}`)
+        const toolName = String(rawCall.toolName ?? rawCall.name ?? 'tool')
+        const args =
+          rawCall.args !== undefined
+            ? rawCall.args
+            : rawCall.input !== undefined
+              ? rawCall.input
+              : rawCall.arguments
         setStreamingDraft((prev) => {
           const existing = prev?.toolCalls || []
           const idx = existing.findIndex(
-            (c) => (c.toolCallId && c.toolCallId === toolCallId) || (c.id && c.id === toolCallId),
+            (c) =>
+              (c.callId && c.callId === callId) ||
+              (c.toolCallId && c.toolCallId === callId) ||
+              (c.id && c.id === callId),
           )
           const nextCall: GroupToolCallRecord = {
-            id: toolCallId,
-            toolCallId,
-            name,
+            id: callId,
+            callId,
+            toolCallId: callId,
+            name: toolName,
+            toolName,
             status: 'running',
             ...(args !== undefined ? { args } : {}),
             startedAt: new Date().toISOString(),
@@ -686,8 +696,8 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
           p.toolCall && typeof p.toolCall === 'object'
             ? (p.toolCall as Record<string, unknown>)
             : p
-        const toolCallId = String(rawRes.toolCallId || rawRes.id || '')
-        const name = String(rawRes.name || 'tool')
+        const callId = String(rawRes.callId ?? rawRes.toolCallId ?? rawRes.id ?? '')
+        const toolName = String(rawRes.toolName ?? rawRes.name ?? 'tool')
         const result = rawRes.result !== undefined ? rawRes.result : rawRes.output
         const errorText = typeof rawRes.error === 'string' ? rawRes.error : undefined
         const durationMs = typeof rawRes.durationMs === 'number' ? rawRes.durationMs : undefined
@@ -701,13 +711,16 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
 
         setStreamingDraft((prev) => {
           const existing = prev?.toolCalls || []
-          const idx = existing.findIndex(
-            (c) =>
-              (toolCallId && (c.toolCallId === toolCallId || c.id === toolCallId)) ||
-              (!toolCallId && c.name === name && c.status === 'running'),
-          )
+          const idx = existing.findIndex((c) => {
+            if (callId) {
+              return c.callId === callId || c.toolCallId === callId || c.id === callId
+            }
+            const existingName = c.toolName ?? c.name ?? ''
+            return existingName === toolName && c.status === 'running'
+          })
           const patch: Partial<GroupToolCallRecord> = {
             status,
+            ...(toolName && toolName !== 'tool' ? { name: toolName, toolName } : {}),
             ...(result !== undefined ? { result } : {}),
             ...(errorText ? { error: errorText } : {}),
             ...(durationMs !== undefined ? { durationMs } : {}),
@@ -719,9 +732,11 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
               : [
                   ...existing,
                   {
-                    id: toolCallId || `tc-${Date.now()}`,
-                    toolCallId: toolCallId || undefined,
-                    name,
+                    id: callId || `tc-${Date.now()}`,
+                    callId: callId || undefined,
+                    toolCallId: callId || undefined,
+                    name: toolName,
+                    toolName,
                     status,
                     ...(result !== undefined ? { result } : {}),
                     ...(errorText ? { error: errorText } : {}),
