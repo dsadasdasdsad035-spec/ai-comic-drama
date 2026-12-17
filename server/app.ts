@@ -5826,7 +5826,7 @@ export function createAppHandler({ root }: { root: string }) {
               } catch {
                 payload = { raw: rawBody }
               }
-              const result = await handleBotConnectorEvent({
+              const result: any = await handleBotConnectorEvent({
                 connectorId: parts[0],
                 eventName: String(req.headers['x-github-event'] || req.headers['x-connector-event'] || ''),
                 headers: req.headers,
@@ -5834,7 +5834,11 @@ export function createAppHandler({ root }: { root: string }) {
                 payload,
               })
               res.statusCode = result.statusCode || (result.ok ? 200 : 400)
-              res.end(JSON.stringify(result))
+              if (result.rawResponse && typeof result.rawResponse === 'object') {
+                res.end(JSON.stringify(result.rawResponse))
+              } else {
+                res.end(JSON.stringify(result))
+              }
               return
             }
             res.statusCode = 405

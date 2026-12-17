@@ -356,13 +356,38 @@ registerConnectorProvider('feishu', {
     if (rawType.includes('message')) eventType = 'feishu.message.received'
     else if (rawType.includes('card') || payload?.action?.value) eventType = 'feishu.approval.responded'
     else eventType = `feishu.${rawType.replace(/[^a-zA-Z0-9._-]/g, '_')}`
+
+    let messageText = ''
+    const rawContent = payload?.event?.message?.content
+    if (typeof rawContent === 'string' && rawContent.trim()) {
+      try {
+        const parsed = JSON.parse(rawContent)
+        if (parsed && typeof parsed === 'object' && typeof parsed.text === 'string') {
+          messageText = parsed.text
+        } else {
+          messageText = rawContent
+        }
+      } catch {
+        messageText = rawContent
+      }
+    } else if (rawContent && typeof rawContent === 'object' && typeof rawContent.text === 'string') {
+      messageText = rawContent.text
+    }
+
+    const actor =
+      payload?.event?.sender?.sender_id?.open_id ||
+      payload?.event?.sender?.open_id ||
+      payload?.open_id ||
+      ''
+
     return {
       eventType,
       summary:
-        payload?.event?.message?.content ||
+        messageText ||
         payload?.action?.value?.answer ||
         `Feishu ${rawType}`,
-      actor: payload?.event?.sender?.sender_id?.open_id || payload?.open_id || '',
+      actor,
+      channel: payload?.event?.message?.chat_id || '',
       raw: payload,
     }
   },
@@ -682,6 +707,22 @@ export async function handleBotConnectorEvent({
     const valid = impl.verifyWebhook({ credentials: creds, rawBody: rawStr, headers })
     if (!valid) {
       return { ok: false, statusCode: 401, error: '连接器 Webhook 签名校验失败' }
+    }
+  }
+
+  // 飞书事件订阅 URL 校验握手（url_verification）
+  if (
+    row.provider === 'feishu' &&
+    payload &&
+    typeof payload === 'object' &&
+    payload.type === 'url_verification' &&
+    typeof payload.challenge === 'string'
+  ) {
+    return {
+      ok: true,
+      statusCode: 200,
+      challenge: payload.challenge,
+      rawResponse: { challenge: payload.challenge },
     }
   }
 

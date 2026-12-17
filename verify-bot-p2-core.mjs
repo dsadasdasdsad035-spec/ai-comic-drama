@@ -352,6 +352,76 @@ async function run() {
   assert.equal(approvalCallbackRes.approval.result.ok, true)
   ok('Connector 外部审批回调自动唤醒挂起 Delegation 正常')
 
+  // 飞书 url_verification challenge 握手 & v2 im.message.receive_v1 事件解析
+  upsertBotConnector({
+    id: 'conn-fs-verify',
+    provider: 'feishu',
+    name: '飞书事件订阅测试',
+    enabled: true,
+  })
+  const fsChallengePayload = { type: 'url_verification', challenge: 'feishu-challenge-xyz' }
+  const fsChallengeRes = await handleBotConnectorEvent({
+    connectorId: 'conn-fs-verify',
+    rawBody: JSON.stringify(fsChallengePayload),
+    payload: fsChallengePayload,
+  })
+  assert.equal(fsChallengeRes.ok, true)
+  assert.equal(fsChallengeRes.statusCode, 200)
+  assert.equal(fsChallengeRes.challenge, 'feishu-challenge-xyz')
+  assert.deepEqual(fsChallengeRes.rawResponse, { challenge: 'feishu-challenge-xyz' })
+
+  const fsMsgPayload = {
+    schema: '2.0',
+    header: {
+      event_id: 'ev_fs_001',
+      event_type: 'im.message.receive_v1',
+    },
+    event: {
+      sender: {
+        sender_id: { open_id: 'ou_test_open_id_001' },
+      },
+      message: {
+        chat_id: 'oc_chat_001',
+        message_type: 'text',
+        content: JSON.stringify({ text: '你好，帮我生成分镜' }),
+      },
+    },
+  }
+  const fsMsgRes = await handleBotConnectorEvent({
+    connectorId: 'conn-fs-verify',
+    rawBody: JSON.stringify(fsMsgPayload),
+    payload: fsMsgPayload,
+  })
+  assert.equal(fsMsgRes.ok, true)
+  assert.equal(fsMsgRes.event.eventType, 'feishu.message.received')
+  assert.equal(fsMsgRes.event.payload.summary, '你好，帮我生成分镜')
+  assert.equal(fsMsgRes.event.payload.actor, 'ou_test_open_id_001')
+  assert.equal(fsMsgRes.event.payload.channel, 'oc_chat_001')
+
+  // 通过真实 HTTP 路由验证飞书 url_verification 返回纯 { challenge } JSON
+  const fsHttpServer = http.createServer((req, res) => {
+    middleware(req, res, () => {
+      res.statusCode = 404
+      res.end('not found')
+    })
+  })
+  await new Promise((resolve) => fsHttpServer.listen(0, '127.0.0.1', resolve))
+  const fsPort = fsHttpServer.address().port
+  try {
+    const httpChallengeResp = await fetch(`http://127.0.0.1:${fsPort}/api/bots/connectors/conn-fs-verify/events`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'url_verification', challenge: 'http-challenge-999' }),
+    })
+    assert.equal(httpChallengeResp.status, 200)
+    const httpChallengeJson = await httpChallengeResp.json()
+    assert.deepEqual(httpChallengeJson, { challenge: 'http-challenge-999' })
+  } finally {
+    await new Promise((resolve) => fsHttpServer.close(resolve))
+  }
+  assert.equal(deleteBotConnector('conn-fs-verify'), true)
+  ok('飞书 url_verification 握手（HTTP 200）与 v2 im.message.receive_v1 文本/open_id 解析正常')
+
   assert.equal(deleteBotConnector('conn-fs-1'), true)
   assert.equal(getBotConnector('conn-fs-1'), null)
   ok('Connector 删除正常')
