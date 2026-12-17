@@ -41,7 +41,7 @@ const { createBotGroup, sendBotGroupMessage } = await import('./server/bot-group
 const { subscribeBotEvents } = await import('./server/bot-event-bus.mjs')
 const { listAllExperts, createCustomExpert, updateCustomExpert, deleteCustomExpert } = await import('./server/experts.mjs')
 const { writeBotMemory } = await import('./server/bot-memory.mjs')
-const { DshBotRunner, resolveBotModelSelection } = await import('./server/dsh-plugins/bots-runtime/dsh-runner.mjs')
+const { DshBotRunner, resolveBotModelSelection, resolveBotPreset, computeBotConfigHash } = await import('./server/dsh-plugins/bots-runtime/dsh-runner.mjs')
 const { registerInternalBotRoutes } = await import('./server/dsh-plugins/bots-runtime/internal-routes.mjs')
 const { registerOrchestrationTools } = await import('./server/dsh-plugins/bots-runtime/tool-registrations.mjs')
 
@@ -502,6 +502,7 @@ try {
         }
         const record = {
           sessionId: agentId,
+          preset: opts?.preset,
           agentOptions: { ...(opts?.agentOptions || {}) },
           meta: { ...(opts?.meta || {}) },
           getSystemPrompt: () => (typeof capturedSystemPromptFn === 'function' ? capturedSystemPromptFn() : ''),
@@ -1161,6 +1162,61 @@ try {
         await new Promise((resolve) => chatMockServer.close(resolve))
       }
       ok('list_bot_chats / read_bot_chat 注册与工具桥转发回归通过')
+
+      // 9. Preset 显式传递回归：普通 Bot 显式传 "standard" 隔绝 selectedDefault，显式 preset 与 Blender 专家保留专属 preset
+      assert.equal(resolveBotPreset('expert-omni', {}), 'standard')
+      assert.equal(resolveBotPreset('custom-bot-1', {}), 'standard')
+      assert.equal(resolveBotPreset('expert-blender', {}), 'expert-expert-blender')
+      assert.equal(resolveBotPreset('custom-bot-1', { preset: 'expert-custom-3d' }), 'expert-custom-3d')
+      assert.notEqual(
+        computeBotConfigHash({ name: 'A' }, 'sys', 'custom-bot-1'),
+        computeBotConfigHash({ name: 'A', preset: 'expert-custom-3d' }, 'sys', 'custom-bot-1'),
+        'preset 变更应触发 computeBotConfigHash 变化',
+      )
+
+      const presetBeforeCount = createdAgents.length
+      await executeDshBot({
+        botId: 'general-bot-preset-check',
+        botConfig: { name: '通用助手' },
+        task: '检查默认 preset',
+        sessionId: 'sess-preset-general',
+        jobId: 'job-preset-general',
+      })
+      const generalAgentRecord = createdAgents[presetBeforeCount]
+      assert.equal(
+        generalAgentRecord?.preset,
+        'standard',
+        `普通 Bot 应显式传入通用 preset "standard"，实际: ${String(generalAgentRecord?.preset)}`,
+      )
+
+      await executeDshBot({
+        botId: 'custom-preset-bot',
+        botConfig: { name: '专属预设助手', preset: 'expert-custom-special' },
+        task: '检查显式 preset',
+        sessionId: 'sess-preset-custom',
+        jobId: 'job-preset-custom',
+      })
+      const customPresetRecord = createdAgents[presetBeforeCount + 1]
+      assert.equal(
+        customPresetRecord?.preset,
+        'expert-custom-special',
+        `显式配置 preset 的 Bot 应保留其专属 preset，实际: ${String(customPresetRecord?.preset)}`,
+      )
+
+      await executeDshBot({
+        botId: 'expert-blender',
+        botConfig: { name: 'Blender 专家' },
+        task: '检查 Blender 专家 preset',
+        sessionId: 'sess-preset-blender',
+        jobId: 'job-preset-blender',
+      })
+      const blenderPresetRecord = createdAgents[presetBeforeCount + 2]
+      assert.equal(
+        blenderPresetRecord?.preset,
+        'expert-expert-blender',
+        `Blender 专家 Bot 应使用 expert-expert-blender，实际: ${String(blenderPresetRecord?.preset)}`,
+      )
+      ok('Preset 隔离回归：普通 Bot 显式传 standard，显式 preset 与 Blender 专家保留专属 preset，且纳入 configHash')
     } finally {
       try {
         deleteCustomExpert(dynBotId)

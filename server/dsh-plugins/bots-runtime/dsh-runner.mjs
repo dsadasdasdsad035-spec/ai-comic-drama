@@ -7,6 +7,29 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 const DEFAULT_MAX_STEPS = 50
+const DEFAULT_GENERIC_PRESET = 'standard'
+const BLENDER_EXPERT_PRESET = 'expert-expert-blender'
+
+/**
+ * 解析 Bot 在 dsh 宿主中使用的 preset：
+ * - 若 botConfig.preset 显式配置了专属 preset，则使用该值；
+ * - 若 botId / botConfig.botId 明确为 Blender 专家，则使用 expert-expert-blender；
+ * - 其余所有通用/自定义 Bot 统一显式使用 "standard"，彻底隔绝工作台 UI selectedDefault 污染。
+ */
+export function resolveBotPreset(botId = '', botConfig = {}) {
+  const explicitPreset = String(botConfig?.preset || '').trim()
+  if (explicitPreset) return explicitPreset
+
+  const rawId = String(botId || botConfig?.botId || botConfig?.id || '').trim().toLowerCase()
+  if (
+    rawId === 'expert-blender' ||
+    rawId === 'expert-expert-blender' ||
+    rawId === 'blender'
+  ) {
+    return BLENDER_EXPERT_PRESET
+  }
+  return DEFAULT_GENERIC_PRESET
+}
 
 /** 从 dsh 宿主服务或 studio-default.json 解析默认模型选择（provider + model） */
 function resolveDefaultModelSelection(ctx) {
@@ -339,9 +362,10 @@ function resolveConfiguredWorkspaceMode(botConfig = {}) {
 }
 
 /** 计算 Bot 运行时配置指纹，任一关键字段变更时触发 session 缓存失效并重建 */
-export function computeBotConfigHash(botConfig = {}, systemSectionText = '') {
+export function computeBotConfigHash(botConfig = {}, systemSectionText = '', botId = '') {
   const payload = {
     name: String(botConfig?.name || ''),
+    preset: resolveBotPreset(botId || botConfig?.botId || botConfig?.id || '', botConfig),
     provider: String(botConfig?.provider || ''),
     model: resolveConfiguredModel(botConfig),
     maxTokens: Number.isFinite(Number(botConfig?.maxTokens)) ? Number(botConfig.maxTokens) : null,
@@ -580,9 +604,10 @@ export class DshBotRunner {
    *    仍不可复用则追加短唯一后缀 `${dshSessionId}::${Date.now().toString(36)}-${seq++}` 创建新 session，
    *    并返回实际生效的 `dshSessionId`。
    */
-  async createAgentHandleSafely({ dshSessionId, agentOptions, signal, meta, setup }) {
+  async createAgentHandleSafely({ dshSessionId, preset, agentOptions, signal, meta, setup }) {
     const isAlreadyExistsError = (err) => /already exists/i.test(String(err?.message || err || ''))
-    const baseOpts = { agentOptions, signal, meta, setup }
+    const resolvedPreset = String(preset || '').trim() || DEFAULT_GENERIC_PRESET
+    const baseOpts = { preset: resolvedPreset, agentOptions, signal, meta, setup }
 
     // 1. 先尝试复用已有 session
     const existingSession = await this.tryGetDshSession(dshSessionId)
@@ -787,7 +812,8 @@ export class DshBotRunner {
     this.activeJobs.set(jobId, jobEntry)
 
     const systemSectionText = buildBotSystemSections(botId, botConfig, params?.context)
-    const configHash = computeBotConfigHash(botConfig, systemSectionText)
+    const resolvedPreset = resolveBotPreset(botId, botConfig)
+    const configHash = computeBotConfigHash(botConfig, systemSectionText, botId)
     const dshSessionId = `${sessionId}::${configHash.slice(0, 8)}`
     let activeDshSessionId = dshSessionId
     const sessionCacheKey = `${botId}::${sessionId}`
@@ -835,6 +861,7 @@ export class DshBotRunner {
 
         const created = await this.createAgentHandleSafely({
           dshSessionId,
+          preset: resolvedPreset,
           agentOptions,
           signal: abortController.signal,
           meta: {
