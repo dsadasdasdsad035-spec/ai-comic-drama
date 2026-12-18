@@ -20,6 +20,7 @@ import { getExpert, listAllExperts } from './experts.mjs'
 import { listBotSessionMessages, listBotSessions } from './bot-direct-chat.mjs'
 import { callMcpTool, listMcpToolsForBot } from './mcp-hub.mjs'
 import { cancelBotJob, delegateToBot, getBotJob, listBotJobs, replyToDelegatedTask, runBotDag, startBotJob } from './bot-orchestrator.mjs'
+import { openOrchGate, postOrchMessage } from './orch-engine.mjs'
 import { appendBotMemory, forgetBotMemory, readBotMemory, readBotMemoryTopic, searchBotMemory } from './bot-memory.mjs'
 import {
   addBotItemComment,
@@ -665,6 +666,38 @@ export const BRIDGE_EXTRA_BOT_TOOLS = [
         },
       },
       {
+        name: "open_decision_gate",
+        description: "在 Orchestration Run 的指定任务节点上主动开启 Decision Gate，精准卡住当前分支等待拍板并广播 orch.updated 事件",
+        parameters: {
+          type: "object",
+          properties: {
+            runId: { type: "string", description: "所属编排 Run ID" },
+            taskId: { type: "string", description: "要阻塞的任务节点 ID" },
+            title: { type: "string", description: "决策门标题" },
+            question: { type: "string", description: "需要拍板的问题" },
+            options: { type: "array", description: "可选决策选项列表", items: {} },
+            deadlineMs: { type: "number", description: "可选超时毫秒数" },
+          },
+          required: ["runId", "taskId", "title", "question"],
+        },
+      },
+      {
+        name: "post_orch_message",
+        description: "向 Orchestration Run 收件箱发送异步消息（question / escalation / status）并广播 orch.updated 事件",
+        parameters: {
+          type: "object",
+          properties: {
+            runId: { type: "string", description: "所属编排 Run ID" },
+            taskId: { type: "string", description: "可选关联任务节点 ID" },
+            type: { type: "string", enum: ["question", "escalation", "status"], description: "消息类型" },
+            priority: { type: "string", enum: ["normal", "high", "urgent"], description: "可选优先级，默认 normal" },
+            content: { type: "string", description: "可选文本消息内容" },
+            payload: { type: "object", description: "可选结构化载荷" },
+          },
+          required: ["runId", "type"],
+        },
+      },
+      {
         name: "run_bot_dag",
         description: "按任务 DAG 依赖图并发调度多个子 Bot 协作执行，自动把上游输出传给下游",
         parameters: {
@@ -1120,6 +1153,93 @@ export class StudioToolBridge {
     }
     if (resolvedName === "cancel_bot_job") {
       return cancelBotJob(args?.jobId)
+    }
+    if (resolvedName === "open_decision_gate") {
+      const runId = String(args?.runId || "").trim()
+      const taskId = String(args?.taskId || "").trim()
+      const title = String(args?.title || "").trim()
+      const question = String(args?.question || "").trim()
+      if (!runId || !taskId) {
+        return { ok: false, error: "open_decision_gate 缺少 runId 或 taskId" }
+      }
+      const deadlineMs = Number(args?.deadlineMs)
+      const deadlineAt = Number.isFinite(deadlineMs) && deadlineMs > 0
+        ? new Date(Date.now() + deadlineMs).toISOString()
+        : (args?.deadlineAt || null)
+      const senderBotId = String(args?.senderBotId || dynamicSessionBotId || expertId || "").trim()
+      try {
+        const opened = openOrchGate({
+          runId,
+          taskId,
+          title: title || question || "决策审批",
+          question,
+          options: Array.isArray(args?.options) ? args.options : [],
+          deadlineAt,
+          senderBotId,
+        })
+        publishBotEvent({
+          eventType: "orch.updated",
+          itemId: opened.run?.itemId ?? null,
+          sessionId: String(sessionId || "").trim(),
+          persist: false,
+          payload: {
+            runId: opened.run.id,
+            reason: "gate_opened",
+            gateId: opened.gate.id,
+            gateStatus: opened.gate.status,
+            taskId: opened.task.id,
+            taskStatus: opened.task.status,
+            run: opened.run,
+            status: opened.run.status,
+          },
+        })
+        return { ok: true, gate: opened.gate, task: opened.task, run: opened.run }
+      } catch (e) {
+        return { ok: false, error: e?.message || String(e) }
+      }
+    }
+    if (resolvedName === "post_orch_message") {
+      const runId = String(args?.runId || "").trim()
+      const type = String(args?.type || "status").trim()
+      if (!runId) {
+        return { ok: false, error: "post_orch_message 缺少 runId" }
+      }
+      const allowedTypes = new Set(["question", "escalation", "status"])
+      if (!allowedTypes.has(type)) {
+        return { ok: false, error: "post_orch_message 仅支持 type: question | escalation | status" }
+      }
+      const basePayload = args?.payload && typeof args.payload === "object" ? { ...args.payload } : {}
+      if (args?.content != null && String(args.content).trim() !== "") {
+        const text = String(args.content)
+        if (basePayload.content === undefined) basePayload.content = text
+        if (basePayload.summary === undefined) basePayload.summary = text
+      }
+      const senderBotId = String(args?.senderBotId || dynamicSessionBotId || expertId || "").trim()
+      try {
+        const message = postOrchMessage({
+          runId,
+          taskId: args?.taskId ? String(args.taskId).trim() : null,
+          type,
+          priority: String(args?.priority || "normal").trim(),
+          senderBotId,
+          payload: basePayload,
+        })
+        publishBotEvent({
+          eventType: "orch.updated",
+          sessionId: String(sessionId || "").trim(),
+          persist: false,
+          payload: {
+            runId,
+            reason: "message_posted",
+            messageId: message.id,
+            messageType: message.type,
+            taskId: message.taskId ?? null,
+          },
+        })
+        return { ok: true, message }
+      } catch (e) {
+        return { ok: false, error: e?.message || String(e) }
+      }
     }
     if (resolvedName === "run_bot_dag") {
       return runBotDag({

@@ -31,6 +31,7 @@ import type {
 } from './botTaskTypes'
 import NeedsYouCard from './NeedsYouCard'
 import DispatchLiveDrawer from './DispatchLiveDrawer'
+import OrchRunPanel from './OrchRunPanel'
 import './taskCenterOrca.css'
 
 export interface ItemDetailDrawerProps {
@@ -981,6 +982,11 @@ export default function ItemDetailDrawer({
                 }}
               />
             </section>
+          )}
+
+          {/* 2.5 Orchestration 持久编排视图（无关联 Run 时静默返回 null） */}
+          {item && (
+            <OrchRunPanel itemId={item.id} onOpenDispatch={(jobId) => setLiveJobId(jobId)} />
           )}
 
           {/* 3. DAG / 子任务执行看板 */}

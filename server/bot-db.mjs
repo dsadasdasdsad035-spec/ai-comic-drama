@@ -283,6 +283,86 @@ function initSchema(db) {
       created_at      TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_bot_direct_messages_session ON bot_direct_messages(session_id, id ASC);
+
+    CREATE TABLE IF NOT EXISTS orch_runs (
+      id                  TEXT PRIMARY KEY,
+      item_id             INTEGER DEFAULT NULL,
+      group_id            TEXT NOT NULL DEFAULT '',
+      coordinator_bot_id  TEXT NOT NULL DEFAULT '',
+      objective           TEXT NOT NULL DEFAULT '',
+      status              TEXT NOT NULL DEFAULT 'running'
+                          CHECK (status IN ('running', 'blocked', 'completed', 'failed', 'cancelled')),
+      consumer_generation INTEGER NOT NULL DEFAULT 1,
+      created_at          TEXT NOT NULL,
+      updated_at          TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_orch_runs_item ON orch_runs(item_id, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_orch_runs_group ON orch_runs(group_id, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_orch_runs_status ON orch_runs(status, updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS orch_tasks (
+      id                  TEXT PRIMARY KEY,
+      run_id              TEXT NOT NULL REFERENCES orch_runs(id) ON DELETE CASCADE,
+      task_key            TEXT NOT NULL,
+      title               TEXT NOT NULL DEFAULT '',
+      bot_id              TEXT NOT NULL DEFAULT '',
+      prompt              TEXT NOT NULL DEFAULT '',
+      depends_on_json     TEXT NOT NULL DEFAULT '[]',
+      status              TEXT NOT NULL DEFAULT 'pending'
+                          CHECK (status IN ('pending', 'ready', 'dispatched', 'blocked', 'completed', 'failed', 'circuit_broken')),
+      active_dispatch_id  TEXT DEFAULT NULL,
+      attempt_count       INTEGER NOT NULL DEFAULT 0,
+      max_attempts        INTEGER NOT NULL DEFAULT 3,
+      result              TEXT NOT NULL DEFAULT '',
+      error               TEXT NOT NULL DEFAULT '',
+      last_heartbeat_at   TEXT DEFAULT NULL,
+      created_at          TEXT NOT NULL,
+      updated_at          TEXT NOT NULL,
+      UNIQUE(run_id, task_key)
+    );
+    CREATE INDEX IF NOT EXISTS idx_orch_tasks_run ON orch_tasks(run_id, created_at ASC);
+    CREATE INDEX IF NOT EXISTS idx_orch_tasks_status ON orch_tasks(status, last_heartbeat_at);
+
+    CREATE TABLE IF NOT EXISTS orch_gates (
+      id                  TEXT PRIMARY KEY,
+      run_id              TEXT NOT NULL REFERENCES orch_runs(id) ON DELETE CASCADE,
+      task_id             TEXT NOT NULL REFERENCES orch_tasks(id) ON DELETE CASCADE,
+      title               TEXT NOT NULL DEFAULT '',
+      question            TEXT NOT NULL DEFAULT '',
+      options_json        TEXT NOT NULL DEFAULT '[]',
+      status              TEXT NOT NULL DEFAULT 'pending'
+                          CHECK (status IN ('pending', 'resolved', 'timeout')),
+      resolution          TEXT NOT NULL DEFAULT '',
+      resolved_by         TEXT NOT NULL DEFAULT '',
+      deadline_at         TEXT DEFAULT NULL,
+      created_at          TEXT NOT NULL,
+      updated_at          TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_orch_gates_run ON orch_gates(run_id, created_at ASC);
+    CREATE INDEX IF NOT EXISTS idx_orch_gates_task ON orch_gates(task_id, status);
+    CREATE INDEX IF NOT EXISTS idx_orch_gates_status_deadline ON orch_gates(status, deadline_at);
+
+    CREATE TABLE IF NOT EXISTS orch_messages (
+      id                  TEXT PRIMARY KEY,
+      run_id              TEXT NOT NULL REFERENCES orch_runs(id) ON DELETE CASCADE,
+      task_id             TEXT DEFAULT NULL,
+      dispatch_id         TEXT DEFAULT NULL,
+      type                TEXT NOT NULL
+                          CHECK (type IN ('worker_done', 'heartbeat', 'escalation', 'question', 'decision_gate', 'status')),
+      priority            TEXT NOT NULL DEFAULT 'normal'
+                          CHECK (priority IN ('normal', 'high', 'urgent')),
+      sender_bot_id       TEXT NOT NULL DEFAULT '',
+      recipient_bot_id    TEXT NOT NULL DEFAULT '',
+      payload_json        TEXT NOT NULL DEFAULT '{}',
+      delivery_status     TEXT NOT NULL DEFAULT 'outstanding'
+                          CHECK (delivery_status IN ('outstanding', 'acknowledged', 'fenced')),
+      consumer_generation INTEGER NOT NULL DEFAULT 1,
+      created_at          TEXT NOT NULL,
+      acked_at            TEXT DEFAULT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_orch_messages_run ON orch_messages(run_id, created_at ASC);
+    CREATE INDEX IF NOT EXISTS idx_orch_messages_delivery ON orch_messages(run_id, delivery_status, consumer_generation);
+    CREATE INDEX IF NOT EXISTS idx_orch_messages_task_type ON orch_messages(task_id, dispatch_id, type);
   `)
   try {
     db.exec("ALTER TABLE bot_triggers ADD COLUMN timezone TEXT NOT NULL DEFAULT ''")
@@ -2489,4 +2569,114 @@ export function deleteBotDelegationsByBot(botId) {
   const db = getBotDb()
   const info = db.prepare('DELETE FROM bot_delegations WHERE bot_id = ?').run(bid)
   return Number(info.changes || 0)
+}
+
+// ============================================================================
+// Orchestration 状态机持久化映射与事务辅助
+// ============================================================================
+
+export function mapOrchRunRow(row) {
+  if (!row) return null
+  return {
+    id: String(row.id),
+    itemId: row.item_id == null ? null : Number(row.item_id),
+    groupId: String(row.group_id || ''),
+    coordinatorBotId: String(row.coordinator_bot_id || ''),
+    objective: String(row.objective || ''),
+    status: String(row.status || 'running'),
+    consumerGeneration: Number(row.consumer_generation ?? 1),
+    createdAt: String(row.created_at || ''),
+    updatedAt: String(row.updated_at || ''),
+  }
+}
+
+export function mapOrchTaskRow(row) {
+  if (!row) return null
+  const deps = safeJsonParse(row.depends_on_json, [])
+  return {
+    id: String(row.id),
+    runId: String(row.run_id),
+    taskKey: String(row.task_key),
+    title: String(row.title || ''),
+    botId: String(row.bot_id || ''),
+    prompt: String(row.prompt || ''),
+    dependsOn: Array.isArray(deps) ? deps.map((d) => String(d)) : [],
+    status: String(row.status || 'pending'),
+    activeDispatchId: row.active_dispatch_id == null ? null : String(row.active_dispatch_id),
+    attemptCount: Number(row.attempt_count ?? 0),
+    maxAttempts: Number(row.max_attempts ?? 3),
+    result: String(row.result || ''),
+    error: String(row.error || ''),
+    lastHeartbeatAt: row.last_heartbeat_at == null ? null : String(row.last_heartbeat_at),
+    createdAt: String(row.created_at || ''),
+    updatedAt: String(row.updated_at || ''),
+  }
+}
+
+export function mapOrchGateRow(row) {
+  if (!row) return null
+  const opts = safeJsonParse(row.options_json, [])
+  return {
+    id: String(row.id),
+    runId: String(row.run_id),
+    taskId: String(row.task_id),
+    title: String(row.title || ''),
+    question: String(row.question || ''),
+    options: Array.isArray(opts) ? opts : [],
+    status: String(row.status || 'pending'),
+    resolution: String(row.resolution || ''),
+    resolvedBy: String(row.resolved_by || ''),
+    deadlineAt: row.deadline_at == null ? null : String(row.deadline_at),
+    createdAt: String(row.created_at || ''),
+    updatedAt: String(row.updated_at || ''),
+  }
+}
+
+export function mapOrchMessageRow(row) {
+  if (!row) return null
+  const payload = safeJsonParse(row.payload_json, {})
+  return {
+    id: String(row.id),
+    runId: String(row.run_id),
+    taskId: row.task_id == null ? null : String(row.task_id),
+    dispatchId: row.dispatch_id == null ? null : String(row.dispatch_id),
+    type: String(row.type || 'status'),
+    priority: String(row.priority || 'normal'),
+    senderBotId: String(row.sender_bot_id || ''),
+    recipientBotId: String(row.recipient_bot_id || ''),
+    payload: payload && typeof payload === 'object' ? payload : {},
+    deliveryStatus: String(row.delivery_status || 'outstanding'),
+    consumerGeneration: Number(row.consumer_generation ?? 1),
+    createdAt: String(row.created_at || ''),
+    ackedAt: row.acked_at == null ? null : String(row.acked_at),
+  }
+}
+
+let activeTxDepth = 0
+
+export function withBotDbTransaction(fn) {
+  const db = getBotDb()
+  const isOuter = activeTxDepth === 0
+  activeTxDepth += 1
+  if (isOuter) {
+    db.exec('BEGIN IMMEDIATE')
+  }
+  try {
+    const res = fn(db)
+    if (isOuter) {
+      db.exec('COMMIT')
+    }
+    return res
+  } catch (err) {
+    if (isOuter) {
+      try {
+        db.exec('ROLLBACK')
+      } catch {
+        // ignore rollback error
+      }
+    }
+    throw err
+  } finally {
+    activeTxDepth -= 1
+  }
 }

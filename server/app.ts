@@ -344,7 +344,9 @@ import { clearBotGroupMessages, createBotGroup, deleteBotGroup, getBotGroup, lis
 import { clearAllBotSessions, deleteBotSession, listBotSessionMessages, listBotSessions, sendBotHomeMessage, startNewBotHomeChat } from './bot-direct-chat.mjs'
 // @ts-ignore 宿主 .mjs
 // @ts-ignore
-import { cancelBotJob, getBotJob, getBotJobDetail, initBotOrchestrator, listBotJobs, replyToDelegatedTask, retryBotJob, startBotJob } from './bot-orchestrator.mjs'
+import { cancelBotJob, getBotJob, getBotJobDetail, initBotOrchestrator, listBotJobs, replyToDelegatedTask, resumeOrchRun, resumePendingOrchRuns, retryAndDispatchOrchTask, retryBotJob, startBotJob, startOrchPatrol, stopOrchPatrol } from './bot-orchestrator.mjs'
+// @ts-ignore 宿主 .mjs
+import { getOrchRunDetail, listOrchRuns, resolveOrchGate } from './orch-engine.mjs'
 // @ts-ignore 宿主 .mjs
 import { addBotItemComment, createBotItem, getBotItem, listBotDelegations, listBotItemComments, listBotItems, markBotItemSeen, reassignBotItem, updateBotItem, upsertBotItemLinks } from './bot-db.mjs'
 // @ts-ignore 宿主 .mjs
@@ -3394,12 +3396,23 @@ export function runServerStartupTasks(root: string) {
   } catch {
     /* 启动引导失败不阻塞主服务 */
   }
+  try {
+    startOrchPatrol()
+    resumePendingOrchRuns()
+  } catch {
+    /* 编排巡检与续推引导失败不阻塞主服务 */
+  }
 }
 
 /** 退出前释放渲染作业与草稿 */
 export function runServerShutdownTasks() {
   shutdownRenderJobs()
   discardAllDrafts()
+  try {
+    stopOrchPatrol()
+  } catch {
+    /* ignore */
+  }
   try {
     void stopAllFeishuWsBridges().catch(() => {})
   } catch {
@@ -6004,6 +6017,119 @@ export function createAppHandler({ root }: { root: string }) {
           } catch (e: any) {
             res.statusCode = 400
             res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+
+        // === Orchestration 持久状态机 REST API ===
+        if (url === '/api/bots/orch' || url.startsWith('/api/bots/orch/')) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const subPath =
+              url === '/api/bots/orch'
+                ? ''
+                : decodeURIComponent(url.slice('/api/bots/orch/'.length).replace(/\/+$/, ''))
+            const parts = subPath ? subPath.split('/') : []
+
+            // GET /api/bots/orch/runs?itemId=...
+            if (parts.length === 1 && parts[0] === 'runs' && req.method === 'GET') {
+              const q = new URL(req.url || '/', 'http://local').searchParams
+              const itemIdRaw = q.get('itemId')
+              const groupIdRaw = q.get('groupId')
+              const statusRaw = q.get('status')
+              const limitRaw = q.get('limit')
+              const runs = listOrchRuns({
+                ...(itemIdRaw != null && itemIdRaw !== '' ? { itemId: itemIdRaw } : {}),
+                ...(groupIdRaw ? { groupId: groupIdRaw } : {}),
+                ...(statusRaw ? { status: statusRaw } : {}),
+                ...(limitRaw ? { limit: Number(limitRaw) } : {}),
+              })
+              res.end(JSON.stringify({ ok: true, runs }))
+              return
+            }
+
+            // GET /api/bots/orch/runs/:runId
+            if (parts.length === 2 && parts[0] === 'runs' && req.method === 'GET') {
+              const runId = parts[1]
+              const detail = getOrchRunDetail(runId)
+              if (!detail) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: `Run 不存在: ${runId}` }))
+                return
+              }
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  run: detail.run,
+                  tasks: detail.tasks,
+                  gates: detail.gates,
+                  messages: detail.messages,
+                }),
+              )
+              return
+            }
+
+            // POST /api/bots/orch/gates/:gateId/resolve
+            if (parts.length === 3 && parts[0] === 'gates' && parts[2] === 'resolve' && req.method === 'POST') {
+              const gateId = parts[1]
+              const body = await readJson(req).catch(() => ({}))
+              const resolved = resolveOrchGate(gateId, {
+                resolution: body?.resolution != null ? String(body.resolution) : '',
+                resolvedBy: body?.resolvedBy != null ? String(body.resolvedBy) : 'owner',
+                ...(body?.nextTaskStatus ? { nextTaskStatus: String(body.nextTaskStatus) } : {}),
+              })
+              publishBotEvent({
+                eventType: 'orch.updated',
+                itemId: resolved.run?.itemId ?? null,
+                persist: false,
+                payload: {
+                  runId: resolved.run.id,
+                  reason: 'gate_resolved',
+                  gateId: resolved.gate.id,
+                  gateStatus: resolved.gate.status,
+                  run: resolved.run,
+                  status: resolved.run.status,
+                },
+              })
+              void resumeOrchRun(resolved.run.id).catch(() => {})
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  gate: resolved.gate,
+                  task: resolved.task,
+                  run: resolved.run,
+                  newlyReadyTasks: resolved.newlyReadyTasks,
+                }),
+              )
+              return
+            }
+
+            // POST /api/bots/orch/tasks/:taskId/retry
+            if (parts.length === 3 && parts[0] === 'tasks' && parts[2] === 'retry' && req.method === 'POST') {
+              const taskId = parts[1]
+              const retried = retryAndDispatchOrchTask(taskId)
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  task: retried.task,
+                  run: retried.run,
+                }),
+              )
+              return
+            }
+
+            res.statusCode = 405
+            res.end(
+              JSON.stringify({
+                ok: false,
+                message:
+                  '支持 GET /api/bots/orch/runs, GET /api/bots/orch/runs/:runId, POST /api/bots/orch/gates/:gateId/resolve, POST /api/bots/orch/tasks/:taskId/retry',
+              }),
+            )
+          } catch (e: any) {
+            const msg = e?.message || String(e)
+            res.statusCode = /不存在/.test(msg) ? 404 : 400
+            res.end(JSON.stringify({ ok: false, message: msg }))
           }
           return
         }

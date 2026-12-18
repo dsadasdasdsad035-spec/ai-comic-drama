@@ -28,6 +28,17 @@ import {
 import { runBotAgentLoop } from './bot-agent-loop.mjs'
 import { cancelDshBot } from './dsh-bots-client.mjs'
 import { publishBotEvent } from './bot-event-bus.mjs'
+import {
+  advanceOrchRun,
+  checkStaleDispatchesAndEscalate,
+  createOrchRun,
+  dispatchOrchTask,
+  getOrchRunDetail,
+  listOrchRuns,
+  recordHeartbeat,
+  retryOrchTask,
+  settleOrchDispatch,
+} from './orch-engine.mjs'
 
 export const DEFAULT_MAX_DELEGATION_DEPTH = 2
 
@@ -441,6 +452,7 @@ export async function delegateToBot({
   maxDepth = DEFAULT_MAX_DELEGATION_DEPTH,
   itemId = null,
   jobId = '',
+  dispatchJobId = '',
   parentJobId = '',
   sessionId = '',
   callerSessionId = '',
@@ -511,7 +523,9 @@ export async function delegateToBot({
   let recordedJobId = ''
   if (shouldRecordJob) {
     const prefix = normalizedKind === 'dag_node' ? 'bjob_node' : 'bjob_del'
-    recordedJobId = `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+    recordedJobId =
+      String(dispatchJobId || '').trim() ||
+      `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
     insertBotJob({
       jobId: recordedJobId,
       itemId,
@@ -1318,15 +1332,484 @@ function createSemaphore(limit) {
   }
 }
 
+/** 仅用于同进程续推/单测透传的非序列化 Run 运行时上下文 */
+const orchRunContexts = new Map()
+/** 防止同一 runId 并发重入多个调度循环 */
+const activeOrchRunLoops = new Map()
+/** 定时巡检句柄 */
+let orchPatrolTimer = null
+
+const DEFAULT_ORCH_HEARTBEAT_MS = 15_000
+const DEFAULT_ORCH_PATROL_INTERVAL_MS = 30_000
+const DEFAULT_ORCH_STALE_TIMEOUT_MS = 120_000
+
+function emitOrchUpdatedEvent({ runId, itemId = null, sessionId = '', reason = 'updated', run = null, task = null, gate = null, message = null } = {}) {
+  const rid = String(runId || run?.id || '').trim()
+  if (!rid) return
+  publishBotEvent({
+    eventType: 'orch.updated',
+    itemId: itemId ?? run?.itemId ?? null,
+    sessionId: String(sessionId || ''),
+    persist: false,
+    payload: {
+      runId: rid,
+      reason,
+      ...(run ? { run, status: run.status } : {}),
+      ...(task ? { taskId: task.id, taskKey: task.taskKey, taskStatus: task.status } : {}),
+      ...(gate ? { gateId: gate.id, gateStatus: gate.status } : {}),
+      ...(message ? { messageId: message.id, messageType: message.type } : {}),
+    },
+  })
+}
+
+function buildOrchDepContext(task, allTasks) {
+  const byKey = new Map(allTasks.map((t) => [t.taskKey, t]))
+  const parts = []
+  for (const depKey of task.dependsOn || []) {
+    const depTask = byKey.get(depKey)
+    if (!depTask) continue
+    parts.push(`【前置节点 ${depKey} 结果】\n${depTask.result || ''}`)
+  }
+  return parts.join('\n\n')
+}
+
+async function driveOrchRunLoop(runId, runtimeOpts = {}) {
+  const rid = String(runId || '').trim()
+  if (!rid) return { ok: false, error: '缺少 runId' }
+
+  const existingLoop = activeOrchRunLoops.get(rid)
+  if (existingLoop) {
+    existingLoop.needsRescan = true
+    return existingLoop.promise
+  }
+
+  const savedCtx = orchRunContexts.get(rid) || {}
+  const ctx = {
+    ...savedCtx,
+    ...runtimeOpts,
+  }
+  orchRunContexts.set(rid, ctx)
+
+  const state = { needsRescan: false, promise: null }
+
+  const loopPromise = (async () => {
+    const detail0 = getOrchRunDetail(rid)
+    if (!detail0) return { ok: false, error: `Run 不存在: ${rid}` }
+
+    const resultsByKey = ctx.resultsByKey instanceof Map ? ctx.resultsByKey : new Map()
+    ctx.resultsByKey = resultsByKey
+    const nodeTimeoutByKey = ctx.nodeTimeoutByKey instanceof Map ? ctx.nodeTimeoutByKey : new Map()
+    const maxConcurrency = Math.max(1, Number(ctx.maxConcurrency) || 3)
+    const defaultNodeTimeoutMs = ctx.nodeTimeoutMs != null ? Number(ctx.nodeTimeoutMs) : 300_000
+    const heartbeatIntervalMs = Math.max(
+      1000,
+      Number(ctx.heartbeatIntervalMs) || DEFAULT_ORCH_HEARTBEAT_MS,
+    )
+    const semaphore = createSemaphore(maxConcurrency)
+    const inFlightTaskIds = new Set()
+    const signal = ctx.signal
+
+    async function executeOrchTask(orchTask, latestTasks) {
+      const dispatchJobId = `bjob_node_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+      let dispatchedTask
+      try {
+        dispatchedTask = dispatchOrchTask(orchTask.id, { dispatchId: dispatchJobId })
+      } catch {
+        return
+      }
+      emitOrchUpdatedEvent({
+        runId: rid,
+        itemId: ctx.itemId ?? detail0.run.itemId ?? null,
+        sessionId: ctx.sessionId || '',
+        reason: 'task_dispatched',
+        task: dispatchedTask,
+      })
+
+      await semaphore.acquire()
+      const nodeController = new AbortController()
+      const onParentAbort = () => nodeController.abort(signal?.reason || new Error('DAG 已取消'))
+      if (signal) {
+        if (signal.aborted) {
+          semaphore.release()
+          const res = { ok: false, error: 'DAG 任务已取消', cancelled: true }
+          resultsByKey.set(orchTask.taskKey, res)
+          try {
+            const settled = settleOrchDispatch(orchTask.id, {
+              dispatchId: dispatchJobId,
+              ok: false,
+              error: res.error,
+            })
+            if (settled.ok) {
+              emitOrchUpdatedEvent({
+                runId: rid,
+                itemId: ctx.itemId ?? detail0.run.itemId ?? null,
+                sessionId: ctx.sessionId || '',
+                reason: 'task_settled',
+                run: settled.run,
+                task: settled.task,
+              })
+            }
+          } catch {}
+          return
+        }
+        signal.addEventListener('abort', onParentAbort, { once: true })
+      }
+
+      const timeoutMs = Math.max(
+        0,
+        nodeTimeoutByKey.has(orchTask.taskKey)
+          ? Number(nodeTimeoutByKey.get(orchTask.taskKey)) || 0
+          : defaultNodeTimeoutMs,
+      )
+      let timedOut = false
+      let timeoutTimer = null
+      const hbTimer = setInterval(() => {
+        try {
+          recordHeartbeat(orchTask.id, { dispatchId: dispatchJobId, note: 'running' })
+        } catch {
+          // 忽略已结算/已阻塞任务的心跳报错
+        }
+      }, heartbeatIntervalMs)
+      hbTimer.unref?.()
+
+      let res
+      try {
+        const depContext = buildOrchDepContext(orchTask, latestTasks)
+        const execPromise = delegateToBot({
+          botId: orchTask.botId,
+          task: orchTask.prompt,
+          context: depContext,
+          depth: ctx.depth ?? 0,
+          callChain: Array.isArray(ctx.callChain) ? ctx.callChain : [],
+          itemId: ctx.itemId ?? detail0.run.itemId ?? null,
+          jobId: ctx.jobId || '',
+          dispatchJobId,
+          parentJobId: ctx.jobId || '',
+          jobKind: 'dag_node',
+          dagNodeId: orchTask.taskKey,
+          fromBotId:
+            Array.isArray(ctx.callChain) && ctx.callChain.length > 0
+              ? String(ctx.callChain[ctx.callChain.length - 1] || '')
+              : String(detail0.run.coordinatorBotId || ''),
+          recordDelegation: true,
+          sessionId: '',
+          ...(ctx.resolvedGroupId || detail0.run.groupId
+            ? { groupId: ctx.resolvedGroupId || detail0.run.groupId }
+            : {}),
+          dshBaseUrl: ctx.dshBaseUrl,
+          internalToken: ctx.internalToken,
+          fetchImpl: ctx.fetchImpl,
+          signal: nodeController.signal,
+          ...(ctx.onDelta ? { onDelta: ctx.onDelta } : {}),
+          ...(ctx.onReasoning ? { onReasoning: ctx.onReasoning } : {}),
+          ...(ctx.onToolCall ? { onToolCall: ctx.onToolCall } : {}),
+          ...(ctx.onToolResult ? { onToolResult: ctx.onToolResult } : {}),
+          ...(ctx.runTurn ? { runTurn: ctx.runTurn } : {}),
+        })
+
+        if (timeoutMs > 0) {
+          const timeoutPromise = new Promise((resolve) => {
+            timeoutTimer = setTimeout(() => {
+              timedOut = true
+              nodeController.abort(new Error(`节点超时 (${timeoutMs}ms)`))
+              resolve({
+                ok: false,
+                timedOut: true,
+                error: `节点「${orchTask.taskKey}」执行超时（${timeoutMs}ms），已触发熔断`,
+              })
+            }, timeoutMs)
+          })
+          res = await Promise.race([execPromise, timeoutPromise])
+        } else {
+          res = await execPromise
+        }
+      } catch (e) {
+        if (timedOut) {
+          res = {
+            ok: false,
+            timedOut: true,
+            error: `节点「${orchTask.taskKey}」执行超时（${timeoutMs}ms），已触发熔断`,
+          }
+        } else {
+          res = { ok: false, error: e?.message || String(e) }
+        }
+      } finally {
+        clearInterval(hbTimer)
+        if (timeoutTimer) clearTimeout(timeoutTimer)
+        if (signal) signal.removeEventListener('abort', onParentAbort)
+        semaphore.release()
+      }
+
+      resultsByKey.set(orchTask.taskKey, res)
+      const outputText = String(res?.card?.output || res?.output || res?.summary || '')
+      try {
+        const settled = settleOrchDispatch(orchTask.id, {
+          dispatchId: dispatchJobId,
+          ok: Boolean(res?.ok),
+          result: outputText,
+          error: res?.ok ? '' : String(res?.error || '节点执行失败'),
+        })
+        if (settled.ok) {
+          emitOrchUpdatedEvent({
+            runId: rid,
+            itemId: ctx.itemId ?? detail0.run.itemId ?? null,
+            sessionId: ctx.sessionId || '',
+            reason: settled.circuitBroken ? 'task_circuit_broken' : 'task_settled',
+            run: settled.run,
+            task: settled.task,
+          })
+        }
+      } catch {
+        // 状态机已由外部变更时不阻断循环
+      }
+    }
+
+    await new Promise((resolveAll) => {
+      const scheduleReady = () => {
+        state.needsRescan = false
+        if (signal?.aborted) {
+          if (inFlightTaskIds.size === 0) resolveAll()
+          return
+        }
+
+        try {
+          advanceOrchRun(rid)
+        } catch {
+          if (inFlightTaskIds.size === 0) resolveAll()
+          return
+        }
+
+        const detail = getOrchRunDetail(rid)
+        if (!detail || detail.run.status === 'cancelled') {
+          if (inFlightTaskIds.size === 0) resolveAll()
+          return
+        }
+
+        const readyTasks = detail.tasks.filter(
+          (t) => t.status === 'ready' && !inFlightTaskIds.has(t.id),
+        )
+        if (readyTasks.length === 0) {
+          if (inFlightTaskIds.size === 0) {
+            if (state.needsRescan) {
+              scheduleReady()
+              return
+            }
+            resolveAll()
+          }
+          return
+        }
+
+        for (const t of readyTasks) {
+          inFlightTaskIds.add(t.id)
+          executeOrchTask(t, detail.tasks).finally(() => {
+            inFlightTaskIds.delete(t.id)
+            scheduleReady()
+          })
+        }
+      }
+      scheduleReady()
+    })
+
+    const finalDetail = getOrchRunDetail(rid)
+    if (finalDetail) {
+      for (const t of finalDetail.tasks) {
+        if (!resultsByKey.has(t.taskKey)) {
+          if (t.status === 'completed') {
+            resultsByKey.set(t.taskKey, {
+              ok: true,
+              botId: t.botId,
+              summary: t.result,
+              card: { output: t.result },
+            })
+          } else if (t.status === 'pending') {
+            const failedDep = (t.dependsOn || []).find((dep) => {
+              const depRes = resultsByKey.get(dep)
+              return depRes && !depRes.ok
+            })
+            if (failedDep) {
+              resultsByKey.set(t.taskKey, {
+                ok: false,
+                botId: t.botId,
+                error: `前置依赖节点「${failedDep}」失败，已跳过本节点`,
+                skipped: true,
+              })
+            }
+          }
+        }
+      }
+      emitOrchUpdatedEvent({
+        runId: rid,
+        itemId: ctx.itemId ?? finalDetail.run.itemId ?? null,
+        sessionId: ctx.sessionId || '',
+        reason: 'run_settled',
+        run: finalDetail.run,
+      })
+    }
+
+    if (signal?.aborted) {
+      return { ok: false, runId: rid, error: 'DAG 任务已取消', results: Object.fromEntries(resultsByKey) }
+    }
+
+    const allOk =
+      Boolean(finalDetail && finalDetail.run.status === 'completed') &&
+      [...resultsByKey.values()].every((r) => r.ok)
+    const summaryLines = [...resultsByKey.entries()].map(
+      ([id, r]) => `- ${id} (${r.botName || r.botId || '?'}): ${r.ok ? '成功' : `失败 - ${r.error}`}`,
+    )
+    return {
+      ok: allOk,
+      runId: rid,
+      run: finalDetail?.run || null,
+      results: Object.fromEntries(resultsByKey),
+      summary: `DAG 编排完成（${[...resultsByKey.values()].filter((r) => r.ok).length}/${resultsByKey.size} 成功）：\n${summaryLines.join('\n')}`,
+    }
+  })()
+
+  state.promise = loopPromise
+  activeOrchRunLoops.set(rid, state)
+  try {
+    return await loopPromise
+  } finally {
+    if (activeOrchRunLoops.get(rid) === state) {
+      activeOrchRunLoops.delete(rid)
+    }
+  }
+}
+
 /**
- * 多 Bot 任务 DAG 编排调度器（对标 Orca Task DAG）。
- *
- * P1 增强：
- * - 并发信号量限流（maxConcurrency，默认 3），防止瞬时打爆网关/本地资源；
- * - 单节点超时熔断（nodeTimeoutMs，默认 120_000ms），超时触发 AbortController 并自动跳过下游依赖节点。
+ * 续推未完成的持久化 Orchestration Run（Gate 拍板后、单节点重试后或服务重启后调用）。
+ */
+export async function resumeOrchRun(runId, options = {}) {
+  ensureDbReady()
+  const rid = String(runId || '').trim()
+  if (!rid) return { ok: false, error: '缺少 runId' }
+  const detail = getOrchRunDetail(rid)
+  if (!detail) return { ok: false, error: `Run 不存在: ${rid}` }
+  const advanced = advanceOrchRun(rid)
+  emitOrchUpdatedEvent({
+    runId: rid,
+    itemId: detail.run.itemId ?? null,
+    reason: 'run_resumed',
+    run: advanced.run,
+  })
+  return driveOrchRunLoop(rid, options)
+}
+
+/**
+ * 重试单个失败/熔断节点并异步续推 Run。
+ */
+export function retryAndDispatchOrchTask(taskId, options = {}) {
+  ensureDbReady()
+  const { task, run } = retryOrchTask(taskId)
+  emitOrchUpdatedEvent({
+    runId: run.id,
+    itemId: run.itemId ?? null,
+    reason: 'task_retried',
+    run,
+    task,
+  })
+  void resumeOrchRun(run.id, options).catch(() => {
+    /* 异步续推异常已记录于任务状态 */
+  })
+  return { ok: true, task, run }
+}
+
+/**
+ * 服务重启后扫描未完成的 running Run，对存在 ready 节点的 Run 自动异步续推。
+ */
+export function resumePendingOrchRuns(options = {}) {
+  ensureDbReady()
+  const runs = listOrchRuns({ status: 'running', limit: 50 })
+  const resumedRunIds = []
+  for (const r of runs) {
+    if ((r.taskSummary?.ready || 0) > 0) {
+      resumedRunIds.push(r.id)
+      void resumeOrchRun(r.id, options).catch(() => {})
+    }
+  }
+  return { ok: true, resumedRunIds }
+}
+
+/**
+ * 单次执行 Orchestration 巡检：检查超期 Gate 与失联 dispatched 心跳并广播 orch.updated SSE。
+ */
+export function runOrchPatrolOnce({ timeoutMs = DEFAULT_ORCH_STALE_TIMEOUT_MS, now } = {}) {
+  ensureDbReady()
+  const timedOutGates = []
+  const affectedRunIds = new Set()
+
+  const activeRuns = [
+    ...listOrchRuns({ status: 'running', limit: 100 }),
+    ...listOrchRuns({ status: 'blocked', limit: 100 }),
+  ]
+  for (const r of activeRuns) {
+    try {
+      const adv = advanceOrchRun(r.id, { now })
+      if (adv.timedOutGates.length > 0) {
+        timedOutGates.push(...adv.timedOutGates)
+        affectedRunIds.add(r.id)
+      }
+    } catch {
+      /* ignore single run error */
+    }
+  }
+
+  const staleRes = checkStaleDispatchesAndEscalate({ timeoutMs, now })
+  for (const msg of staleRes.escalatedMessages || []) {
+    if (msg?.runId) affectedRunIds.add(msg.runId)
+  }
+
+  for (const rid of affectedRunIds) {
+    const detail = getOrchRunDetail(rid)
+    emitOrchUpdatedEvent({
+      runId: rid,
+      itemId: detail?.run?.itemId ?? null,
+      reason: 'patrol_escalated',
+      run: detail?.run || null,
+    })
+  }
+
+  return {
+    ok: true,
+    timedOutGates,
+    staleTasks: staleRes.staleTasks || [],
+    escalatedMessages: staleRes.escalatedMessages || [],
+  }
+}
+
+/**
+ * 启动轻量定时巡检（默认每 30s），支持安全清理。
+ */
+export function startOrchPatrol({
+  intervalMs = DEFAULT_ORCH_PATROL_INTERVAL_MS,
+  timeoutMs = DEFAULT_ORCH_STALE_TIMEOUT_MS,
+} = {}) {
+  stopOrchPatrol()
+  const ms = Math.max(1000, Number(intervalMs) || DEFAULT_ORCH_PATROL_INTERVAL_MS)
+  orchPatrolTimer = setInterval(() => {
+    try {
+      runOrchPatrolOnce({ timeoutMs })
+    } catch {
+      /* 定时巡检异常不崩溃主进程 */
+    }
+  }, ms)
+  orchPatrolTimer.unref?.()
+  return () => stopOrchPatrol()
+}
+
+export function stopOrchPatrol() {
+  if (orchPatrolTimer) {
+    clearInterval(orchPatrolTimer)
+    orchPatrolTimer = null
+  }
+}
+
+/**
+ * 多 Bot 任务 DAG 编排调度器（接入 orch-engine 持久状态机 + 并发限流 + 心跳 + 超时熔断）。
  */
 export async function runBotDag({
   tasks = [],
+  objective = '',
   callChain = [],
   depth = 0,
   itemId = null,
@@ -1336,6 +1819,7 @@ export async function runBotDag({
   groupId = '',
   maxConcurrency = 3,
   nodeTimeoutMs = 300_000,
+  heartbeatIntervalMs = DEFAULT_ORCH_HEARTBEAT_MS,
   dshBaseUrl,
   internalToken,
   fetchImpl,
@@ -1351,60 +1835,24 @@ export async function runBotDag({
     return { ok: false, error: 'DAG 任务列表不能为空' }
   }
   const byId = new Map()
+  const nodeTimeoutByKey = new Map()
   for (const t of tasks) {
-    const id = String(t?.id || '').trim()
+    const id = String(t?.id || t?.taskKey || '').trim()
     if (!id) return { ok: false, error: 'DAG 节点缺少 id' }
     if (byId.has(id)) return { ok: false, error: `DAG 节点 id 重复：${id}` }
+    const timeoutMs = t?.timeoutMs != null ? Number(t.timeoutMs) : Number(nodeTimeoutMs) || 300_000
+    nodeTimeoutByKey.set(id, timeoutMs)
     byId.set(id, {
       id,
+      title: String(t?.title || id).trim(),
       botId: String(t?.botId || '').trim(),
-      task: String(t?.task || '').trim(),
+      task: String(t?.task || t?.prompt || '').trim(),
       dependsOn: Array.isArray(t?.dependsOn) ? t.dependsOn.map(String) : [],
-      timeoutMs: t?.timeoutMs != null ? Number(t.timeoutMs) : Number(nodeTimeoutMs) || 300_000,
+      maxAttempts: t?.maxAttempts != null ? Number(t.maxAttempts) : 3,
+      timeoutMs,
     })
   }
-  for (const node of byId.values()) {
-    for (const dep of node.dependsOn) {
-      if (!byId.has(dep)) return { ok: false, error: `节点「${node.id}」依赖了不存在的节点「${dep}」` }
-    }
-  }
 
-  // 预先做 Kahn 拓扑环检测，避免异步调度中死锁
-  {
-    const inDegree = new Map()
-    const dependents = new Map()
-    for (const node of byId.values()) {
-      inDegree.set(node.id, node.dependsOn.length)
-      for (const dep of node.dependsOn) {
-        if (!dependents.has(dep)) dependents.set(dep, [])
-        dependents.get(dep).push(node.id)
-      }
-    }
-    const q = [...inDegree.entries()].filter(([, d]) => d === 0).map(([id]) => id)
-    let visited = 0
-    while (q.length > 0) {
-      const cur = q.shift()
-      visited += 1
-      for (const nxt of dependents.get(cur) || []) {
-        const nd = inDegree.get(nxt) - 1
-        inDegree.set(nxt, nd)
-        if (nd === 0) q.push(nxt)
-      }
-    }
-    if (visited < byId.size) {
-      const cyclic = [...inDegree.entries()].filter(([, d]) => d > 0).map(([id]) => id)
-      return {
-        ok: false,
-        error: `检测到 DAG 循环依赖，无法继续调度：${cyclic.join(', ')}`,
-        results: {},
-      }
-    }
-  }
-
-  const results = new Map()
-  const remaining = new Set(byId.keys())
-  const inFlight = new Set()
-  const semaphore = createSemaphore(maxConcurrency)
   const resolvedGroupId =
     String(groupId || '').trim() ||
     parseGroupIdFromSessionId(sessionId) ||
@@ -1412,6 +1860,38 @@ export async function runBotDag({
   const dagFromBotId =
     (Array.isArray(callChain) && callChain.length > 0 ? String(callChain[callChain.length - 1] || '').trim() : '') ||
     parseBotIdFromSessionId(callerSessionId)
+
+  let created
+  try {
+    created = createOrchRun({
+      itemId,
+      groupId: resolvedGroupId,
+      coordinatorBotId: dagFromBotId,
+      objective: String(objective || '').trim() || `DAG 编排（${byId.size} 个任务）`,
+      tasks: [...byId.values()].map((n) => ({
+        taskKey: n.id,
+        title: n.title,
+        botId: n.botId,
+        prompt: n.task,
+        dependsOn: n.dependsOn,
+        maxAttempts: n.maxAttempts,
+      })),
+    })
+  } catch (e) {
+    return {
+      ok: false,
+      error: e?.message || String(e),
+      results: {},
+    }
+  }
+
+  emitOrchUpdatedEvent({
+    runId: created.run.id,
+    itemId,
+    sessionId: sessionId || callerSessionId || '',
+    reason: 'run_created',
+    run: created.run,
+  })
 
   if (resolvedGroupId) {
     try {
@@ -1432,134 +1912,27 @@ export async function runBotDag({
     } catch {}
   }
 
-  async function runSingleNode(node) {
-    const failedDep = node.dependsOn.find((dep) => !results.get(dep)?.ok)
-    if (failedDep) {
-      return {
-        ok: false,
-        error: `前置依赖节点「${failedDep}」失败，已跳过本节点`,
-        skipped: true,
-      }
-    }
-
-    await semaphore.acquire()
-    const nodeController = new AbortController()
-    const onParentAbort = () => nodeController.abort(signal?.reason || new Error('DAG 已取消'))
-    if (signal) {
-      if (signal.aborted) {
-        semaphore.release()
-        return { ok: false, error: 'DAG 任务已取消', cancelled: true }
-      }
-      signal.addEventListener('abort', onParentAbort, { once: true })
-    }
-
-    const timeoutMs = Math.max(0, Number(node.timeoutMs) || 0)
-    let timedOut = false
-    let timer = null
-
-    try {
-      const depContext = node.dependsOn
-        .map((dep) => `【前置节点 ${dep} 结果】\n${results.get(dep)?.card?.output || results.get(dep)?.summary || ''}`)
-        .join('\n\n')
-
-      const execPromise = delegateToBot({
-        botId: node.botId,
-        task: node.task,
-        context: depContext,
-        depth,
-        callChain,
-        itemId,
-        jobId,
-        parentJobId: jobId,
-        jobKind: 'dag_node',
-        dagNodeId: node.id,
-        fromBotId: Array.isArray(callChain) && callChain.length > 0 ? String(callChain[callChain.length - 1] || '') : '',
-        recordDelegation: true,
-        sessionId: '',
-        ...(resolvedGroupId ? { groupId: resolvedGroupId } : {}),
-        dshBaseUrl,
-        internalToken,
-        fetchImpl,
-        signal: nodeController.signal,
-        ...(onDelta ? { onDelta } : {}),
-        ...(onReasoning ? { onReasoning } : {}),
-        ...(onToolCall ? { onToolCall } : {}),
-        ...(onToolResult ? { onToolResult } : {}),
-        ...(runTurn ? { runTurn } : {}),
-      })
-
-      if (timeoutMs > 0) {
-        const timeoutPromise = new Promise((resolve) => {
-          timer = setTimeout(() => {
-            timedOut = true
-            nodeController.abort(new Error(`节点超时 (${timeoutMs}ms)`))
-            resolve({
-              ok: false,
-              timedOut: true,
-              error: `节点「${node.id}」执行超时（${timeoutMs}ms），已触发熔断`,
-            })
-          }, timeoutMs)
-        })
-        return await Promise.race([execPromise, timeoutPromise])
-      }
-      return await execPromise
-    } catch (e) {
-      if (timedOut) {
-        return {
-          ok: false,
-          timedOut: true,
-          error: `节点「${node.id}」执行超时（${timeoutMs}ms），已触发熔断`,
-        }
-      }
-      return { ok: false, error: e?.message || String(e) }
-    } finally {
-      if (timer) clearTimeout(timer)
-      if (signal) signal.removeEventListener('abort', onParentAbort)
-      semaphore.release()
-    }
-  }
-
-  await new Promise((resolveAll) => {
-    const scheduleReady = () => {
-      if (signal?.aborted) {
-        if (inFlight.size === 0) resolveAll()
-        return
-      }
-      if (remaining.size === 0 && inFlight.size === 0) {
-        resolveAll()
-        return
-      }
-      const ready = [...remaining]
-        .filter((id) => !inFlight.has(id))
-        .map((id) => byId.get(id))
-        .filter((node) => node.dependsOn.every((dep) => results.has(dep)))
-
-      for (const node of ready) {
-        inFlight.add(node.id)
-        runSingleNode(node).then((res) => {
-          results.set(node.id, res)
-          remaining.delete(node.id)
-          inFlight.delete(node.id)
-          scheduleReady()
-        })
-      }
-    }
-    scheduleReady()
+  return driveOrchRunLoop(created.run.id, {
+    callChain,
+    depth,
+    itemId,
+    jobId,
+    sessionId: sessionId || callerSessionId || '',
+    resolvedGroupId,
+    maxConcurrency,
+    nodeTimeoutMs,
+    heartbeatIntervalMs,
+    nodeTimeoutByKey,
+    dshBaseUrl,
+    internalToken,
+    fetchImpl,
+    signal,
+    onDelta,
+    onReasoning,
+    onToolCall,
+    onToolResult,
+    runTurn,
   })
-
-  if (signal?.aborted) {
-    return { ok: false, error: 'DAG 任务已取消', results: Object.fromEntries(results) }
-  }
-
-  const allOk = [...results.values()].every((r) => r.ok)
-  const summaryLines = [...results.entries()].map(
-    ([id, r]) => `- ${id} (${r.botName || r.botId || '?'}): ${r.ok ? '成功' : `失败 - ${r.error}`}`,
-  )
-  return {
-    ok: allOk,
-    results: Object.fromEntries(results),
-    summary: `DAG 编排完成（${[...results.values()].filter((r) => r.ok).length}/${results.size} 成功）：\n${summaryLines.join('\n')}`,
-  }
 }
 
 function executeJobAsync({

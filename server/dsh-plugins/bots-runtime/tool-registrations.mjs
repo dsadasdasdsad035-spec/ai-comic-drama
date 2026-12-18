@@ -787,6 +787,98 @@ export function registerOrchestrationTools(ctx, runner, options = {}) {
     },
   })
 
+  // 16~17. Orchestration 编排控制工具：open_decision_gate / post_orch_message
+  const forwardOrchTool = async (toolName, args, exec) => {
+    if (!baseUrl || !internalToken) {
+      const err = { ok: false, error: `未配置主应用工具桥（SB_STUDIO_BASE_URL），无法执行 ${toolName}` }
+      return { summary: err, details: err, failed: true }
+    }
+    try {
+      const rawArgs = args && typeof args === 'object' ? args : {}
+      const fallbackBotId = String(exec?.agent?.botId || exec?.botId || '').trim()
+      const enrichedArgs = {
+        ...rawArgs,
+        ...(!String(rawArgs.senderBotId || '').trim() && fallbackBotId ? { senderBotId: fallbackBotId } : {}),
+      }
+      const payload = await forwardToApp(baseUrl, internalToken, toolName, enrichedArgs, exec)
+      return {
+        summary: payload?.summary ?? payload,
+        details: payload,
+        failed: payload?.ok === false,
+      }
+    } catch (err) {
+      const fail = { ok: false, error: err instanceof Error ? err.message : String(err) }
+      return { summary: fail, details: fail, failed: true }
+    }
+  }
+
+  // 16. open_decision_gate：主动开启 Decision Gate 卡住当前任务分支等待拍板
+  safeRegister({
+    name: 'open_decision_gate',
+    description:
+      '在 Orchestration Run 的指定任务节点上主动开启 Decision Gate，精准卡住当前分支等待负责人拍板（不影响其他并行分支），并广播 orch.updated 事件。',
+    parameters: {
+      type: 'object',
+      properties: {
+        runId: { type: 'string', description: '所属编排 Run ID（必填）' },
+        taskId: { type: 'string', description: '要阻塞的任务节点 ID（必填）' },
+        title: { type: 'string', description: '决策门标题（必填）' },
+        question: { type: 'string', description: '需要负责人拍板的具体问题（必填）' },
+        options: {
+          type: 'array',
+          description: '可选的决策选项列表（字符串数组或 {label, value, description} 对象数组）',
+          items: {},
+        },
+        deadlineMs: {
+          type: 'number',
+          description: '可选：超时毫秒数（从当前时间起算，超时后自动标记 timeout 并升级告警）',
+        },
+      },
+      required: ['runId', 'taskId', 'title', 'question'],
+    },
+    output: makeToolOutput(),
+    presentCall: (args) => ({
+      card: 'generic',
+      title: `开启决策门：${String(args?.title || args?.question || '').slice(0, 32)}`,
+      kind: 'other',
+    }),
+    execute: (args, exec) => forwardOrchTool('open_decision_gate', args, exec),
+  })
+
+  // 17. post_orch_message：向 Orchestration Run 收件箱发送异步消息
+  safeRegister({
+    name: 'post_orch_message',
+    description:
+      '向指定 Orchestration Run 的收件箱发送异步消息（question / escalation / status），供协调者或人工面板消费，并广播 orch.updated 事件。',
+    parameters: {
+      type: 'object',
+      properties: {
+        runId: { type: 'string', description: '所属编排 Run ID（必填）' },
+        taskId: { type: 'string', description: '可选：关联任务节点 ID' },
+        type: {
+          type: 'string',
+          enum: ['question', 'escalation', 'status'],
+          description: '消息类型：question / escalation / status（必填）',
+        },
+        priority: {
+          type: 'string',
+          enum: ['normal', 'high', 'urgent'],
+          description: '可选：消息优先级，默认 normal',
+        },
+        content: { type: 'string', description: '可选：文本消息内容（与 payload 二选一或组合）' },
+        payload: { type: 'object', description: '可选：结构化消息载荷对象' },
+      },
+      required: ['runId', 'type'],
+    },
+    output: makeToolOutput(),
+    presentCall: (args) => ({
+      card: 'generic',
+      title: `发送编排消息（${String(args?.type || 'status')}）`,
+      kind: 'other',
+    }),
+    execute: (args, exec) => forwardOrchTool('post_orch_message', args, exec),
+  })
+
   return () => {
     for (const dispose of disposers) {
       try {

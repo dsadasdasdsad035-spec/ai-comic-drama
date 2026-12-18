@@ -2334,6 +2334,90 @@ try {
     ok('P1 回归：done 帧空 toolCalls 防覆盖与 1v1 私聊 run_code（含 description/subCalls）落库验证通过')
   }
 
+  // 21. 轨道 2 回归：open_decision_gate 与 post_orch_message 注册、Schema 与主应用工具桥转发
+  {
+    const extraNames = new Set((BRIDGE_EXTRA_BOT_TOOLS || []).map((t) => t.name))
+    assert.ok(extraNames.has('open_decision_gate'), 'BRIDGE_EXTRA_BOT_TOOLS 应包含 open_decision_gate')
+    assert.ok(extraNames.has('post_orch_message'), 'BRIDGE_EXTRA_BOT_TOOLS 应包含 post_orch_message')
+
+    const forwardedCalls = []
+    const mockBridgeServer = http.createServer(async (req, res) => {
+      if (req.method === 'POST' && req.url === '/api/studio/tools/execute') {
+        const body = await readJsonBody(req)
+        forwardedCalls.push(body)
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(
+          JSON.stringify({
+            ok: true,
+            summary: { ok: true, tool: body.name, runId: body.args?.runId || '' },
+          }),
+        )
+        return
+      }
+      res.writeHead(404, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ ok: false }))
+    })
+    await new Promise((resolve) => mockBridgeServer.listen(0, '127.0.0.1', resolve))
+    const bridgeBaseUrl = `http://127.0.0.1:${mockBridgeServer.address().port}`
+    try {
+      const registeredTools = new Map()
+      const disposeOrchTools = registerOrchestrationTools(
+        {
+          tools: {
+            register(def) {
+              registeredTools.set(def.name, def)
+              return () => registeredTools.delete(def.name)
+            },
+          },
+          logger: { warn() {} },
+        },
+        {},
+        { baseUrl: bridgeBaseUrl, internalToken: INTERNAL_TOKEN },
+      )
+      assert.ok(registeredTools.has('open_decision_gate'), 'registerOrchestrationTools 应注册 open_decision_gate')
+      assert.ok(registeredTools.has('post_orch_message'), 'registerOrchestrationTools 应注册 post_orch_message')
+
+      const gateToolRes = await registeredTools.get('open_decision_gate').execute(
+        {
+          runId: 'orun_demo',
+          taskId: 'otask_demo',
+          title: '确认分镜节奏',
+          question: '选快节奏还是慢镜头？',
+          options: ['快节奏', '慢镜头'],
+          deadlineMs: 60_000,
+        },
+        { agent: { botId: 'bot-director', session: { id: 'sess-orch-1' } } },
+      )
+      assert.equal(gateToolRes.failed, false)
+
+      const msgToolRes = await registeredTools.get('post_orch_message').execute(
+        {
+          runId: 'orun_demo',
+          taskId: 'otask_demo',
+          type: 'status',
+          priority: 'high',
+          content: '第一阶段已完成 80%',
+        },
+        { agent: { botId: 'bot-director', session: { id: 'sess-orch-1' } } },
+      )
+      assert.equal(msgToolRes.failed, false)
+
+      assert.equal(forwardedCalls.length, 2)
+      assert.equal(forwardedCalls[0].name, 'open_decision_gate')
+      assert.equal(forwardedCalls[0].args.runId, 'orun_demo')
+      assert.equal(forwardedCalls[0].args.senderBotId, 'bot-director')
+      assert.equal(forwardedCalls[1].name, 'post_orch_message')
+      assert.equal(forwardedCalls[1].args.type, 'status')
+      assert.equal(forwardedCalls[1].args.content, '第一阶段已完成 80%')
+      assert.equal(forwardedCalls[1].args.senderBotId, 'bot-director')
+
+      disposeOrchTools()
+    } finally {
+      await new Promise((resolve) => mockBridgeServer.close(resolve))
+    }
+    ok('轨道 2 回归：open_decision_gate 与 post_orch_message 工具注册、Schema 与工具桥转发通过')
+  }
+
   console.log(`=== verify-dsh-bots-plugin.mjs 全部通过（${passed} 项断言）===`)
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true })
