@@ -234,7 +234,9 @@ export async function runBotAgentLoop({
       if (typeof onReasoning === 'function') onReasoning(reasoning, frame)
     },
     onToolCall: (frame) => {
-      if (jobId || sessionId || itemId != null) {
+      if (typeof onToolCall === 'function') {
+        onToolCall(frame)
+      } else if (jobId || sessionId || itemId != null) {
         publishBotEvent({
           eventType: 'job.tool_call',
           itemId,
@@ -242,17 +244,23 @@ export async function runBotAgentLoop({
           sessionId,
           persist: false,
           payload: {
+            jobId,
             botId: botConfig.id,
             step: Number(frame?.step || 1),
             name: String(frame?.name || frame?.toolName || ''),
+            toolName: String(frame?.toolName || frame?.name || ''),
+            callId: String(frame?.callId || frame?.toolCallId || frame?.id || ''),
             toolCallId: String(frame?.toolCallId || frame?.callId || frame?.id || ''),
+            status: 'running',
           },
         })
       }
-      if (typeof onToolCall === 'function') onToolCall(frame)
     },
     onToolResult: (frame) => {
-      if (jobId || sessionId || itemId != null) {
+      if (typeof onToolResult === 'function') {
+        onToolResult(frame)
+      } else if (jobId || sessionId || itemId != null) {
+        const ok = frame?.ok === false || frame?.failed === true ? false : true
         publishBotEvent({
           eventType: 'job.tool_result',
           itemId,
@@ -260,14 +268,17 @@ export async function runBotAgentLoop({
           sessionId,
           persist: false,
           payload: {
+            jobId,
             botId: botConfig.id,
             step: Number(frame?.step || 1),
             name: String(frame?.name || frame?.toolName || ''),
-            ok: frame?.ok === false || frame?.failed === true ? false : true,
+            toolName: String(frame?.toolName || frame?.name || ''),
+            callId: String(frame?.callId || frame?.toolCallId || frame?.id || ''),
+            ok,
+            status: ok ? 'done' : 'failed',
           },
         })
       }
-      if (typeof onToolResult === 'function') onToolResult(frame)
     },
   })
 }

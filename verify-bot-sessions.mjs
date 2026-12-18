@@ -632,6 +632,120 @@ try {
   assert.ok(truncatedMsg, '超 2000 字消息应被截断并附带截断标记')
   assert.ok(truncatedMsg.content.length < 2050, `截断后长度应可控，实际 ${truncatedMsg.content.length}`)
 
+  // 6) 轨道 1 后端回归：委派子任务内存实时快照 + 4 类 SSE 广播 + getBotJobDetail（含 dispatch: 前缀与 toolCalls description/subCalls 落库）
+  const { delegateToBot: delegateToBotLive, getBotJobDetail } = await import('./server/bot-orchestrator.mjs')
+  const { subscribeBotEvents: subscribeBotEventsLive } = await import('./server/bot-event-bus.mjs')
+
+  const capturedEvents = []
+  const unsubLiveJob = subscribeBotEventsLive((frame) => {
+    if (['job.status', 'job.delta', 'job.tool_call', 'job.tool_result'].includes(frame.eventType)) {
+      capturedEvents.push(frame)
+    }
+  })
+
+  let capturedLiveSnapshot = null
+  let capturedDispatchPrefixSnapshot = null
+  let observedJobId = ''
+  try {
+    const delRes = await delegateToBotLive({
+      botId,
+      task: '执行实时流式派活并校验工具调用快照',
+      groupId: group.id,
+      runTurn: async ({ jobId: jid, onDelta, onReasoning, onToolCall, onToolResult }) => {
+        observedJobId = jid
+        onReasoning?.('先拆解任务步骤')
+        onDelta?.('正在处理')
+        onDelta?.('第一段')
+        onToolCall?.({
+          callId: 'call_live_1',
+          toolName: 'search_kb',
+          description: '检索分镜风格规范',
+          args: { query: '赛博朋克' },
+          subCalls: [{ callId: 'sub_1', toolName: 'vector_lookup', description: '向量召回', status: 'done', ok: true }],
+        })
+        // 运行中查内存实时快照（含 dispatch: 前缀兼容）
+        capturedLiveSnapshot = getBotJobDetail(jid)
+        capturedDispatchPrefixSnapshot = getBotJobDetail(`dispatch:${jid}`)
+
+        onToolResult?.({
+          callId: 'call_live_1',
+          toolName: 'search_kb',
+          description: '检索分镜风格规范',
+          result: { hits: 3 },
+          ok: true,
+          status: 'done',
+          durationMs: 42,
+          subCalls: [{ callId: 'sub_1', toolName: 'vector_lookup', description: '向量召回', status: 'done', ok: true, durationMs: 18 }],
+        })
+        return {
+          output: '正在处理第一段，已完成规范检索。',
+          reasoning: '先拆解任务步骤',
+          toolCalls: [
+            {
+              callId: 'call_live_1',
+              toolName: 'search_kb',
+              description: '检索分镜风格规范',
+              args: { query: '赛博朋克' },
+              result: { hits: 3 },
+              ok: true,
+              status: 'done',
+              durationMs: 42,
+              subCalls: [{ callId: 'sub_1', toolName: 'vector_lookup', description: '向量召回', status: 'done', ok: true, durationMs: 18 }],
+            },
+          ],
+        }
+      },
+    })
+    assert.equal(delRes.ok, true, '流式委派应成功完成')
+    assert.ok(observedJobId, '委派应分配 recordedJobId')
+
+    // 校验运行中内存快照
+    assert.equal(capturedLiveSnapshot?.ok, true)
+    assert.equal(capturedLiveSnapshot.job.id, observedJobId)
+    assert.equal(capturedLiveSnapshot.job.isLive, true)
+    assert.equal(capturedLiveSnapshot.job.status, 'running')
+    assert.equal(capturedLiveSnapshot.job.streamText, '正在处理第一段')
+    assert.equal(capturedLiveSnapshot.job.reasoning, '先拆解任务步骤')
+    assert.equal(capturedLiveSnapshot.job.toolCalls.length, 1)
+    assert.equal(capturedLiveSnapshot.job.toolCalls[0].description, '检索分镜风格规范')
+    assert.equal(capturedLiveSnapshot.job.toolCalls[0].subCalls?.length, 1)
+    assert.equal(capturedDispatchPrefixSnapshot?.ok, true, 'dispatch: 前缀应兼容查询')
+    assert.equal(capturedDispatchPrefixSnapshot.job.id, observedJobId)
+
+    // 校验完成后合并落库态
+    const finalDetail = getBotJobDetail(observedJobId)
+    assert.equal(finalDetail.ok, true)
+    assert.equal(finalDetail.job.isLive, false)
+    assert.equal(finalDetail.job.status, 'done')
+    assert.equal(finalDetail.job.toolCalls.length, 1)
+    assert.equal(finalDetail.job.toolCalls[0].description, '检索分镜风格规范')
+    assert.equal(finalDetail.job.toolCalls[0].durationMs, 42)
+    assert.equal(finalDetail.job.toolCalls[0].subCalls?.[0]?.toolName, 'vector_lookup')
+
+    // 校验不存在的 jobId 返回 ok: false
+    const missingDetail = getBotJobDetail('bjob_not_exists_xyz')
+    assert.equal(missingDetail.ok, false)
+
+    // 校验 4 类 SSE 事件均已广播且 payload 完整
+    const statusEvs = capturedEvents.filter((e) => e.eventType === 'job.status' && e.payload?.jobId === observedJobId)
+    const deltaEvs = capturedEvents.filter((e) => e.eventType === 'job.delta' && e.payload?.jobId === observedJobId)
+    const tcEvs = capturedEvents.filter((e) => e.eventType === 'job.tool_call' && e.payload?.jobId === observedJobId)
+    const trEvs = capturedEvents.filter((e) => e.eventType === 'job.tool_result' && e.payload?.jobId === observedJobId)
+    assert.ok(statusEvs.some((e) => e.payload.status === 'running'), '应广播 job.status running')
+    assert.ok(statusEvs.some((e) => e.payload.status === 'done'), '应广播 job.status done')
+    assert.equal(deltaEvs.length, 2, '应广播 2 条 job.delta')
+    assert.equal(deltaEvs[1].payload.text, '正在处理第一段')
+    assert.equal(tcEvs.length, 1, '应广播 1 条 job.tool_call')
+    assert.equal(tcEvs[0].payload.callId, 'call_live_1')
+    assert.equal(tcEvs[0].payload.description, '检索分镜风格规范')
+    assert.equal(trEvs.length, 1, '应广播 1 条 job.tool_result')
+    assert.equal(trEvs[0].payload.ok, true)
+    assert.equal(trEvs[0].payload.durationMs, 42)
+    assert.equal(trEvs[0].payload.subCalls?.length, 1)
+  } finally {
+    unsubLiveJob()
+  }
+
   console.log('verify-bot-sessions: ALL PASSED')
 } finally {
   closeBotDb()

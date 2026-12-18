@@ -343,7 +343,8 @@ import { clearBotGroupMessages, createBotGroup, deleteBotGroup, getBotGroup, lis
 // @ts-ignore 宿主 .mjs
 import { clearAllBotSessions, deleteBotSession, listBotSessionMessages, listBotSessions, sendBotHomeMessage, startNewBotHomeChat } from './bot-direct-chat.mjs'
 // @ts-ignore 宿主 .mjs
-import { cancelBotJob, getBotJob, initBotOrchestrator, listBotJobs, replyToDelegatedTask, retryBotJob, startBotJob } from './bot-orchestrator.mjs'
+// @ts-ignore
+import { cancelBotJob, getBotJob, getBotJobDetail, initBotOrchestrator, listBotJobs, replyToDelegatedTask, retryBotJob, startBotJob } from './bot-orchestrator.mjs'
 // @ts-ignore 宿主 .mjs
 import { addBotItemComment, createBotItem, getBotItem, listBotDelegations, listBotItemComments, listBotItems, markBotItemSeen, reassignBotItem, updateBotItem, upsertBotItemLinks } from './bot-db.mjs'
 // @ts-ignore 宿主 .mjs
@@ -5083,7 +5084,9 @@ export function createAppHandler({ root }: { root: string }) {
               return
             }
             if (tail && req.method === 'GET') {
-              res.end(JSON.stringify(getBotJob(tail)))
+              const detail = getBotJobDetail(tail)
+              if (!detail?.ok) res.statusCode = 404
+              res.end(JSON.stringify(detail))
               return
             }
             res.statusCode = 405

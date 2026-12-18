@@ -1,3 +1,5 @@
+import type { GroupToolCallRecord } from './botP1Types'
+
 export type BotItemStatus = 'planned' | 'in_progress' | 'needs_you' | 'waiting' | 'done' | 'cancelled'
 
 export type BotJobStatus = 'queued' | 'pending' | 'running' | 'needs_input' | 'done' | 'completed' | 'failed' | 'cancelled' | 'blocked'
@@ -138,6 +140,34 @@ export interface BotJob {
   startedAt: string
   finishedAt: string
   updatedAt: string
+}
+
+export interface BotJobDetail {
+  id?: string
+  jobId: string
+  botId?: string
+  botName?: string
+  botAvatar?: string
+  groupId?: string | null
+  sessionId?: string
+  itemId?: number | null
+  parentJobId?: string
+  kind?: 'single' | 'dag' | 'dag_node' | string
+  status: BotJobStatus | string
+  prompt?: string
+  task?: string
+  spec?: string
+  result?: BotJobResult | string | null
+  summary?: string
+  error?: string | null
+  startedAt?: string
+  finishedAt?: string
+  updatedAt?: string
+  durationMs?: number
+  streamText?: string
+  reasoning?: string
+  toolCalls?: GroupToolCallRecord[]
+  [key: string]: unknown
 }
 
 export interface BotDelegation {

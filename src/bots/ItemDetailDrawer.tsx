@@ -6,6 +6,7 @@ import {
   ExternalLink,
   FileCode,
   Paperclip,
+  Radio,
   Send,
   X,
 } from 'lucide-react'
@@ -29,6 +30,7 @@ import type {
   BotToolCallRecord,
 } from './botTaskTypes'
 import NeedsYouCard from './NeedsYouCard'
+import DispatchLiveDrawer from './DispatchLiveDrawer'
 import './taskCenterOrca.css'
 
 export interface ItemDetailDrawerProps {
@@ -49,6 +51,7 @@ interface BotItemLink {
   title?: string
   label?: string
   target?: string
+  ref?: string
   url?: string
   path?: string
   targetId?: string
@@ -302,6 +305,8 @@ export default function ItemDetailDrawer({
 
   // 图片灯箱预览
   const [lightboxImg, setLightboxImg] = useState<{ src: string; name: string } | null>(null)
+  // Worker 实时执行直播抽屉
+  const [liveJobId, setLiveJobId] = useState<string | null>(null)
 
   const needsYouRef = useRef<HTMLDivElement | null>(null)
   const assigneeWrapRef = useRef<HTMLDivElement | null>(null)
@@ -348,6 +353,7 @@ export default function ItemDetailDrawer({
       setCommentText('')
       setPendingAttachments([])
       setLightboxImg(null)
+      setLiveJobId(null)
       return
     }
     void loadDetail()
@@ -660,6 +666,14 @@ export default function ItemDetailDrawer({
   }
 
   const handleLinkClick = (link: BotItemLink) => {
+    if (link.kind === 'dispatch') {
+      const rawRef = String(link.target || link.ref || link.url || link.targetId || '').trim()
+      const parsedJobId = rawRef.replace(/^dispatch:/i, '').trim()
+      if (parsedJobId) {
+        setLiveJobId(parsedJobId)
+        return
+      }
+    }
     const href = link.url || (link.target && /^https?:\/\//i.test(link.target) ? link.target : '')
     if (link.kind === 'url' && href) {
       window.open(href, '_blank', 'noopener,noreferrer')
@@ -1013,17 +1027,18 @@ export default function ItemDetailDrawer({
                       </div>
 
                       <div className={`dag-card ${norm === 'failed' ? 'is-failed' : ''}`}>
-                        <button
-                          type="button"
+                        <div
+                          role="button"
+                          tabIndex={0}
                           className="dag-card-head"
-                          onClick={() => {
-                            if (norm === 'needs_input' && needsYouRef.current) {
-                              needsYouRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                              return
+                          onClick={() => setLiveJobId(job.jobId)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault()
+                              setLiveJobId(job.jobId)
                             }
-                            setExpandedJobs((prev) => ({ ...prev, [job.jobId]: !isExpanded }))
                           }}
-                          aria-expanded={isExpanded}
+                          title="点击查看 Worker 实时执行直播"
                         >
                           <span className={`dag-status-pill tone-${meta.tone}`}>
                             <span aria-hidden="true">{meta.icon}</span> {meta.label}
@@ -1033,10 +1048,36 @@ export default function ItemDetailDrawer({
                             {job.task || job.jobId}
                           </span>
                           {dur && <span className="dag-dur">{dur}</span>}
-                          <span className="dag-chevron" aria-hidden="true">
+                          <button
+                            type="button"
+                            className="dag-live-btn"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              setLiveJobId(job.jobId)
+                            }}
+                            title="查看实时执行直播"
+                          >
+                            <Radio size={11} aria-hidden="true" />
+                            <span>查看直播</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="dag-chevron"
+                            aria-expanded={isExpanded}
+                            aria-label={isExpanded ? '收起节点详情' : '展开节点详情'}
+                            title={isExpanded ? '收起节点详情' : '展开节点详情'}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              if (norm === 'needs_input' && needsYouRef.current) {
+                                needsYouRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                                return
+                              }
+                              setExpandedJobs((prev) => ({ ...prev, [job.jobId]: !isExpanded }))
+                            }}
+                          >
                             {isExpanded ? '▴' : '▾'}
-                          </span>
-                        </button>
+                          </button>
+                        </div>
 
                         {dependsOn.length > 0 && (
                           <div className="dag-deps">依赖: {dependsOn.join(', ')}</div>
@@ -1420,6 +1461,8 @@ export default function ItemDetailDrawer({
           </div>
         </div>
       )}
+      {/* Worker 实时执行直播抽屉（z-index: 85） */}
+      <DispatchLiveDrawer jobId={liveJobId} onClose={() => setLiveJobId(null)} />
     </div>
   )
 }

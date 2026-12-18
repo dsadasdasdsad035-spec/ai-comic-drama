@@ -26,6 +26,7 @@ import {
   PauseCircle,
   Play,
   Plus,
+  Radio,
   Reply,
   RotateCw,
   Search,
@@ -75,10 +76,11 @@ import type {
   GroupMessageAttachment,
   GroupToolCallRecord,
 } from './botP1Types'
-import { subscribeBotEventFrames } from './botTaskApi'
+import { subscribeBotEventFrames, useBotTaskStore } from './botTaskApi'
 import { BotMessageRichContent, type PreviewImagePayload } from './BotMessageRichContent'
 import { BotSessionView } from './BotSessionDrawer'
 import { BotTrajectoryBlock } from './BotTrajectoryBlock'
+import DispatchLiveDrawer from './DispatchLiveDrawer'
 import { formatFileSize } from './InlineArtifactCard'
 import ItemDetailDrawer, { ITEM_STATUS_META } from './ItemDetailDrawer'
 import { useGroupBotActivity, type GroupBotActivity } from './useGroupBotActivity'
@@ -310,6 +312,7 @@ export default function BotGroupChat({
   // 本群活跃任务胶囊浮层 & 一键钻取状态
   const [tasksPopoverOpen, setTasksPopoverOpen] = useState(false)
   const [localItemId, setLocalItemId] = useState<number | null>(null)
+  const [liveJobId, setLiveJobId] = useState<string | null>(null)
   const [highlightedStreamingBotId, setHighlightedStreamingBotId] = useState<string | null>(null)
   const tasksPopoverRef = useRef<HTMLDivElement | null>(null)
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -979,6 +982,8 @@ export default function BotGroupChat({
     [streamingDrafts, activeGroupId],
   )
 
+  const taskStore = useBotTaskStore()
+
   const {
     activityByBotId,
     groupItems,
@@ -992,6 +997,20 @@ export default function BotGroupChat({
     busyBotIds,
     activeGroup?.pausedBotIds,
   )
+
+  const runningGroupJobs = useMemo(() => {
+    if (!activeGroup) return []
+    const memberSet = new Set(activeGroup.memberBotIds || [])
+    const itemIdSet = new Set(groupItems.map((e) => e.item.id))
+    const activeStatuses = new Set(['running', 'queued', 'pending', 'needs_input'])
+    return (taskStore.jobs || []).filter((job) => {
+      if (!activeStatuses.has(job.status)) return false
+      if (job.itemId != null && itemIdSet.has(job.itemId)) return true
+      if (activeGroup.sessionId && job.sessionId === activeGroup.sessionId) return true
+      if (job.botId && memberSet.has(job.botId)) return true
+      return false
+    })
+  }, [activeGroup, groupItems, taskStore.jobs])
 
   const allBotsRef = useRef<BotProfile[]>(allBots)
   allBotsRef.current = allBots
@@ -2449,15 +2468,59 @@ export default function BotGroupChat({
                       <div className="bot-gc-task-popover-head">
                         <span className="bot-gc-task-popover-title">本群活跃任务</span>
                         <span className="bot-gc-task-popover-meta bot-mono">
-                          {groupItems.length} 项
+                          {groupItems.length + runningGroupJobs.length} 项
                         </span>
                       </div>
-                      {groupItems.length === 0 ? (
+                      {groupItems.length === 0 && runningGroupJobs.length === 0 ? (
                         <div className="bot-gc-task-popover-empty">
                           当前群聊暂无进行中或待决策的任务
                         </div>
                       ) : (
                         <div className="bot-gc-task-popover-list">
+                          {runningGroupJobs.length > 0 && (
+                            <>
+                              <div className="bot-gc-task-popover-subhead">
+                                <span>运行中的委派</span>
+                                <span className="bot-mono">{runningGroupJobs.length}</span>
+                              </div>
+                              {runningGroupJobs.map((job) => {
+                                const botMember = activeGroup?.members?.find((m) => m.id === job.botId)
+                                const botLabel = botMember?.name || job.botId || 'Worker'
+                                return (
+                                  <button
+                                    key={job.jobId}
+                                    type="button"
+                                    className="bot-gc-task-popover-item"
+                                    onClick={() => {
+                                      setTasksPopoverOpen(false)
+                                      setLiveJobId(job.jobId)
+                                    }}
+                                    title="点击打开 Worker 实时执行直播"
+                                  >
+                                    <div className="bot-gc-task-popover-item-top">
+                                      <span className="it-badge tone-accent status-in_progress">
+                                        <span className="it-badge-ico is-spin" aria-hidden="true">
+                                          ◌
+                                        </span>
+                                        <span>执行中</span>
+                                      </span>
+                                      <span className="bot-gc-task-popover-owner">@{botLabel}</span>
+                                      <span className="bot-gc-task-popover-live-tag">
+                                        <Radio size={11} aria-hidden="true" />
+                                        <span>直播</span>
+                                      </span>
+                                    </div>
+                                    <div
+                                      className="bot-gc-task-popover-item-title"
+                                      title={job.task || job.jobId}
+                                    >
+                                      {job.task || job.jobId}
+                                    </div>
+                                  </button>
+                                )
+                              })}
+                            </>
+                          )}
                           {groupItems.map((entry) => {
                             const meta =
                               ITEM_STATUS_META[entry.item.status] || ITEM_STATUS_META.in_progress
@@ -3881,6 +3944,9 @@ export default function BotGroupChat({
           onClose={() => setLocalItemId(null)}
         />
       )}
+
+      {/* Worker 实时执行直播抽屉（z-index: 85） */}
+      <DispatchLiveDrawer jobId={liveJobId} onClose={() => setLiveJobId(null)} />
     </div>
   )
 }

@@ -8,6 +8,7 @@ import type {
   BotItemListParams,
   BotItemStatus,
   BotJob,
+  BotJobDetail,
   OpenWorkConflictDetail,
   SseConnectionState,
 } from './botTaskTypes'
@@ -273,6 +274,64 @@ export async function fetchBotJobs(params?: {
   if (params?.sessionId) sp.set('sessionId', params.sessionId)
   const qs = sp.toString()
   return reqJson(`/api/bots/jobs${qs ? `?${qs}` : ''}`)
+}
+
+export async function getBotJobDetailApi(jobId: string): Promise<BotJobDetail> {
+  const data = await reqJson<any>(`/api/bots/jobs/${encodeURIComponent(jobId)}`)
+  const raw = (data && typeof data === 'object' ? (data.job ?? data.data ?? data) : {}) as Record<string, any>
+  const resultObj =
+    raw.result && typeof raw.result === 'object' ? (raw.result as Record<string, any>) : null
+  const rawToolCalls = Array.isArray(raw.toolCalls)
+    ? raw.toolCalls
+    : Array.isArray(resultObj?.toolCalls)
+      ? resultObj.toolCalls
+      : []
+  const promptText =
+    typeof raw.prompt === 'string' && raw.prompt
+      ? raw.prompt
+      : typeof raw.task === 'string' && raw.task
+        ? raw.task
+        : typeof raw.spec === 'string'
+          ? raw.spec
+          : ''
+  const streamText =
+    typeof raw.streamText === 'string'
+      ? raw.streamText
+      : typeof raw.stream_text === 'string'
+        ? raw.stream_text
+        : ''
+  const reasoning =
+    typeof raw.reasoning === 'string'
+      ? raw.reasoning
+      : typeof resultObj?.reasoning === 'string'
+        ? resultObj.reasoning
+        : ''
+
+  return {
+    ...raw,
+    id: typeof raw.id === 'string' ? raw.id : typeof raw.jobId === 'string' ? raw.jobId : jobId,
+    jobId: typeof raw.jobId === 'string' && raw.jobId ? raw.jobId : typeof raw.id === 'string' && raw.id ? raw.id : jobId,
+    botId: typeof raw.botId === 'string' ? raw.botId : typeof raw.bot_id === 'string' ? raw.bot_id : undefined,
+    botName: typeof raw.botName === 'string' ? raw.botName : typeof raw.bot_name === 'string' ? raw.bot_name : undefined,
+    botAvatar: typeof raw.botAvatar === 'string' ? raw.botAvatar : typeof raw.bot_avatar === 'string' ? raw.bot_avatar : undefined,
+    groupId: raw.groupId ?? raw.group_id ?? null,
+    sessionId: typeof raw.sessionId === 'string' ? raw.sessionId : typeof raw.session_id === 'string' ? raw.session_id : undefined,
+    itemId: raw.itemId ?? raw.item_id ?? null,
+    status: typeof raw.status === 'string' && raw.status ? raw.status : 'running',
+    prompt: promptText,
+    task: typeof raw.task === 'string' ? raw.task : promptText,
+    spec: typeof raw.spec === 'string' ? raw.spec : undefined,
+    result: raw.result ?? null,
+    summary: typeof raw.summary === 'string' ? raw.summary : typeof resultObj?.summary === 'string' ? resultObj.summary : '',
+    error: typeof raw.error === 'string' ? raw.error : null,
+    startedAt: typeof raw.startedAt === 'string' ? raw.startedAt : typeof raw.started_at === 'string' ? raw.started_at : undefined,
+    finishedAt: typeof raw.finishedAt === 'string' ? raw.finishedAt : typeof raw.finished_at === 'string' ? raw.finished_at : undefined,
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : typeof raw.updated_at === 'string' ? raw.updated_at : undefined,
+    durationMs: typeof raw.durationMs === 'number' ? raw.durationMs : typeof raw.duration_ms === 'number' ? raw.duration_ms : undefined,
+    streamText,
+    reasoning,
+    toolCalls: rawToolCalls,
+  }
 }
 
 export async function retryBotJobApi(jobId: string): Promise<{ ok: boolean; job?: BotJob }> {

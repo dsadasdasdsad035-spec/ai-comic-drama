@@ -36,6 +36,275 @@ const activeControllers = new Map()
 /** 仅用于同进程单测透传自定义 runTurn / gatewayUrl 等非序列化运行时句柄 */
 const runtimeOverridesByTask = new Map()
 
+/** 运行中及近期完成委派 Job 的内存实时快照表（Map<jobId, liveState>） */
+const LIVE_JOB_TTL_MS = 10 * 60 * 1000
+const LIVE_JOB_MAX_ENTRIES = 200
+const liveJobStates = new Map()
+
+const TERMINAL_JOB_STATUSES = new Set(['done', 'failed', 'cancelled'])
+
+function normalizeJobIdInput(jobId) {
+  const raw = String(jobId || '').trim()
+  if (!raw) return ''
+  return raw.startsWith('dispatch:') ? raw.slice('dispatch:'.length).trim() : raw
+}
+
+function normalizeSubCalls(subCalls) {
+  if (!Array.isArray(subCalls)) return undefined
+  return subCalls.map((sc, idx) => normalizeToolCallEntry(sc, idx))
+}
+
+function normalizeToolCallEntry(raw, fallbackIdx = 0) {
+  const obj = raw && typeof raw === 'object' ? raw : {}
+  const callId = String(obj.callId || obj.toolCallId || obj.id || `tc_${fallbackIdx}`).trim()
+  const toolName = String(obj.toolName || obj.name || '').trim()
+  const description = obj.description != null ? String(obj.description) : undefined
+  const args = obj.args !== undefined ? obj.args : obj.arguments !== undefined ? obj.arguments : undefined
+  const result = obj.result !== undefined ? obj.result : undefined
+  const error = obj.error != null && String(obj.error) !== '' ? String(obj.error) : undefined
+  const ok =
+    obj.ok !== undefined
+      ? Boolean(obj.ok)
+      : obj.failed === true || Boolean(error)
+        ? false
+        : obj.status === 'failed' || obj.status === 'error'
+          ? false
+          : obj.status === 'running'
+            ? undefined
+            : true
+  const status = obj.status
+    ? String(obj.status)
+    : ok === false
+      ? 'failed'
+      : result !== undefined || ok === true
+        ? 'done'
+        : 'running'
+  const durationMs =
+    obj.durationMs != null && Number.isFinite(Number(obj.durationMs)) ? Number(obj.durationMs) : undefined
+  const subCalls = normalizeSubCalls(obj.subCalls)
+  return {
+    callId,
+    toolName,
+    ...(description !== undefined ? { description } : {}),
+    ...(args !== undefined ? { args } : {}),
+    ...(result !== undefined ? { result } : {}),
+    ...(ok !== undefined ? { ok } : {}),
+    status,
+    ...(durationMs !== undefined ? { durationMs } : {}),
+    ...(error !== undefined ? { error } : {}),
+    ...(subCalls !== undefined ? { subCalls } : {}),
+  }
+}
+
+function mergeToolCallLists(primaryList, fallbackList) {
+  const primary = Array.isArray(primaryList) ? primaryList : []
+  const fallback = Array.isArray(fallbackList) ? fallbackList : []
+  if (primary.length === 0 && fallback.length === 0) return []
+  const merged = []
+  const byCallId = new Map()
+  for (let i = 0; i < fallback.length; i += 1) {
+    const entry = normalizeToolCallEntry(fallback[i], i)
+    merged.push(entry)
+    if (entry.callId) byCallId.set(entry.callId, merged.length - 1)
+  }
+  for (let i = 0; i < primary.length; i += 1) {
+    const entry = normalizeToolCallEntry(primary[i], i)
+    const idx = entry.callId && byCallId.has(entry.callId) ? byCallId.get(entry.callId) : -1
+    if (idx >= 0) {
+      const prev = merged[idx]
+      merged[idx] = {
+        ...prev,
+        ...entry,
+        ...(entry.description === undefined && prev.description !== undefined ? { description: prev.description } : {}),
+        ...(entry.args === undefined && prev.args !== undefined ? { args: prev.args } : {}),
+        ...(entry.subCalls === undefined && prev.subCalls !== undefined ? { subCalls: prev.subCalls } : {}),
+      }
+    } else {
+      merged.push(entry)
+      if (entry.callId) byCallId.set(entry.callId, merged.length - 1)
+    }
+  }
+  return merged
+}
+
+function pruneLiveJobStates() {
+  const now = Date.now()
+  for (const [id, state] of liveJobStates.entries()) {
+    if (TERMINAL_JOB_STATUSES.has(state.status) && state._finishedAtMs && now - state._finishedAtMs > LIVE_JOB_TTL_MS) {
+      liveJobStates.delete(id)
+    }
+  }
+  if (liveJobStates.size <= LIVE_JOB_MAX_ENTRIES) return
+  // 优先淘汰已终态的最旧条目，再按 LRU 淘汰最旧条目
+  for (const [id, state] of liveJobStates.entries()) {
+    if (liveJobStates.size <= LIVE_JOB_MAX_ENTRIES) break
+    if (TERMINAL_JOB_STATUSES.has(state.status)) liveJobStates.delete(id)
+  }
+  while (liveJobStates.size > LIVE_JOB_MAX_ENTRIES) {
+    const oldestKey = liveJobStates.keys().next().value
+    if (!oldestKey) break
+    liveJobStates.delete(oldestKey)
+  }
+}
+
+function touchLiveJobState(jobId, state) {
+  liveJobStates.delete(jobId)
+  liveJobStates.set(jobId, state)
+  pruneLiveJobStates()
+}
+
+function emitJobStatusEvent(state, { sessionId = '' } = {}) {
+  if (!state?.id) return
+  publishBotEvent({
+    eventType: 'job.status',
+    itemId: state.itemId ?? null,
+    jobId: state.id,
+    sessionId: sessionId || state._sessionId || '',
+    persist: false,
+    payload: {
+      jobId: state.id,
+      botId: state.botId || '',
+      botName: state.botName || '',
+      groupId: state.groupId || '',
+      itemId: state.itemId ?? null,
+      status: state.status,
+      ...(state.error ? { error: state.error } : {}),
+      ...(state.result != null ? { result: state.result } : {}),
+      ...(state.startedAt ? { startedAt: state.startedAt } : {}),
+      ...(state.finishedAt ? { finishedAt: state.finishedAt } : {}),
+    },
+  })
+}
+
+function initLiveJobState({
+  jobId,
+  botId = '',
+  botName = '',
+  groupId = '',
+  itemId = null,
+  prompt = '',
+  sessionId = '',
+  status = 'running',
+  startedAt = '',
+} = {}) {
+  const jid = normalizeJobIdInput(jobId)
+  if (!jid) return null
+  const nowIso = new Date().toISOString()
+  const existing = liveJobStates.get(jid)
+  const state = {
+    id: jid,
+    botId: String(botId || existing?.botId || '').trim(),
+    botName: resolveBotDisplayName(botId || existing?.botId || '', botName || existing?.botName || ''),
+    groupId: String(groupId || existing?.groupId || '').trim(),
+    itemId: itemId != null ? itemId : existing?.itemId ?? null,
+    status: String(status || 'running'),
+    prompt: String(prompt || existing?.prompt || ''),
+    result: existing?.result ?? null,
+    error: '',
+    streamText: existing?.streamText || '',
+    reasoning: existing?.reasoning || '',
+    toolCalls: Array.isArray(existing?.toolCalls) ? existing.toolCalls : [],
+    startedAt: startedAt || existing?.startedAt || nowIso,
+    finishedAt: '',
+    updatedAt: nowIso,
+    _sessionId: String(sessionId || existing?._sessionId || ''),
+    _finishedAtMs: 0,
+  }
+  touchLiveJobState(jid, state)
+  emitJobStatusEvent(state, { sessionId: state._sessionId })
+  return state
+}
+
+function updateLiveJobToolCall(state, frame, { isResult = false } = {}) {
+  if (!state) return null
+  const raw = frame && typeof frame === 'object' ? frame : {}
+  const callId = String(raw.callId || raw.toolCallId || raw.id || `tc_${state.toolCalls.length}`).trim()
+  const toolName = String(raw.toolName || raw.name || '').trim()
+  const description = raw.description != null ? String(raw.description) : undefined
+  const args = raw.args !== undefined ? raw.args : raw.arguments !== undefined ? raw.arguments : undefined
+  const subCalls = normalizeSubCalls(raw.subCalls)
+
+  let idx = state.toolCalls.findIndex((tc) => tc.callId === callId)
+  if (idx < 0 && isResult && toolName) {
+    for (let i = state.toolCalls.length - 1; i >= 0; i -= 1) {
+      if (state.toolCalls[i].toolName === toolName && state.toolCalls[i].status === 'running') {
+        idx = i
+        break
+      }
+    }
+  }
+
+  let entry
+  if (!isResult) {
+    entry = {
+      callId,
+      toolName,
+      ...(description !== undefined ? { description } : {}),
+      ...(args !== undefined ? { args } : {}),
+      status: 'running',
+      ...(subCalls !== undefined ? { subCalls } : {}),
+    }
+    if (idx >= 0) {
+      state.toolCalls[idx] = { ...state.toolCalls[idx], ...entry }
+      entry = state.toolCalls[idx]
+    } else {
+      state.toolCalls.push(entry)
+    }
+  } else {
+    const ok = raw.ok === false || raw.failed === true || Boolean(raw.error) ? false : true
+    const status = raw.status ? String(raw.status) : ok ? 'done' : 'failed'
+    const durationMs =
+      raw.durationMs != null && Number.isFinite(Number(raw.durationMs)) ? Number(raw.durationMs) : undefined
+    const error = raw.error != null && String(raw.error) !== '' ? String(raw.error) : undefined
+    const prev = idx >= 0 ? state.toolCalls[idx] : { callId, toolName }
+    entry = {
+      ...prev,
+      callId: prev.callId || callId,
+      toolName: toolName || prev.toolName || '',
+      ...(description !== undefined ? { description } : {}),
+      ...(args !== undefined ? { args } : {}),
+      ...(raw.result !== undefined ? { result: raw.result } : {}),
+      ok,
+      status,
+      ...(durationMs !== undefined ? { durationMs } : {}),
+      ...(error !== undefined ? { error } : {}),
+      ...(subCalls !== undefined ? { subCalls } : {}),
+    }
+    if (idx >= 0) state.toolCalls[idx] = entry
+    else state.toolCalls.push(entry)
+  }
+  state.updatedAt = new Date().toISOString()
+  touchLiveJobState(state.id, state)
+  return entry
+}
+
+function finishLiveJobState(
+  jobId,
+  { status, result = undefined, error = '', finishedAt = '', toolCalls = undefined, reasoning = undefined, sessionId = '' } = {},
+) {
+  const jid = normalizeJobIdInput(jobId)
+  if (!jid) return null
+  const state = liveJobStates.get(jid)
+  if (!state) return null
+  const nowIso = finishedAt || new Date().toISOString()
+  state.status = String(status || state.status)
+  if (result !== undefined) state.result = result
+  if (error !== undefined) state.error = String(error || '')
+  if (Array.isArray(toolCalls)) {
+    state.toolCalls = mergeToolCallLists(toolCalls, state.toolCalls)
+  }
+  if (reasoning !== undefined && String(reasoning)) {
+    state.reasoning = String(reasoning)
+  }
+  state.finishedAt = nowIso
+  state.updatedAt = nowIso
+  state._finishedAtMs = Date.now()
+  if (sessionId) state._sessionId = String(sessionId)
+  touchLiveJobState(jid, state)
+  emitJobStatusEvent(state, { sessionId: state._sessionId })
+  return state
+}
+
 function ensureDbReady() {
   getBotDb({ autoRecover: true })
 }
@@ -274,6 +543,107 @@ export async function delegateToBot({
   }
 
   const normalizedModelOverride = typeof modelOverride === 'string' ? modelOverride.trim() : ''
+  const liveState = effectiveJobId
+    ? initLiveJobState({
+        jobId: effectiveJobId,
+        botId: bot.id,
+        botName: bot.name,
+        groupId: resolvedGroupId,
+        itemId,
+        prompt: taskText,
+        sessionId: childSessionId || sessionId || '',
+        status: 'running',
+      })
+    : null
+
+  const wrappedOnDelta = (delta, frame) => {
+    const chunk = String(delta || '')
+    if (liveState && chunk) {
+      liveState.streamText += chunk
+      liveState.updatedAt = new Date().toISOString()
+      touchLiveJobState(liveState.id, liveState)
+      publishBotEvent({
+        eventType: 'job.delta',
+        itemId: liveState.itemId,
+        jobId: liveState.id,
+        sessionId: liveState._sessionId,
+        persist: false,
+        payload: {
+          jobId: liveState.id,
+          botId: liveState.botId,
+          delta: chunk,
+          text: liveState.streamText,
+        },
+      })
+    }
+    if (typeof onDelta === 'function') onDelta(delta, frame)
+  }
+
+  const wrappedOnReasoning = (reasoningChunk, frame) => {
+    const chunk = String(reasoningChunk || '')
+    if (liveState && chunk) {
+      liveState.reasoning += chunk
+      liveState.updatedAt = new Date().toISOString()
+      touchLiveJobState(liveState.id, liveState)
+    }
+    if (typeof onReasoning === 'function') onReasoning(reasoningChunk, frame)
+  }
+
+  const wrappedOnToolCall = (frame) => {
+    if (liveState) {
+      const entry = updateLiveJobToolCall(liveState, frame, { isResult: false })
+      if (entry) {
+        publishBotEvent({
+          eventType: 'job.tool_call',
+          itemId: liveState.itemId,
+          jobId: liveState.id,
+          sessionId: liveState._sessionId,
+          persist: false,
+          payload: {
+            jobId: liveState.id,
+            botId: liveState.botId,
+            callId: entry.callId,
+            toolName: entry.toolName,
+            ...(entry.description !== undefined ? { description: entry.description } : {}),
+            ...(entry.args !== undefined ? { args: entry.args } : {}),
+            status: 'running',
+            ...(entry.subCalls !== undefined ? { subCalls: entry.subCalls } : {}),
+          },
+        })
+      }
+    }
+    if (typeof onToolCall === 'function') onToolCall(frame)
+  }
+
+  const wrappedOnToolResult = (frame) => {
+    if (liveState) {
+      const entry = updateLiveJobToolCall(liveState, frame, { isResult: true })
+      if (entry) {
+        publishBotEvent({
+          eventType: 'job.tool_result',
+          itemId: liveState.itemId,
+          jobId: liveState.id,
+          sessionId: liveState._sessionId,
+          persist: false,
+          payload: {
+            jobId: liveState.id,
+            botId: liveState.botId,
+            callId: entry.callId,
+            toolName: entry.toolName,
+            ...(entry.description !== undefined ? { description: entry.description } : {}),
+            ...(entry.result !== undefined ? { result: entry.result } : {}),
+            ok: entry.ok !== false,
+            status: entry.status || (entry.ok === false ? 'failed' : 'done'),
+            ...(entry.durationMs !== undefined ? { durationMs: entry.durationMs } : {}),
+            ...(entry.error !== undefined ? { error: entry.error } : {}),
+            ...(entry.subCalls !== undefined ? { subCalls: entry.subCalls } : {}),
+          },
+        })
+      }
+    }
+    if (typeof onToolResult === 'function') onToolResult(frame)
+  }
+
   try {
     const res = await runTurn({
       bot,
@@ -294,10 +664,10 @@ export async function delegateToBot({
       toolExecutor,
       fetchImpl,
       maxSteps,
-      onDelta,
-      onReasoning,
-      onToolCall,
-      onToolResult,
+      onDelta: wrappedOnDelta,
+      onReasoning: wrappedOnReasoning,
+      onToolCall: wrappedOnToolCall,
+      onToolResult: wrappedOnToolResult,
     })
 
     // 支持子 Bot 中途反向追问（对标 Orca ask/reply）
@@ -423,7 +793,7 @@ export async function delegateToBot({
         },
       })
 
-      const needsInputToolCalls = Array.isArray(res?.toolCalls) ? res.toolCalls : []
+      const needsInputToolCalls = mergeToolCallLists(res?.toolCalls, liveState?.toolCalls)
       const needsInputResult = {
         ok: true,
         status: 'needs_input',
@@ -454,19 +824,29 @@ export async function delegateToBot({
           depth: depth + 1,
         },
       }
+      const needsInputFinishedAt = new Date().toISOString()
       if (recordedJobId) {
         updateBotJob(recordedJobId, {
           status: 'needs_input',
           result: needsInputResult,
-          finishedAt: new Date().toISOString(),
+          finishedAt: needsInputFinishedAt,
+        })
+      }
+      if (effectiveJobId) {
+        finishLiveJobState(effectiveJobId, {
+          status: 'needs_you',
+          result: needsInputResult,
+          finishedAt: needsInputFinishedAt,
+          toolCalls: needsInputToolCalls,
+          sessionId: childSessionId || sessionId || '',
         })
       }
       return needsInputResult
     }
 
     const output = String(res?.output || '').trim()
-    const reasoning = String(res?.reasoning || '')
-    const toolCalls = Array.isArray(res?.toolCalls) ? res.toolCalls : []
+    const reasoning = String(res?.reasoning || liveState?.reasoning || '')
+    const toolCalls = mergeToolCallLists(res?.toolCalls, liveState?.toolCalls)
     const attachments = Array.isArray(res?.attachments) ? res.attachments : []
     const summary = output.length > 600 ? `${output.slice(0, 600)}…` : output
     const doneResult = {
@@ -499,12 +879,24 @@ export async function delegateToBot({
         depth: depth + 1,
       },
     }
+    const doneFinishedAt = new Date().toISOString()
     if (recordedJobId) {
       updateBotJob(recordedJobId, {
         status: 'done',
         result: doneResult,
         error: '',
-        finishedAt: new Date().toISOString(),
+        finishedAt: doneFinishedAt,
+      })
+    }
+    if (effectiveJobId) {
+      finishLiveJobState(effectiveJobId, {
+        status: 'done',
+        result: doneResult,
+        error: '',
+        finishedAt: doneFinishedAt,
+        toolCalls,
+        reasoning,
+        sessionId: childSessionId || sessionId || '',
       })
     }
     if (resolvedGroupId && recordDelegation !== false) {
@@ -530,6 +922,7 @@ export async function delegateToBot({
       const extras = [code, cMsg].filter((v) => v && !rawMsg.includes(v))
       if (extras.length > 0) msg = `${rawMsg} [${extras.join(': ')}]`
     }
+    const failedToolCalls = mergeToolCallLists([], liveState?.toolCalls)
     const failedResult = {
       ok: false,
       botId: bot.id,
@@ -540,6 +933,7 @@ export async function delegateToBot({
       ...(e?.statusCode ? { statusCode: Number(e.statusCode) } : {}),
       error: `子 Bot「${bot.name}」执行失败：${msg}`,
       retryable: true,
+      toolCalls: failedToolCalls,
       card: {
         kind: 'bot-delegation',
         botId: bot.id,
@@ -548,17 +942,29 @@ export async function delegateToBot({
         status: 'failed',
         task: taskText,
         error: msg,
+        toolCalls: failedToolCalls,
         ...(e?.code ? { code: String(e.code) } : {}),
         ...(e?.statusCode ? { statusCode: Number(e.statusCode) } : {}),
         depth: depth + 1,
       },
     }
+    const failedFinishedAt = new Date().toISOString()
     if (recordedJobId) {
       updateBotJob(recordedJobId, {
         status: 'failed',
         result: failedResult,
         error: msg,
-        finishedAt: new Date().toISOString(),
+        finishedAt: failedFinishedAt,
+      })
+    }
+    if (effectiveJobId) {
+      finishLiveJobState(effectiveJobId, {
+        status: 'failed',
+        result: failedResult,
+        error: msg,
+        finishedAt: failedFinishedAt,
+        toolCalls: failedToolCalls,
+        sessionId: childSessionId || sessionId || '',
       })
     }
     if (resolvedGroupId && recordDelegation !== false) {
@@ -934,6 +1340,10 @@ export async function runBotDag({
   internalToken,
   fetchImpl,
   signal,
+  onDelta,
+  onReasoning,
+  onToolCall,
+  onToolResult,
   runTurn,
 } = {}) {
   ensureDbReady()
@@ -1071,6 +1481,10 @@ export async function runBotDag({
         internalToken,
         fetchImpl,
         signal: nodeController.signal,
+        ...(onDelta ? { onDelta } : {}),
+        ...(onReasoning ? { onReasoning } : {}),
+        ...(onToolCall ? { onToolCall } : {}),
+        ...(onToolResult ? { onToolResult } : {}),
         ...(runTurn ? { runTurn } : {}),
       })
 
@@ -1338,10 +1752,91 @@ export function startBotJob({
 
 export function getBotJob(jobId) {
   ensureDbReady()
-  const jid = String(jobId || '').trim()
+  const jid = normalizeJobIdInput(jobId)
   const job = getBotJobRow(jid)
   if (!job) return { ok: false, error: `未找到后台任务：${jid || '(空)'}` }
   return { ok: true, job }
+}
+
+/**
+ * 获取委派 Job / Dispatch 详情：兼容去掉 `dispatch:` 前缀，
+ * 先查内存实时快照，再查数据库 bot_jobs / bot_delegations，合并实时态与落库态。
+ */
+export function getBotJobDetail(jobId) {
+  ensureDbReady()
+  pruneLiveJobStates()
+  const jid = normalizeJobIdInput(jobId)
+  if (!jid) return { ok: false, error: '缺少 jobId' }
+
+  let live = liveJobStates.get(jid) || null
+  let dbJob = getBotJobRow(jid)
+  let delegation = null
+
+  if (!live && !dbJob) {
+    delegation = getBotDelegation(jid)
+    if (delegation?.jobId) {
+      live = liveJobStates.get(delegation.jobId) || null
+      dbJob = getBotJobRow(delegation.jobId)
+    }
+  }
+
+  if (!live && !dbJob && !delegation) {
+    return { ok: false, error: `未找到任务：${jid}` }
+  }
+
+  const dbResult = dbJob?.result && typeof dbJob.result === 'object' ? dbJob.result : null
+  const dbToolCalls = Array.isArray(dbResult?.toolCalls)
+    ? dbResult.toolCalls
+    : Array.isArray(dbResult?.card?.toolCalls)
+      ? dbResult.card.toolCalls
+      : []
+
+  const botId = String(live?.botId || dbJob?.botId || delegation?.botId || dbResult?.botId || '').trim()
+  const botName = resolveBotDisplayName(
+    botId,
+    live?.botName || dbResult?.botName || dbResult?.card?.botName || '',
+  )
+  const groupId = String(
+    live?.groupId ||
+      parseGroupIdFromSessionId(dbJob?.sessionId || '') ||
+      '',
+  ).trim()
+  const itemId = live?.itemId ?? dbJob?.itemId ?? delegation?.itemId ?? null
+  const isLive = Boolean(live && !TERMINAL_JOB_STATUSES.has(live.status))
+  const status = String(
+    (isLive ? live.status : dbJob?.status || live?.status || delegation?.status || 'running'),
+  )
+  const prompt = String(live?.prompt || dbJob?.task || delegation?.task || '')
+  const result = dbResult && Object.keys(dbResult).length > 0 ? dbResult : live?.result ?? null
+  const error = String(dbJob?.error || live?.error || dbResult?.error || '')
+  const streamText = String(live?.streamText || dbResult?.output || dbResult?.card?.output || '')
+  const reasoning = String(live?.reasoning || dbResult?.reasoning || dbResult?.card?.reasoning || '')
+  const toolCalls = isLive
+    ? mergeToolCallLists(live?.toolCalls, dbToolCalls)
+    : mergeToolCallLists(dbToolCalls, live?.toolCalls)
+  const startedAt = String(live?.startedAt || dbJob?.startedAt || delegation?.createdAt || '')
+  const finishedAt = String(dbJob?.finishedAt || live?.finishedAt || delegation?.answeredAt || '')
+
+  return {
+    ok: true,
+    job: {
+      id: String(dbJob?.jobId || live?.id || delegation?.taskId || jid),
+      botId,
+      botName,
+      groupId,
+      itemId,
+      status,
+      prompt,
+      result,
+      error,
+      streamText,
+      reasoning,
+      toolCalls,
+      startedAt,
+      finishedAt,
+      isLive,
+    },
+  }
 }
 
 export function listBotJobs(filter = {}) {
@@ -1360,10 +1855,17 @@ export function cancelBotJob(jobId) {
   if (job.status !== 'running' && job.status !== 'needs_input' && job.status !== 'queued') {
     return { ok: true, job, summary: `任务 ${jid} 已处于终态（${job.status}）` }
   }
+  const cancelledAt = new Date().toISOString()
   const updated = updateBotJob(jid, {
     status: 'cancelled',
-    finishedAt: new Date().toISOString(),
+    finishedAt: cancelledAt,
     error: '任务已被手动取消',
+  })
+  finishLiveJobState(jid, {
+    status: 'cancelled',
+    error: '任务已被手动取消',
+    finishedAt: cancelledAt,
+    sessionId: job.sessionId,
   })
   const controller = activeControllers.get(jid)
   if (controller) {
