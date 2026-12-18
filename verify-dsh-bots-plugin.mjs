@@ -41,9 +41,17 @@ const { createBotGroup, sendBotGroupMessage } = await import('./server/bot-group
 const { subscribeBotEvents } = await import('./server/bot-event-bus.mjs')
 const { listAllExperts, createCustomExpert, updateCustomExpert, deleteCustomExpert } = await import('./server/experts.mjs')
 const { writeBotMemory } = await import('./server/bot-memory.mjs')
-const { DshBotRunner, resolveBotModelSelection, resolveBotPreset, computeBotConfigHash } = await import('./server/dsh-plugins/bots-runtime/dsh-runner.mjs')
+const {
+  DshBotRunner,
+  resolveBotModelSelection,
+  resolveBotPreset,
+  computeBotConfigHash,
+  buildBotSystemSections,
+  SKILL_INDEX_GUIDANCE,
+} = await import('./server/dsh-plugins/bots-runtime/dsh-runner.mjs')
 const { registerInternalBotRoutes } = await import('./server/dsh-plugins/bots-runtime/internal-routes.mjs')
 const { registerOrchestrationTools } = await import('./server/dsh-plugins/bots-runtime/tool-registrations.mjs')
+const { readSkillForBridge, BRIDGE_EXTRA_BOT_TOOLS } = await import('./server/studio-tool-bridge.mjs')
 const {
   writeStudioProfile,
   readProfilePatch,
@@ -2059,6 +2067,271 @@ try {
     disposeRealRoutes()
     await realRunner.dispose()
     await new Promise((resolve) => realServer.close(resolve))
+  }
+
+  // 5. 轨道 2：技能「元信息索引 + 按需读全文」两段式懒加载回归
+  {
+    const installedDir = path.join(tmpRoot, 'installed-skills')
+    const demoSkillDir = path.join(installedDir, 'demo-lazy-skill')
+    const hugeSkillDir = path.join(installedDir, 'huge-lazy-skill')
+    fs.mkdirSync(demoSkillDir, { recursive: true })
+    fs.mkdirSync(hugeSkillDir, { recursive: true })
+
+    const bodyMarker = 'SECRET_FULL_SKILL_BODY_NEVER_IN_SYSTEM_PROMPT_9981'
+    fs.writeFileSync(
+      path.join(demoSkillDir, 'SKILL.md'),
+      [
+        '---',
+        'name: 懒加载分镜审片',
+        'description: 当需要审查镜头节奏、构图与剪辑连贯性时使用',
+        '---',
+        '# 懒加载分镜审片操作手册',
+        '',
+        `完整正文标记：${bodyMarker}`,
+      ].join('\n'),
+      'utf8',
+    )
+
+    const hugeContent = `---\nname: 超大技能手册\ndescription: 超长内容截断测试\n---\n${'A'.repeat(70 * 1024)}`
+    fs.writeFileSync(path.join(hugeSkillDir, 'SKILL.md'), hugeContent, 'utf8')
+
+    // 5a. System Prompt 仅含技能元信息索引与 read_skill 引导，不含 SKILL.md 正文全文
+    const sysPrompt = buildBotSystemSections('bot-lazy-check', {
+      name: '懒加载测试 Bot',
+      skillIds: ['demo-lazy-skill'],
+    })
+    assert.ok(sysPrompt.includes('## 可用技能索引'), 'System Prompt 应包含「## 可用技能索引」段')
+    assert.ok(sysPrompt.includes(SKILL_INDEX_GUIDANCE), 'System Prompt 应包含 read_skill 按需加载引导')
+    assert.ok(sysPrompt.includes('demo-lazy-skill'), '索引应包含技能 id')
+    assert.ok(sysPrompt.includes('懒加载分镜审片'), '索引应包含技能名称')
+    assert.ok(sysPrompt.includes('当需要审查镜头节奏、构图与剪辑连贯性时使用'), '索引应包含一句话触发描述')
+    assert.ok(sysPrompt.includes('SKILL.md'), '索引应包含技能路径')
+    assert.ok(!sysPrompt.includes(bodyMarker), 'System Prompt 绝不可塞入 SKILL.md 正文全文')
+
+    // 5b. read_skill 工具注册与桥接转发校验
+    const registeredTools = new Map()
+    const bridgeCalls = []
+    const bridgeServer = http.createServer(async (req, res) => {
+      const pathname = String(req.url || '').split('?')[0]
+      if (req.method === 'POST' && pathname === '/api/studio/tools/execute') {
+        const body = await readJsonBody(req)
+        bridgeCalls.push(body)
+        const result = readSkillForBridge({
+          appRoot: process.cwd(),
+          skillId: body?.args?.skillId || '',
+          name: body?.args?.name || '',
+        })
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify(result))
+        return
+      }
+      res.writeHead(404, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ ok: false }))
+    })
+    await new Promise((resolve) => bridgeServer.listen(0, '127.0.0.1', resolve))
+    const bridgeBaseUrl = `http://127.0.0.1:${bridgeServer.address().port}`
+    try {
+      const disposeTools = registerOrchestrationTools(
+        {
+          tools: {
+            register(def) {
+              registeredTools.set(def.name, def)
+              return () => registeredTools.delete(def.name)
+            },
+          },
+        },
+        null,
+        { baseUrl: bridgeBaseUrl, internalToken: INTERNAL_TOKEN },
+      )
+      try {
+        assert.ok(registeredTools.has('read_skill'), 'bots-runtime 应已注册 read_skill 工具')
+        assert.ok(
+          BRIDGE_EXTRA_BOT_TOOLS.some((t) => t.name === 'read_skill'),
+          'BRIDGE_EXTRA_BOT_TOOLS 应包含 read_skill 定义',
+        )
+
+        const readSkillTool = registeredTools.get('read_skill')
+        const viaBridgeById = await readSkillTool.execute({ skillId: 'demo-lazy-skill' }, { botId: 'bot-lazy-check' })
+        assert.equal(viaBridgeById.failed, false)
+        assert.equal(bridgeCalls.length, 1)
+        assert.equal(bridgeCalls[0].name, 'read_skill')
+        assert.ok(String(viaBridgeById.details?.content || '').includes(bodyMarker), '按 skillId 应返回完整 SKILL.md 正文')
+
+        const viaBridgeByName = await readSkillTool.execute({ name: '懒加载分镜审片' }, { botId: 'bot-lazy-check' })
+        assert.equal(viaBridgeByName.failed, false)
+        assert.equal(viaBridgeByName.details?.skillId, 'demo-lazy-skill')
+        assert.ok(String(viaBridgeByName.details?.content || '').includes(bodyMarker), '按 name 应返回完整 SKILL.md 正文')
+
+        const hugeRes = readSkillForBridge({ appRoot: process.cwd(), skillId: 'huge-lazy-skill' })
+        assert.equal(hugeRes.ok, true)
+        assert.equal(hugeRes.truncated, true, '超过 64KB 的 SKILL.md 应触发截断保护')
+        assert.equal(hugeRes.returnedBytes, 64 * 1024)
+        assert.ok(String(hugeRes.content || '').includes('已截断显示前'), '截断后应附带明确截断提示')
+
+        const traversalRes = readSkillForBridge({ appRoot: process.cwd(), skillId: '../etc/passwd' })
+        assert.equal(traversalRes.ok, false, '路径穿越入参必须被拦截')
+        assert.ok(String(traversalRes.error || '').includes('非法路径字符'))
+
+        const missingRes = readSkillForBridge({ appRoot: process.cwd(), skillId: 'non-existent-skill-xyz' })
+        assert.equal(missingRes.ok, false, '未找到技能应返回 ok: false')
+        assert.ok(String(missingRes.error || '').includes('未找到技能'))
+        assert.ok(Array.isArray(missingRes.availableSkills) && missingRes.availableSkills.some((s) => s.id === 'demo-lazy-skill'))
+      } finally {
+        disposeTools()
+      }
+    } finally {
+      await new Promise((resolve) => bridgeServer.close(resolve))
+    }
+    ok('轨道 2 技能两段式懒加载回归通过（System Prompt 仅含元信息索引 + read_skill 桥接/按 id 与 name 读取/64KB 截断/防穿越/未找到提示）')
+  }
+
+  // 24. P0 回归：readSkillForBridge 复用 listSkillInstalls + listSkillFiles + mergeSkillCatalog，支持纯 SQLite 安装技能（无磁盘目录）
+  {
+    const { dbPath: initAppDbPath, upsertSkillInstall, deleteSkillInstall } = await import('./server/db.mjs')
+    const { readSkillForBridge } = await import('./server/studio-tool-bridge.mjs')
+    const dbAppRoot = path.join(tmpRoot, 'p0-skill-install-root')
+    fs.mkdirSync(path.join(dbAppRoot, 'projects'), { recursive: true })
+    const prevProjectsDir = process.env.SB_PROJECTS_DIR
+    process.env.SB_PROJECTS_DIR = path.join(dbAppRoot, 'projects')
+    try {
+      initAppDbPath(path.join(dbAppRoot, 'projects'))
+      const sampleSkillMd = '---\nname: Seedance Prompt Expert\ndescription: Seedance 2.5 提示词专家\n---\n\n# Seedance Prompt Expert\n核心规范正文。'
+      upsertSkillInstall({
+        id: 'seedance-prompt-expert',
+        provider: 'skillhub',
+        slug: 'seedance-prompt-expert',
+        namespace: 'official',
+        version: '1.0.0',
+        text: sampleSkillMd,
+        meta: { name: 'Seedance Prompt Expert' },
+      })
+      const hitById = readSkillForBridge({
+        appRoot: dbAppRoot,
+        skillId: 'seedance-prompt-expert',
+        allowedSkillIds: ['seedance-prompt-expert'],
+      })
+      assert.equal(hitById.ok, true, `SQLite skill_installs 技能应可被 read_skill 读到，实际：${hitById.error}`)
+      assert.equal(hitById.skillId, 'seedance-prompt-expert')
+      assert.equal(hitById.name, 'Seedance Prompt Expert')
+      assert.ok(hitById.content.includes('核心规范正文'), '应返回 SQLite 中保存的 SKILL.md 完整正文')
+
+      const hitByName = readSkillForBridge({
+        appRoot: dbAppRoot,
+        name: 'Seedance Prompt Expert',
+        allowedSkillIds: ['seedance-prompt-expert'],
+      })
+      assert.equal(hitByName.ok, true, '按 frontmatter name 也应匹配 SQLite 安装技能')
+      deleteSkillInstall('seedance-prompt-expert')
+    } finally {
+      if (prevProjectsDir === undefined) delete process.env.SB_PROJECTS_DIR
+      else process.env.SB_PROJECTS_DIR = prevProjectsDir
+    }
+    ok('P0 回归：read_skill 复用 listSkillInstalls + mergeSkillCatalog，纯 SQLite 安装技能读取通过')
+  }
+
+  // 25. P1 回归：done 帧带 toolCalls: [] 不覆盖流式收集的 run_code（含 description 与 subCalls），1v1 私聊落库完整
+  {
+    const { sendBotHomeMessage } = await import('./server/bot-direct-chat.mjs')
+    const mockFetch = async () => {
+      const frames = [
+        {
+          type: 'tool_call',
+          callId: 'tc_p1_run_1',
+          toolCallId: 'tc_p1_run_1',
+          toolName: 'run_code',
+          name: 'run_code',
+          args: { description: '检查项目脚本', code: 'await tools.read_project_script()' },
+          description: '检查项目脚本',
+          step: 1,
+        },
+        {
+          type: 'tool_subcall',
+          phase: 'done',
+          parentCallId: 'tc_p1_run_1',
+          callId: 'tc_p1_run_1:ptc:1',
+          toolName: 'read_project_script',
+          args: { project: 'demo' },
+          result: 'script ok',
+          ok: true,
+          status: 'done',
+          durationMs: 12,
+          subCalls: [
+            {
+              callId: 'tc_p1_run_1:ptc:1',
+              toolName: 'read_project_script',
+              args: { project: 'demo' },
+              result: 'script ok',
+              ok: true,
+              status: 'done',
+              durationMs: 12,
+            },
+          ],
+          step: 1,
+        },
+        {
+          type: 'tool_result',
+          callId: 'tc_p1_run_1',
+          toolCallId: 'tc_p1_run_1',
+          toolName: 'run_code',
+          name: 'run_code',
+          result: 'done',
+          ok: true,
+          status: 'done',
+          durationMs: 35,
+          subCalls: [
+            {
+              callId: 'tc_p1_run_1:ptc:1',
+              toolName: 'read_project_script',
+              args: { project: 'demo' },
+              result: 'script ok',
+              ok: true,
+              status: 'done',
+              durationMs: 12,
+            },
+          ],
+          step: 1,
+        },
+        {
+          type: 'done',
+          output: '已完成检查',
+          toolCalls: [],
+          steps: 1,
+        },
+      ]
+      const ndjson = frames.map((f) => JSON.stringify(f)).join('\n') + '\n'
+      return new Response(ndjson, {
+        status: 200,
+        headers: { 'content-type': 'application/x-ndjson' },
+      })
+    }
+
+    const dshRes = await executeDshBot({
+      jobId: 'job_p1_tc',
+      botId: 'expert-director',
+      botConfig: { id: 'expert-director', name: '总导演', modelId: 'default' },
+      task: '检查项目',
+      dshBaseUrl: 'http://127.0.0.1:19999',
+      internalToken: 'tok_p1',
+      fetchImpl: mockFetch,
+    })
+    assert.equal(dshRes.toolCalls.length, 1, 'done.toolCalls=[] 不应覆盖流式收集的 toolCalls')
+    assert.equal(dshRes.toolCalls[0].toolName, 'run_code')
+    assert.equal(dshRes.toolCalls[0].description, '检查项目脚本')
+    assert.equal(dshRes.toolCalls[0].subCalls?.length, 1)
+
+    const homeRes = await sendBotHomeMessage('expert-omni', {
+      content: '请帮我检查项目脚本',
+      dshBaseUrl: 'http://127.0.0.1:19999',
+      internalToken: 'tok_p1',
+      fetchImpl: mockFetch,
+    })
+    const storedCalls = homeRes?.assistantMessage?.metadata?.toolCalls || []
+    assert.equal(storedCalls.length, 1, '1v1 私聊落库 assistant.metadata.toolCalls 不应为空')
+    assert.equal(storedCalls[0].toolName, 'run_code')
+    assert.equal(storedCalls[0].description, '检查项目脚本')
+    assert.equal(storedCalls[0].subCalls?.length, 1)
+    assert.equal(storedCalls[0].subCalls[0].toolName, 'read_project_script')
+    ok('P1 回归：done 帧空 toolCalls 防覆盖与 1v1 私聊 run_code（含 description/subCalls）落库验证通过')
   }
 
   console.log(`=== verify-dsh-bots-plugin.mjs 全部通过（${passed} 项断言）===`)

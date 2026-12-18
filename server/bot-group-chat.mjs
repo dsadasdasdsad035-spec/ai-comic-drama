@@ -37,7 +37,14 @@ import {
   MIME_BY_EXT,
 } from './bot-artifacts.mjs'
 import { publishBotEvent } from './bot-event-bus.mjs'
+import { listBotMemoryTopicSnapshots, readBotMemory } from './bot-memory.mjs'
 import { delegateToBot, emitGroupDispatchActivity } from './bot-orchestrator.mjs'
+import {
+  clearSessionFingerprint,
+  clearSessionFingerprintsByBot,
+  clearSessionFingerprintsByPrefix,
+  computeBotTurnMemoryDelta,
+} from './bot-turn-fingerprint.mjs'
 import { resolveStateRoot } from './paths.mjs'
 
 function stripInlineMarkdown(line) {
@@ -814,6 +821,7 @@ export function clearGroupHistoryCursors(groupId) {
   for (const key of groupBotHistoryCursor.keys()) {
     if (key.startsWith(prefix)) groupBotHistoryCursor.delete(key)
   }
+  clearSessionFingerprintsByPrefix(`group:${groupId}:`)
 }
 
 export function clearBotGroupHistoryCursorForBot(botId, groupId = '') {
@@ -822,12 +830,14 @@ export function clearBotGroupHistoryCursorForBot(botId, groupId = '') {
   const gid = String(groupId || '').trim()
   if (gid) {
     groupBotHistoryCursor.delete(historyCursorKey(gid, bid))
+    clearSessionFingerprint(`group:${gid}:bot:${bid}`)
     return
   }
   const suffix = `:${bid}`
   for (const key of groupBotHistoryCursor.keys()) {
     if (key.endsWith(suffix)) groupBotHistoryCursor.delete(key)
   }
+  clearSessionFingerprintsByBot(bid)
 }
 
 function blankRangePreservingNewlines(chars, start, end) {
@@ -1228,6 +1238,14 @@ export async function sendBotGroupMessage({
           const turnId = `turn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
           const jobId = `gjob_${group.id}_${current.botId}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
 
+          const memoryEnabled = expert?.memoryEnabled !== false
+          const turnDelta = computeBotTurnMemoryDelta({
+            sessionId: botSessionId,
+            soulText: String(expert?.soul || ''),
+            memoryText: memoryEnabled ? readBotMemory(current.botId) : '',
+            topics: memoryEnabled ? listBotMemoryTopicSnapshots(current.botId, { maxFiles: 100, maxBytes: 20480 }) : [],
+          })
+
           const roleRules = isHub
             ? [
                 '2. 你是本群的群主（唯一调度中心），负责在确实需要多角色协作时拆解任务、通过 `@成员ID` 或 `@成员名` 精准派活给对应干活机器人，并在成员回报后做统一汇总。',
@@ -1240,6 +1258,7 @@ export async function sendBotGroupMessage({
                 '3. 完成交付后系统会自动通知群主进行统一汇总，无需在回复中手动 @ 其他成员。',
               ]
           const groupContextParts = [
+            ...(!turnDelta.fullInjection && turnDelta.hasChanges && turnDelta.deltaPrompt ? [turnDelta.deltaPrompt] : []),
             `【多 Bot 群聊：${group.name}】`,
             `你的身份：${botName}（@${current.botId}）${isHub ? '【群主/调度中心】' : '【执行成员】'}`,
             `本群群主：${hubLabel}`,
@@ -1287,6 +1306,10 @@ export async function sendBotGroupMessage({
               sessionId: botSessionId,
               groupId: group.id,
               recordDelegation: false,
+              ...(!turnDelta.fullInjection ? { skipFullMemoryInjection: true } : {}),
+              ...(!turnDelta.fullInjection && turnDelta.hasChanges && turnDelta.deltaPrompt
+                ? { memoryDeltaPrompt: turnDelta.deltaPrompt }
+                : {}),
               signal: memberController.signal,
               ...(normalizedModelOverride ? { modelOverride: normalizedModelOverride } : {}),
               ...(dshBaseUrl ? { dshBaseUrl } : {}),
@@ -1780,7 +1803,19 @@ export async function retryBotGroupMessage({
         `2. 你是本群的执行成员，请只专注完成自己负责的交付并直接向群主（${hubLabel}）汇报结果，不要互相 @ 其他平级机器人，也不要转派任务。`,
         '3. 完成交付后系统会自动通知群主进行统一汇总，无需在回复中手动 @ 其他成员。',
       ]
+  const botSessionId = makeGroupBotSessionId(group, targetBotId)
+  const retryMemoryEnabled = expert?.memoryEnabled !== false
+  const retryTurnDelta = computeBotTurnMemoryDelta({
+    sessionId: botSessionId,
+    soulText: String(expert?.soul || ''),
+    memoryText: retryMemoryEnabled ? readBotMemory(targetBotId) : '',
+    topics: retryMemoryEnabled ? listBotMemoryTopicSnapshots(targetBotId, { maxFiles: 100, maxBytes: 20480 }) : [],
+  })
+
   const groupContextParts = [
+    ...(!retryTurnDelta.fullInjection && retryTurnDelta.hasChanges && retryTurnDelta.deltaPrompt
+      ? [retryTurnDelta.deltaPrompt]
+      : []),
     `【多 Bot 群聊：${group.name}】`,
     `你的身份：${botName}（@${targetBotId}）${isHub ? '【群主/调度中心】' : '【执行成员】'}`,
     `本群群主：${hubLabel}`,
@@ -1796,7 +1831,6 @@ export async function retryBotGroupMessage({
   if (attachmentsPromptBlock) groupContextParts.push(attachmentsPromptBlock)
   const groupContext = groupContextParts.join('\n')
 
-  const botSessionId = makeGroupBotSessionId(group, targetBotId)
   const turnId = `retry_${msg.id}_${Date.now().toString(36)}`
   const jobId = `gretry_${group.id}_${targetBotId}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
 
@@ -1827,6 +1861,10 @@ export async function retryBotGroupMessage({
       jobId,
       sessionId: botSessionId,
       recordDelegation: false,
+      ...(!retryTurnDelta.fullInjection ? { skipFullMemoryInjection: true } : {}),
+      ...(!retryTurnDelta.fullInjection && retryTurnDelta.hasChanges && retryTurnDelta.deltaPrompt
+        ? { memoryDeltaPrompt: retryTurnDelta.deltaPrompt }
+        : {}),
       signal: memberController.signal,
       ...(effectiveModelOverride ? { modelOverride: effectiveModelOverride } : {}),
       ...(dshBaseUrl ? { dshBaseUrl } : {}),

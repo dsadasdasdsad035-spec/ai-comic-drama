@@ -744,6 +744,49 @@ export function registerOrchestrationTools(ctx, runner, options = {}) {
     execute: (args, exec) => forwardItemTool('comment_item', args, exec),
   })
 
+  // 15. read_skill：按 skillId 或 name 按需读取 SKILL.md 完整操作手册（两段式懒加载）
+  safeRegister({
+    name: 'read_skill',
+    description:
+      '按 skillId 或 name 按需读取指定技能的 SKILL.md 完整操作手册（两段式懒加载）。仅当任务匹配某技能时调用，避免预先加载全部技能正文。',
+    parameters: {
+      type: 'object',
+      properties: {
+        skillId: { type: 'string', description: '技能 ID（与 name 二选一，优先精确匹配）' },
+        name: { type: 'string', description: '技能名称（与 skillId 二选一，支持按 frontmatter name 或目录名匹配）' },
+      },
+    },
+    output: makeToolOutput(),
+    presentCall: (args) => ({
+      card: 'generic',
+      title: `读取技能手册：${String(args?.skillId || args?.name || '').slice(0, 32)}`,
+      kind: 'read',
+    }),
+    execute: async (args, exec) => {
+      if (!baseUrl || !internalToken) {
+        const err = { ok: false, error: '未配置主应用工具桥（SB_STUDIO_BASE_URL），无法执行 read_skill' }
+        return { summary: err, details: err, failed: true }
+      }
+      try {
+        const rawArgs = args && typeof args === 'object' ? args : {}
+        const fallbackBotId = String(exec?.agent?.botId || exec?.botId || '').trim()
+        const enrichedArgs = {
+          ...rawArgs,
+          ...(!String(rawArgs.botId || '').trim() && fallbackBotId ? { botId: fallbackBotId } : {}),
+        }
+        const payload = await forwardToApp(baseUrl, internalToken, 'read_skill', enrichedArgs, exec)
+        return {
+          summary: payload?.summary ?? payload,
+          details: payload,
+          failed: payload?.ok === false,
+        }
+      } catch (err) {
+        const fail = { ok: false, error: err instanceof Error ? err.message : String(err) }
+        return { summary: fail, details: fail, failed: true }
+      }
+    },
+  })
+
   return () => {
     for (const dispose of disposers) {
       try {

@@ -471,8 +471,235 @@ export function computeBotConfigHash(botConfig = {}, systemSectionText = '', bot
   return crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex')
 }
 
-/** 从 botConfig 与执行上下文拼装 Bot 专属系统提示词（soul + 分层 memory + 知识库 + 上下文） */
-function buildBotSystemSections(botId, botConfig = {}, context = null) {
+const SKILL_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i
+const SKILL_DESC_MAX_LEN = 120
+export const SKILL_INDEX_GUIDANCE = '仅当任务匹配某技能时调用 read_skill 读取完整操作手册。'
+
+function resolveSkillIndexRoots(context = null) {
+  const roots = []
+  const seen = new Set()
+  const addRoot = (dir) => {
+    const raw = String(dir || '').trim()
+    if (!raw) return
+    const resolved = path.resolve(raw)
+    if (seen.has(resolved)) return
+    seen.add(resolved)
+    roots.push(resolved)
+  }
+
+  if (Array.isArray(context?.skillRoots)) {
+    for (const r of context.skillRoots) addRoot(r)
+  }
+
+  const appRoot = path.resolve(
+    String(context?.appRoot || process.env.SB_APP_ROOT || process.cwd()),
+  )
+  const stateRoot = String(process.env.SB_STATE_ROOT || '').trim()
+  if (stateRoot) {
+    addRoot(path.join(stateRoot, 'installed-skills'))
+  }
+  addRoot(path.join(appRoot, 'skills'))
+  addRoot(path.join(appRoot, 'node_modules', 'dsh-blender-plugin', 'skills'))
+  addRoot(path.join(appRoot, '.agents', 'skills'))
+
+  const cwd = typeof context?.cwd === 'string' && context.cwd.trim() ? path.resolve(context.cwd.trim()) : ''
+  if (cwd && cwd !== appRoot) {
+    addRoot(path.join(cwd, 'skills'))
+    addRoot(path.join(cwd, '.agents', 'skills'))
+  }
+
+  return { roots, appRoot }
+}
+
+function unquoteYamlScalar(raw) {
+  const s = String(raw || '').trim()
+  if (!s) return ''
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    return s.slice(1, -1).trim()
+  }
+  return s
+}
+
+function extractSkillMetaFromMarkdown(skillId, rawText) {
+  const text = String(rawText || '')
+  let name = ''
+  let description = ''
+  let body = text
+
+  const fmMatch = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/)
+  if (fmMatch) {
+    const fmBlock = fmMatch[1]
+    body = fmMatch[2] || ''
+    for (const line of fmBlock.split(/\r?\n/)) {
+      const m = line.match(/^([A-Za-z0-9_-]+)\s*:\s*(.+)$/)
+      if (!m) continue
+      const key = m[1].toLowerCase()
+      const val = unquoteYamlScalar(m[2])
+      if (!val) continue
+      if (key === 'name' && !name) name = val
+      if ((key === 'description' || key === 'summary' || key === 'trigger') && !description) {
+        description = val
+      }
+    }
+  }
+
+  if (!description) {
+    for (const rawLine of body.split(/\r?\n/)) {
+      const line = rawLine.trim()
+      if (!line || line.startsWith('#') || line.startsWith('---') || line.startsWith('```')) continue
+      description = line.replace(/^[-*>\s]+/, '').trim()
+      if (description) break
+    }
+  }
+
+  if (description.length > SKILL_DESC_MAX_LEN) {
+    description = `${description.slice(0, SKILL_DESC_MAX_LEN - 1)}…`
+  }
+
+  return {
+    name: name || skillId,
+    description: description || '按需读取该技能操作手册',
+  }
+}
+
+function formatSkillDisplayPath(filePath, appRoot) {
+  if (!filePath) return ''
+  try {
+    const rel = path.relative(appRoot, filePath)
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+      return rel.replace(/\\/g, '/')
+    }
+  } catch {
+    /* ignore */
+  }
+  return String(filePath).replace(/\\/g, '/')
+}
+
+function readSkillMetaFromDisk(skillId, roots, appRoot) {
+  if (!SKILL_ID_RE.test(skillId)) return null
+  for (const root of roots) {
+    const candidate = path.join(root, skillId, 'SKILL.md')
+    try {
+      const st = fs.statSync(candidate)
+      if (!st.isFile()) continue
+      // 仅读取前 4KB 用于提取元信息，绝不加载大文件全文
+      const fd = fs.openSync(candidate, 'r')
+      try {
+        const buf = Buffer.alloc(Math.min(st.size, 4096))
+        const bytesRead = fs.readSync(fd, buf, 0, buf.length, 0)
+        const headText = buf.subarray(0, bytesRead).toString('utf8')
+        const meta = extractSkillMetaFromMarkdown(skillId, headText)
+        return {
+          id: skillId,
+          name: meta.name,
+          description: meta.description,
+          path: formatSkillDisplayPath(candidate, appRoot),
+        }
+      } finally {
+        fs.closeSync(fd)
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return null
+}
+
+/**
+ * 解析 Bot 绑定技能的极简元信息索引（id / 名称 + 一句话触发描述 + 路径）。
+ * 绝不将 SKILL.md 正文全文塞入 System Prompt。
+ */
+export function resolveSkillIndexEntries(botConfig = {}, context = null) {
+  const rawList = Array.isArray(botConfig?.skillIds)
+    ? botConfig.skillIds
+    : Array.isArray(botConfig?.skills)
+      ? botConfig.skills
+      : []
+  if (rawList.length === 0) return []
+
+  const { roots, appRoot } = resolveSkillIndexRoots(context)
+  const hasWildcard = rawList.some((item) => String(typeof item === 'string' ? item : item?.id || '').trim() === '*')
+
+  const entries = []
+  const seen = new Set()
+
+  if (hasWildcard) {
+    const discoveredIds = []
+    for (const root of roots) {
+      let dirEntries = []
+      try {
+        dirEntries = fs.readdirSync(root, { withFileTypes: true })
+      } catch {
+        continue
+      }
+      for (const de of dirEntries) {
+        if (!de.isDirectory() || !SKILL_ID_RE.test(de.name)) continue
+        if (seen.has(de.name)) continue
+        const meta = readSkillMetaFromDisk(de.name, [root], appRoot)
+        if (meta) {
+          seen.add(de.name)
+          discoveredIds.push(meta)
+        }
+      }
+    }
+    discoveredIds.sort((a, b) => a.id.localeCompare(b.id))
+    return discoveredIds
+  }
+
+  for (const item of rawList) {
+    if (!item) continue
+    if (typeof item === 'string') {
+      const id = item.trim()
+      if (!id || seen.has(id)) continue
+      seen.add(id)
+      const fromDisk = readSkillMetaFromDisk(id, roots, appRoot)
+      if (fromDisk) {
+        entries.push(fromDisk)
+      } else {
+        entries.push({
+          id,
+          name: id,
+          description: '按需读取该技能操作手册',
+          path: `skills/${id}/SKILL.md`,
+        })
+      }
+    } else if (typeof item === 'object') {
+      const id = String(item.id || item.skillId || item.name || '').trim()
+      if (!id || seen.has(id)) continue
+      seen.add(id)
+      const fromDisk = readSkillMetaFromDisk(id, roots, appRoot)
+      const name = String(item.name || fromDisk?.name || id).trim() || id
+      let description = String(item.description || item.summary || fromDisk?.description || '').trim()
+      if (description.length > SKILL_DESC_MAX_LEN) {
+        description = `${description.slice(0, SKILL_DESC_MAX_LEN - 1)}…`
+      }
+      const displayPath = String(item.path || fromDisk?.path || `skills/${id}/SKILL.md`).trim()
+      entries.push({
+        id,
+        name,
+        description: description || '按需读取该技能操作手册',
+        path: displayPath,
+      })
+    }
+  }
+
+  return entries
+}
+
+/** 拼装技能元信息索引段（含 read_skill 按需加载引导） */
+export function buildSkillIndexSection(botConfig = {}, context = null) {
+  const entries = resolveSkillIndexEntries(botConfig, context)
+  if (entries.length === 0) return ''
+  const lines = ['## 可用技能索引', SKILL_INDEX_GUIDANCE]
+  for (const entry of entries) {
+    const label = entry.name && entry.name !== entry.id ? `${entry.id}（${entry.name}）` : entry.id
+    lines.push(`- **${label}**：${entry.description}（路径：\`${entry.path}\`）`)
+  }
+  return lines.join('\n')
+}
+
+/** 从 botConfig 与执行上下文拼装 Bot 专属系统提示词（soul + 分层 memory + 知识库 + 技能索引 + 上下文） */
+export function buildBotSystemSections(botId, botConfig = {}, context = null) {
   const parts = []
   const displayName = String(botConfig?.name || botId || 'Bot')
   const role = String(botConfig?.role || '').trim()
@@ -489,6 +716,11 @@ function buildBotSystemSections(botId, botConfig = {}, context = null) {
   const kbIds = resolveConfiguredKnowledgeBaseIds(botConfig)
   if (kbIds.length > 0 && !soul.includes('## 绑定知识库')) {
     parts.push(`## 绑定知识库\n${kbIds.join(', ')}`)
+  }
+
+  const skillIndexSection = buildSkillIndexSection(botConfig, context)
+  if (skillIndexSection && !soul.includes('## 可用技能索引')) {
+    parts.push(skillIndexSection)
   }
 
   if (context && typeof context === 'object') {

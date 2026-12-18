@@ -9,6 +9,7 @@
  * 兼容自动迁移存量 `memory.md`，并保持既有导出（botMemoryPath/readBotMemory/
  * writeBotMemory/appendBotMemory/clearBotMemory）100% 向后兼容。
  */
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { safeExpertId } from './experts.mjs'
@@ -220,6 +221,65 @@ export function listBotMemoryTopics(botId) {
     .filter((f) => f.endsWith('.md'))
     .map((f) => f.slice(0, -3))
     .sort()
+}
+
+/**
+ * 高效读取当前 Bot 的 topic 文件指纹快照清单（用于轮次指纹 Diff）。
+ * 默认最多扫描 100 个文件、单文件读取上限 20KB。
+ */
+export function listBotMemoryTopicSnapshots(botId, { maxFiles = 100, maxBytes = 20480 } = {}) {
+  const dir = botTopicsDir(botId)
+  if (!fs.existsSync(dir)) return []
+  const fileLimit = Math.max(0, Number(maxFiles) || 100)
+  const byteLimit = Math.max(0, Number(maxBytes) || 20480)
+  if (fileLimit === 0) return []
+
+  let entries = []
+  try {
+    entries = fs
+      .readdirSync(dir)
+      .filter((f) => f.endsWith('.md'))
+      .sort()
+      .slice(0, fileLimit)
+  } catch {
+    return []
+  }
+
+  const snapshots = []
+  for (const filename of entries) {
+    const name = filename.slice(0, -3)
+    const filePath = path.join(dir, filename)
+    try {
+      const stat = fs.statSync(filePath)
+      if (!stat.isFile()) continue
+      let content = ''
+      let truncated = false
+      if (stat.size <= byteLimit) {
+        content = fs.readFileSync(filePath, 'utf8')
+      } else {
+        const fd = fs.openSync(filePath, 'r')
+        try {
+          const buf = Buffer.alloc(byteLimit)
+          const bytesRead = fs.readSync(fd, buf, 0, byteLimit, 0)
+          content = truncateUtf8(buf.subarray(0, bytesRead).toString('utf8'), byteLimit)
+          truncated = true
+        } finally {
+          fs.closeSync(fd)
+        }
+      }
+      const hash = crypto.createHash('sha256').update(content, 'utf8').digest('hex')
+      snapshots.push({
+        name,
+        content,
+        hash,
+        bytes: Buffer.byteLength(content, 'utf8'),
+        truncated,
+      })
+    } catch {
+      // 忽略单文件瞬态读取失败
+    }
+  }
+  return snapshots
 }
 
 export function readBotMemoryTopic(botId, topic) {

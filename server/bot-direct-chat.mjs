@@ -35,7 +35,13 @@ import {
 } from './bot-db.mjs'
 import { clearBotGroupHistoryCursorForBot } from './bot-group-chat.mjs'
 import { publishBotEvent } from './bot-event-bus.mjs'
+import { listBotMemoryTopicSnapshots, readBotMemory } from './bot-memory.mjs'
 import { delegateToBot } from './bot-orchestrator.mjs'
+import {
+  clearSessionFingerprint,
+  clearSessionFingerprintsByBot,
+  computeBotTurnMemoryDelta,
+} from './bot-turn-fingerprint.mjs'
 
 function makeHomeSessionId(botId) {
   const rand = crypto.randomBytes(4).toString('hex')
@@ -275,6 +281,7 @@ export function startNewBotHomeChat(botId) {
   let archivedSessionId = ''
   if (current) {
     archiveBotDirectSession(current.sessionId)
+    clearSessionFingerprint(current.sessionId)
     archivedSessionId = current.sessionId
   }
   const bot = resolveBotInfo(bid)
@@ -362,11 +369,21 @@ export async function sendBotHomeMessage(
     },
   })
 
-  // 2. 拼装近期 1v1 Home Chat 历史上下文
+  // 2. 计算本轮 SOUL / MEMORY / topic 指纹增量（首轮全量，次轮无变更零注入，外部变更前置紧凑 Diff）
+  const memoryEnabled = bot.memoryEnabled !== false
+  const turnDelta = computeBotTurnMemoryDelta({
+    sessionId: activeSessionId,
+    soulText: String(bot.soul || ''),
+    memoryText: memoryEnabled ? readBotMemory(bid) : '',
+    topics: memoryEnabled ? listBotMemoryTopicSnapshots(bid, { maxFiles: 100, maxBytes: 20480 }) : [],
+  })
+
+  // 3. 拼装近期 1v1 Home Chat 历史上下文
   const recentHistoryLines = priorMessages
     .slice(-16)
     .map((m) => `${m.role === 'user' ? '用户' : botName}：${m.content}`)
   const contextParts = [
+    ...(!turnDelta.fullInjection && turnDelta.hasChanges && turnDelta.deltaPrompt ? [turnDelta.deltaPrompt] : []),
     `当前场景：你正在与用户进行 1v1 私聊（Home Chat，会话 ${activeSessionId}）。`,
     `你的身份：${botName}（@${bid}）。`,
     '请直接、清晰地用中文回复用户；严格基于当前 1v1 会话上下文作答。',
@@ -398,6 +415,10 @@ export async function sendBotHomeMessage(
       context: homeContext,
       sessionId: activeSessionId,
       recordDelegation: false,
+      ...(!turnDelta.fullInjection ? { skipFullMemoryInjection: true } : {}),
+      ...(!turnDelta.fullInjection && turnDelta.hasChanges && turnDelta.deltaPrompt
+        ? { memoryDeltaPrompt: turnDelta.deltaPrompt }
+        : {}),
       ...(normalizedModelOverride ? { modelOverride: normalizedModelOverride } : {}),
       ...(signal ? { signal } : {}),
       ...(dshBaseUrl ? { dshBaseUrl } : {}),
@@ -548,8 +569,14 @@ export async function sendBotHomeMessage(
     : `执行失败：${res?.error || '未知错误'}`
 
   const finalReasoning = collectedReasoning || String(res?.reasoning || '')
+  const fallbackToolCalls =
+    Array.isArray(res?.toolCalls) && res.toolCalls.length > 0
+      ? res.toolCalls
+      : Array.isArray(res?.card?.toolCalls) && res.card.toolCalls.length > 0
+        ? res.card.toolCalls
+        : []
   const finalToolCalls = sanitizeToolCallsForStorage(
-    collectedToolCalls.length > 0 ? collectedToolCalls : res?.toolCalls || [],
+    collectedToolCalls.length > 0 ? collectedToolCalls : fallbackToolCalls,
   )
 
   // 4. 落库 Bot 回复及 metadata
@@ -828,6 +855,7 @@ export function deleteBotSession(botId, sessionId) {
     }
     const wasActive = Boolean(directSession.active)
     deleteBotDirectSession(sid)
+    clearSessionFingerprint(sid)
     let activeHomeSessionId
     if (wasActive) {
       const nextActive = ensureActiveHomeSession(bid)
@@ -855,6 +883,8 @@ export function deleteBotSession(botId, sessionId) {
   if (matchedGroup) {
     deleteBotGroupMessagesByBot(matchedGroup.id, bid)
     clearBotGroupHistoryCursorForBot(bid, matchedGroup.id)
+    clearSessionFingerprint(makeGroupBotSessionId(matchedGroup.id, bid))
+    clearSessionFingerprint(sid)
     return {
       ok: true,
       botId: bid,
@@ -915,6 +945,7 @@ export function clearAllBotSessions(botId) {
   const jobsCleared = deleteBotJobsByBot(bid)
   const delegationsCleared = deleteBotDelegationsByBot(bid)
   clearBotGroupHistoryCursorForBot(bid)
+  clearSessionFingerprintsByBot(bid)
 
   const active = ensureActiveHomeSession(bid)
   return {

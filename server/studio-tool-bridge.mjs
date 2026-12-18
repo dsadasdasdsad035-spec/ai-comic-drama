@@ -31,6 +31,15 @@ import {
 } from './bot-db.mjs'
 import { publishBotEvent } from './bot-event-bus.mjs'
 import { attachMcpToBot, attachSkillToBot } from './bot-self-extend.mjs'
+import { dbPath, listSkillInstalls } from './db.mjs'
+import {
+  blenderPluginSkillsDir,
+  installedSkillsDir,
+  listSkillFiles,
+  MAX_SKILL_BYTES,
+  mergeSkillCatalog,
+  skillsDir,
+} from './skills.mjs'
 import {
   resolveExpertSkillAllowlist,
   resolveExpertToolNames,
@@ -42,6 +51,234 @@ import { isStudioShellSyncTool } from './dsh-plugins/creative-tools/shell-sync-t
 import { expandStudioToolCatalog, resolveStudioToolName } from './studio-tool-aliases.mjs'
 
 const SKILL_ID_READ_TOOLS = new Set(SKILL_READ_TOOLS.filter((n) => n !== 'list_installed_skills'))
+
+const READ_SKILL_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i
+
+function hasPathTraversalToken(raw) {
+  const v = String(raw || "")
+  return v.includes("..") || v.includes("/") || v.includes("\\") || v.includes("\0")
+}
+
+function parseSkillFrontmatterName(rawHead, fallbackId) {
+  const text = String(rawHead || "")
+  const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---/)
+  if (!m) return fallbackId
+  for (const line of m[1].split(/\r?\n/)) {
+    const kv = line.match(/^name\s*:\s*(.+)$/i)
+    if (!kv) continue
+    const val = kv[1].trim().replace(/^["']|["']$/g, "").trim()
+    if (val) return val
+  }
+  return fallbackId
+}
+
+function collectBridgeSkillCatalog(appRoot, extraRoots = []) {
+  const effectiveRoot = String(appRoot || "").trim() || path.resolve(import.meta.dirname, "..")
+  const byId = new Map()
+
+  // 1. 优先复用与 GET /api/bots/options 完全一致的技能目录来源：
+  //    listSkillFiles(effectiveRoot) + listSkillInstalls() + mergeSkillCatalog(disk.skills, installs)
+  try {
+    let installs = []
+    try {
+      const rootDir = process.env.SB_PROJECTS_DIR
+        ? path.resolve(process.env.SB_PROJECTS_DIR)
+        : path.join(effectiveRoot, "projects")
+      dbPath(rootDir)
+      installs = listSkillInstalls()
+    } catch {
+      installs = []
+    }
+    const disk = listSkillFiles(effectiveRoot)
+    const merged = mergeSkillCatalog(Array.isArray(disk?.skills) ? disk.skills : [], installs)
+    for (const entry of merged) {
+      const id = String(entry?.id || "").trim()
+      if (!id || !READ_SKILL_ID_RE.test(id)) continue
+      const text = typeof entry?.text === "string" ? entry.text : ""
+      const fallbackName = String(entry?.skillhub?.name || id).trim() || id
+      const name = parseSkillFrontmatterName(text.slice(0, 4096), fallbackName)
+      const source = String(entry?.source || "builtin")
+      const displayPath = source === "builtin" ? `skills/${id}/SKILL.md` : `${source}:${id}/SKILL.md`
+      byId.set(id, {
+        id,
+        name,
+        skillDir: "",
+        filePath: "",
+        inlineText: text,
+        displayPath,
+        source,
+      })
+    }
+  } catch {
+    /* ignore and fall through to disk scan */
+  }
+
+  // 2. 补充扫描 extraRoots、.agents/skills 及磁盘目录（兼容带下划线/大小写 id 及自定义 extraRoots）
+  const roots = []
+  const seenRoots = new Set()
+  const pushRoot = (dir, source) => {
+    const raw = String(dir || "").trim()
+    if (!raw) return
+    const abs = path.resolve(raw)
+    if (seenRoots.has(abs)) return
+    seenRoots.add(abs)
+    roots.push({ dir: abs, source })
+  }
+  for (const r of extraRoots) pushRoot(r, "project")
+  pushRoot(installedSkillsDir(effectiveRoot), "installed")
+  pushRoot(skillsDir(effectiveRoot), "builtin")
+  const blenderRoot = blenderPluginSkillsDir(effectiveRoot)
+  if (blenderRoot) pushRoot(blenderRoot, "builtin")
+  pushRoot(path.join(effectiveRoot, ".agents", "skills"), "project")
+
+  for (const { dir, source } of roots) {
+    let entries = []
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const de of entries) {
+      if (!de.isDirectory() || !READ_SKILL_ID_RE.test(de.name)) continue
+      const skillDir = path.join(dir, de.name)
+      const skillFile = path.join(skillDir, "SKILL.md")
+      let realDir = ""
+      let realFile = ""
+      try {
+        realDir = fs.realpathSync(skillDir)
+        realFile = fs.realpathSync(skillFile)
+        if (!fs.statSync(realFile).isFile()) continue
+      } catch {
+        continue
+      }
+      const relInside = path.relative(realDir, realFile)
+      if (!relInside || relInside.startsWith("..") || path.isAbsolute(relInside)) continue
+      const relFromApp = path.relative(effectiveRoot, realFile)
+      const displayPath = relFromApp && !relFromApp.startsWith("..") && !path.isAbsolute(relFromApp)
+        ? relFromApp.replace(/\\/g, "/")
+        : realFile.replace(/\\/g, "/")
+      const existing = byId.get(de.name)
+      if (existing) {
+        // 已由 mergeSkillCatalog 收录：补充真实路径信息，但保留数据库安装文本优先级
+        if (!existing.filePath) {
+          existing.skillDir = realDir
+          existing.filePath = realFile
+          if (existing.source === "builtin") existing.displayPath = displayPath
+        }
+        continue
+      }
+      let name = de.name
+      try {
+        const fd = fs.openSync(realFile, "r")
+        try {
+          const buf = Buffer.alloc(4096)
+          const n = fs.readSync(fd, buf, 0, buf.length, 0)
+          name = parseSkillFrontmatterName(buf.subarray(0, n).toString("utf8"), de.name)
+        } finally {
+          fs.closeSync(fd)
+        }
+      } catch {
+        /* ignore */
+      }
+      byId.set(de.name, { id: de.name, name, skillDir: realDir, filePath: realFile, inlineText: null, displayPath, source })
+    }
+  }
+  return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id))
+}
+
+export function readSkillForBridge({ appRoot, skillId = "", name = "", allowedSkillIds = null, extraRoots = [] }) {
+  const rawId = String(skillId || "").trim()
+  const rawName = String(name || "").trim()
+  const query = rawId || rawName
+  if (!query) {
+    return { ok: false, error: "请提供 skillId 或 name 参数", summary: "请提供 skillId 或 name 参数" }
+  }
+  if (hasPathTraversalToken(rawId) || hasPathTraversalToken(rawName)) {
+    return {
+      ok: false,
+      error: `技能标识包含非法路径字符：${query}`,
+      summary: `技能标识包含非法路径字符：${query}`,
+    }
+  }
+  const catalog = collectBridgeSkillCatalog(appRoot, extraRoots)
+  const allowSet = Array.isArray(allowedSkillIds) && !allowedSkillIds.includes("*")
+    ? new Set(allowedSkillIds.map((s) => String(s || "").trim()).filter(Boolean))
+    : null
+  const visibleCatalog = allowSet ? catalog.filter((s) => allowSet.has(s.id)) : catalog
+
+  const findIn = (pool) => {
+    if (rawId) {
+      const exact = pool.find((s) => s.id === rawId)
+      if (exact) return exact
+      const ci = pool.find((s) => s.id.toLowerCase() === rawId.toLowerCase())
+      if (ci) return ci
+    }
+    if (rawName) {
+      const exactId = pool.find((s) => s.id === rawName || s.name === rawName)
+      if (exactId) return exactId
+      const lower = rawName.toLowerCase()
+      const ci = pool.find((s) => s.id.toLowerCase() === lower || s.name.toLowerCase() === lower)
+      if (ci) return ci
+    }
+    return null
+  }
+
+  const hit = findIn(visibleCatalog)
+  if (!hit) {
+    const hiddenHit = allowSet ? findIn(catalog) : null
+    const availableSkills = visibleCatalog.map((s) => ({ id: s.id, name: s.name }))
+    const availText = availableSkills.length > 0
+      ? availableSkills.map((s) => (s.name && s.name !== s.id ? `${s.id}（${s.name}）` : s.id)).join("、")
+      : "（当前无可用技能）"
+    const error = hiddenHit
+      ? `当前 Bot 的技能白名单不含「${hiddenHit.id}」。可用技能：${availText}`
+      : `未找到技能「${query}」。可用技能：${availText}`
+    return { ok: false, error, availableSkills, summary: error }
+  }
+
+  let rawBuf
+  try {
+    if (hit.filePath && hit.source !== "skillhub" && hit.source !== "upload") {
+      rawBuf = fs.readFileSync(hit.filePath)
+    } else if (typeof hit.inlineText === "string" && hit.inlineText.length > 0) {
+      rawBuf = Buffer.from(hit.inlineText, "utf8")
+    } else if (hit.filePath) {
+      rawBuf = fs.readFileSync(hit.filePath)
+    } else if (typeof hit.inlineText === "string") {
+      rawBuf = Buffer.from(hit.inlineText, "utf8")
+    } else {
+      throw new Error("技能正文缺失")
+    }
+  } catch (err) {
+    const error = `读取技能「${hit.id}」失败：${err?.message || String(err)}`
+    return { ok: false, error, summary: error }
+  }
+
+  const totalBytes = rawBuf.length
+  let truncated = false
+  let content = ""
+  let returnedBytes = totalBytes
+  if (totalBytes > MAX_SKILL_BYTES) {
+    truncated = true
+    returnedBytes = MAX_SKILL_BYTES
+    const clipped = rawBuf.subarray(0, MAX_SKILL_BYTES).toString("utf8").replace(/\uFFFD+$/, "")
+    content = `${clipped}\n\n[提示：SKILL.md 超过 ${Math.floor(MAX_SKILL_BYTES / 1024)}KB 上限（实际 ${totalBytes} 字节），已截断显示前 ${MAX_SKILL_BYTES} 字节]`
+  } else {
+    content = rawBuf.toString("utf8")
+  }
+  return {
+    ok: true,
+    skillId: hit.id,
+    name: hit.name,
+    path: hit.displayPath,
+    source: hit.source,
+    bytes: totalBytes,
+    returnedBytes,
+    truncated,
+    content,
+    summary: content,
+  }
+}
 
 /**
  * 知识库工具名。作用域是「本次会话选定的库」，所以每次调用都要现建一份闭包，
@@ -202,6 +439,17 @@ export const BRIDGE_EXTRA_BOT_TOOLS = [
             autoFork: { type: "boolean", description: "当前为内置模板时是否自动派生自定义 Bot（默认 true）" },
           },
           required: ["skillId"],
+        },
+      },
+      {
+        name: "read_skill",
+        description: "按 skillId 或 name 按需读取指定技能的 SKILL.md 完整操作手册（两段式懒加载，带 64KB 长度保护与路径安全校验）",
+        parameters: {
+          type: "object",
+          properties: {
+            skillId: { type: "string", description: "技能 ID（与 name 二选一，优先精确匹配）" },
+            name: { type: "string", description: "技能名称（与 skillId 二选一，支持按 frontmatter name 或目录名匹配）" },
+          },
         },
       },
       {
@@ -896,6 +1144,26 @@ export class StudioToolBridge {
         skillId: args?.skillId,
         content: args?.content || "",
         autoFork: args?.autoFork !== false,
+      })
+    }
+    if (resolvedName === "read_skill") {
+      let allowedSkillIds = null
+      const targetBotId = String(args?.botId || dynamicSessionBotId || expertId || "").trim()
+      if (targetBotId) {
+        try {
+          const bot = getExpert(targetBotId)
+          if (bot && Array.isArray(bot.skillIds) && bot.skillIds.length > 0 && !bot.skillIds.includes("*")) {
+            allowedSkillIds = bot.skillIds
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+      return readSkillForBridge({
+        appRoot: this.root,
+        skillId: args?.skillId || args?.id || "",
+        name: args?.name || "",
+        allowedSkillIds,
       })
     }
     if (resolvedName === "list_mcp_tools" || resolvedName === "call_mcp_tool" || resolvedName === "delegate_to_bot") {

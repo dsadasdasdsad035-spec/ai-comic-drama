@@ -423,6 +423,7 @@ export async function delegateToBot({
         },
       })
 
+      const needsInputToolCalls = Array.isArray(res?.toolCalls) ? res.toolCalls : []
       const needsInputResult = {
         ok: true,
         status: 'needs_input',
@@ -435,6 +436,7 @@ export async function delegateToBot({
         question: String(res.question),
         options,
         recommendedIndex: recommendedIdx,
+        toolCalls: needsInputToolCalls,
         summary: `【子 Bot：${bot.name} 需要补充信息（taskId: ${taskId}）】\n${res.question}`,
         card: {
           kind: 'bot-delegation',
@@ -448,6 +450,7 @@ export async function delegateToBot({
           question: String(res.question),
           options,
           recommendedIndex: recommendedIdx,
+          toolCalls: needsInputToolCalls,
           depth: depth + 1,
         },
       }

@@ -814,6 +814,9 @@ export async function executeDshBot({
         modelUsed,
         steps,
         toolLogs: Array.isArray(frame.toolLogs) ? frame.toolLogs : toolLogs,
+        toolCalls: Array.isArray(frame.toolCalls) && frame.toolCalls.length > 0
+          ? frame.toolCalls
+          : toolCalls.map(({ _startedAt, ...rest }) => rest),
       }
       if (onNeedsInput) onNeedsInput(needsInputResult, frame)
       return
@@ -822,7 +825,7 @@ export async function executeDshBot({
     if (type === 'done') {
       const output = String(frame.output ?? frame.reply ?? frame.text ?? frame.content ?? accumulatedText).trim()
       if (Array.isArray(frame.messages)) finalMessages = frame.messages
-      const cleanToolCalls = Array.isArray(frame.toolCalls)
+      const cleanToolCalls = Array.isArray(frame.toolCalls) && frame.toolCalls.length > 0
         ? frame.toolCalls
         : toolCalls.map(({ _startedAt, ...rest }) => rest)
       const finishReason = frame.finishReason != null ? String(frame.finishReason) : undefined
