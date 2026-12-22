@@ -126,7 +126,7 @@ export function parseHash(rawHash: string): Route {
     return { kind: 'hub' }
   }
   if (!project) return { kind: 'hub' }
-  const rawView = parts[2] || ''
+  const rawView = (parts[2] || '').split('?')[0]
   if (rawView === 'chars') {
     primeMaterialTabCharacter()
     return { kind: 'project', project, view: 'assets' }

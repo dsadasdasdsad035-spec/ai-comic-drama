@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   getSettings,
   saveSettings,
@@ -9,14 +9,11 @@ import {
   type ModelFeatureSet,
   type Provider,
   type ProviderCap,
-  type ProviderKind,
   type ProviderTestResult,
   listVoices,
-  generateVoice,
   type LipSyncSettings,
   type CustomVoice,
   type VoiceList,
-  type VoiceOption,
   type RulePack,
   type Stage,
   type KnowledgeSettingsView,
@@ -24,20 +21,14 @@ import {
   getKnowledgeSettings,
   testKnowledge,
 } from '../api'
-import { CAP_LABELS, CAP_ORDER, isRunnableModel, modelCaps, modelCapsLabel, modelHasCap } from '../modelCaps'
+import { CAP_ORDER, isRunnableModel, modelCaps, modelHasCap } from '../modelCaps'
 import { normalizeRules } from '../skills/legacyPrompts'
-import { getContract } from '../skills/contracts'
 import { listSkillTexts, resetSkillOverride, saveSkillOverride } from '../skills/api'
 import { uninstallSkill } from '../skills/skillhubApi'
 import { reloadSkills } from '../skills/registry'
-import { tryAgentPackSkill } from '../skills/agentPack'
 import { composeSkillBody } from '../skills/parse'
-import { LEGACY_RUNTIME_SKILL_IDS } from '../skills/validate'
-import { parseSkillText } from '../skills/parse'
-import type { Skill, SkillTextRecord } from '../skills/types'
+import type { SkillTextRecord } from '../skills/types'
 import {
-  AGENT_LIMIT_DEFAULTS,
-  AGENT_LIMIT_RANGES,
   normalizeAgentLimits,
   type AgentLimitSettings,
 } from '../agent/agentLimits'
@@ -47,15 +38,16 @@ import { listCreativeAdapters, type AdapterInfo } from '../creative/mediaApi'
 import { getReverseHealth } from '../reverseApi'
 import type { ReaHealth } from '../reverseApi'
 import { findToolCapability } from '../agent/toolCapabilities'
-import { resolveStageModel, stageModelEntries, textModelEntries } from '../ModelSelect'
+import { resolveStageModel } from '../ModelSelect'
 import { DEFAULT_PRICING, normalizePricing, type Pricing } from '../pricing'
 import { type CatalogEntry } from './CatalogDialog'
 import { fetchStockProviders } from '../stock/api'
 import type { StockProviderId, StockSettings } from '../stock/types'
-import { VOICE_SOURCE_LABELS } from '../voiceCatalog'
 import {
-  LEGACY_SECTION_TO_NAV,
-  hubDefaultPane,
+  hubDefaultAnchor,
+  readSettingsDeepLinkFromLocation,
+  resolveLegacySection,
+  type SettingsAnchor,
   type SettingsHub,
   type SettingsInitialSection,
   type SettingsPane,
@@ -67,7 +59,6 @@ import {
   toSkillRow,
   type SkillRow,
   CAP_META,
-  PROVIDER_PRESETS,
   type AddPreset,
   capsOf,
   CAP_TO_PC,
@@ -79,6 +70,73 @@ export type SettingsWorkbenchProps = {
   onProjectsDeleted?: (names: string[]) => void | Promise<void>
   currentProjectName?: string
   initialSection?: SettingsInitialSection
+}
+
+type DraftSnapshot = {
+  providers: Provider[]
+  models: ModelEntry[]
+  defaults: Partial<Record<Cap, string>>
+  stageModels: Partial<Record<Stage, string>>
+  stageMaxTokens: Partial<Record<Stage, number>>
+  pricing: Pricing
+  agentLimits: Required<AgentLimitSettings>
+  agentHostMode: AgentHostMode
+  creative: CreativeSettings
+  stock: StockSettings
+  knowledge: KnowledgeSettingsView
+  lipSync: LipSyncSettings
+  customVoices: CustomVoice[]
+  apiKey: string
+  rules: Record<string, RulePack>
+}
+
+function cloneSnapshot<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v)) as T
+}
+
+function computeDraftHash(snap: {
+  providers: Provider[]
+  models: ModelEntry[]
+  defaults: Partial<Record<Cap, string>>
+  stageModels: Partial<Record<Stage, string>>
+  stageMaxTokens: Partial<Record<Stage, number>>
+  pricing: Pricing
+  agentLimits: Required<AgentLimitSettings>
+  agentHostMode: AgentHostMode
+  creative: CreativeSettings
+  stock: StockSettings
+  knowledge: KnowledgeSettingsView
+  knowledgeKeyInput: string
+  lipSync: LipSyncSettings
+  customVoices: CustomVoice[]
+  apiKey: string
+  rules: Record<string, RulePack>
+}): string {
+  const base = cleanHash({
+    providers: snap.providers,
+    models: snap.models,
+    defaults: snap.defaults,
+    stageModels: snap.stageModels,
+    stageMaxTokens: snap.stageMaxTokens,
+    pricing: snap.pricing,
+    agentLimits: snap.agentLimits,
+    agentHostMode: snap.agentHostMode,
+    creative: snap.creative,
+    stock: snap.stock,
+    lipSync: snap.lipSync,
+    customVoices: snap.customVoices,
+    apiKey: snap.apiKey,
+    rules: snap.rules,
+  })
+  return JSON.stringify({
+    base,
+    kb: {
+      baseUrl: snap.knowledge.baseUrl || '',
+      llmModel: snap.knowledge.llmModel || '',
+      enabled: Boolean(snap.knowledge.enabled),
+      keyInput: snap.knowledgeKeyInput || '',
+    },
+  })
 }
 
 export function useSettingsWorkbench({
@@ -102,13 +160,6 @@ export function useSettingsWorkbench({
   const [stock, setStock] = useState<StockSettings>({ providers: {} })
   const [stockStatus, setStockStatus] = useState<Record<string, { ok: boolean; reason?: string; keyFromEnv?: boolean }>>({})
   const [stockTesting, setStockTesting] = useState(false)
-  /**
-   * 知识库：服务端回读的形状（Key 只有 hasApiKey）+ 表单里新输入的 Key。
-   *
-   * 为什么 Key 单独一份：回读拿不到原文，把「新输入的 Key」混进回读值会让
-   * 「已配置」显示与服务端状态互相污染。保存时只有非空的 `knowledgeKeyInput`
-   * 才覆盖，留空即沿用旧 Key（与服务端 mergeKbSettings 的语义一致）。
-   */
   const [knowledge, setKnowledge] = useState<KnowledgeSettingsView>({
     baseUrl: '',
     enabled: false,
@@ -121,7 +172,6 @@ export function useSettingsWorkbench({
   const [knowledgeTestResult, setKnowledgeTestResult] = useState<KnowledgeTestResult | null>(null)
   const [knowledgeTestError, setKnowledgeTestError] = useState('')
   const [adapters, setAdapters] = useState<AdapterInfo[] | null>(null)
-  /** 反推工具探测结果：只在点「检测」或进页面时取一次，不轮询 */
   const [reverseHealth, setReverseHealth] = useState<ReaHealth | null>(null)
   const [reverseProbing, setReverseProbing] = useState(false)
   const [adapterError, setAdapterError] = useState('')
@@ -145,33 +195,120 @@ export function useSettingsWorkbench({
   const [testing, setTesting] = useState<Record<string, boolean>>({})
   const [tested, setTested] = useState<Record<string, ProviderTestResult>>({})
   const [baseline, setBaseline] = useState('')
-  const [hub, setHub] = useState<SettingsHub>('connections')
+  const savedSnapshotRef = useRef<DraftSnapshot | null>(null)
+
+  const [hub, setHub] = useState<SettingsHub>('models')
   const [pane, setPane] = useState<SettingsPane>('providers')
+  const [highlightedId, setHighlightedId] = useState('')
+  const [pendingScrollTarget, setPendingScrollTarget] = useState<{ id: string; seq: number } | null>(null)
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
+  const highlightTimerRef = useRef<number | null>(null)
+  const seqRef = useRef(0)
 
-  const openHub = (next: SettingsHub) => {
-    setHub(next)
-    setPane(hubDefaultPane(next))
-  }
-
-  const openSettingsPane = (next: SettingsPane) => {
-    if (next === 'overview') {
-      setHub('extensions')
-      setPane('overview')
-      return
+  const triggerHighlight = useCallback((targetId: string) => {
+    if (highlightTimerRef.current) {
+      window.clearTimeout(highlightTimerRef.current)
+      highlightTimerRef.current = null
     }
-    const nav = LEGACY_SECTION_TO_NAV[next]
-    setHub(nav.hub)
-    setPane(nav.pane)
-  }
+    // 先清空再置值，确保重复点击同一目标也能重新播放 1.5s 脉冲
+    setHighlightedId('')
+    window.requestAnimationFrame(() => {
+      setHighlightedId(targetId)
+      highlightTimerRef.current = window.setTimeout(() => {
+        setHighlightedId('')
+        highlightTimerRef.current = null
+      }, 1500)
+    })
+  }, [])
 
   useEffect(() => {
-    if (initialSection) {
-      const nav = LEGACY_SECTION_TO_NAV[initialSection]
-      setHub(nav.hub)
-      setPane(nav.pane)
-      if (initialSection === 'skills') setSkillsSubview('market')
+    return () => {
+      if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current)
     }
-  }, [initialSection])
+  }, [])
+
+  const jumpToTarget = useCallback(
+    (target: { hub: SettingsHub; anchor?: SettingsAnchor; targetId?: string }) => {
+      const nextAnchor = target.anchor || hubDefaultAnchor(target.hub)
+      const domId = target.targetId || nextAnchor
+      setHub(target.hub)
+      setPane(nextAnchor)
+      seqRef.current += 1
+      setPendingScrollTarget({ id: domId, seq: seqRef.current })
+    },
+    [],
+  )
+
+  const openHub = useCallback((next: SettingsHub) => {
+    setHub(next)
+    setPane(hubDefaultAnchor(next))
+    setPendingScrollTarget(null)
+    window.requestAnimationFrame(() => {
+      scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+    })
+  }, [])
+
+  const openSettingsPane = useCallback(
+    (next: SettingsPane | string) => {
+      const resolved = resolveLegacySection(next)
+      if (!resolved) return
+      if (resolved.isSkillsMarket) setSkillsSubview('market')
+      jumpToTarget({ hub: resolved.hub, anchor: resolved.anchor, targetId: resolved.anchor })
+    },
+    [jumpToTarget],
+  )
+
+  // 当 pendingScrollTarget 变化或加载完成时执行平滑滚动与 1.5s 定位高亮
+  useEffect(() => {
+    if (loading || !pendingScrollTarget) return
+    let raf1 = 0
+    let raf2 = 0
+    let tries = 0
+    const run = () => {
+      const el =
+        document.getElementById(pendingScrollTarget.id) ||
+        document.querySelector<HTMLElement>(`[data-settings-anchor="${pendingScrollTarget.id}"]`) ||
+        document.querySelector<HTMLElement>(`[data-settings-pane="${pendingScrollTarget.id}"]`)
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        triggerHighlight(pendingScrollTarget.id)
+        setPendingScrollTarget(null)
+        return
+      }
+      tries += 1
+      if (tries < 6) {
+        raf2 = window.requestAnimationFrame(run)
+      }
+    }
+    raf1 = window.requestAnimationFrame(run)
+    return () => {
+      window.cancelAnimationFrame(raf1)
+      window.cancelAnimationFrame(raf2)
+    }
+  }, [loading, hub, pendingScrollTarget, triggerHighlight])
+
+  // 兼容 initialSection prop 与 URL 深链（?section=xxx / ?pane=xxx / #/p/.../settings/<legacy>）
+  useEffect(() => {
+    const raw = initialSection || readSettingsDeepLinkFromLocation()
+    if (!raw) return
+    const resolved = resolveLegacySection(raw)
+    if (!resolved) return
+    if (resolved.isSkillsMarket) setSkillsSubview('market')
+    jumpToTarget({ hub: resolved.hub, anchor: resolved.anchor, targetId: resolved.anchor })
+  }, [initialSection, jumpToTarget])
+
+  useEffect(() => {
+    const onHash = () => {
+      const raw = readSettingsDeepLinkFromLocation()
+      if (!raw) return
+      const resolved = resolveLegacySection(raw)
+      if (!resolved) return
+      if (resolved.isSkillsMarket) setSkillsSubview('market')
+      jumpToTarget({ hub: resolved.hub, anchor: resolved.anchor, targetId: resolved.anchor })
+    }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [jumpToTarget])
 
   const [addMenu, setAddMenu] = useState(false)
   const [catalogProvider, setCatalogProvider] = useState<Provider | null>(null)
@@ -180,22 +317,51 @@ export function useSettingsWorkbench({
   const [capFilter, setCapFilter] = useState<'all' | Cap>('all')
   const [expandedModel, setExpandedModel] = useState('')
 
-  const hash = cleanHash({
+  const hash = computeDraftHash({
     providers,
     models,
     defaults,
     stageModels,
+    stageMaxTokens,
     pricing,
     agentLimits,
     agentHostMode,
     creative,
     stock,
+    knowledge,
+    knowledgeKeyInput,
     lipSync,
     customVoices,
     apiKey,
     rules,
   })
   const dirty = Boolean(baseline) && hash !== baseline
+
+  const applySnapshot = useCallback((snap: DraftSnapshot) => {
+    const copy = cloneSnapshot(snap)
+    setProviders(copy.providers)
+    setModels(copy.models)
+    setDefaults(copy.defaults)
+    setStageModels(copy.stageModels)
+    setStageMaxTokens(copy.stageMaxTokens)
+    setPricing(copy.pricing)
+    setAgentLimits(copy.agentLimits)
+    setAgentHostMode(copy.agentHostMode)
+    setCreative(copy.creative)
+    setStock(copy.stock)
+    setKnowledge(copy.knowledge)
+    setKnowledgeKeyInput('')
+    setLipSync(copy.lipSync)
+    setCustomVoices(copy.customVoices)
+    setApiKey(copy.apiKey)
+    setRules(copy.rules)
+  }, [])
+
+  const resetDraft = useCallback(() => {
+    if (!savedSnapshotRef.current) return
+    applySnapshot(savedSnapshotRef.current)
+    toast('已放弃未保存的更改')
+  }, [applySnapshot, toast])
 
   const refreshVoices = async (force = false) => {
     if (!voiceModelKey) return
@@ -221,51 +387,37 @@ export function useSettingsWorkbench({
     getSettings()
       .then(({ settings, db }) => {
         const s = settings as AppSettings
-        setProviders(s.providers || [])
-        setModels(s.models || [])
-        setDefaults(s.defaults || {})
-        setStageModels(s.stageModels || {})
-        setStageMaxTokens(s.stageMaxTokens || {})
-        setPricing(normalizePricing(s.pricing))
-        setAgentLimits(normalizeAgentLimits(s.agentLimits))
-        setAgentHostMode(normalizeAgentHostMode(s.agentHostMode))
-        setCreative(normalizeCreativeSettings(s.creative))
+        const snap: DraftSnapshot = {
+          providers: s.providers || [],
+          models: s.models || [],
+          defaults: s.defaults || {},
+          stageModels: s.stageModels || {},
+          stageMaxTokens: s.stageMaxTokens || {},
+          pricing: normalizePricing(s.pricing),
+          agentLimits: normalizeAgentLimits(s.agentLimits),
+          agentHostMode: normalizeAgentHostMode(s.agentHostMode),
+          creative: normalizeCreativeSettings(s.creative),
+          stock: { providers: { ...((s.stock?.providers || {}) as StockSettings['providers']) } },
+          knowledge: {
+            baseUrl: s.knowledge?.baseUrl || '',
+            enabled: Boolean(s.knowledge?.enabled),
+            hasApiKey: Boolean(s.knowledge?.hasApiKey),
+            llmModel: s.knowledge?.llmModel || '',
+            builtin: Boolean(s.knowledge?.builtin),
+            compact: s.knowledge?.compact,
+            defaultBaseUrl: s.knowledge?.defaultBaseUrl,
+          },
+          lipSync: normalizeLipSyncSettings(s.lipSync),
+          customVoices: Array.isArray(s.customVoices) ? s.customVoices : [],
+          apiKey: s.apiKey || '',
+          rules: normalizeRules(s.rules),
+        }
+        savedSnapshotRef.current = cloneSnapshot(snap)
+        applySnapshot(snap)
         setCreativeFromEnv(s.creativeFromEnv || {})
-        setStock({ providers: { ...((s.stock?.providers || {}) as StockSettings['providers']) } })
-        // 知识库读的是脱敏视图（Key 只有 hasApiKey），不走 /api/settings 的那份
-        setKnowledge({
-          baseUrl: s.knowledge?.baseUrl || '',
-          enabled: Boolean(s.knowledge?.enabled),
-          hasApiKey: Boolean(s.knowledge?.hasApiKey),
-          llmModel: s.knowledge?.llmModel || '',
-          builtin: Boolean(s.knowledge?.builtin),
-          compact: s.knowledge?.compact,
-          defaultBaseUrl: s.knowledge?.defaultBaseUrl,
-        })
-        setLipSync(normalizeLipSyncSettings(s.lipSync))
-        setCustomVoices(Array.isArray(s.customVoices) ? s.customVoices : [])
         setVoiceModelKey(s.defaults?.audio || '')
-        setApiKey(s.apiKey || '')
-        setRules(normalizeRules(s.rules))
         setDbFile(db || '')
-        setBaseline(
-          cleanHash({
-            providers: s.providers || [],
-            models: s.models || [],
-            defaults: s.defaults || {},
-            stageModels: s.stageModels || {},
-            stageMaxTokens: s.stageMaxTokens || {},
-            pricing: normalizePricing(s.pricing),
-            agentLimits: normalizeAgentLimits(s.agentLimits),
-            agentHostMode: normalizeAgentHostMode(s.agentHostMode),
-            creative: normalizeCreativeSettings(s.creative),
-            stock: { providers: { ...((s.stock?.providers || {}) as StockSettings['providers']) } },
-            lipSync: normalizeLipSyncSettings(s.lipSync),
-            customVoices: Array.isArray(s.customVoices) ? s.customVoices : [],
-            apiKey: s.apiKey || '',
-            rules: normalizeRules(s.rules),
-          }),
-        )
+        setBaseline(computeDraftHash({ ...snap, knowledgeKeyInput: '' }))
       })
       .catch((e) => toast(e.message || '读取设置失败'))
       .finally(() => setLoading(false))
@@ -380,9 +532,9 @@ export function useSettingsWorkbench({
         agentHostMode,
         creative,
         stock,
-        // 知识库：只有新输入的 Key 才覆盖；`compact` 是服务端派生值，不提交
         knowledge: {
           baseUrl: knowledge.baseUrl,
+          enabled: knowledge.enabled,
           ...(knowledge.llmModel ? { llmModel: knowledge.llmModel } : {}),
           ...(knowledgeKeyInput.trim() ? { apiKey: knowledgeKeyInput.trim() } : {}),
         },
@@ -391,7 +543,16 @@ export function useSettingsWorkbench({
         apiKey,
         rules,
       } as Partial<AppSettings>)
-      const next = {
+      const nextKnowledge: KnowledgeSettingsView = {
+        baseUrl: saved.knowledge?.baseUrl || '',
+        enabled: Boolean(saved.knowledge?.enabled),
+        hasApiKey: Boolean(saved.knowledge?.hasApiKey),
+        llmModel: saved.knowledge?.llmModel || '',
+        builtin: Boolean(saved.knowledge?.builtin),
+        compact: saved.knowledge?.compact,
+        defaultBaseUrl: saved.knowledge?.defaultBaseUrl,
+      }
+      const snap: DraftSnapshot = {
         providers: saved.providers || providers,
         models: saved.models || models,
         defaults: saved.defaults || defaults,
@@ -402,39 +563,17 @@ export function useSettingsWorkbench({
         agentHostMode: normalizeAgentHostMode(saved.agentHostMode),
         creative: normalizeCreativeSettings(saved.creative),
         stock: { providers: { ...((saved.stock?.providers || {}) as StockSettings['providers']) } },
+        knowledge: nextKnowledge,
         lipSync: normalizeLipSyncSettings(saved.lipSync),
         customVoices: Array.isArray(saved.customVoices) ? saved.customVoices : customVoices,
         apiKey: saved.apiKey || apiKey,
         rules: normalizeRules(saved.rules),
       }
-      setProviders(next.providers)
-      setModels(next.models)
-      setDefaults(next.defaults)
-      setStageModels(next.stageModels)
-      setStageMaxTokens(next.stageMaxTokens)
-      setPricing(next.pricing)
-      setAgentLimits(next.agentLimits)
-      setAgentHostMode(next.agentHostMode)
-      setCreative(next.creative as CreativeSettings)
+      savedSnapshotRef.current = cloneSnapshot(snap)
+      applySnapshot(snap)
       setCreativeFromEnv((saved as AppSettings).creativeFromEnv || {})
-      setStock(next.stock)
-      // 保存后清空新 Key 输入，并按服务端回读更新「是否已配置」
-      setKnowledge({
-        baseUrl: saved.knowledge?.baseUrl || '',
-        enabled: Boolean(saved.knowledge?.enabled),
-        hasApiKey: Boolean(saved.knowledge?.hasApiKey),
-        llmModel: saved.knowledge?.llmModel || '',
-        builtin: Boolean(saved.knowledge?.builtin),
-        compact: saved.knowledge?.compact,
-        defaultBaseUrl: saved.knowledge?.defaultBaseUrl,
-      })
-      setKnowledgeKeyInput('')
-      setLipSync(next.lipSync)
-      setCustomVoices(next.customVoices)
-      setApiKey(next.apiKey)
-      setRules(next.rules)
-      setBaseline(cleanHash(next))
-      toast('设置已保存（存入 SQLite），生成时立即生效')
+      setBaseline(computeDraftHash({ ...snap, knowledgeKeyInput: '' }))
+      toast('设置已保存')
       onSaved?.()
     } catch (e: any) {
       toast(e.message || '保存失败')
@@ -478,7 +617,7 @@ export function useSettingsWorkbench({
       },
     ])
     setAddMenu(false)
-    openSettingsPane('providers')
+    jumpToTarget({ hub: 'models', anchor: 'providers', targetId: `provider-${id}` })
   }
 
   const toggleProviderCap = (p: Provider, pc: ProviderCap) => {
@@ -558,7 +697,7 @@ export function useSettingsWorkbench({
       { key, label: '新模型', cap: 'text', caps: ['text'], provider, model: '', source: 'manual', runtime: 'ready' },
     ])
     setExpandedModel(key)
-    openSettingsPane('models')
+    jumpToTarget({ hub: 'models', anchor: 'models', targetId: `model-${key}` })
   }
 
   const openCatalog = (p?: Provider) => {
@@ -699,7 +838,6 @@ export function useSettingsWorkbench({
     }))
   }
 
-  /** 探测 rea-video 可用性；`force` 跳过服务端 60 秒缓存 */
   const detectReverseTool = async (force = true) => {
     setReverseProbing(true)
     try {
@@ -721,7 +859,6 @@ export function useSettingsWorkbench({
     }
   }
 
-  /** 反推工具：只改 reverseTool 子树，其它创意配置原样保留 */
   const setReverseTool = (patch: Partial<NonNullable<CreativeSettings['reverseTool']>>) => {
     setCreative((prev) => ({
       ...prev,
@@ -740,7 +877,6 @@ export function useSettingsWorkbench({
   const testStock = async () => {
     setStockTesting(true)
     try {
-      // 先保存，否则服务端读到的还是旧配置
       await saveSettings({ stock } as Partial<AppSettings>)
       const list = await fetchStockProviders()
       setStockStatus(Object.fromEntries(list.map((p) => [p.id, { ok: p.ok, reason: p.reason, keyFromEnv: p.keyFromEnv }])))
@@ -753,13 +889,6 @@ export function useSettingsWorkbench({
     }
   }
 
-  /**
-   * 知识库连通性检测。
-   *
-   * 先落盘再测：服务端读的是设置库，不保存就永远是旧配置（与 `testStock` 同理）。
-   * 检测结果与失败原因分开存：失败时保留之前成功的 workspaceCount 会造成误读，
-   * 所以错误只进 `knowledgeTestError`。
-   */
   const testKnowledgeConnection = async () => {
     setKnowledgeTesting(true)
     setKnowledgeTestResult(null)
@@ -768,11 +897,12 @@ export function useSettingsWorkbench({
       const saved = await saveSettings({
         knowledge: {
           baseUrl: knowledge.baseUrl,
+          enabled: knowledge.enabled,
           ...(knowledge.llmModel ? { llmModel: knowledge.llmModel } : {}),
           ...(knowledgeKeyInput.trim() ? { apiKey: knowledgeKeyInput.trim() } : {}),
         },
       } as Partial<AppSettings>)
-      setKnowledge({
+      const nextKnowledge: KnowledgeSettingsView = {
         baseUrl: saved.knowledge?.baseUrl || '',
         enabled: Boolean(saved.knowledge?.enabled),
         hasApiKey: Boolean(saved.knowledge?.hasApiKey),
@@ -780,8 +910,21 @@ export function useSettingsWorkbench({
         builtin: Boolean(saved.knowledge?.builtin),
         compact: saved.knowledge?.compact,
         defaultBaseUrl: saved.knowledge?.defaultBaseUrl,
-      })
+      }
+      setKnowledge(nextKnowledge)
       setKnowledgeKeyInput('')
+      if (savedSnapshotRef.current) {
+        savedSnapshotRef.current = {
+          ...savedSnapshotRef.current,
+          knowledge: cloneSnapshot(nextKnowledge),
+        }
+        setBaseline(
+          computeDraftHash({
+            ...savedSnapshotRef.current,
+            knowledgeKeyInput: '',
+          }),
+        )
+      }
       const r = await testKnowledge()
       setKnowledgeTestResult(r)
       toast(`连接成功：上游有 ${r.workspaceCount} 个知识库`)
@@ -792,30 +935,31 @@ export function useSettingsWorkbench({
     }
   }
 
-  /** 重新拉一次脱敏设置（面板打开时用，避免显示别的入口刚改过的旧值） */
   const refreshKnowledgeSettings = async () => {
     try {
       const view = await getKnowledgeSettings()
       setKnowledge(view)
+      if (savedSnapshotRef.current && !dirty) {
+        savedSnapshotRef.current = {
+          ...savedSnapshotRef.current,
+          knowledge: cloneSnapshot(view),
+        }
+        setBaseline(computeDraftHash({ ...savedSnapshotRef.current, knowledgeKeyInput: '' }))
+      }
     } catch {
       /* 读取失败不阻塞面板；保存时会再报一次 */
     }
   }
 
-  /**
-   * 只保存知识库子树。
-   *
-   * 用于「清除 Key」这类面板内动作：它不该顺带把表单里其它未保存的改动落盘，
-   * 也不该依赖用户先点主保存按钮。
-   */
   const saveWithKnowledge = async (patch: {
     baseUrl?: string
     apiKey?: string
     clearApiKey?: boolean
+    enabled?: boolean
   }) => {
     try {
       const saved = await saveSettings({ knowledge: patch } as Partial<AppSettings>)
-      setKnowledge({
+      const nextKnowledge: KnowledgeSettingsView = {
         baseUrl: saved.knowledge?.baseUrl || '',
         enabled: Boolean(saved.knowledge?.enabled),
         hasApiKey: Boolean(saved.knowledge?.hasApiKey),
@@ -823,8 +967,16 @@ export function useSettingsWorkbench({
         builtin: Boolean(saved.knowledge?.builtin),
         compact: saved.knowledge?.compact,
         defaultBaseUrl: saved.knowledge?.defaultBaseUrl,
-      })
+      }
+      setKnowledge(nextKnowledge)
       setKnowledgeKeyInput('')
+      if (savedSnapshotRef.current) {
+        savedSnapshotRef.current = {
+          ...savedSnapshotRef.current,
+          knowledge: cloneSnapshot(nextKnowledge),
+        }
+        setBaseline(computeDraftHash({ ...savedSnapshotRef.current, knowledgeKeyInput: '' }))
+      }
       onSaved?.()
     } catch (e) {
       toast((e as Error).message || '知识库设置保存失败')
@@ -923,8 +1075,12 @@ export function useSettingsWorkbench({
     setHub,
     pane,
     setPane,
+    highlightedId,
+    scrollContainerRef,
     openHub,
     openSettingsPane,
+    jumpToTarget,
+    resetDraft,
     addMenu,
     setAddMenu,
     catalogProvider,

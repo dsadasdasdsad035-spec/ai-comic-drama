@@ -1,5 +1,6 @@
-import type { SettingsPane } from '../settingsNav'
+import type { SettingsHub } from '../settingsNav'
 import type { SettingsWorkbench } from '../useSettingsWorkbench'
+import { SettingsSectionCard } from '../SettingsPrimitives'
 import { ProvidersPane } from './connections/ProvidersPane'
 import { ModelsPane } from './connections/ModelsPane'
 import { KnowledgePane } from './connections/KnowledgePane'
@@ -16,40 +17,57 @@ import { PricingPane } from './billing/PricingPane'
 import { DataPane } from './data/DataPane'
 
 type Props = {
-  pane: SettingsPane
+  hub: SettingsHub
   wb: SettingsWorkbench
 }
 
-export function SettingsPaneSwitch({ pane, wb }: Props) {
-  switch (pane) {
-    case 'providers':
-      return <ProvidersPane wb={wb} />
+export function SettingsPaneSwitch({ hub, wb }: Props) {
+  switch (hub) {
     case 'models':
-      return <ModelsPane wb={wb} />
+      return (
+        <>
+          <ProvidersPane wb={wb} />
+          <RoutingPane wb={wb} />
+          <ModelsPane wb={wb} />
+        </>
+      )
+    case 'media':
+      return (
+        <>
+          <VoicesPane wb={wb} />
+          <LipSyncPane wb={wb} />
+          <StockPane wb={wb} />
+        </>
+      )
+    case 'extensions':
+      return (
+        <>
+          <AgentPane wb={wb} />
+          <CreativePane wb={wb} />
+          <SkillsPane wb={wb} />
+          <McpPane wb={wb} />
+          <SettingsSectionCard
+            id="experts"
+            dataPane="experts"
+            title="创意专家"
+            subtitle="管理内置模板与自定义 Bot 的 Soul、专属模型、默认知识库、技能与工具白名单。"
+            highlighted={wb.highlightedId === 'experts'}
+          >
+            <div className="st-card-pad">
+              <ExpertSettingsPanel toast={wb.toast} />
+            </div>
+          </SettingsSectionCard>
+        </>
+      )
     case 'knowledge':
       return <KnowledgePane wb={wb} />
-    case 'routing':
-      return <RoutingPane wb={wb} />
-    case 'lipsync':
-      return <LipSyncPane wb={wb} />
-    case 'voices':
-      return <VoicesPane wb={wb} />
-    case 'agent':
-      return <AgentPane wb={wb} />
-    case 'stock':
-      return <StockPane wb={wb} />
-    case 'creative':
-      return <CreativePane wb={wb} />
-    case 'skills':
-      return <SkillsPane wb={wb} />
-    case 'experts':
-      return <ExpertSettingsPanel toast={wb.toast} />
-    case 'mcp':
-      return <McpPane wb={wb} />
-    case 'pricing':
-      return <PricingPane wb={wb} />
     case 'data':
-      return <DataPane wb={wb} />
+      return (
+        <>
+          <PricingPane wb={wb} />
+          <DataPane wb={wb} />
+        </>
+      )
     default:
       return null
   }

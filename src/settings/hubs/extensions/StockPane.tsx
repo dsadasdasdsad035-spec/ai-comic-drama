@@ -1,63 +1,86 @@
 import type { StockProviderId } from '../../../stock/types'
 import type { SettingsWorkbench } from '../../useSettingsWorkbench'
 import { STOCK_PROVIDERS } from '../../settingsStockMeta'
+import { SecretInput, SettingRow, SettingsSectionCard, SettingToggle } from '../../SettingsPrimitives'
 
 type Props = { wb: SettingsWorkbench }
 
 export function StockPane({ wb }: Props) {
-  return (
-<section className="st-sec" data-settings-stock data-settings-pane="stock">
-      <header className="st-sec-head">
-        <h3>素材库</h3>
-        <span className="st-hint">
-          在线素材来自公开图库：检索在服务端完成，渲染出的结果会下载到当前项目。Key 只存本地设置库或环境变量，读取时不回传原文。
-        </span>
-        <span className="spacer" />
-        <button type="button" className="btn" data-stock-test disabled={wb.stockTesting} onClick={() => void wb.testStock()}>
-          {wb.stockTesting ? '检测中…' : '检测可用性'}
-        </button>
-      </header>
+  const ytdlp = wb.creative.ingest?.ytdlp
+  const dtk = wb.creative.ingest?.dtk
 
-      <div data-settings-media-ingest className="st-media-ingest-block">
-        <h4 className="st-subhead">平台链接下载（素材页）</h4>
-        <span className="st-hint">
-          配置 yt-dlp / DTK 后，在<strong>素材页 → 链接下载</strong>将抖音、B 站等链落成视频素材。创意会话反推仍仅支持本地上传。
-        </span>
-        <div className="st-grid">
-          <label className="st-field">
-            <span>yt-dlp 可执行文件</span>
-            <input
-              data-creative-ytdlp-bin
-              value={wb.creative.ingest?.ytdlp?.bin || ''}
-              placeholder="/opt/homebrew/bin/yt-dlp"
-              onChange={(e) => wb.setIngest({ ytdlp: { bin: e.target.value } })}
-            />
-            <em>未安装可执行文件时该适配器显示为不可用</em>
-          </label>
-          <label className="st-field">
-            <span>启用 yt-dlp</span>
-            <select
-              data-creative-ytdlp-enabled
-              value={wb.creative.ingest?.ytdlp?.enabled ? 'on' : 'off'}
-              onChange={(e) => {
-                const on = e.target.value === 'on'
-                if (on && !String(wb.creative.ingest?.ytdlp?.bin || '').trim()) {
+  return (
+    <SettingsSectionCard
+      id="stock"
+      dataPane="stock"
+      dataAttrs={{ 'data-settings-stock': true }}
+      title="素材库接入"
+      subtitle="配置平台链接下载器（yt-dlp / DTK）与公开在线图库来源；Key 仅存本地设置库或环境变量。"
+      action={
+        <button
+          type="button"
+          className="st-btn st-btn--secondary"
+          data-stock-test
+          disabled={wb.stockTesting}
+          onClick={() => void wb.testStock()}
+        >
+          {wb.stockTesting ? '检测中…' : '检测图库可用性'}
+        </button>
+      }
+      highlighted={wb.highlightedId === 'stock'}
+    >
+      {/* 平台链接下载（yt-dlp / DTK） */}
+      <div data-settings-media-ingest>
+        <div className="st-subband">
+          <div className="st-subband-title">平台链接下载（素材页 → 链接下载）</div>
+          <p className="st-subband-hint">
+            配置 yt-dlp / DTK 后，可将抖音、B 站、TikTok 等链接直接落成项目视频素材。
+          </p>
+        </div>
+
+        <SettingRow
+          id="row-stock-ytdlp"
+          highlighted={wb.highlightedId === 'row-stock-ytdlp'}
+          title="启用 yt-dlp"
+          subtitle="用于抖音 / B 站 / TikTok 链接；失败不会静默切换其他适配器。"
+          control={
+            <SettingToggle
+              label="启用 yt-dlp"
+              checked={Boolean(ytdlp?.enabled)}
+              dataAttrs={{ 'data-creative-ytdlp-enabled': true }}
+              onChange={(on) => {
+                if (on && !String(ytdlp?.bin || '').trim()) {
                   wb.toast('先填写 yt-dlp 可执行文件路径，再启用')
                   return
                 }
                 wb.setIngest({ ytdlp: { enabled: on } })
               }}
-            >
-              <option value="off">关闭</option>
-              <option value="on">启用</option>
-            </select>
-            <em>用于抖音 / B 站 / TikTok 链接；失败不会静默改用其他适配器</em>
-          </label>
-          <label className="st-field">
-            <span>读取浏览器 cookies</span>
+            />
+          }
+        />
+
+        <SettingRow
+          title="yt-dlp 可执行文件"
+          subtitle="未安装可执行文件时该适配器显示为不可用。"
+          control={
+            <input
+              className="st-input st-control-w"
+              data-creative-ytdlp-bin
+              value={ytdlp?.bin || ''}
+              placeholder="/opt/homebrew/bin/yt-dlp"
+              onChange={(e) => wb.setIngest({ ytdlp: { bin: e.target.value } })}
+            />
+          }
+        />
+
+        <SettingRow
+          title="读取浏览器 Cookies"
+          subtitle="抖音 / TikTok 需要新鲜 cookies；仅本机读取，不上传不落盘。"
+          control={
             <select
+              className="st-select st-control-w"
               data-creative-ytdlp-cookies
-              value={wb.creative.ingest?.ytdlp?.cookiesFromBrowser || ''}
+              value={ytdlp?.cookiesFromBrowser || ''}
               onChange={(e) => wb.setIngest({ ytdlp: { cookiesFromBrowser: e.target.value } })}
             >
               <option value="">不读取</option>
@@ -66,57 +89,76 @@ export function StockPane({ wb }: Props) {
               <option value="edge">Edge</option>
               <option value="firefox">Firefox</option>
             </select>
-            <em>抖音/TikTok 需要新鲜 cookies；只在本机读取，不上传不落盘</em>
-          </label>
-          <label className="st-field">
-            <span>cookies 文件（可选）</span>
+          }
+        />
+
+        <SettingRow
+          title="Cookies 文件（可选）"
+          subtitle="导出的 Netscape cookies.txt 路径；已选浏览器来源时以浏览器为准。"
+          control={
             <input
+              className="st-input st-control-w"
               data-creative-ytdlp-cookies-file
-              value={wb.creative.ingest?.ytdlp?.cookiesFile || ''}
-              placeholder="导出的 Netscape cookies.txt 路径"
+              value={ytdlp?.cookiesFile || ''}
+              placeholder="/path/to/cookies.txt"
               onChange={(e) => wb.setIngest({ ytdlp: { cookiesFile: e.target.value } })}
             />
-            <em>填了浏览器来源时以浏览器为准</em>
-          </label>
-          <label className="st-field">
-            <span>DTK 服务地址</span>
+          }
+        />
+
+        <SettingRow
+          id="row-stock-dtk"
+          highlighted={wb.highlightedId === 'row-stock-dtk'}
+          title="启用 DTK 独立解析服务"
+          subtitle={
+            wb.creativeFromEnv?.dtk
+              ? '当前地址与 Key 由 .env 提供，运行时已生效。'
+              : '自建独立下载服务（仅使用 parse_url 与 download_media）。'
+          }
+          control={
+            <SettingToggle
+              label="启用 DTK"
+              checked={Boolean(dtk?.enabled)}
+              dataAttrs={{ 'data-creative-dtk-enabled': true }}
+              onChange={(on) => wb.setIngest({ dtk: { enabled: on } })}
+            />
+          }
+        />
+
+        <SettingRow
+          title="DTK 服务地址"
+          subtitle="例如 http://127.0.0.1:8000。"
+          control={
             <input
+              className="st-input st-control-w"
               data-creative-dtk-url
-              value={wb.creative.ingest?.dtk?.baseUrl || ''}
+              value={dtk?.baseUrl || ''}
               placeholder="http://127.0.0.1:8000"
               onChange={(e) => wb.setIngest({ dtk: { baseUrl: e.target.value } })}
             />
-            <em>可选的独立下载服务；只用到 parse_url 与 download_media</em>
-          </label>
-          <label className="st-field">
-            <span>DTK API Key</span>
-            <input
-              type="password"
+          }
+        />
+
+        <SettingRow
+          title="DTK API Key"
+          subtitle="仅存本地设置库，不写入聊天消息与日志。"
+          control={
+            <SecretInput
+              className="st-control-w"
               data-creative-dtk-key
-              value={wb.creative.ingest?.dtk?.apiKey || ''}
-              placeholder={(wb.creative.ingest?.dtk as { hasApiKey?: boolean })?.hasApiKey ? '已保存（留空保持不变）' : '可留空'}
+              value={dtk?.apiKey || ''}
+              placeholder={(dtk as { hasApiKey?: boolean })?.hasApiKey ? '已保存（留空保持不变）' : '可留空'}
+              onCopied={() => wb.toast('已复制 DTK API Key')}
               onChange={(e) => wb.setIngest({ dtk: { apiKey: e.target.value } })}
             />
-            <em>只存本地设置库；不写进聊天消息与日志</em>
-          </label>
-          <label className="st-field">
-            <span>启用 DTK</span>
-            <select
-              data-creative-dtk-enabled
-              value={wb.creative.ingest?.dtk?.enabled ? 'on' : 'off'}
-              onChange={(e) => wb.setIngest({ dtk: { enabled: e.target.value === 'on' } })}
-            >
-              <option value="off">关闭</option>
-              <option value="on">启用</option>
-            </select>
-            <em>
-              需要自己部署 DTK（Postgres + Redis + 浏览器容器）
-              {wb.creativeFromEnv?.dtk ? '；当前地址与 Key 由 .env 提供，运行时已生效' : ''}
-            </em>
-          </label>
-          <div className="st-field">
-            <span>适配器状态</span>
-            <div className="flex flex-wrap items-center gap-1.5" data-creative-adapters>
+          }
+        />
+
+        <SettingRow
+          title="链接下载适配器状态"
+          subtitle={wb.adapterError || '检测仅读取本地配置，不发起实际下载。'}
+          control={
+            <div className="st-inline-actions" data-creative-adapters>
               {(wb.adapters || []).map((a) => (
                 <span
                   key={a.id}
@@ -127,93 +169,115 @@ export function StockPane({ wb }: Props) {
                   {a.ok ? '' : ' · 不可用'}
                 </span>
               ))}
-              <button type="button" className="btn" onClick={() => void wb.refreshAdapters()} data-creative-test-adapters>
+              <button
+                type="button"
+                className="st-btn st-btn--compact st-btn--secondary"
+                onClick={() => void wb.refreshAdapters()}
+                data-creative-test-adapters
+              >
                 检测可用性
               </button>
             </div>
-            <em>{wb.adapterError || '检测只读本地配置，不发起下载'}</em>
-          </div>
+          }
+        />
+      </div>
+
+      {/* 在线图库 */}
+      <div
+        id="row-stock-providers"
+        className={`st-subband${wb.highlightedId === 'row-stock-providers' ? ' st-highlight-pulse' : ''}`}
+      >
+        <div className="st-subband-title">公开在线图库</div>
+        <p className="st-subband-hint">
+          检索在服务端完成，选定结果下载到当前项目；读取时不回传已保存的密钥原文。
+        </p>
+      </div>
+
+      <div className="st-card-pad">
+        <div className="st-stock-list">
+          {STOCK_PROVIDERS.map((p) => {
+            const id = p.id as StockProviderId
+            const cfg = wb.stock.providers[id] || { enabled: false, baseUrl: '', hasApiKey: false }
+            const status = wb.stockStatus[id]
+            return (
+              <div
+                key={p.id}
+                className="st-stock-card"
+                data-stock-provider-card={p.id}
+                data-stock-kind={p.kind}
+              >
+                <div className="st-stock-card-head">
+                  <div className="st-stock-card-title">
+                    <b>{p.label}</b>
+                    <span className="st-hint">{p.hint}</span>
+                  </div>
+                  <div className="st-stock-card-right">
+                    {p.kind === 'link' ? (
+                      <span className="st-status-chip ok">固定开启（仅外链）</span>
+                    ) : (
+                      <SettingToggle
+                        label={`启用 ${p.label}`}
+                        checked={Boolean(cfg.enabled)}
+                        dataAttrs={{ 'data-stock-enabled': p.id }}
+                        onChange={(on) => wb.patchStock(id, { enabled: on })}
+                      />
+                    )}
+                  </div>
+                </div>
+
+                <div className="st-stock-fields">
+                  {p.kind === 'api' ? (
+                    <label className="st-field">
+                      <span>API Key</span>
+                      <SecretInput
+                        data-stock-key={p.id}
+                        value={cfg.apiKey ?? ''}
+                        placeholder={
+                          cfg.hasApiKey
+                            ? '已保存（留空保持不变）'
+                            : p.requiresKey
+                              ? `可留空沿用 ${p.envKey}`
+                              : `可选；留空沿用 ${p.envKey}`
+                        }
+                        onCopied={() => wb.toast(`已复制 ${p.label} API Key`)}
+                        onChange={(e) => wb.patchStock(id, { apiKey: e.target.value, hasApiKey: false })}
+                      />
+                    </label>
+                  ) : (
+                    <div className="st-field">
+                      <span>API Key</span>
+                      <span className="st-hint">无需 Key</span>
+                    </div>
+                  )}
+
+                  <label className="st-field">
+                    <span>Base URL</span>
+                    <input
+                      className="st-input"
+                      data-stock-base={p.id}
+                      value={cfg.baseUrl || ''}
+                      placeholder={p.baseUrl}
+                      onChange={(e) => wb.patchStock(id, { baseUrl: e.target.value })}
+                    />
+                  </label>
+                </div>
+
+                <div className="st-status-row">
+                  {cfg.hasApiKey ? <span className="st-status-chip ok">已保存 Key</span> : null}
+                  {cfg.keyFromEnv ? <span className="st-status-chip ok">来自环境变量</span> : null}
+                  {p.kind === 'html' ? <span className="st-status-chip">页面解析</span> : null}
+                  {p.kind === 'link' ? <span className="st-status-chip">仅外链</span> : null}
+                  {status ? (
+                    <span className={`st-status-chip ${status.ok ? 'ok' : 'warn'}`} title={status.reason || '可用'}>
+                      {status.ok ? '可用' : `不可用：${status.reason || '未配置'}`}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            )
+          })}
         </div>
       </div>
-
-      <h4 className="st-subhead">在线图库</h4>
-
-      <div className="st-grid">
-        {STOCK_PROVIDERS.map((p) => {
-          const id = p.id as StockProviderId
-          const cfg = wb.stock.providers[id] || { enabled: false, baseUrl: '', hasApiKey: false }
-          const status = wb.stockStatus[id]
-          return (
-            <div key={p.id} className="st-field st-stock-card" data-stock-provider-card={p.id} data-stock-kind={p.kind}>
-              <span>
-                {p.label}
-                <em>{p.hint}</em>
-              </span>
-              {p.kind === 'link' ? (
-                <div className="st-stock-row">
-                  <span>启用</span>
-                  <span className="st-status-chip ok">固定开启（只提供外链）</span>
-                </div>
-              ) : (
-                <label className="st-stock-row">
-                  <span>启用</span>
-                  <select
-                    data-stock-enabled={p.id}
-                    value={cfg.enabled ? 'on' : 'off'}
-                    onChange={(e) => wb.patchStock(id, { enabled: e.target.value === 'on' })}
-                  >
-                    <option value="off">关闭</option>
-                    <option value="on">启用</option>
-                  </select>
-                </label>
-              )}
-              {p.kind === 'api' ? (
-                <label className="st-stock-row">
-                  <span>API Key</span>
-                  <input
-                    type="password"
-                    data-stock-key={p.id}
-                    value={cfg.hasApiKey ? '' : ''}
-                    placeholder={
-                      cfg.hasApiKey
-                        ? '已保存（留空保持不变）'
-                        : p.requiresKey
-                          ? `可留空沿用 ${p.envKey}`
-                          : `可选；留空沿用 ${p.envKey}`
-                    }
-                    onChange={(e) => wb.patchStock(id, { apiKey: e.target.value, hasApiKey: false })}
-                  />
-                </label>
-              ) : (
-                <div className="st-stock-row">
-                  <span>API Key</span>
-                  <span className="st-hint">不需要 Key</span>
-                </div>
-              )}
-              <label className="st-stock-row">
-                <span>Base URL</span>
-                <input
-                  data-stock-base={p.id}
-                  value={cfg.baseUrl || ''}
-                  placeholder={p.baseUrl}
-                  onChange={(e) => wb.patchStock(id, { baseUrl: e.target.value })}
-                />
-              </label>
-              <div className="st-status-row">
-                {cfg.hasApiKey ? <span className="st-status-chip ok">已保存 Key</span> : null}
-                {cfg.keyFromEnv ? <span className="st-status-chip ok">来自环境变量</span> : null}
-                {p.kind === 'html' ? <span className="st-status-chip">页面解析</span> : null}
-                {p.kind === 'link' ? <span className="st-status-chip">仅外链</span> : null}
-                {status ? (
-                  <span className={`st-status-chip ${status.ok ? 'ok' : 'warn'}`} title={status.reason || '可用'}>
-                    {status.ok ? '可用' : `不可用：${status.reason || '未配置'}`}
-                  </span>
-                ) : null}
-              </div>
-            </div>
-          )
-        })}
-      </div>
-    </section>
+    </SettingsSectionCard>
   )
 }

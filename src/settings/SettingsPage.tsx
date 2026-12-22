@@ -1,7 +1,24 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  AlertTriangle,
+  Blocks,
+  ChevronRight,
+  Clapperboard,
+  Cpu,
+  Database,
+  HardDrive,
+  Search,
+  X,
+} from 'lucide-react'
 import CatalogDialog from './CatalogDialog'
-import ExtensionsOverview from './ExtensionsOverview'
 import { SettingsPaneSwitch } from './hubs/SettingsPaneSwitch'
-import { HUB_COPY, HUB_NAV, HUB_PANES, type SettingsInitialSection } from './settingsNav'
+import {
+  HUB_NAV,
+  searchSettingsEntries,
+  type SettingsHubIcon,
+  type SettingsInitialSection,
+  type SettingsSearchEntry,
+} from './settingsNav'
 import { useSettingsWorkbench } from './useSettingsWorkbench'
 
 export type { SettingsInitialSection }
@@ -14,8 +31,81 @@ type Props = {
   initialSection?: SettingsInitialSection
 }
 
+function HubIcon({ name }: { name: SettingsHubIcon }) {
+  const props = { size: 15, className: 'st-nav-icon', 'aria-hidden': true as const }
+  switch (name) {
+    case 'Cpu':
+      return <Cpu {...props} />
+    case 'Clapperboard':
+      return <Clapperboard {...props} />
+    case 'Blocks':
+      return <Blocks {...props} />
+    case 'Database':
+      return <Database {...props} />
+    case 'HardDrive':
+      return <HardDrive {...props} />
+  }
+}
+
 export default function SettingsPage(props: Props) {
   const wb = useSettingsWorkbench(props)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [activeIdx, setActiveIdx] = useState(0)
+  const searchWrapRef = useRef<HTMLDivElement | null>(null)
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
+
+  // 动态补充当前已配置的渠道名，方便用户直接搜渠道名定位
+  const dynamicEntries = useMemo<SettingsSearchEntry[]>(() => {
+    return wb.providers.map((p) => ({
+      targetId: `provider-${p.id}`,
+      hub: 'models',
+      hubLabel: '模型与渠道',
+      anchor: 'providers',
+      sectionLabel: '渠道与 API Key',
+      title: `渠道 · ${p.label}`,
+      subtitle: `${p.baseUrl || p.kind}（API Key 与连通测试）`,
+      keywords: [p.id, p.label, p.kind, p.note || '', '渠道', 'key'],
+    }))
+  }, [wb.providers])
+
+  const searchResults = useMemo(
+    () => searchSettingsEntries(searchQuery, dynamicEntries),
+    [searchQuery, dynamicEntries],
+  )
+
+  useEffect(() => {
+    setActiveIdx(0)
+  }, [searchQuery])
+
+  // 全局快捷键 ⌘K / Ctrl+K 聚焦设置搜索；点击外部或按 Esc 关闭下拉
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        searchInputRef.current?.focus()
+        searchInputRef.current?.select()
+        setSearchOpen(true)
+      }
+    }
+    const onPointerDown = (e: MouseEvent) => {
+      if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) {
+        setSearchOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    document.addEventListener('mousedown', onPointerDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('mousedown', onPointerDown)
+    }
+  }, [])
+
+  const pickSearchResult = (entry: SettingsSearchEntry) => {
+    setSearchOpen(false)
+    setSearchQuery('')
+    wb.jumpToTarget({ hub: entry.hub, anchor: entry.anchor, targetId: entry.targetId })
+  }
 
   if (wb.loading) {
     return (
@@ -25,96 +115,205 @@ export default function SettingsPage(props: Props) {
     )
   }
 
-  const hubPanes = HUB_PANES[wb.hub]
-  const showSubnav = hubPanes.length > 1
+  const hasAnomalies =
+    wb.missingKeys.length > 0 || wb.billing.length > 0 || wb.invalidDefaults.length > 0
 
-                  return (
+  return (
     <main className="settings settings-shell" data-settings-hub={wb.hub}>
-      <aside className="st-nav" aria-label="设置枢纽">
-        {HUB_NAV.map((h) => (
-                    <button
-            key={h.id}
-                    type="button"
-            data-settings-hub={h.id}
-            className={wb.hub === h.id ? 'on' : ''}
-            aria-current={wb.hub === h.id ? 'true' : undefined}
-            onClick={() => wb.openHub(h.id)}
-          >
-            {h.label}
-            {h.id === 'connections' && (
-              <span className="st-nav-counts" title="渠道 · 模型">
-                {wb.providers.length}·{wb.models.length}
-              </span>
-            )}
-                </button>
-        ))}
+      {/* 左侧 220px 极简一级导航 */}
+      <aside className="st-nav" aria-label="设置分组">
+        <div className="st-nav-head">
+          <h2>设置</h2>
+        </div>
+        <nav className="st-nav-list">
+          {HUB_NAV.map((h) => {
+            const active = wb.hub === h.id
+            return (
+              <button
+                key={h.id}
+                type="button"
+                data-settings-hub={h.id}
+                className={active ? 'on' : ''}
+                aria-current={active ? 'page' : undefined}
+                onClick={() => wb.openHub(h.id)}
+              >
+                <HubIcon name={h.icon} />
+                <span className="st-nav-label">{h.label}</span>
+                {h.id === 'models' && (
+                  <span className="st-nav-counts" title="渠道 · 模型">
+                    {wb.providers.length}·{wb.models.length}
+                  </span>
+                )}
+              </button>
+            )
+          })}
+        </nav>
       </aside>
 
+      {/* 右侧主区域：52px 搜索顶栏 + 720px 单列居中表单流 + 吸底保存条 */}
       <div className="st-main" data-settings-pane={wb.pane}>
-        <header className="st-topbar">
-          <div>
-            <h2>设置 · {HUB_COPY[wb.hub].title}</h2>
-            <span className="st-hint">{HUB_COPY[wb.hub].subtitle}</span>
-              </div>
-        <span className="spacer" />
-          {wb.dirty && <span className="st-dirty">未保存</span>}
-          <button className="btn primary" onClick={() => void wb.save()} disabled={wb.saving || !wb.dirty}>
-            {wb.saving ? '保存中…' : '保存设置'}
-        </button>
-      </header>
-
-        {showSubnav && (
-          <div
-            className={`st-subnav${wb.hub === 'extensions' ? ' st-subnav--dense' : ''}`}
-            role="tablist"
-            aria-label={`${HUB_COPY[wb.hub].title} 子页`}
-          >
-            {hubPanes.map((p) => (
+        <header className="st-search-topbar">
+          <div className="st-search-inner" ref={searchWrapRef}>
+            <div className={`st-global-search${searchOpen ? ' is-open' : ''}`}>
+              <Search size={14} className="st-global-search-icon" aria-hidden />
+              <input
+                ref={searchInputRef}
+                type="text"
+                role="combobox"
+                aria-expanded={searchOpen && Boolean(searchQuery.trim())}
+                aria-controls="st-search-listbox"
+                aria-label="全局搜索设置项"
+                data-settings-global-search
+                className="st-global-search-input"
+                placeholder="搜索设置项（如：模型、Key、音色、口型、MCP、清理…）"
+                value={searchQuery}
+                onFocus={() => setSearchOpen(true)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value)
+                  setSearchOpen(true)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault()
+                    setSearchOpen(false)
+                    searchInputRef.current?.blur()
+                  } else if (e.key === 'ArrowDown' && searchResults.length > 0) {
+                    e.preventDefault()
+                    setActiveIdx((i) => (i + 1) % searchResults.length)
+                  } else if (e.key === 'ArrowUp' && searchResults.length > 0) {
+                    e.preventDefault()
+                    setActiveIdx((i) => (i - 1 + searchResults.length) % searchResults.length)
+                  } else if (e.key === 'Enter' && searchResults.length > 0) {
+                    e.preventDefault()
+                    pickSearchResult(searchResults[activeIdx] || searchResults[0])
+                  }
+                }}
+              />
+              {searchQuery ? (
                 <button
-                  key={p.id}
                   type="button"
-                role="tab"
-                data-settings-pane={p.id}
-                className={wb.pane === p.id ? 'on' : ''}
-                aria-selected={wb.pane === p.id}
-                onClick={() => wb.openSettingsPane(p.id)}
+                  className="st-global-search-clear"
+                  aria-label="清空搜索"
+                  onClick={() => {
+                    setSearchQuery('')
+                    searchInputRef.current?.focus()
+                  }}
+                >
+                  <X size={13} aria-hidden />
+                </button>
+              ) : (
+                <kbd className="st-global-search-kbd" aria-hidden>
+                  ⌘K
+                </kbd>
+              )}
+            </div>
+
+            {searchOpen && searchQuery.trim() ? (
+              <div
+                id="st-search-listbox"
+                role="listbox"
+                className="st-search-dropdown"
+                data-settings-search-results
               >
-                {p.label}
-                </button>
-              ))}
+                {searchResults.length === 0 ? (
+                  <div className="st-search-empty">未找到匹配「{searchQuery.trim()}」的设置项</div>
+                ) : (
+                  searchResults.map((entry, idx) => (
+                    <button
+                      key={`${entry.hub}-${entry.targetId}-${idx}`}
+                      type="button"
+                      role="option"
+                      aria-selected={idx === activeIdx}
+                      className={`st-search-option${idx === activeIdx ? ' is-active' : ''}`}
+                      onMouseEnter={() => setActiveIdx(idx)}
+                      onClick={() => pickSearchResult(entry)}
+                    >
+                      <div className="st-search-option-top">
+                        <span className="st-search-option-group">{entry.hubLabel}</span>
+                        <ChevronRight size={12} className="st-search-option-sep" aria-hidden />
+                        <span className="st-search-option-title">{entry.title}</span>
+                      </div>
+                      <div className="st-search-option-sub">{entry.subtitle}</div>
+                    </button>
+                  ))
+                )}
+              </div>
+            ) : null}
           </div>
-        )}
+        </header>
 
-        <div className="st-statusbar">
-          {wb.missingKeys.length === 0 && wb.billing.length === 0 && wb.invalidDefaults.length === 0 ? (
-            <span className="st-status-ok">渠道与默认路由正常</span>
-          ) : (
-            <>
-              {wb.missingKeys.length > 0 && (
-                <button type="button" className="st-status-chip bad" onClick={() => wb.openSettingsPane('providers')}>
-                  缺 Key {wb.missingKeys.length}
-                </button>
-              )}
-              {wb.billing.length > 0 && (
-                <button type="button" className="st-status-chip bad" onClick={() => wb.openSettingsPane('providers')}>
-                  余额不足 {wb.billing.length}
-                </button>
-              )}
-              {wb.invalidDefaults.length > 0 && (
-                <button type="button" className="st-status-chip warn" onClick={() => wb.openSettingsPane('routing')}>
-                  失效默认 {wb.invalidDefaults.length}
-                </button>
-              )}
-            </>
-          )}
+        <div
+          ref={wb.scrollContainerRef}
+          className={`st-scroll${wb.dirty ? ' has-dirty-bar' : ''}`}
+        >
+          <div className="st-content">
+            {/* 轻量异常条：正常态彻底隐藏，仅存在异常时显露 */}
+            {hasAnomalies ? (
+              <div className="st-alert-bar" role="status" data-settings-alert-bar>
+                <AlertTriangle size={14} className="st-alert-bar-icon" aria-hidden />
+                {wb.missingKeys.length > 0 && (
+                  <button
+                    type="button"
+                    className="st-status-chip bad"
+                    onClick={() => wb.openSettingsPane('providers')}
+                  >
+                    缺 Key {wb.missingKeys.length}
+                  </button>
+                )}
+                {wb.billing.length > 0 && (
+                  <button
+                    type="button"
+                    className="st-status-chip bad"
+                    onClick={() => wb.openSettingsPane('providers')}
+                  >
+                    余额不足 {wb.billing.length}
+                  </button>
+                )}
+                {wb.invalidDefaults.length > 0 && (
+                  <button
+                    type="button"
+                    className="st-status-chip warn"
+                    onClick={() => wb.openSettingsPane('routing')}
+                  >
+                    失效默认 {wb.invalidDefaults.length}
+                  </button>
+                )}
+              </div>
+            ) : null}
+
+            <SettingsPaneSwitch hub={wb.hub} wb={wb} />
+          </div>
         </div>
 
-        <div className="st-scroll">
-          {wb.pane === 'overview' && (
-            <ExtensionsOverview skillCount={wb.skillRows.length} onOpen={wb.openSettingsPane} />
-          )}
-          <SettingsPaneSwitch pane={wb.pane} wb={wb} />
-        </div>
+        {/* 吸底保存条（Dirty Bar）：仅存在未保存更改时浮现 */}
+        {wb.dirty ? (
+          <div className="st-dirty-bar" role="region" aria-label="未保存更改" data-settings-dirty-bar>
+            <div className="st-dirty-bar-inner">
+              <div className="st-dirty-bar-status">
+                <span className="st-dirty-dot" aria-hidden />
+                <span>有未保存的更改</span>
+              </div>
+              <div className="st-dirty-bar-actions">
+                <button
+                  type="button"
+                  className="st-btn st-btn--secondary"
+                  disabled={wb.saving}
+                  onClick={wb.resetDraft}
+                >
+                  放弃更改
+                </button>
+                <button
+                  type="button"
+                  className="st-btn st-btn--primary"
+                  disabled={wb.saving}
+                  onClick={() => void wb.save()}
+                >
+                  {wb.saving ? '保存中…' : '保存设置'}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
       </div>
 
       {wb.catalogProvider && (

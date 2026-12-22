@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Copy } from 'lucide-react'
 import {
   deleteProjects,
   listProjects,
   previewProjectDeletes,
-  type ProjectDeletePreview,
   type ProjectSummary,
 } from '../../../api'
 import type { SettingsWorkbench } from '../../useSettingsWorkbench'
+import { ConfirmModal, SettingRow, SettingsSectionCard } from '../../SettingsPrimitives'
 
 type Props = { wb: SettingsWorkbench }
 
@@ -20,7 +21,7 @@ function fmtBytes(n: number): string {
   return `${(v / 1024 / 1024 / 1024).toFixed(2)} GB`
 }
 
-/** 时间只留到分钟：这一列是「多久没动过」，秒没有意义 */
+/** 时间只留到分钟 */
 function fmtTime(iso?: string): string {
   if (!iso) return '—'
   const d = new Date(iso)
@@ -30,10 +31,7 @@ function fmtTime(iso?: string): string {
 }
 
 /**
- * 数据设置页：项目清理与数据库路径。
- *
- * 删除走「先预览后确认」：预览拿到的 mediaBytes 是删除后真正释放的空间，
- * 确认框里给用户看的是这个数，而不是项目数量的模糊描述。
+ * 数据设置页：数据库路径 + 独立危险操作区（项目清理 + 站内二次确认弹窗）。
  */
 export function DataPane({ wb }: Props) {
   const [root, setRoot] = useState('')
@@ -42,6 +40,7 @@ export function DataPane({ wb }: Props) {
   const [picked, setPicked] = useState<string[]>([])
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
+  const [confirmOpen, setConfirmOpen] = useState(false)
 
   const current = wb.currentProjectName || ''
 
@@ -53,7 +52,6 @@ export function DataPane({ wb }: Props) {
       setRoot(r.root)
       setProjects(r.projects)
       setPicked((cur) => cur.filter((n) => r.projects.some((p) => p.name === n)))
-      // 占用体积只有预览接口给：批量算一次，别在渲染里逐个请求
       if (r.projects.length) {
         try {
           const items = await previewProjectDeletes(r.projects.map((p) => p.name))
@@ -61,7 +59,6 @@ export function DataPane({ wb }: Props) {
           for (const it of items) next[it.name] = Number(it.mediaBytes) || 0
           setBytes(next)
         } catch {
-          // 体积只是参考信息：算不出来不该让整页报错
           setBytes({})
         }
       } else {
@@ -79,32 +76,34 @@ export function DataPane({ wb }: Props) {
     void reload()
   }, [reload])
 
+  const pickedNames = useMemo(() => picked.filter((n) => n !== current), [picked, current])
+
   const pickedBytes = useMemo(
-    () => picked.reduce((sum, n) => sum + (bytes[n] || 0), 0),
-    [picked, bytes],
+    () => pickedNames.reduce((sum, n) => sum + (bytes[n] || 0), 0),
+    [pickedNames, bytes],
   )
 
-  const allChecked = projects.length > 0 && picked.length === projects.length
+  const deletableCount = useMemo(
+    () => projects.filter((p) => p.name !== current).length,
+    [projects, current],
+  )
+
+  const allChecked = deletableCount > 0 && pickedNames.length === deletableCount
 
   const toggle = (name: string, on: boolean) => {
-    // 当前打开的项目不让删：删了画布会指向不存在的工程
     if (name === current) return
     setPicked((cur) => (on ? [...cur, name] : cur.filter((n) => n !== name)))
   }
 
-  const removePicked = async () => {
-    const names = picked.filter((n) => n !== current)
-    if (!names.length) return
-    const line = `删除 ${names.length} 个项目，释放约 ${fmtBytes(pickedBytes)}？\n\n项目媒体会被一并删除，无法撤销。`
-    if (!window.confirm(line)) return
+  const executeDelete = async () => {
+    if (!pickedNames.length) return
     setBusy('delete')
     setError('')
     try {
-      const r = await deleteProjects(names)
+      const r = await deleteProjects(pickedNames)
       const done = r.deleted || []
       const failed = (r.results || []).filter((x) => !x.ok)
       if (failed.length) {
-        // 失败项逐条报原因：active_jobs 与 not_found 的处理方式不一样，不能合并成一句
         const why = failed.map((f) => `${f.name}：${f.message || f.code || '失败'}`).join('；')
         setError(`${failed.length} 个项目没删成 —— ${why}`)
       }
@@ -113,6 +112,7 @@ export function DataPane({ wb }: Props) {
         await wb.onProjectsDeleted?.(done)
         wb.toast(`已删除 ${done.length} 个项目`)
       }
+      setConfirmOpen(false)
       await reload()
     } catch (e) {
       setError((e as Error).message || '删除项目失败')
@@ -121,111 +121,222 @@ export function DataPane({ wb }: Props) {
     }
   }
 
+  const copyPath = async (val: string, label: string) => {
+    if (!val) return
+    try {
+      await navigator.clipboard.writeText(val)
+      wb.toast(`已复制${label}`)
+    } catch {
+      /* 忽略 */
+    }
+  }
+
   const totalBytes = useMemo(
     () => projects.reduce((sum, p) => sum + (bytes[p.name] || 0), 0),
     [projects, bytes],
   )
 
+  const dbPath = root ? `${root}/storyboard.sqlite` : ''
+
   return (
-    <section className="st-sec" data-settings-pane="data">
-      <header className="st-sec-head">
-        <h3>数据</h3>
-        <span className="st-hint">项目清理与数据库路径。删除会连同项目媒体一起移除，不可撤销。</span>
-        <span className="spacer" />
-        <button type="button" className="btn" data-data-refresh disabled={busy === 'reload'} onClick={() => void reload()}>
-          {busy === 'reload' ? '读取中…' : '刷新'}
-        </button>
-      </header>
+    <>
+      <SettingsSectionCard
+        id="data"
+        dataPane="data"
+        title="数据库与存储路径"
+        subtitle="项目库与 SQLite 单文件位置；更换存储目录需修改启动参数，备份时请一并拷贝。"
+        action={
+          <button
+            type="button"
+            className="st-btn st-btn--secondary"
+            data-data-refresh
+            disabled={busy === 'reload'}
+            onClick={() => void reload()}
+          >
+            {busy === 'reload' ? '读取中…' : '刷新'}
+          </button>
+        }
+        highlighted={wb.highlightedId === 'data'}
+      >
+        <SettingRow
+          id="row-data-root"
+          highlighted={wb.highlightedId === 'row-data-root'}
+          title="存储目录"
+          subtitle="项目库与本地媒体产物均存放于此目录下。"
+          control={
+            <div className="st-copy-field st-control-w">
+              <input className="st-input" readOnly value={root} placeholder="（读取中）" data-data-root />
+              <button
+                type="button"
+                className="st-secret-btn"
+                disabled={!root}
+                title="复制存储目录"
+                aria-label="复制存储目录"
+                onClick={() => void copyPath(root, '存储目录')}
+              >
+                <Copy size={14} aria-hidden />
+              </button>
+            </div>
+          }
+        />
 
-      <div className="st-grid">
-        <label className="st-field">
-          <span>存储目录</span>
-          <input readOnly value={root} placeholder="（读取中）" data-data-root />
-          <em>项目库与媒体都在这下面；换目录要改启动参数，不在这里改</em>
-        </label>
-        <label className="st-field">
-          <span>数据库文件</span>
-          <input readOnly value={root ? `${root}/storyboard.sqlite` : ''} placeholder="（读取中）" data-data-db />
-          <em>SQLite 单文件，备份时项目目录与它一起拷走</em>
-        </label>
-      </div>
+        <SettingRow
+          id="row-data-db"
+          highlighted={wb.highlightedId === 'row-data-db'}
+          title="数据库文件"
+          subtitle="SQLite 单文件，包含全局设置与项目元数据。"
+          control={
+            <div className="st-copy-field st-control-w">
+              <input className="st-input" readOnly value={dbPath} placeholder="（读取中）" data-data-db />
+              <button
+                type="button"
+                className="st-secret-btn"
+                disabled={!dbPath}
+                title="复制数据库路径"
+                aria-label="复制数据库路径"
+                onClick={() => void copyPath(dbPath, '数据库路径')}
+              >
+                <Copy size={14} aria-hidden />
+              </button>
+            </div>
+          }
+        />
+      </SettingsSectionCard>
 
-      {error ? <p className="st-error" data-data-error>{error}</p> : null}
+      {/* 独立底部危险操作卡片：左侧 3px solid var(--danger) + 红色描边按钮 + 站内二次确认弹窗 */}
+      <SettingsSectionCard
+        id="row-data-cleanup"
+        danger
+        title="项目清理（危险区）"
+        subtitle="删除所选项目及其全部关联媒体文件，操作不可撤销。"
+        action={
+          <div className="st-inline-actions">
+            <button
+              type="button"
+              className="st-btn st-btn--compact st-btn--secondary"
+              data-data-clear-pick
+              disabled={!pickedNames.length}
+              onClick={() => setPicked([])}
+            >
+              清空选择
+            </button>
+            <button
+              type="button"
+              className="st-btn st-btn--compact st-btn--danger"
+              data-data-delete
+              disabled={!pickedNames.length || busy === 'delete'}
+              onClick={() => setConfirmOpen(true)}
+            >
+              {busy === 'delete' ? '删除中…' : `删除所选${pickedNames.length ? ` (${pickedNames.length})` : ''}`}
+            </button>
+          </div>
+        }
+        highlighted={wb.highlightedId === 'row-data-cleanup'}
+      >
+        <div className="st-card-pad">
+          {error ? (
+            <p className="st-err-banner" data-data-error style={{ marginTop: 0, marginBottom: 12 }}>
+              {error}
+            </p>
+          ) : null}
 
-      <div className="data-pane-head">
-        <h4 className="st-subhead">项目清理</h4>
-        <span className="st-hint" data-data-summary>
-          共 {projects.length} 个项目 · 媒体合计 {fmtBytes(totalBytes)}
-          {picked.length ? ` · 已选 ${picked.length} 个（${fmtBytes(pickedBytes)}）` : ''}
-        </span>
-        <span className="spacer" />
-        <button type="button" className="btn-mini ghost" data-data-clear-pick disabled={!picked.length} onClick={() => setPicked([])}>
-          清空选择
-        </button>
-        <button type="button" className="btn-mini danger" data-data-delete disabled={!picked.length || busy === 'delete'} onClick={() => void removePicked()}>
-          {busy === 'delete' ? '删除中…' : '删除所选'}
-        </button>
-      </div>
+          <div className="st-data-summary-bar" data-data-summary>
+            <span>
+              共 {projects.length} 个项目 · 媒体合计 {fmtBytes(totalBytes)}
+              {pickedNames.length ? ` · 已选 ${pickedNames.length} 个（约释放 ${fmtBytes(pickedBytes)}）` : ''}
+            </span>
+          </div>
 
-      {projects.length === 0 ? (
-        <p className="st-hint" data-data-empty>
-          {busy === 'reload' ? '正在读取项目…' : '还没有项目。回到大厅新建一个就会出现在这里。'}
-        </p>
-      ) : (
-        <div className="data-pane-wrap">
-          <table className="data-pane-table">
-            <thead>
-              <tr>
-                <th>
-                  <input
-                    type="checkbox"
-                    aria-label="全选项目"
-                    checked={allChecked}
-                    onChange={(e) => setPicked(e.target.checked ? projects.filter((p) => p.name !== current).map((p) => p.name) : [])}
-                  />
-                </th>
-                <th>项目</th>
-                <th>镜头</th>
-                <th>时长</th>
-                <th>占用</th>
-                <th>最后修改</th>
-              </tr>
-            </thead>
-            <tbody>
-              {projects.map((p) => {
-                const isCurrent = p.name === current
-                return (
-                  <tr key={p.name} data-data-project={p.name} className={isCurrent ? 'on' : ''}>
-                    <td>
+          {projects.length === 0 ? (
+            <p className="st-hint" data-data-empty style={{ marginTop: 10 }}>
+              {busy === 'reload' ? '正在读取项目…' : '还没有项目。回到大厅新建一个就会出现在这里。'}
+            </p>
+          ) : (
+            <div className="data-pane-wrap">
+              <table className="data-pane-table">
+                <thead>
+                  <tr>
+                    <th>
                       <input
                         type="checkbox"
-                        aria-label={`选择 ${p.name}`}
-                        checked={picked.includes(p.name)}
-                        // 当前项目不能删，但选择框仍可读，禁用比隐藏更容易理解
-                        disabled={isCurrent}
-                        title={isCurrent ? '当前打开的项目不能删除' : ''}
-                        onChange={(e) => toggle(p.name, e.target.checked)}
+                        aria-label="全选项目"
+                        checked={allChecked}
+                        onChange={(e) =>
+                          setPicked(
+                            e.target.checked
+                              ? projects.filter((p) => p.name !== current).map((p) => p.name)
+                              : [],
+                          )
+                        }
                       />
-                    </td>
-                    <td>
-                      <div className="data-pane-name">{p.title || p.name}</div>
-                      <div className="data-pane-sub">
-                        {p.name}
-                        {isCurrent ? <span className="data-pane-tag">当前</span> : null}
-                        {p.broken ? <span className="data-pane-tag bad">损坏</span> : null}
-                      </div>
-                    </td>
-                    <td>{p.shots || 0}</td>
-                    <td>{Math.round(Number(p.seconds) || 0)} 秒</td>
-                    <td>{fmtBytes(bytes[p.name] || 0)}</td>
-                    <td>{fmtTime(p.updated_at)}</td>
+                    </th>
+                    <th>项目</th>
+                    <th>镜头</th>
+                    <th>时长</th>
+                    <th>占用</th>
+                    <th>最后修改</th>
                   </tr>
-                )
-              })}
-            </tbody>
-          </table>
+                </thead>
+                <tbody>
+                  {projects.map((p) => {
+                    const isCurrent = p.name === current
+                    return (
+                      <tr key={p.name} data-data-project={p.name} className={isCurrent ? 'on' : ''}>
+                        <td>
+                          <input
+                            type="checkbox"
+                            aria-label={`选择 ${p.name}`}
+                            checked={picked.includes(p.name)}
+                            disabled={isCurrent}
+                            title={isCurrent ? '当前打开的项目不能删除' : ''}
+                            onChange={(e) => toggle(p.name, e.target.checked)}
+                          />
+                        </td>
+                        <td>
+                          <div className="data-pane-name">{p.title || p.name}</div>
+                          <div className="data-pane-sub">
+                            {p.name}
+                            {isCurrent ? <span className="data-pane-tag">当前</span> : null}
+                            {p.broken ? <span className="data-pane-tag bad">损坏</span> : null}
+                          </div>
+                        </td>
+                        <td>{p.shots || 0}</td>
+                        <td>{Math.round(Number(p.seconds) || 0)} 秒</td>
+                        <td>{fmtBytes(bytes[p.name] || 0)}</td>
+                        <td>{fmtTime(p.updated_at)}</td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
-      )}
-    </section>
+      </SettingsSectionCard>
+
+      <ConfirmModal
+        open={confirmOpen}
+        danger
+        busy={busy === 'delete'}
+        title={`确认永久删除 ${pickedNames.length} 个项目？`}
+        confirmLabel="永久删除"
+        cancelLabel="取消"
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={() => void executeDelete()}
+        description={
+          <>
+            <p style={{ margin: '0 0 8px' }}>
+              将永久删除所选的 <strong>{pickedNames.length}</strong> 个项目及其全部关联媒体，预计释放{' '}
+              <strong>{fmtBytes(pickedBytes)}</strong> 磁盘空间。此操作<strong>无法撤销</strong>。
+            </p>
+            <div className="st-confirm-list">
+              {pickedNames.map((n) => (
+                <code key={n}>{n}</code>
+              ))}
+            </div>
+          </>
+        }
+      />
+    </>
   )
 }
