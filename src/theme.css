@@ -12213,6 +12213,11 @@ body,
   gap: 6px;
 }
 
+.st-select--routing {
+  width: 280px;
+  max-width: 100%;
+}
+
 .st-select--provider {
   width: 132px;
 }
@@ -12228,15 +12233,282 @@ body,
 }
 
 .st-select--stage-model {
-  width: 210px;
+  width: 224px;
 }
 
 .st-input--tokens {
-  width: 96px;
+  width: 88px;
 }
 
 .st-stage-resolved-inline {
   color: var(--text-2);
+}
+
+.st-row-sub-warn {
+  color: var(--danger);
+}
+
+.st-select.is-invalid {
+  border-color: var(--danger);
+}
+
+.st-select.is-warn {
+  border-color: var(--warn);
+}
+
+.st-select optgroup {
+  background: var(--panel);
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.st-select option {
+  background: var(--bg);
+  color: var(--text);
+  font-weight: 400;
+}
+
+/* 等宽数量徽标 + 模型库 / 渠道已同步模型默认收起区 */
+.st-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.st-models-summary-row.is-open,
+.st-collapse-summary-row.is-open {
+  border-bottom: 1px solid var(--line);
+}
+
+.st-models-collapse-body,
+.st-collapse-body,
+.st-collapse-rows {
+  background: var(--bg-2);
+}
+
+.st-model-list-viewport {
+  max-height: 540px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.st-collapse-viewport {
+  max-height: 440px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+/* 音色选择紧凑下拉 + 试听微按钮 + 试听条 + 自定义音色盒 */
+.st-voice-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.st-select--voice {
+  width: 248px;
+  max-width: 100%;
+}
+
+.st-voice-preview-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 18px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-2);
+}
+
+.st-voice-preview-label {
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+  flex: 0 0 auto;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.st-voice-preview-strip audio {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+}
+
+.st-voice-item.is-picked {
+  border-color: var(--accent-line);
+  background: var(--accent-dim);
+}
+
+.st-voice-custom-box {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.st-voice-custom-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.st-inline-details {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.st-inline-details > summary {
+  cursor: pointer;
+  color: var(--text-2);
+  font-weight: 500;
+  user-select: none;
+}
+
+.st-inline-details > summary:hover {
+  color: var(--text);
+}
+
+.st-prov-models-box {
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.st-prov-models-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+}
+
+.st-prov-models-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text-2);
+  min-width: 0;
+}
+
+.st-prov-models-sub {
+  font-size: 11px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.st-prov-models-panel {
+  border-top: 1px solid var(--line);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--bg-2);
+}
+
+.st-prov-models-search {
+  width: 100%;
+  height: 28px !important;
+  font-size: 12px !important;
+}
+
+.st-prov-models-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.st-prov-models-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  font-size: 12px;
+}
+
+.st-prov-models-item.is-muted {
+  opacity: 0.72;
+}
+
+.st-prov-models-item-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.st-prov-models-item-name {
+  color: var(--text);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.st-prov-models-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.st-prov-models-caps {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.st-prov-models-edit-btn {
+  padding: 2px 7px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
+}
+
+.st-prov-models-edit-btn:hover {
+  background: var(--panel-2);
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.st-prov-models-empty {
+  padding: 12px 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
 }
 
 /* 统一输入框 / 下拉框（高 32px，圆角 7px） */
@@ -13508,13 +13780,16 @@ body,
     flex-wrap: wrap;
   }
   .st-control-w,
+  .st-select--routing,
+  .st-select--voice,
   .st-select--provider,
   .st-select--model,
   .st-select--stage-model {
     width: 100%;
   }
   .st-routing-controls,
-  .st-stage-controls {
+  .st-stage-controls,
+  .st-voice-controls {
     width: 100%;
     flex-wrap: wrap;
   }

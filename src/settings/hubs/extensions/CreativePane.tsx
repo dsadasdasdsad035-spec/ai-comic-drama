@@ -16,22 +16,10 @@ export function CreativePane({ wb }: Props) {
       <SettingRow
         id="row-creative-links"
         highlighted={wb.highlightedId === 'row-creative-links'}
-        stacked
+        dataAttrs={{ 'data-creative-pi-doc': true }}
         title="创意会话关联配置"
-        subtitle="创意工作室为 Pi 纯聊天，顶栏选定项目后可用内置 read/submit 写回；聊天主循环由以下三处协同决定："
-      >
-        <div className="st-creative-guide" data-creative-pi-doc>
-          <ol>
-            <li>
-              <strong>默认模型路由</strong> →「创意（对话助手）」：指定主对话模型
-            </li>
-            <li>
-              <strong>技能管理</strong> → SkillHub 安装任意 Agent 包作为宿主能力
-            </li>
-            <li>
-              <strong>MCP 服务</strong> → 勾选「创意聊天」以合并外部工具（生图、检索等）
-            </li>
-          </ol>
+        subtitle="由「默认路由 → 创意对话模型」、SkillHub 技能包与已接入 MCP 工具三处协同决定。"
+        control={
           <div className="st-inline-actions">
             <button
               type="button"
@@ -39,7 +27,7 @@ export function CreativePane({ wb }: Props) {
               data-creative-goto-routing
               onClick={() => wb.openSettingsPane('routing')}
             >
-              前往默认路由
+              默认路由
             </button>
             <button
               type="button"
@@ -50,7 +38,7 @@ export function CreativePane({ wb }: Props) {
                 wb.setSkillsSubview('market')
               }}
             >
-              前往 SkillHub
+              SkillHub
             </button>
             <button
               type="button"
@@ -58,21 +46,24 @@ export function CreativePane({ wb }: Props) {
               data-creative-goto-mcp
               onClick={() => wb.openSettingsPane('mcp')}
             >
-              前往 MCP
+              MCP
             </button>
           </div>
-        </div>
-      </SettingRow>
+        }
+      />
 
       <div data-settings-reverse-tool>
         <div className="st-subband">
           <div className="st-subband-title">提示词案例 · 反推工具（rea-video）</div>
           <p className="st-subband-hint">
-            可选外部 CLI，用于拆解参考片；未安装不影响案例浏览、导入与复制。需要 Python ≥ 3.10 与 ffmpeg：
+            可选外部 CLI，用于拆解参考片（需 Python ≥ 3.10 与 ffmpeg）；未安装不影响案例浏览、导入与复制。
           </p>
-          <pre className="pc-cmd st-cmd-snippet">
-            uv tool install &quot;rea-video[ocr] @ git+https://github.com/JuneYaooo/rea-video&quot;
-          </pre>
+          <details className="st-inline-details">
+            <summary>查看安装命令</summary>
+            <pre className="pc-cmd st-cmd-snippet">
+              uv tool install &quot;rea-video[ocr] @ git+https://github.com/JuneYaooo/rea-video&quot;
+            </pre>
+          </details>
         </div>
 
         <SettingRow

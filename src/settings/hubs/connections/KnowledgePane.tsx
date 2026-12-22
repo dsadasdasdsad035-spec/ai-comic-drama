@@ -190,21 +190,21 @@ export function KnowledgePane({ wb }: Props) {
         </div>
       )}
 
-      <div className="st-card-footnote" data-knowledge-checklist>
-        <p style={{ margin: '0 0 6px' }}>
-          <strong>自建上游检查清单</strong>（使用自建 AnythingLLM 时需完成）：
-        </p>
-        <ol style={{ margin: 0, paddingLeft: '1.25rem' }}>
-          <li>
-            配置<strong>对话模型</strong>（LLM）：缺失会导致上传成功但问答失败。
-          </li>
-          <li>
-            保持默认<strong>向量化模型</strong>（embedder）：开源内置，无需额外 Key。
-          </li>
-          <li>
-            在 AnythingLLM 中生成 <strong>API Key</strong> 并填入上方。知识库问答消耗上游额度，不计入本应用钱包。
-          </li>
-        </ol>
+      <div className="st-card-footnote">
+        <details className="st-inline-details" data-knowledge-checklist>
+          <summary>自建上游检查清单（使用自建 AnythingLLM 时展开查看）</summary>
+          <ol style={{ margin: '8px 0 0', paddingLeft: '1.25rem' }}>
+            <li>
+              配置<strong>对话模型</strong>（LLM）：缺失会导致上传成功但问答失败。
+            </li>
+            <li>
+              保持默认<strong>向量化模型</strong>（embedder）：开源内置，无需额外 Key。
+            </li>
+            <li>
+              在 AnythingLLM 中生成 <strong>API Key</strong> 并填入上方。知识库问答消耗上游额度，不计入本应用钱包。
+            </li>
+          </ol>
+        </details>
       </div>
     </SettingsSectionCard>
   )

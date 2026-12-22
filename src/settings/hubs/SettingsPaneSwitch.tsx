@@ -53,9 +53,11 @@ export function SettingsPaneSwitch({ hub, wb }: Props) {
             subtitle="管理内置模板与自定义 Bot 的 Soul、专属模型、默认知识库、技能与工具白名单。"
             highlighted={wb.highlightedId === 'experts'}
           >
-            <div className="st-card-pad">
-              <ExpertSettingsPanel toast={wb.toast} />
-            </div>
+            <ExpertSettingsPanel
+              toast={wb.toast}
+              defaultCollapsed
+              forceOpen={wb.highlightedId === 'experts'}
+            />
           </SettingsSectionCard>
         </>
       )

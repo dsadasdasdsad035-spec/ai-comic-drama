@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Copy } from 'lucide-react'
+import { ChevronDown, ChevronUp, Copy } from 'lucide-react'
 import {
   deleteProjects,
   listProjects,
@@ -41,6 +41,13 @@ export function DataPane({ wb }: Props) {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [listOpen, setListOpen] = useState(false)
+
+  useEffect(() => {
+    if (wb.highlightedId === 'row-data-cleanup') {
+      setListOpen(true)
+    }
+  }, [wb.highlightedId])
 
   const current = wb.currentProjectName || ''
 
@@ -233,85 +240,120 @@ export function DataPane({ wb }: Props) {
         }
         highlighted={wb.highlightedId === 'row-data-cleanup'}
       >
-        <div className="st-card-pad">
-          {error ? (
-            <p className="st-err-banner" data-data-error style={{ marginTop: 0, marginBottom: 12 }}>
-              {error}
-            </p>
-          ) : null}
-
-          <div className="st-data-summary-bar" data-data-summary>
-            <span>
+        <SettingRow
+          id="row-data-projects-summary"
+          className={listOpen ? 'st-collapse-summary-row is-open' : 'st-collapse-summary-row'}
+          title={
+            <span className="st-row-title-inline">
+              <span>本地项目列表</span>
+              <span className="st-count-badge" data-data-project-count>
+                {projects.length}
+              </span>
+            </span>
+          }
+          subtitle={
+            <span data-data-summary>
               共 {projects.length} 个项目 · 媒体合计 {fmtBytes(totalBytes)}
               {pickedNames.length ? ` · 已选 ${pickedNames.length} 个（约释放 ${fmtBytes(pickedBytes)}）` : ''}
             </span>
-          </div>
+          }
+          control={
+            <button
+              type="button"
+              className="st-btn st-btn--compact st-btn--secondary"
+              data-data-projects-toggle
+              aria-expanded={listOpen}
+              onClick={() => setListOpen((v) => !v)}
+            >
+              {listOpen ? (
+                <>
+                  <ChevronUp size={13} aria-hidden />
+                  <span>收起</span>
+                </>
+              ) : (
+                <>
+                  <ChevronDown size={13} aria-hidden />
+                  <span>展开管理</span>
+                </>
+              )}
+            </button>
+          }
+        />
 
-          {projects.length === 0 ? (
-            <p className="st-hint" data-data-empty style={{ marginTop: 10 }}>
-              {busy === 'reload' ? '正在读取项目…' : '还没有项目。回到大厅新建一个就会出现在这里。'}
-            </p>
-          ) : (
-            <div className="data-pane-wrap">
-              <table className="data-pane-table">
-                <thead>
-                  <tr>
-                    <th>
-                      <input
-                        type="checkbox"
-                        aria-label="全选项目"
-                        checked={allChecked}
-                        onChange={(e) =>
-                          setPicked(
-                            e.target.checked
-                              ? projects.filter((p) => p.name !== current).map((p) => p.name)
-                              : [],
-                          )
-                        }
-                      />
-                    </th>
-                    <th>项目</th>
-                    <th>镜头</th>
-                    <th>时长</th>
-                    <th>占用</th>
-                    <th>最后修改</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {projects.map((p) => {
-                    const isCurrent = p.name === current
-                    return (
-                      <tr key={p.name} data-data-project={p.name} className={isCurrent ? 'on' : ''}>
-                        <td>
-                          <input
-                            type="checkbox"
-                            aria-label={`选择 ${p.name}`}
-                            checked={picked.includes(p.name)}
-                            disabled={isCurrent}
-                            title={isCurrent ? '当前打开的项目不能删除' : ''}
-                            onChange={(e) => toggle(p.name, e.target.checked)}
-                          />
-                        </td>
-                        <td>
-                          <div className="data-pane-name">{p.title || p.name}</div>
-                          <div className="data-pane-sub">
-                            {p.name}
-                            {isCurrent ? <span className="data-pane-tag">当前</span> : null}
-                            {p.broken ? <span className="data-pane-tag bad">损坏</span> : null}
-                          </div>
-                        </td>
-                        <td>{p.shots || 0}</td>
-                        <td>{Math.round(Number(p.seconds) || 0)} 秒</td>
-                        <td>{fmtBytes(bytes[p.name] || 0)}</td>
-                        <td>{fmtTime(p.updated_at)}</td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
+        {listOpen || error ? (
+          <div className="st-card-pad st-collapse-body">
+            {error ? (
+              <p className="st-err-banner" data-data-error style={{ marginTop: 0, marginBottom: 12 }}>
+                {error}
+              </p>
+            ) : null}
+
+            {projects.length === 0 ? (
+              <p className="st-hint" data-data-empty style={{ margin: 0 }}>
+                {busy === 'reload' ? '正在读取项目…' : '还没有项目。回到大厅新建一个就会出现在这里。'}
+              </p>
+            ) : (
+              <div className="data-pane-wrap st-collapse-viewport">
+                <table className="data-pane-table">
+                  <thead>
+                    <tr>
+                      <th>
+                        <input
+                          type="checkbox"
+                          aria-label="全选项目"
+                          checked={allChecked}
+                          onChange={(e) =>
+                            setPicked(
+                              e.target.checked
+                                ? projects.filter((p) => p.name !== current).map((p) => p.name)
+                                : [],
+                            )
+                          }
+                        />
+                      </th>
+                      <th>项目</th>
+                      <th>镜头</th>
+                      <th>时长</th>
+                      <th>占用</th>
+                      <th>最后修改</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {projects.map((p) => {
+                      const isCurrent = p.name === current
+                      return (
+                        <tr key={p.name} data-data-project={p.name} className={isCurrent ? 'on' : ''}>
+                          <td>
+                            <input
+                              type="checkbox"
+                              aria-label={`选择 ${p.name}`}
+                              checked={picked.includes(p.name)}
+                              disabled={isCurrent}
+                              title={isCurrent ? '当前打开的项目不能删除' : ''}
+                              onChange={(e) => toggle(p.name, e.target.checked)}
+                            />
+                          </td>
+                          <td>
+                            <div className="data-pane-name">{p.title || p.name}</div>
+                            <div className="data-pane-sub">
+                              {p.name}
+                              {isCurrent ? <span className="data-pane-tag">当前</span> : null}
+                              {p.broken ? <span className="data-pane-tag bad">损坏</span> : null}
+                            </div>
+                          </td>
+                          <td>{p.shots || 0}</td>
+                          <td>{Math.round(Number(p.seconds) || 0)} 秒</td>
+                          <td>{fmtBytes(bytes[p.name] || 0)}</td>
+                          <td>{fmtTime(p.updated_at)}</td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        ) : null}
       </SettingsSectionCard>
 
       <ConfirmModal

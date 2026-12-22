@@ -14,9 +14,11 @@ export function McpPane({ wb }: Props) {
       subtitle="市场安装与凭据配置；勾选「创意聊天」后工具会进入创意工作室 Pi 循环。"
       highlighted={wb.highlightedId === 'mcp'}
     >
-      <div className="st-card-pad">
-        <McpSettingsPanel toast={wb.toast} />
-      </div>
+      <McpSettingsPanel
+        toast={wb.toast}
+        defaultCollapsed
+        forceOpen={wb.highlightedId === 'mcp'}
+      />
     </SettingsSectionCard>
   )
 }

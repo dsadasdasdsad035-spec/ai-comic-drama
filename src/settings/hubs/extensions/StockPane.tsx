@@ -1,3 +1,5 @@
+import { useEffect, useMemo, useState } from 'react'
+import { ChevronDown, ChevronUp } from 'lucide-react'
 import type { StockProviderId } from '../../../stock/types'
 import type { SettingsWorkbench } from '../../useSettingsWorkbench'
 import { STOCK_PROVIDERS } from '../../settingsStockMeta'
@@ -6,8 +8,25 @@ import { SecretInput, SettingRow, SettingsSectionCard, SettingToggle } from '../
 type Props = { wb: SettingsWorkbench }
 
 export function StockPane({ wb }: Props) {
+  const [providersOpen, setProvidersOpen] = useState(false)
   const ytdlp = wb.creative.ingest?.ytdlp
   const dtk = wb.creative.ingest?.dtk
+
+  useEffect(() => {
+    if (wb.highlightedId === 'row-stock-providers') {
+      setProvidersOpen(true)
+    }
+  }, [wb.highlightedId])
+
+  const enabledStockLabels = useMemo(() => {
+    const out: string[] = []
+    for (const p of STOCK_PROVIDERS) {
+      const id = p.id as StockProviderId
+      const cfg = wb.stock.providers[id]
+      if (p.kind === 'link' || cfg?.enabled) out.push(p.label)
+    }
+    return out
+  }, [wb.stock.providers])
 
   return (
     <SettingsSectionCard
@@ -22,7 +41,10 @@ export function StockPane({ wb }: Props) {
           className="st-btn st-btn--secondary"
           data-stock-test
           disabled={wb.stockTesting}
-          onClick={() => void wb.testStock()}
+          onClick={() => {
+            setProvidersOpen(true)
+            void wb.testStock()
+          }}
         >
           {wb.stockTesting ? '检测中…' : '检测图库可用性'}
         </button>
@@ -182,102 +204,136 @@ export function StockPane({ wb }: Props) {
         />
       </div>
 
-      {/* 在线图库 */}
-      <div
+      {/* 在线图库：默认折叠收起，展示计数徽标 + 按需展开 */}
+      <SettingRow
         id="row-stock-providers"
-        className={`st-subband${wb.highlightedId === 'row-stock-providers' ? ' st-highlight-pulse' : ''}`}
-      >
-        <div className="st-subband-title">公开在线图库</div>
-        <p className="st-subband-hint">
-          检索在服务端完成，选定结果下载到当前项目；读取时不回传已保存的密钥原文。
-        </p>
-      </div>
+        highlighted={wb.highlightedId === 'row-stock-providers'}
+        className={providersOpen ? 'st-collapse-summary-row is-open' : 'st-collapse-summary-row'}
+        title={
+          <span className="st-row-title-inline">
+            <span>公开在线图库</span>
+            <span className="st-count-badge" data-stock-providers-count>
+              {STOCK_PROVIDERS.length}
+            </span>
+          </span>
+        }
+        subtitle={
+          enabledStockLabels.length > 0
+            ? `已启用 ${enabledStockLabels.length} / ${STOCK_PROVIDERS.length}（${enabledStockLabels.slice(0, 3).join('、')}${enabledStockLabels.length > 3 ? ' 等' : ''}）；默认收起，点击展开配置开关与 API Key。`
+            : `共 ${STOCK_PROVIDERS.length} 个图库来源（Pexels、Pixabay、Unsplash 等）；默认收起，点击展开配置。`
+        }
+        control={
+          <button
+            type="button"
+            className="st-btn st-btn--compact st-btn--secondary"
+            data-stock-providers-toggle
+            aria-expanded={providersOpen}
+            onClick={() => setProvidersOpen((v) => !v)}
+          >
+            {providersOpen ? (
+              <>
+                <ChevronUp size={13} aria-hidden />
+                <span>收起</span>
+              </>
+            ) : (
+              <>
+                <ChevronDown size={13} aria-hidden />
+                <span>展开查看</span>
+              </>
+            )}
+          </button>
+        }
+      />
 
-      <div className="st-card-pad">
-        <div className="st-stock-list">
-          {STOCK_PROVIDERS.map((p) => {
-            const id = p.id as StockProviderId
-            const cfg = wb.stock.providers[id] || { enabled: false, baseUrl: '', hasApiKey: false }
-            const status = wb.stockStatus[id]
-            return (
-              <div
-                key={p.id}
-                className="st-stock-card"
-                data-stock-provider-card={p.id}
-                data-stock-kind={p.kind}
-              >
-                <div className="st-stock-card-head">
-                  <div className="st-stock-card-title">
-                    <b>{p.label}</b>
-                    <span className="st-hint">{p.hint}</span>
-                  </div>
-                  <div className="st-stock-card-right">
-                    {p.kind === 'link' ? (
-                      <span className="st-status-chip ok">固定开启（仅外链）</span>
-                    ) : (
-                      <SettingToggle
-                        label={`启用 ${p.label}`}
-                        checked={Boolean(cfg.enabled)}
-                        dataAttrs={{ 'data-stock-enabled': p.id }}
-                        onChange={(on) => wb.patchStock(id, { enabled: on })}
-                      />
-                    )}
-                  </div>
-                </div>
-
-                <div className="st-stock-fields">
-                  {p.kind === 'api' ? (
-                    <label className="st-field">
-                      <span>API Key</span>
-                      <SecretInput
-                        data-stock-key={p.id}
-                        value={cfg.apiKey ?? ''}
-                        placeholder={
-                          cfg.hasApiKey
-                            ? '已保存（留空保持不变）'
-                            : p.requiresKey
-                              ? `可留空沿用 ${p.envKey}`
-                              : `可选；留空沿用 ${p.envKey}`
-                        }
-                        onCopied={() => wb.toast(`已复制 ${p.label} API Key`)}
-                        onChange={(e) => wb.patchStock(id, { apiKey: e.target.value, hasApiKey: false })}
-                      />
-                    </label>
-                  ) : (
-                    <div className="st-field">
-                      <span>API Key</span>
-                      <span className="st-hint">无需 Key</span>
+      {providersOpen ? (
+        <div className="st-card-pad st-collapse-body">
+          <div className="st-collapse-viewport">
+            <div className="st-stock-list">
+              {STOCK_PROVIDERS.map((p) => {
+                const id = p.id as StockProviderId
+                const cfg = wb.stock.providers[id] || { enabled: false, baseUrl: '', hasApiKey: false }
+                const status = wb.stockStatus[id]
+                return (
+                  <div
+                    key={p.id}
+                    className="st-stock-card"
+                    data-stock-provider-card={p.id}
+                    data-stock-kind={p.kind}
+                  >
+                    <div className="st-stock-card-head">
+                      <div className="st-stock-card-title">
+                        <b>{p.label}</b>
+                        <span className="st-hint">{p.hint}</span>
+                      </div>
+                      <div className="st-stock-card-right">
+                        {p.kind === 'link' ? (
+                          <span className="st-status-chip ok">固定开启（仅外链）</span>
+                        ) : (
+                          <SettingToggle
+                            label={`启用 ${p.label}`}
+                            checked={Boolean(cfg.enabled)}
+                            dataAttrs={{ 'data-stock-enabled': p.id }}
+                            onChange={(on) => wb.patchStock(id, { enabled: on })}
+                          />
+                        )}
+                      </div>
                     </div>
-                  )}
 
-                  <label className="st-field">
-                    <span>Base URL</span>
-                    <input
-                      className="st-input"
-                      data-stock-base={p.id}
-                      value={cfg.baseUrl || ''}
-                      placeholder={p.baseUrl}
-                      onChange={(e) => wb.patchStock(id, { baseUrl: e.target.value })}
-                    />
-                  </label>
-                </div>
+                    <div className="st-stock-fields">
+                      {p.kind === 'api' ? (
+                        <label className="st-field">
+                          <span>API Key</span>
+                          <SecretInput
+                            data-stock-key={p.id}
+                            value={cfg.apiKey ?? ''}
+                            placeholder={
+                              cfg.hasApiKey
+                                ? '已保存（留空保持不变）'
+                                : p.requiresKey
+                                  ? `可留空沿用 ${p.envKey}`
+                                  : `可选；留空沿用 ${p.envKey}`
+                            }
+                            onCopied={() => wb.toast(`已复制 ${p.label} API Key`)}
+                            onChange={(e) => wb.patchStock(id, { apiKey: e.target.value, hasApiKey: false })}
+                          />
+                        </label>
+                      ) : (
+                        <div className="st-field">
+                          <span>API Key</span>
+                          <span className="st-hint">无需 Key</span>
+                        </div>
+                      )}
 
-                <div className="st-status-row">
-                  {cfg.hasApiKey ? <span className="st-status-chip ok">已保存 Key</span> : null}
-                  {cfg.keyFromEnv ? <span className="st-status-chip ok">来自环境变量</span> : null}
-                  {p.kind === 'html' ? <span className="st-status-chip">页面解析</span> : null}
-                  {p.kind === 'link' ? <span className="st-status-chip">仅外链</span> : null}
-                  {status ? (
-                    <span className={`st-status-chip ${status.ok ? 'ok' : 'warn'}`} title={status.reason || '可用'}>
-                      {status.ok ? '可用' : `不可用：${status.reason || '未配置'}`}
-                    </span>
-                  ) : null}
-                </div>
-              </div>
-            )
-          })}
+                      <label className="st-field">
+                        <span>Base URL</span>
+                        <input
+                          className="st-input"
+                          data-stock-base={p.id}
+                          value={cfg.baseUrl || ''}
+                          placeholder={p.baseUrl}
+                          onChange={(e) => wb.patchStock(id, { baseUrl: e.target.value })}
+                        />
+                      </label>
+                    </div>
+
+                    <div className="st-status-row">
+                      {cfg.hasApiKey ? <span className="st-status-chip ok">已保存 Key</span> : null}
+                      {cfg.keyFromEnv ? <span className="st-status-chip ok">来自环境变量</span> : null}
+                      {p.kind === 'html' ? <span className="st-status-chip">页面解析</span> : null}
+                      {p.kind === 'link' ? <span className="st-status-chip">仅外链</span> : null}
+                      {status ? (
+                        <span className={`st-status-chip ${status.ok ? 'ok' : 'warn'}`} title={status.reason || '可用'}>
+                          {status.ok ? '可用' : `不可用：${status.reason || '未配置'}`}
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
         </div>
-      </div>
+      ) : null}
     </SettingsSectionCard>
   )
 }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ChevronDown, ChevronUp } from 'lucide-react'
 import { builtinPlatformToolNames } from '../agent/builtinPlatformTools'
 import { expertExportZipUrl, fetchExperts, importExpertsZip, saveCustomExperts } from '../creative/expertApi'
 import {
@@ -30,6 +31,7 @@ import {
   SkillDetailPanel,
   SkillDetailTabs,
 } from './skillDetailShell'
+import { SettingRow } from './SettingsPrimitives'
 
 /**
  * 专家 = 宿主（dsh）的一份 Agent preset。
@@ -52,6 +54,8 @@ type DetailTab = 'overview' | 'soul' | 'skills' | 'tools' | 'advanced'
 
 type Props = {
   toast: (message: string) => void
+  defaultCollapsed?: boolean
+  forceOpen?: boolean
 }
 
 function draftFingerprint(e: CreativeExpert): string {
@@ -86,7 +90,8 @@ function emptyCustom(): CreativeExpert {
 }
 
 /** 设置 → 创意专家 */
-export function ExpertSettingsPanel({ toast }: Props) {
+export function ExpertSettingsPanel({ toast, defaultCollapsed = false, forceOpen = false }: Props) {
+  const [open, setOpen] = useState(!defaultCollapsed)
   const [experts, setExperts] = useState<CreativeExpert[]>([])
   const [installedSkills, setInstalledSkills] = useState<SkillTextRecord[]>([])
   const [loading, setLoading] = useState(true)
@@ -115,10 +120,15 @@ export function ExpertSettingsPanel({ toast }: Props) {
   }, [toast])
 
   useEffect(() => {
+    if (forceOpen) setOpen(true)
+  }, [forceOpen])
+
+  useEffect(() => {
     void refresh()
   }, [refresh])
 
   const customExperts = useMemo(() => experts.filter((e) => e.source === 'custom'), [experts])
+  const builtinCount = experts.length - customExperts.length
 
   const visibleExperts = useMemo(() => {
     const q = keyword.trim().toLowerCase()
@@ -386,7 +396,7 @@ export function ExpertSettingsPanel({ toast }: Props) {
     /^[a-z][a-z0-9-]{0,47}$/.test(draft.id.trim()) &&
     Boolean(draft.name.trim())
 
-  return (
+  const panelBody = (
     <div className="expert-settings" data-settings-experts>
       <p className="st-hint">
         自定义 Bots（兼容存量创意专家）：内置专家即<strong>内置模板库</strong>，可一键派生自定义 Bot；每个 Bot
@@ -460,38 +470,40 @@ export function ExpertSettingsPanel({ toast }: Props) {
         </button>
       </div>
 
-      <div className="skill-market-grid">
-        {visibleExperts.map((expert) => (
-          <div key={expert.id} className="skill-market-card expert-market-card">
-            <button type="button" className="expert-market-card-main" onClick={() => openDetail(expert)}>
-              <div className="skill-market-card-head">
-                <SkillMarketIcon
-                  name={expert.name}
-                  iconUrl={expertCardIconUrl(expert)}
-                  alt={expertCardIconAlt(expert)}
-                />
-                <div className="skill-market-card-titles">
-                  <span className="skill-market-card-name">{expert.name}</span>
-                  <span className="st-hint">{expert.id}</span>
+      <div className="st-collapse-viewport">
+        <div className="skill-market-grid">
+          {visibleExperts.map((expert) => (
+            <div key={expert.id} className="skill-market-card expert-market-card">
+              <button type="button" className="expert-market-card-main" onClick={() => openDetail(expert)}>
+                <div className="skill-market-card-head">
+                  <SkillMarketIcon
+                    name={expert.name}
+                    iconUrl={expertCardIconUrl(expert)}
+                    alt={expertCardIconAlt(expert)}
+                  />
+                  <div className="skill-market-card-titles">
+                    <span className="skill-market-card-name">{expert.name}</span>
+                    <span className="st-hint">{expert.id}</span>
+                  </div>
                 </div>
-              </div>
-              <p className="skill-market-card-desc">{expert.description || '（无简介）'}</p>
-              <div className="skill-market-card-meta">
-                <span className="st-hint">
-                  {expert.source === 'builtin' ? '内置' : '自定义'} · {expert.toolIds.length} 工具 ·{' '}
-                  {expert.skillIds.includes(EXPERT_SKILL_WILDCARD) ? '全部技能' : `${expert.skillIds.length} 技能`}
-                </span>
-              </div>
-            </button>
-            <button
-              type="button"
-              className="btn expert-market-card-edit"
-              onClick={() => (expert.source === 'builtin' ? forkBuiltinToCustom(expert) : openDetail(expert, 'soul'))}
-            >
-              编辑
-            </button>
-          </div>
-        ))}
+                <p className="skill-market-card-desc">{expert.description || '（无简介）'}</p>
+                <div className="skill-market-card-meta">
+                  <span className="st-hint">
+                    {expert.source === 'builtin' ? '内置' : '自定义'} · {expert.toolIds.length} 工具 ·{' '}
+                    {expert.skillIds.includes(EXPERT_SKILL_WILDCARD) ? '全部技能' : `${expert.skillIds.length} 技能`}
+                  </span>
+                </div>
+              </button>
+              <button
+                type="button"
+                className="btn expert-market-card-edit"
+                onClick={() => (expert.source === 'builtin' ? forkBuiltinToCustom(expert) : openDetail(expert, 'soul'))}
+              >
+                编辑
+              </button>
+            </div>
+          ))}
+        </div>
       </div>
 
       {!loading && experts.length === 0 ? <p className="st-hint">暂无专家定义；检查仓库 experts/ 目录。</p> : null}
@@ -860,5 +872,51 @@ export function ExpertSettingsPanel({ toast }: Props) {
         </SkillDetailModal>
       ) : null}
     </div>
+  )
+
+  if (!defaultCollapsed) return panelBody
+
+  return (
+    <>
+      <SettingRow
+        id="row-experts-list"
+        className={open ? 'st-collapse-summary-row is-open' : 'st-collapse-summary-row'}
+        title={
+          <span className="st-row-title-inline">
+            <span>创意专家与自定义 Bot 列表</span>
+            <span className="st-count-badge" data-experts-count>
+              {experts.length}
+            </span>
+          </span>
+        }
+        subtitle={
+          loading && experts.length === 0
+            ? '正在读取创意专家列表…'
+            : `内置模板 ${builtinCount} 个 · 自定义 Bot ${customExperts.length} 个；默认收起，点击展开编辑 Soul、技能与工具白名单。`
+        }
+        control={
+          <button
+            type="button"
+            className="st-btn st-btn--compact st-btn--secondary"
+            data-experts-toggle
+            aria-expanded={open}
+            onClick={() => setOpen((v) => !v)}
+          >
+            {open ? (
+              <>
+                <ChevronUp size={13} aria-hidden />
+                <span>收起</span>
+              </>
+            ) : (
+              <>
+                <ChevronDown size={13} aria-hidden />
+                <span>展开查看</span>
+              </>
+            )}
+          </button>
+        }
+      />
+      {open ? <div className="st-card-pad st-collapse-body">{panelBody}</div> : null}
+    </>
   )
 }

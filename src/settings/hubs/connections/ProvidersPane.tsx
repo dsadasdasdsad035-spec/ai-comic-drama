@@ -1,5 +1,8 @@
+import { useState } from 'react'
+import { ChevronDown, ChevronUp } from 'lucide-react'
 import type { SettingsWorkbench } from '../../useSettingsWorkbench'
 import type { ProviderKind } from '../../../api'
+import { isRunnableModel, modelCapsLabel } from '../../../modelCaps'
 import {
   KIND_META,
   PROVIDER_CAPS,
@@ -14,6 +17,13 @@ import { SecretInput, SettingsSectionCard } from '../../SettingsPrimitives'
 type Props = { wb: SettingsWorkbench }
 
 export function ProvidersPane({ wb }: Props) {
+  const [openModelsByProvider, setOpenModelsByProvider] = useState<Record<string, boolean>>({})
+  const [searchByProvider, setSearchByProvider] = useState<Record<string, string>>({})
+
+  const toggleProviderModels = (pid: string) => {
+    setOpenModelsByProvider((prev) => ({ ...prev, [pid]: !prev[pid] }))
+  }
+
   const addAction = (
     <div className="st-add-wrap">
       <button
@@ -84,7 +94,16 @@ export function ProvidersPane({ wb }: Props) {
                 : p.keyAvailable
                   ? 'ok'
                   : 'muted'
-            const count = wb.models.filter((m) => m.provider === p.id).length
+            const providerModels = wb.models.filter((m) => m.provider === p.id)
+            const count = providerModels.length
+            const runnableCount = providerModels.filter(isRunnableModel).length
+            const modelsOpen = Boolean(openModelsByProvider[p.id])
+            const q = (searchByProvider[p.id] || '').trim().toLowerCase()
+            const visibleProviderModels = modelsOpen
+              ? q
+                ? providerModels.filter((m) => `${m.label} ${m.model}`.toLowerCase().includes(q))
+                : providerModels
+              : []
             const isPreset = PROVIDER_PRESETS.some((x) => x.id === p.id)
             const connOpen = p.keyAvailable === false || Boolean(String(p.apiKey || '').trim())
             const domId = `provider-${p.id}`
@@ -170,6 +189,90 @@ export function ProvidersPane({ wb }: Props) {
                     </button>
                   ))}
                 </div>
+
+                {count > 0 ? (
+                  <div className="st-prov-models-box">
+                    <div className="st-prov-models-bar">
+                      <span className="st-prov-models-title">
+                        <span>已同步模型</span>
+                        <span className="st-count-badge">{count}</span>
+                        {runnableCount < count ? (
+                          <span className="st-prov-models-sub">可运行 {runnableCount}</span>
+                        ) : null}
+                      </span>
+                      <button
+                        type="button"
+                        className="st-btn st-btn--compact st-btn--secondary"
+                        data-provider-models-toggle={p.id}
+                        aria-expanded={modelsOpen}
+                        onClick={() => toggleProviderModels(p.id)}
+                      >
+                        {modelsOpen ? (
+                          <>
+                            <ChevronUp size={13} aria-hidden />
+                            <span>收起</span>
+                          </>
+                        ) : (
+                          <>
+                            <ChevronDown size={13} aria-hidden />
+                            <span>展开查看</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    {modelsOpen ? (
+                      <div className="st-prov-models-panel">
+                        {count > 8 ? (
+                          <input
+                            className="st-input st-prov-models-search"
+                            placeholder={`筛选 ${p.label} 下的 ${count} 个模型…`}
+                            value={searchByProvider[p.id] || ''}
+                            onChange={(e) =>
+                              setSearchByProvider((prev) => ({ ...prev, [p.id]: e.target.value }))
+                            }
+                          />
+                        ) : null}
+                        <div className="st-prov-models-list">
+                          {visibleProviderModels.map((m) => {
+                            const runnable = isRunnableModel(m)
+                            const sameName = !m.model || m.label === m.model
+                            return (
+                              <div key={m.key} className={`st-prov-models-item${runnable ? '' : ' is-muted'}`}>
+                                <div className="st-prov-models-item-main">
+                                  <span className="st-prov-models-item-name">{m.label || m.model || m.key}</span>
+                                  {!sameName ? (
+                                    <code className="st-inline-code">{m.model}</code>
+                                  ) : null}
+                                </div>
+                                <div className="st-prov-models-item-meta">
+                                  <span className="st-prov-models-caps">{modelCapsLabel(m) || '未声明'}</span>
+                                  {!runnable ? <b className="st-badge bad">未接入</b> : null}
+                                  <button
+                                    type="button"
+                                    className="st-prov-models-edit-btn"
+                                    onClick={() => {
+                                      wb.setProviderFilter(p.id)
+                                      wb.setCapFilter('all')
+                                      wb.setModelSearch('')
+                                      wb.setExpandedModel(m.key)
+                                      wb.jumpToTarget({ hub: 'models', anchor: 'models', targetId: `model-${m.key}` })
+                                    }}
+                                  >
+                                    编辑
+                                  </button>
+                                </div>
+                              </div>
+                            )
+                          })}
+                          {visibleProviderModels.length === 0 ? (
+                            <div className="st-prov-models-empty">没有匹配的模型</div>
+                          ) : null}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
 
                 <footer className="st-prov-foot">
                   {p.kind === 'apimart' && (

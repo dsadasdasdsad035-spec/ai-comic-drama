@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { ChevronDown, ChevronUp } from 'lucide-react'
 import {
   deleteMcpServer,
   fetchMcpMarket,
@@ -11,6 +12,7 @@ import {
 import { SkillMarketIcon } from './skillMarketUi'
 import { McpMarketDetailDialog } from './McpMarketDetailDialog'
 import { McpInstalledDetailDialog } from './McpInstalledDetailDialog'
+import { SettingRow } from './SettingsPrimitives'
 
 function notifyCreativeMcpChange(onCreativeMcpChange?: () => void) {
   onCreativeMcpChange?.()
@@ -20,9 +22,17 @@ function notifyCreativeMcpChange(onCreativeMcpChange?: () => void) {
 type Props = {
   toast: (message: string) => void
   onCreativeMcpChange?: () => void
+  defaultCollapsed?: boolean
+  forceOpen?: boolean
 }
 
-export function McpSettingsPanel({ toast, onCreativeMcpChange }: Props) {
+export function McpSettingsPanel({
+  toast,
+  onCreativeMcpChange,
+  defaultCollapsed = false,
+  forceOpen = false,
+}: Props) {
+  const [open, setOpen] = useState(!defaultCollapsed)
   const [view, setView] = useState<'market' | 'installed'>('market')
   const [keyword, setKeyword] = useState('')
   const [installedQuery, setInstalledQuery] = useState('')
@@ -60,12 +70,16 @@ export function McpSettingsPanel({ toast, onCreativeMcpChange }: Props) {
   }, [keyword, toast])
 
   useEffect(() => {
+    if (forceOpen) setOpen(true)
+  }, [forceOpen])
+
+  useEffect(() => {
     void refreshServers()
   }, [refreshServers])
 
   useEffect(() => {
-    if (view === 'market') void searchMarket()
-  }, [view, searchMarket])
+    if (open && view === 'market') void searchMarket()
+  }, [open, view, searchMarket])
 
   const install = async (marketId: string) => {
     setBusyId(marketId)
@@ -133,7 +147,9 @@ export function McpSettingsPanel({ toast, onCreativeMcpChange }: Props) {
     )
   }, [servers, installedQuery])
 
-  return (
+  const creativeCount = useMemo(() => servers.filter((s) => s.creativeChat).length, [servers])
+
+  const panelBody = (
     <div className="skill-market mcp-settings" data-mcp-settings>
       <p className="st-hint mcp-settings-hint">
         MCP 工具经<strong>本机服务端</strong>代理调用（HTTP 传输）；在详情里勾选「创意聊天」后，创意工作室 Pi
@@ -167,54 +183,56 @@ export function McpSettingsPanel({ toast, onCreativeMcpChange }: Props) {
           </div>
           {loading && market.length === 0 ? <p className="st-hint">正在加载市场…</p> : null}
           {!loading && market.length === 0 ? <p className="st-hint">没有匹配的 MCP。</p> : null}
-          <div className="skill-market-grid" data-mcp-market-grid>
-            {market.map((item) => {
-              const installed = installedMarketIds.has(item.id)
-              const busy = busyId === item.id
-              return (
-                <article
-                  key={item.id}
-                  className={`skill-market-card mcp-market-card${installed ? ' installed' : ''}`}
-                  data-mcp-market={item.id}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`查看 MCP ${item.name}`}
-                  onClick={() => setMarketDetail(item)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      setMarketDetail(item)
-                    }
-                  }}
-                >
-                  <div className="skill-market-card-head">
-                    <SkillMarketIcon name={item.name} iconUrl={item.iconUrl} />
-                    <div className="skill-market-card-titles">
-                      <span className="st-skill-name skill-market-card-name">
-                        {item.name}
-                        {item.official ? <span className="st-hint"> · 官方</span> : null}
-                      </span>
-                      <span className="st-hint">{item.category}</span>
+          <div className="st-collapse-viewport">
+            <div className="skill-market-grid" data-mcp-market-grid>
+              {market.map((item) => {
+                const installed = installedMarketIds.has(item.id)
+                const busy = busyId === item.id
+                return (
+                  <article
+                    key={item.id}
+                    className={`skill-market-card mcp-market-card${installed ? ' installed' : ''}`}
+                    data-mcp-market={item.id}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`查看 MCP ${item.name}`}
+                    onClick={() => setMarketDetail(item)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        setMarketDetail(item)
+                      }
+                    }}
+                  >
+                    <div className="skill-market-card-head">
+                      <SkillMarketIcon name={item.name} iconUrl={item.iconUrl} />
+                      <div className="skill-market-card-titles">
+                        <span className="st-skill-name skill-market-card-name">
+                          {item.name}
+                          {item.official ? <span className="st-hint"> · 官方</span> : null}
+                        </span>
+                        <span className="st-hint">{item.category}</span>
+                      </div>
                     </div>
-                  </div>
-                  <p className="skill-market-card-desc">{item.description || '（无说明）'}</p>
-                  <div className="skill-market-card-meta">
-                    <span className="st-hint">{item.transport} · {authShort(item.authType)}</span>
-                    <button
-                      type="button"
-                      className="btn-mini skill-market-card-install"
-                      disabled={busy || installed || !item.url}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        void install(item.id)
-                      }}
-                    >
-                      {busy ? '…' : installed ? '已添加' : item.url ? '添加' : '无 URL'}
-                    </button>
-                  </div>
-                </article>
-              )
-            })}
+                    <p className="skill-market-card-desc">{item.description || '（无说明）'}</p>
+                    <div className="skill-market-card-meta">
+                      <span className="st-hint">{item.transport} · {authShort(item.authType)}</span>
+                      <button
+                        type="button"
+                        className="btn-mini skill-market-card-install"
+                        disabled={busy || installed || !item.url}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void install(item.id)
+                        }}
+                      >
+                        {busy ? '…' : installed ? '已添加' : item.url ? '添加' : '无 URL'}
+                      </button>
+                    </div>
+                  </article>
+                )
+              })}
+            </div>
           </div>
         </>
       ) : (
@@ -241,40 +259,42 @@ export function McpSettingsPanel({ toast, onCreativeMcpChange }: Props) {
           ) : filteredServers.length === 0 ? (
             <p className="st-hint">没有匹配的配置。</p>
           ) : (
-            <div className="skill-market-grid" data-mcp-installed-grid>
-              {filteredServers.map((row) => (
-                <article
-                  key={row.id}
-                  className="skill-market-card mcp-installed-card"
-                  data-mcp-server-card={row.id}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`配置 ${row.name}`}
-                  onClick={() => setInstalledDetail(row)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      setInstalledDetail(row)
-                    }
-                  }}
-                >
-                  <div className="skill-market-card-head">
-                    <SkillMarketIcon name={row.name} iconUrl={row.iconUrl} />
-                    <div className="skill-market-card-titles">
-                      <span className="st-skill-name skill-market-card-name">{row.name}</span>
-                      <span className="skill-catalog-badge">{row.transport}</span>
+            <div className="st-collapse-viewport">
+              <div className="skill-market-grid" data-mcp-installed-grid>
+                {filteredServers.map((row) => (
+                  <article
+                    key={row.id}
+                    className="skill-market-card mcp-installed-card"
+                    data-mcp-server-card={row.id}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`配置 ${row.name}`}
+                    onClick={() => setInstalledDetail(row)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        setInstalledDetail(row)
+                      }
+                    }}
+                  >
+                    <div className="skill-market-card-head">
+                      <SkillMarketIcon name={row.name} iconUrl={row.iconUrl} />
+                      <div className="skill-market-card-titles">
+                        <span className="st-skill-name skill-market-card-name">{row.name}</span>
+                        <span className="skill-catalog-badge">{row.transport}</span>
+                      </div>
                     </div>
-                  </div>
-                  <p className="skill-market-card-desc">{row.description || row.url || '（无说明）'}</p>
-                  <div className="skill-market-card-meta">
-                    <span className="st-hint">
-                      {row.creativeChat ? '创意聊天 · 已接入' : '创意聊天 · 关'}
-                      {row.hasAuthSecret ? ' · 凭据 OK' : row.authType !== 'none' ? ' · 待凭据' : ''}
-                    </span>
-                    <span className="st-hint skill-catalog-open">详情</span>
-                  </div>
-                </article>
-              ))}
+                    <p className="skill-market-card-desc">{row.description || row.url || '（无说明）'}</p>
+                    <div className="skill-market-card-meta">
+                      <span className="st-hint">
+                        {row.creativeChat ? '创意聊天 · 已接入' : '创意聊天 · 关'}
+                        {row.hasAuthSecret ? ' · 凭据 OK' : row.authType !== 'none' ? ' · 待凭据' : ''}
+                      </span>
+                      <span className="st-hint skill-catalog-open">详情</span>
+                    </div>
+                  </article>
+                ))}
+              </div>
             </div>
           )}
         </>
@@ -301,6 +321,52 @@ export function McpSettingsPanel({ toast, onCreativeMcpChange }: Props) {
         />
       ) : null}
     </div>
+  )
+
+  if (!defaultCollapsed) return panelBody
+
+  return (
+    <>
+      <SettingRow
+        id="row-mcp-list"
+        className={open ? 'st-collapse-summary-row is-open' : 'st-collapse-summary-row'}
+        title={
+          <span className="st-row-title-inline">
+            <span>MCP 服务与市场</span>
+            <span className="st-count-badge" data-mcp-count>
+              {servers.length}
+            </span>
+          </span>
+        }
+        subtitle={
+          servers.length > 0
+            ? `已配置 ${servers.length} 个服务${creativeCount > 0 ? `（${creativeCount} 个已接入创意聊天）` : ''}；默认收起，点击展开浏览市场或配置凭据。`
+            : '尚未配置 MCP 服务；默认收起，点击展开浏览 MCP 市场并添加外部工具。'
+        }
+        control={
+          <button
+            type="button"
+            className="st-btn st-btn--compact st-btn--secondary"
+            data-mcp-toggle
+            aria-expanded={open}
+            onClick={() => setOpen((v) => !v)}
+          >
+            {open ? (
+              <>
+                <ChevronUp size={13} aria-hidden />
+                <span>收起</span>
+              </>
+            ) : (
+              <>
+                <ChevronDown size={13} aria-hidden />
+                <span>展开查看</span>
+              </>
+            )}
+          </button>
+        }
+      />
+      {open ? <div className="st-card-pad st-collapse-body">{panelBody}</div> : null}
+    </>
   )
 }
 
