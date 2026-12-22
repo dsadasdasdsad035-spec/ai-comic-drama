@@ -116,6 +116,7 @@ import {
   listProjectImages,
   migrateProjectMedia,
   parseProjectMediaUrl,
+  projectMediaUrl,
   locateProjectMediaFile,
   localFileForRef,
   resolveProjectMediaPath,
@@ -7955,8 +7956,8 @@ export function createAppHandler({ root }: { root: string }) {
               let fname: string | undefined
               if (projectName) {
                 fname = `sculta-${assetId}.glb`
-                outFile = locateProjectMediaFile(root, projectName, fname)
-                assetUrl = `/project-assets/${encodeURIComponent(projectName)}/${encodeURIComponent(fname)}`
+                outFile = resolveProjectMediaPath(root, projectName, fname)
+                assetUrl = projectMediaUrl(projectName, fname)
               }
               const compiled = await compileScultaModel(code, { engine, cliPath, outFile })
               res.end(JSON.stringify({
@@ -7983,7 +7984,12 @@ export function createAppHandler({ root }: { root: string }) {
               if (!entry || !provider) throw new Error('没有可用的文本模型，请在设置页配置模型')
               const key = providerKey(provider)
               if (!key) throw new Error('所选文本模型缺少 API Key')
-              const base = String(provider.baseUrl || 'https://ark.cn-beijing.volces.com/api/v3').replace(/\/+$/, '')
+              const base = String(
+                provider.baseUrl ||
+                  (provider.kind === 'apimart'
+                    ? 'https://api.apimart.ai/v1'
+                    : 'https://ark.cn-beijing.volces.com/api/v3'),
+              ).replace(/\/+$/, '')
 
               const engine = body.engine === 'cli' || body.engine === 'wasm' ? body.engine : 'auto'
               const cliPath = String(body.cliPath || '')
@@ -7995,8 +8001,8 @@ export function createAppHandler({ root }: { root: string }) {
               let fname: string | undefined
               if (projectName) {
                 fname = `sculta-${assetId}.glb`
-                outFile = locateProjectMediaFile(root, projectName, fname)
-                assetUrl = `/project-assets/${encodeURIComponent(projectName)}/${encodeURIComponent(fname)}`
+                outFile = resolveProjectMediaPath(root, projectName, fname)
+                assetUrl = projectMediaUrl(projectName, fname)
               }
 
               const specText = await getScultaSpecText(6000)
@@ -8030,18 +8036,25 @@ export function createAppHandler({ root }: { root: string }) {
               let lastCode = ''
               let lastExplanation = ''
               let lastError = ''
+              // apimart 必须走它自己的 fetch（代理 + IPv4），与 /api/text 等 APIMart 调用保持一致
+              const doFetch = provider.kind === 'apimart' ? getApimartFetch() : fetch
 
               for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-                const r = await fetch(`${base}/chat/completions`, {
-                  method: 'POST',
-                  headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    model: entry.model,
-                    temperature: 0.2,
-                    messages: convo,
-                  }),
-                  signal: AbortSignal.timeout(60_000),
-                })
+                let r: Response
+                try {
+                  r = await doFetch(`${base}/chat/completions`, {
+                    method: 'POST',
+                    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      model: entry.model,
+                      temperature: 0.2,
+                      messages: convo,
+                    }),
+                    signal: AbortSignal.timeout(90_000),
+                  })
+                } catch (fetchErr: any) {
+                  throw new Error(explainTextFetchError(fetchErr, provider, base))
+                }
                 if (!r.ok) {
                   const errTxt = await r.text().catch(() => '')
                   throw new Error(`模型请求失败 (${r.status})：${errTxt.slice(0, 200)}`)

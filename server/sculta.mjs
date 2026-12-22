@@ -62,11 +62,91 @@ export async function getScultaStatus(options = {}) {
   }
 }
 
+const LOCAL_SYSTEM_ERR_CODES = new Set([
+  'ENOENT',
+  'EACCES',
+  'EPERM',
+  'ENOEXEC',
+  'ENOTDIR',
+  'EISDIR',
+  'EMFILE',
+  'ENFILE',
+  'ENOMEM',
+  'EAGAIN',
+  'ENOSPC',
+  'EROFS',
+  'EIO',
+  'EPIPE',
+  'ETXTBSY',
+  'EBUSY',
+  'ENAMETOOLONG',
+  'ELOOP',
+  'EFAULT',
+  'EINVAL',
+  'UNKNOWN',
+])
+
+function isLocalSystemError(err) {
+  if (!err || typeof err !== 'object') return false
+  if (err.isSystemError === true) return true
+  const code = err.code
+  if (typeof code === 'string' && LOCAL_SYSTEM_ERR_CODES.has(code)) {
+    return true
+  }
+  const syscall = typeof err.syscall === 'string' ? err.syscall : ''
+  if (syscall && (syscall.startsWith('spawn') || typeof err.errno === 'number')) {
+    return true
+  }
+  if (typeof err.errno === 'number' && code !== 'ETIMEDOUT') {
+    return true
+  }
+  if (err.signal && !err.killed && err.signal !== 'SIGTERM') {
+    return true
+  }
+  return false
+}
+
+/**
+ * 解析可用的临时目录，防止继承失效的 TMPDIR 导致 fs.mkdtempSync 抛出 ENOENT。
+ * 优先级：os.tmpdir()（不存在时尝试递归创建） -> "/tmp"（确保存在）。
+ */
+export function resolveSafeTmpDir() {
+  const candidates = []
+  const primary = os.tmpdir()
+  if (primary && typeof primary === 'string') {
+    candidates.push(primary)
+  }
+  if (!candidates.includes('/tmp')) {
+    candidates.push('/tmp')
+  }
+  for (const dir of candidates) {
+    try {
+      if (fs.existsSync(dir)) {
+        if (fs.statSync(dir).isDirectory()) {
+          fs.accessSync(dir, fs.constants.W_OK)
+          return dir
+        }
+        continue
+      }
+      fs.mkdirSync(dir, { recursive: true })
+      fs.accessSync(dir, fs.constants.W_OK)
+      return dir
+    } catch {
+      // try next fallback
+    }
+  }
+  if (!fs.existsSync('/tmp')) {
+    fs.mkdirSync('/tmp', { recursive: true })
+  }
+  return '/tmp'
+}
+
 async function compileViaCli(code, bin, timeoutMs) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sculta-eval-'))
-  const inFile = path.join(tmpDir, 'model.sculta')
-  const outFile = path.join(tmpDir, 'model.glb')
+  let tmpDir = null
   try {
+    tmpDir = fs.mkdtempSync(path.join(resolveSafeTmpDir(), 'sculta-eval-'))
+    const inFile = path.join(tmpDir, 'model.sculta')
+    const outFile = path.join(tmpDir, 'model.glb')
     fs.writeFileSync(inFile, code, 'utf8')
     await execFileAsync(bin, ['eval', '--strict', '--out', outFile, inFile], {
       timeout: timeoutMs,
@@ -82,12 +162,23 @@ async function compileViaCli(code, bin, timeoutMs) {
       throw new Error(`Sculta CLI 编译超时（>${timeoutMs}ms）`)
     }
     const stderr = String(err?.stderr || '').trim()
-    throw new Error(stderr || err?.message || 'Sculta CLI 编译失败')
+    const wrapped = new Error(stderr || err?.message || 'Sculta CLI 编译失败')
+    if (isLocalSystemError(err)) {
+      wrapped.isSystemError = true
+      if (err?.code !== undefined) wrapped.code = err.code
+      if (err?.errno !== undefined) wrapped.errno = err.errno
+      if (err?.syscall !== undefined) wrapped.syscall = err.syscall
+      if (err?.signal !== undefined) wrapped.signal = err.signal
+    }
+    wrapped.cause = err
+    throw wrapped
   } finally {
-    try {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
-    } catch {
-      // ignore cleanup error
+    if (tmpDir) {
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true })
+      } catch {
+        // ignore cleanup error
+      }
     }
   }
 }
@@ -281,9 +372,21 @@ export async function compileScultaModel(code, options = {}) {
   if (requestedEngine === 'cli' || requestedEngine === 'auto') {
     const cli = await detectScultaCli(options.cliPath || '')
     if (cli.available && cli.bin) {
-      glbBytes = await compileViaCli(source, cli.bin, timeoutMs)
-      usedEngine = 'cli'
-      engineVersion = cli.version
+      try {
+        glbBytes = await compileViaCli(source, cli.bin, timeoutMs)
+        usedEngine = 'cli'
+        engineVersion = cli.version
+      } catch (cliErr) {
+        if (requestedEngine === 'auto' && isLocalSystemError(cliErr)) {
+          const codeTag = cliErr?.code ? ` (${cliErr.code})` : (cliErr?.signal ? ` (${cliErr.signal})` : '')
+          console.warn(
+            `[sculta] CLI 编译遭遇本地系统异常${codeTag}，已自动回退至 WASM 引擎:`,
+            cliErr?.message || cliErr
+          )
+        } else {
+          throw cliErr
+        }
+      }
     } else if (requestedEngine === 'cli') {
       throw new Error('未检测到本机 sculta CLI 可执行文件')
     }
