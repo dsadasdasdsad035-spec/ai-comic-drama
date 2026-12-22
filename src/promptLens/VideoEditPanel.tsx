@@ -122,7 +122,7 @@ export default function VideoEditPanel({ projectName, toast }: Props) {
           />
         </label>
         <label style={{ fontSize: 12, color: 'var(--muted)' }}>
-          播放倍速（{speed}x）
+          播放倍速（{speed} 倍）
           <input
             type="range"
             min={0.5}
@@ -149,7 +149,7 @@ export default function VideoEditPanel({ projectName, toast }: Props) {
             type="button"
             className="btn-ghost"
             disabled={!selectedUrl}
-            onClick={() => toast(`已记录剪辑区间 ${startSec}s - ${endSec}s (${speed}x)`)}
+            onClick={() => toast(`已记录剪辑区间 ${startSec} 秒 - ${endSec} 秒（${speed} 倍速）`)}
           >
             保存参数
           </button>

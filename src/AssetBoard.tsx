@@ -858,9 +858,9 @@ export default function AssetBoard({
             setLexiconOpen(false)
             setTab('prompt-lens')
           }}
-          title="Prompt Lens：参考视频拆解、视频剪辑、音频分析、样例画廊"
+          title="提示词透视：参考视频拆解、视频剪辑、音频分析、样例画廊"
         >
-          Prompt Lens
+          提示词透视
         </button>
         <button
           type="button"
@@ -896,7 +896,7 @@ export default function AssetBoard({
               : tab === 'studio3d'
                 ? '场景三维：立板/CC0 道具/Poly Haven · 成片仍在 Blender 专家'
               : tab === 'prompt-lens'
-                ? 'Prompt Lens：参考视频拆解 · 视频剪辑 · 音频分析 · 样例画廊'
+                ? '提示词透视：参考视频拆解 · 视频剪辑 · 音频分析 · 样例画廊'
               : tab === 'hotspot'
                 ? '热点发现：基于 MediaCrawler 抓取多平台热门视频与文案'
               : tab === 'voices'

@@ -79,7 +79,7 @@ export default function AudioAnalyzePanel({ toast }: Props) {
         <>
           <div style={{ display: 'flex', gap: 16, fontSize: 12, color: 'var(--muted)' }}>
             <span>文件：{summary.fileName}</span>
-            <span>时长：{summary.durationSec}s</span>
+            <span>时长：{summary.durationSec} 秒</span>
             <span>采样率：{summary.sampleRate} Hz</span>
           </div>
           <div
@@ -97,7 +97,7 @@ export default function AudioAnalyzePanel({ toast }: Props) {
             {summary.peaks.map((p, idx) => (
               <div
                 key={idx}
-                title={`段 ${idx + 1}: ${p}%`}
+                title={`第 ${idx + 1} 段：${p}%`}
                 style={{
                   flex: 1,
                   height: `${Math.max(6, p)}%`,
