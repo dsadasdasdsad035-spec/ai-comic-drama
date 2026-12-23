@@ -6,11 +6,12 @@
  */
 import { useState } from 'react'
 import { Loader2, MailCheck, RefreshCw, Scale, Settings2 } from 'lucide-react'
+import { isBillingAdmin } from '../billingApi'
 import type { BillingAccount } from './useBillingAccount'
 
 export function AdminPanel({ account }: { account: BillingAccount }) {
   const settings = account.adminSettings
-  if (!account.user?.is_admin || !settings) return null
+  if (!isBillingAdmin(account.user) || !settings) return null
 
   const busy = Boolean(account.busy)
   const str = (key: string) => String(settings[key] ?? '')

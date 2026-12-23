@@ -1,8 +1,21 @@
 import {
+  AdminOrderItem,
+  AdminOrderReconcileResult,
+  AdminOrdersQuery,
+  AdminOrdersResponse,
+  AdminOrderStatus,
+  AdminUsageItem,
+  AdminUsageQuery,
+  AdminUsageResponse,
+  AdminUserItem,
+  AdminUsersQuery,
+  AdminUsersResponse,
   BillingLedgerItem,
   BillingLedgerQuery,
   BillingLedgerResponse,
   BillingMeResponse,
+  BillingUserRole,
+  centsToMicro,
   computeFinalUnitMicro,
   DEFAULT_METRIC_BY_CAPABILITY,
   PriceAuditAction,
@@ -503,10 +516,35 @@ function rangeToFromIso(range?: BillingLedgerQuery['range']): string | null {
   return `${start.getUTCFullYear()}-${pad(start.getUTCMonth() + 1)}-${pad(start.getUTCDate())} ${pad(start.getUTCHours())}:${pad(start.getUTCMinutes())}:${pad(start.getUTCSeconds())}`;
 }
 
+function resolveAdminFlag(userRaw?: JsonRecord | null, topRaw?: JsonRecord | null): boolean {
+  const inspect = (obj?: JsonRecord | null): boolean | undefined => {
+    if (!obj) return undefined;
+    if (typeof obj.role === 'string' && obj.role.trim()) {
+      const r = obj.role.trim().toLowerCase();
+      if (r === 'admin') return true;
+      if (r === 'member' || r === 'user') {
+        if (obj.isAdmin === true || obj.is_admin === true || obj.is_admin === 1) return true;
+        return false;
+      }
+    }
+    if (typeof obj.isAdmin === 'boolean') return obj.isAdmin;
+    if (typeof obj.is_admin === 'boolean') return obj.is_admin;
+    if (typeof obj.is_admin === 'number') return obj.is_admin !== 0;
+    return undefined;
+  };
+  const fromUser = inspect(userRaw);
+  if (fromUser !== undefined) return fromUser;
+  const fromTop = inspect(topRaw);
+  if (fromTop !== undefined) return fromTop;
+  return false;
+}
+
 export async function getBillingMe(): Promise<BillingMeResponse> {
   const res = await requestJson<JsonRecord>('/api/auth/me');
   const userRaw = (res.user ?? null) as JsonRecord | null;
   const walletRaw = (res.wallet ?? res) as JsonRecord;
+  const isAdmin = resolveAdminFlag(userRaw, res);
+  const role: BillingUserRole = isAdmin ? 'admin' : 'member';
 
   return {
     authenticated: asBool(res.authenticated, Boolean(userRaw)),
@@ -515,11 +553,9 @@ export async function getBillingMe(): Promise<BillingMeResponse> {
           id: asString(userRaw.id),
           email: userRaw.email ? asString(userRaw.email) : undefined,
           name: userRaw.name ? asString(userRaw.name) : undefined,
-          role: userRaw.role
-            ? asString(userRaw.role)
-            : asBool(userRaw.is_admin, false)
-              ? 'admin'
-              : 'user',
+          role,
+          isAdmin,
+          is_admin: isAdmin,
         }
       : null,
     balanceMicro: Math.round(
@@ -608,6 +644,479 @@ export async function getBillingLedger(query?: BillingLedgerQuery): Promise<Bill
       ),
       successCount: Math.round(asNumber(summaryRaw.successCount ?? summaryRaw.success_count, successCount)),
       refundedCount: Math.round(asNumber(summaryRaw.refundedCount ?? summaryRaw.refunded_count, refundedCount)),
+    },
+  };
+}
+
+/* ===== 管理员全平台消费账单 / 支付订单 / 会员余额 API（P1） ===== */
+
+function extractMoneyMicro(
+  raw: JsonRecord,
+  microKeys: string[],
+  centsKeys: string[],
+  yuanKeys: string[],
+  fallback = 0,
+): number {
+  for (const k of microKeys) {
+    if (raw[k] != null && raw[k] !== '') return Math.round(asNumber(raw[k], fallback));
+  }
+  for (const k of centsKeys) {
+    if (raw[k] != null && raw[k] !== '') return centsToMicro(asNumber(raw[k], 0));
+  }
+  for (const k of yuanKeys) {
+    if (raw[k] != null && raw[k] !== '') return yuanToMicro(asNumber(raw[k], 0));
+  }
+  return fallback;
+}
+
+function formatUsageFallback(raw: JsonRecord, capability: PriceCapability): string {
+  const metaRaw = raw.meta ?? raw.meta_json;
+  let meta: JsonRecord = {};
+  if (metaRaw && typeof metaRaw === 'object') {
+    meta = metaRaw as JsonRecord;
+  } else if (typeof metaRaw === 'string' && metaRaw.trim()) {
+    try {
+      const parsed = JSON.parse(metaRaw);
+      if (parsed && typeof parsed === 'object') meta = parsed as JsonRecord;
+    } catch {
+      /* ignore */
+    }
+  }
+  const inTok = asNumber(raw.prompt_tokens ?? raw.input_tokens ?? meta.prompt_tokens ?? meta.input_tokens, 0);
+  const outTok = asNumber(raw.completion_tokens ?? raw.output_tokens ?? meta.completion_tokens ?? meta.output_tokens, 0);
+  if (inTok > 0 || outTok > 0) {
+    return `${Math.round(inTok).toLocaleString()} in / ${Math.round(outTok).toLocaleString()} out`;
+  }
+  const qty = asNumber(raw.qty ?? raw.quantity ?? meta.qty ?? meta.quantity, 0);
+  const specKey = asString(raw.specKey ?? raw.spec_key ?? meta.spec_key, '');
+  const specSuffix = specKey && specKey !== 'default' ? ` (${specKey})` : '';
+  if (qty > 0) {
+    if (capability === 'image') return `${qty} 张${specSuffix}`;
+    if (capability === 'video') return `${qty} 秒${specSuffix}`;
+    if (capability === 'audio') return `${qty} 千字${specSuffix}`;
+    return `${qty}${specSuffix}`;
+  }
+  return '-';
+}
+
+function normalizeAdminUsageItem(raw: JsonRecord): AdminUsageItem {
+  const statusRaw = asString(raw.status, 'charged').toLowerCase();
+  const status: AdminUsageItem['status'] =
+    statusRaw === 'charged' || statusRaw === 'refunded' || statusRaw === 'held' || statusRaw === 'failed'
+      ? statusRaw
+      : statusRaw === 'refund' || statusRaw === 'released'
+        ? 'refunded'
+        : 'charged';
+  const clientRaw = asString(raw.clientType ?? raw.client_type, 'web').toLowerCase();
+  const clientType: AdminUsageItem['clientType'] = clientRaw === 'desktop' ? 'desktop' : 'web';
+  const capability = normalizeCapability(raw.capability ?? raw.cap);
+
+  const upstreamCostMicro = extractMoneyMicro(
+    raw,
+    ['upstreamCostMicro', 'upstream_cost_micro', 'costMicro', 'cost_micro'],
+    ['upstreamCostCents', 'upstream_cost_cents', 'costCents', 'cost_cents'],
+    ['upstreamCostYuan', 'upstream_cost_yuan', 'costYuan', 'cost_yuan'],
+    0,
+  );
+  const totalChargeMicro = extractMoneyMicro(
+    raw,
+    ['totalChargeMicro', 'total_charge_micro', 'revenueMicro', 'revenue_micro', 'chargeMicro', 'charge_micro', 'amountMicro', 'amount_micro'],
+    ['totalChargeCents', 'total_charge_cents', 'revenueCents', 'revenue_cents'],
+    ['totalChargeYuan', 'total_charge_yuan', 'revenueYuan', 'revenue_yuan'],
+    0,
+  );
+  const platformProfitMicro = extractMoneyMicro(
+    raw,
+    ['platformProfitMicro', 'platform_profit_micro', 'platformMarkupMicro', 'platform_markup_micro', 'profitMicro', 'profit_micro', 'marginMicro', 'margin_micro'],
+    ['platformProfitCents', 'platform_profit_cents', 'profitCents', 'profit_cents'],
+    ['platformProfitYuan', 'platform_profit_yuan', 'profitYuan', 'profit_yuan'],
+    totalChargeMicro - upstreamCostMicro,
+  );
+
+  return {
+    id: asString(raw.id, ''),
+    createdAt: asString(raw.createdAt ?? raw.created_at, ''),
+    userId: asString(raw.userId ?? raw.user_id, ''),
+    userEmail: asString(raw.userEmail ?? raw.user_email ?? raw.email, '-'),
+    capability,
+    model: asString(raw.model ?? raw.modelName ?? raw.model_name ?? raw.model_key ?? raw.modelKey, '-'),
+    upstreamModelId:
+      raw.upstreamModelId || raw.upstream_model_id
+        ? asString(raw.upstreamModelId ?? raw.upstream_model_id)
+        : undefined,
+    usageText: asString(
+      raw.usageText ?? raw.usage_text ?? raw.usageSummary ?? raw.usage_summary,
+      formatUsageFallback(raw, capability),
+    ),
+    upstreamCostMicro,
+    platformProfitMicro,
+    totalChargeMicro,
+    status,
+    clientType,
+    projectName:
+      raw.projectName || raw.project_name || raw.projectId || raw.project_id
+        ? asString(raw.projectName ?? raw.project_name ?? raw.projectId ?? raw.project_id)
+        : undefined,
+    traceId:
+      raw.traceId || raw.trace_id || raw.requestId || raw.request_id
+        ? asString(raw.traceId ?? raw.trace_id ?? raw.requestId ?? raw.request_id)
+        : undefined,
+  };
+}
+
+export async function listAdminUsage(query?: AdminUsageQuery): Promise<AdminUsageResponse> {
+  const params = new URLSearchParams();
+  if (query?.keyword?.trim()) params.set('keyword', query.keyword.trim());
+  if (query?.userId?.trim()) params.set('userId', query.userId.trim());
+  if (query?.model?.trim()) params.set('model', query.model.trim());
+  if (query?.capability && query.capability !== 'all') params.set('capability', query.capability);
+  if (query?.status && query.status !== 'all') params.set('status', query.status);
+  if (query?.from?.trim()) params.set('from', query.from.trim());
+  if (query?.to?.trim()) params.set('to', query.to.trim());
+  if (query?.limit != null) params.set('limit', String(query.limit));
+  if (query?.offset != null) params.set('offset', String(query.offset));
+
+  const qs = params.toString();
+  const res = await requestJson<JsonRecord>(`/api/billing/admin/usage${qs ? `?${qs}` : ''}`);
+  const rawList = Array.isArray(res.items)
+    ? (res.items as JsonRecord[])
+    : Array.isArray(res.rows)
+      ? (res.rows as JsonRecord[])
+      : [];
+  const items = rawList.map(normalizeAdminUsageItem);
+  const summaryRaw = (res.summary ?? {}) as JsonRecord;
+
+  const fallbackRevenue = items
+    .filter((i) => i.status === 'charged')
+    .reduce((acc, i) => acc + i.totalChargeMicro, 0);
+  const fallbackCost = items
+    .filter((i) => i.status === 'charged')
+    .reduce((acc, i) => acc + i.upstreamCostMicro, 0);
+  const fallbackProfit = items
+    .filter((i) => i.status === 'charged')
+    .reduce((acc, i) => acc + i.platformProfitMicro, 0);
+
+  const totalRevenueMicro = extractMoneyMicro(
+    summaryRaw,
+    ['totalRevenueMicro', 'total_revenue_micro', 'totalChargeMicro', 'total_charge_micro', 'totalSpentMicro', 'total_spent_micro'],
+    ['totalRevenueCents', 'total_revenue_cents'],
+    ['totalRevenueYuan', 'total_revenue_yuan'],
+    fallbackRevenue,
+  );
+  const totalCostMicro = extractMoneyMicro(
+    summaryRaw,
+    ['totalCostMicro', 'total_cost_micro', 'totalUpstreamCostMicro', 'total_upstream_cost_micro'],
+    ['totalCostCents', 'total_cost_cents'],
+    ['totalCostYuan', 'total_cost_yuan'],
+    fallbackCost,
+  );
+  const totalProfitMicro = extractMoneyMicro(
+    summaryRaw,
+    ['totalProfitMicro', 'total_profit_micro', 'totalMarkupMicro', 'total_markup_micro', 'totalMarginMicro', 'total_margin_micro'],
+    ['totalProfitCents', 'total_profit_cents'],
+    ['totalProfitYuan', 'total_profit_yuan'],
+    totalRevenueMicro - totalCostMicro || fallbackProfit,
+  );
+
+  const total = Math.round(
+    asNumber(res.total ?? summaryRaw.totalCalls ?? summaryRaw.total_calls ?? summaryRaw.totalCount ?? summaryRaw.total_count, items.length),
+  );
+  const totalCalls = Math.round(
+    asNumber(summaryRaw.totalCalls ?? summaryRaw.total_calls ?? summaryRaw.totalCount ?? summaryRaw.total_count, total),
+  );
+  const refundedCount = Math.round(
+    asNumber(
+      summaryRaw.refundedCount ?? summaryRaw.refunded_count,
+      items.filter((i) => i.status === 'refunded').length,
+    ),
+  );
+  const chargedCount = Math.round(
+    asNumber(
+      summaryRaw.chargedCount ?? summaryRaw.charged_count ?? summaryRaw.successCount ?? summaryRaw.success_count,
+      items.filter((i) => i.status === 'charged').length,
+    ),
+  );
+  const heldCount = Math.round(
+    asNumber(
+      summaryRaw.heldCount ?? summaryRaw.held_count,
+      items.filter((i) => i.status === 'held').length,
+    ),
+  );
+
+  return {
+    items,
+    total,
+    summary: {
+      totalCostMicro,
+      totalProfitMicro,
+      totalRevenueMicro,
+      totalCalls,
+      chargedCount,
+      refundedCount,
+      heldCount,
+    },
+  };
+}
+
+function normalizeAdminOrderItem(raw: JsonRecord): AdminOrderItem {
+  const tradeOrderId = asString(
+    raw.tradeOrderId ?? raw.trade_order_id ?? raw.orderNo ?? raw.order_no ?? raw.outTradeNo ?? raw.out_trade_no ?? raw.id,
+    '-',
+  );
+  const id = asString(raw.id ?? raw.orderId ?? raw.order_id, tradeOrderId);
+  const providerOrderId = asString(
+    raw.providerOrderId ??
+      raw.provider_order_id ??
+      raw.openOrderId ??
+      raw.open_order_id ??
+      raw.transactionId ??
+      raw.transaction_id ??
+      raw.xunhupayOrderId ??
+      raw.xunhupay_order_id ??
+      raw.channelTradeNo ??
+      raw.channel_trade_no,
+    '',
+  );
+
+  const amountMicro = extractMoneyMicro(
+    raw,
+    ['amountMicro', 'amount_micro', 'paidMicro', 'paid_micro', 'totalFeeMicro', 'total_fee_micro'],
+    ['amountCents', 'amount_cents', 'totalFeeCents', 'total_fee_cents', 'priceCents', 'price_cents'],
+    ['amountYuan', 'amount_yuan', 'amountCny', 'amount_cny', 'priceCny', 'price_cny', 'totalFee', 'total_fee', 'amount'],
+    0,
+  );
+  const creditsMicro = extractMoneyMicro(
+    raw,
+    ['creditsMicro', 'credits_micro', 'grantedMicro', 'granted_micro', 'creditMicro', 'credit_micro'],
+    [],
+    ['credits', 'creditsTotal', 'credits_total', 'grantedCredits', 'granted_credits'],
+    amountMicro,
+  );
+
+  const statusRaw = asString(raw.status, 'pending').toLowerCase();
+  const status: AdminOrderStatus = statusRaw || 'pending';
+
+  return {
+    id,
+    tradeOrderId,
+    providerOrderId,
+    userId: asString(raw.userId ?? raw.user_id, ''),
+    userEmail: asString(raw.userEmail ?? raw.user_email ?? raw.email, '-'),
+    packId: raw.packId || raw.pack_id ? asString(raw.packId ?? raw.pack_id) : undefined,
+    packTitle: asString(raw.packTitle ?? raw.pack_title ?? raw.packName ?? raw.pack_name ?? raw.title, '余额充值'),
+    amountMicro,
+    creditsMicro,
+    status,
+    channel: asString(raw.channel ?? raw.provider ?? raw.payChannel ?? raw.pay_channel, '虎皮椒'),
+    createdAt: asString(raw.createdAt ?? raw.created_at, ''),
+    paidAt: asString(raw.paidAt ?? raw.paid_at ?? raw.callbackAt ?? raw.callback_at, ''),
+    note:
+      raw.note || raw.errorMessage || raw.error_message || raw.failReason || raw.fail_reason
+        ? asString(raw.note ?? raw.errorMessage ?? raw.error_message ?? raw.failReason ?? raw.fail_reason)
+        : undefined,
+  };
+}
+
+export async function listAdminOrders(query?: AdminOrdersQuery): Promise<AdminOrdersResponse> {
+  const params = new URLSearchParams();
+  if (query?.keyword?.trim()) params.set('keyword', query.keyword.trim());
+  if (query?.status && query.status !== 'all') params.set('status', query.status);
+  if (query?.from?.trim()) params.set('from', query.from.trim());
+  if (query?.to?.trim()) params.set('to', query.to.trim());
+  if (query?.limit != null) params.set('limit', String(query.limit));
+  if (query?.offset != null) params.set('offset', String(query.offset));
+
+  const qs = params.toString();
+  const res = await requestJson<JsonRecord>(`/api/billing/admin/orders${qs ? `?${qs}` : ''}`);
+  const rawList = Array.isArray(res.items)
+    ? (res.items as JsonRecord[])
+    : Array.isArray(res.orders)
+      ? (res.orders as JsonRecord[])
+      : Array.isArray(res.rows)
+        ? (res.rows as JsonRecord[])
+        : [];
+  const items = rawList.map(normalizeAdminOrderItem);
+  const summaryRaw = (res.summary ?? {}) as JsonRecord;
+
+  const fallbackPaidMicro = items
+    .filter((o) => o.status === 'paid')
+    .reduce((acc, o) => acc + o.amountMicro, 0);
+
+  const totalPaidMicro = extractMoneyMicro(
+    summaryRaw,
+    ['totalPaidMicro', 'total_paid_micro', 'paidAmountMicro', 'paid_amount_micro'],
+    ['totalPaidCents', 'total_paid_cents', 'paidAmountCents', 'paid_amount_cents'],
+    ['totalPaidYuan', 'total_paid_yuan', 'totalPaidCny', 'total_paid_cny'],
+    fallbackPaidMicro,
+  );
+  const total = Math.round(
+    asNumber(res.total ?? summaryRaw.totalCount ?? summaryRaw.total_count, items.length),
+  );
+  const paidCount = Math.round(
+    asNumber(summaryRaw.paidCount ?? summaryRaw.paid_count, items.filter((o) => o.status === 'paid').length),
+  );
+  const pendingCount = Math.round(
+    asNumber(summaryRaw.pendingCount ?? summaryRaw.pending_count, items.filter((o) => o.status === 'pending').length),
+  );
+  const failedCount = Math.round(
+    asNumber(
+      summaryRaw.failedCount ?? summaryRaw.failed_count,
+      items.filter((o) => o.status === 'failed' || o.status === 'error').length,
+    ),
+  );
+  const closedCount = Math.round(
+    asNumber(summaryRaw.closedCount ?? summaryRaw.closed_count, items.filter((o) => o.status === 'closed').length),
+  );
+
+  return {
+    items,
+    total,
+    summary: {
+      totalPaidMicro,
+      paidCount,
+      pendingCount,
+      failedCount,
+      closedCount,
+      totalCount: total,
+    },
+  };
+}
+
+export async function reconcileAdminOrder(orderId: string): Promise<AdminOrderReconcileResult> {
+  const res = await requestJson<JsonRecord>(
+    `/api/billing/admin/orders/${encodeURIComponent(orderId)}/reconcile`,
+    { method: 'POST' },
+  );
+  const orderRaw = (res.order && typeof res.order === 'object' ? res.order : null) as JsonRecord | null;
+  const order = orderRaw ? normalizeAdminOrderItem(orderRaw) : undefined;
+  const status = asString(res.status ?? order?.status, 'pending').toLowerCase();
+  const message = asString(
+    res.message ?? res.detail,
+    status === 'paid' ? '已核验支付成功并完成补账' : `查单完成，当前状态：${status}`,
+  );
+  return {
+    ok: asBool(res.ok, true),
+    orderId: asString(res.orderId ?? res.order_id ?? order?.id, orderId),
+    status,
+    message,
+    credited: res.credited != null ? asBool(res.credited, false) : undefined,
+    order,
+  };
+}
+
+function normalizeAdminUserItem(raw: JsonRecord): AdminUserItem {
+  const isAdmin = resolveAdminFlag(raw);
+  const role: BillingUserRole = isAdmin ? 'admin' : 'member';
+  const balanceMicro = extractMoneyMicro(
+    raw,
+    ['balanceMicro', 'balance_micro', 'availableMicro', 'available_micro', 'walletBalanceMicro', 'wallet_balance_micro'],
+    ['balanceCents', 'balance_cents'],
+    ['availableCredits', 'available_credits', 'credits', 'balanceYuan', 'balance_yuan'],
+    0,
+  );
+  const heldMicro = extractMoneyMicro(
+    raw,
+    ['heldMicro', 'held_micro', 'holdMicro', 'hold_micro'],
+    [],
+    ['holdCredits', 'hold_credits'],
+    0,
+  );
+  const totalRechargedMicro = extractMoneyMicro(
+    raw,
+    ['totalRechargedMicro', 'total_recharged_micro', 'rechargedMicro', 'recharged_micro', 'totalTopupMicro', 'total_topup_micro'],
+    ['totalRechargedCents', 'total_recharged_cents'],
+    ['rechargedCredits', 'recharged_credits', 'totalRechargedYuan', 'total_recharged_yuan'],
+    0,
+  );
+  const totalSpentMicro = extractMoneyMicro(
+    raw,
+    ['totalSpentMicro', 'total_spent_micro', 'consumedMicro', 'consumed_micro', 'totalConsumedMicro', 'total_consumed_micro'],
+    ['totalSpentCents', 'total_spent_cents'],
+    ['consumedCredits', 'consumed_credits', 'totalSpentYuan', 'total_spent_yuan'],
+    0,
+  );
+
+  return {
+    id: asString(raw.id ?? raw.userId ?? raw.user_id, ''),
+    email: asString(raw.email, '-'),
+    role,
+    isAdmin,
+    emailVerified: asBool(raw.emailVerified ?? raw.email_verified, false),
+    balanceMicro,
+    heldMicro,
+    totalRechargedMicro,
+    totalSpentMicro,
+    createdAt: asString(raw.createdAt ?? raw.created_at, ''),
+    lastActiveAt: asString(
+      raw.lastActiveAt ?? raw.last_active_at ?? raw.lastLoginAt ?? raw.last_login_at ?? raw.updatedAt ?? raw.updated_at,
+      '',
+    ),
+  };
+}
+
+export async function listAdminUsers(query?: AdminUsersQuery): Promise<AdminUsersResponse> {
+  const params = new URLSearchParams();
+  if (query?.keyword?.trim()) params.set('keyword', query.keyword.trim());
+  if (query?.role && query.role !== 'all') params.set('role', query.role);
+  if (query?.limit != null) params.set('limit', String(query.limit));
+  if (query?.offset != null) params.set('offset', String(query.offset));
+
+  const qs = params.toString();
+  const res = await requestJson<JsonRecord>(`/api/billing/admin/users${qs ? `?${qs}` : ''}`);
+  const rawList = Array.isArray(res.items)
+    ? (res.items as JsonRecord[])
+    : Array.isArray(res.users)
+      ? (res.users as JsonRecord[])
+      : Array.isArray(res.rows)
+        ? (res.rows as JsonRecord[])
+        : [];
+  const items = rawList.map(normalizeAdminUserItem);
+  const summaryRaw = (res.summary ?? {}) as JsonRecord;
+
+  const total = Math.round(
+    asNumber(res.total ?? summaryRaw.totalUsers ?? summaryRaw.total_users, items.length),
+  );
+  const totalUsers = Math.round(
+    asNumber(summaryRaw.totalUsers ?? summaryRaw.total_users, total),
+  );
+  const adminCount = Math.round(
+    asNumber(summaryRaw.adminCount ?? summaryRaw.admin_count, items.filter((u) => u.isAdmin).length),
+  );
+  const memberCount = Math.round(
+    asNumber(summaryRaw.memberCount ?? summaryRaw.member_count, Math.max(0, totalUsers - adminCount)),
+  );
+  const totalBalanceMicro = extractMoneyMicro(
+    summaryRaw,
+    ['totalBalanceMicro', 'total_balance_micro'],
+    ['totalBalanceCents', 'total_balance_cents'],
+    ['totalBalanceYuan', 'total_balance_yuan', 'totalCredits', 'total_credits'],
+    items.reduce((acc, u) => acc + u.balanceMicro, 0),
+  );
+  const totalRechargedMicro = extractMoneyMicro(
+    summaryRaw,
+    ['totalRechargedMicro', 'total_recharged_micro'],
+    ['totalRechargedCents', 'total_recharged_cents'],
+    ['totalRechargedYuan', 'total_recharged_yuan'],
+    items.reduce((acc, u) => acc + u.totalRechargedMicro, 0),
+  );
+  const totalSpentMicro = extractMoneyMicro(
+    summaryRaw,
+    ['totalSpentMicro', 'total_spent_micro'],
+    ['totalSpentCents', 'total_spent_cents'],
+    ['totalSpentYuan', 'total_spent_yuan'],
+    items.reduce((acc, u) => acc + u.totalSpentMicro, 0),
+  );
+
+  return {
+    items,
+    total,
+    summary: {
+      totalUsers,
+      adminCount,
+      memberCount,
+      totalBalanceMicro,
+      totalRechargedMicro,
+      totalSpentMicro,
     },
   };
 }

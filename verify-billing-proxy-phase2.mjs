@@ -602,10 +602,18 @@ async function main() {
           assert.equal(health.billingMode, 'local')
           assert.equal(health.billingEnabled, true)
 
-          // 通过真实 /api/settings 接口配置平台托管 APIMart（apiKey 留空）及非 APIMart 音频模型
+          // 打开同一份 BILLING_DB_PATH 账本，创建管理员与测试用户并验证邮箱 + 充值
+          openBillingDbFile(process.env.BILLING_DB_PATH)
+          const prevAdminEnv = process.env.BILLING_ADMIN_EMAIL
+          process.env.BILLING_ADMIN_EMAIL = 'e2e-admin@example.com'
+          const { userId: adminUid } = registerUser('e2e-admin@example.com', 'password1234')
+          getBillingDb().prepare(`UPDATE users SET email_verified_at = datetime('now'), role = 'admin' WHERE id = ?`).run(adminUid)
+          const { token: adminToken } = loginUser('e2e-admin@example.com', 'password1234')
+
+          // 通过真实 /api/settings 接口配置平台托管 APIMart（apiKey 留空）及非 APIMart 音频模型（管理员权限）
           const putSettingsRes = await fetch(`${appSrv.base}/api/settings`, {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', cookie: `sb_session=${adminToken}` },
             body: JSON.stringify({
               providers: [
                 { id: 'apimart', label: 'APIMart', kind: 'apimart', baseUrl: mockApimart.base, apiKey: '' },
@@ -621,10 +629,10 @@ async function main() {
               defaults: { text: 'am-text', vision: 'am-text', image: 'am-img', audio: 'am-tts' },
             }),
           })
-          assert.equal(putSettingsRes.status, 200, 'PUT /api/settings 应成功')
+          assert.equal(putSettingsRes.status, 200, '管理员 PUT /api/settings 应成功')
+          if (prevAdminEnv === undefined) delete process.env.BILLING_ADMIN_EMAIL
+          else process.env.BILLING_ADMIN_EMAIL = prevAdminEnv
 
-          // 打开同一份 BILLING_DB_PATH 账本，创建测试用户并验证邮箱 + 充值
-          openBillingDbFile(process.env.BILLING_DB_PATH)
           const { userId } = registerUser('e2e-route@example.com', 'password1234')
           getBillingDb().prepare(`UPDATE users SET email_verified_at = datetime('now') WHERE id = ?`).run(userId)
           const { token: userToken } = loginUser('e2e-route@example.com', 'password1234')

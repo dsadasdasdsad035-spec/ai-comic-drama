@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { DEFAULT_BILLING_SETTINGS } from './constants.mjs'
+import { DEFAULT_BILLING_SETTINGS, DEFAULT_RECHARGE_PACKS } from './constants.mjs'
 import { statePath } from '../paths.mjs'
 
 const SCHEMA = `
@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   email TEXT NOT NULL UNIQUE COLLATE NOCASE,
   password_hash TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('member', 'admin')),
   email_verified_at TEXT,
   disabled INTEGER DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -137,6 +138,9 @@ function ensureColumn(d, table, col, ddl) {
  * 重新建表，所以新增列必须在这里显式补齐（只加列、不改类型，老数据保持可读）。
  */
 function migrateSchema(d) {
+  ensureColumn(d, 'users', 'role', "role TEXT NOT NULL DEFAULT 'member'")
+  d.exec("UPDATE users SET role = 'member' WHERE role IS NULL OR role NOT IN ('member', 'admin')")
+
   ensureColumn(d, 'wallets', 'hold_since_ms', 'hold_since_ms INTEGER')
 
   // ledger_entries 成本与毛利拆分列
@@ -165,6 +169,29 @@ export function billingDbPath(appRoot) {
   return file
 }
 
+function ensureDefaultRechargePacks(d) {
+  const row = d.prepare('SELECT json FROM billing_settings WHERE id = 1').get()
+  if (!row) return
+  try {
+    const obj = JSON.parse(String(row.json || '{}'))
+    if (!Array.isArray(obj.recharge_packs)) return
+    const mini = DEFAULT_RECHARGE_PACKS.find((p) => p.id === 'mini')
+    if (!mini) return
+    const exists = obj.recharge_packs.some(
+      (p) => p && (p.id === mini.id || Math.abs(Number(p.price_cny) - mini.price_cny) < 1e-6),
+    )
+    if (exists) return
+    const nextPacks = [...obj.recharge_packs]
+    const starterIdx = nextPacks.findIndex((p) => p && p.id === 'starter')
+    if (starterIdx >= 0) nextPacks.splice(starterIdx, 0, { ...mini })
+    else nextPacks.unshift({ ...mini })
+    obj.recharge_packs = nextPacks
+    d.prepare('UPDATE billing_settings SET json = ? WHERE id = 1').run(JSON.stringify(obj))
+  } catch {
+    /* ignore malformed settings */
+  }
+}
+
 export function openBillingDb(appRoot) {
   const target = billingDbPath(appRoot)
   if (db && dbFile === target) return db
@@ -180,6 +207,8 @@ export function openBillingDb(appRoot) {
   const row = db.prepare('SELECT json FROM billing_settings WHERE id = 1').get()
   if (!row) {
     db.prepare('INSERT INTO billing_settings (id, json) VALUES (1, ?)').run(JSON.stringify(DEFAULT_BILLING_SETTINGS))
+  } else {
+    ensureDefaultRechargePacks(db)
   }
   return db
 }
@@ -194,6 +223,8 @@ export function openBillingDbFile(file) {
   const row = d.prepare('SELECT json FROM billing_settings WHERE id = 1').get()
   if (!row) {
     d.prepare('INSERT INTO billing_settings (id, json) VALUES (1, ?)').run(JSON.stringify(DEFAULT_BILLING_SETTINGS))
+  } else {
+    ensureDefaultRechargePacks(d)
   }
   db = d
   dbFile = file
@@ -203,6 +234,15 @@ export function openBillingDbFile(file) {
 export function getBillingDb() {
   if (!db) throw new Error('billing DB 未打开')
   return db
+}
+
+export function isBillingDbOpen() {
+  return Boolean(db)
+}
+
+export function ensureBillingDb(appRoot) {
+  if (db) return db
+  return openBillingDb(appRoot)
 }
 
 /** node:sqlite DatabaseSync 无 .transaction，用手写 IMMEDIATE 事务 */

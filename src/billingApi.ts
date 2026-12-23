@@ -1,8 +1,61 @@
+export type BillingUserRole = 'admin' | 'member'
+
 export type BillingUser = {
-  id: number
+  id: number | string
   email: string
   email_verified: boolean
+  role: BillingUserRole
+  isAdmin: boolean
   is_admin?: boolean
+}
+
+export function resolveUserIsAdmin(
+  rawUser: Record<string, unknown> | null | undefined,
+  topLevel?: Record<string, unknown> | null,
+): boolean {
+  const check = (obj?: Record<string, unknown> | null): boolean | undefined => {
+    if (!obj) return undefined
+    if (typeof obj.role === 'string' && obj.role.trim()) {
+      const r = obj.role.trim().toLowerCase()
+      if (r === 'admin') return true
+      if (r === 'member' || r === 'user') {
+        if (obj.isAdmin === true || obj.is_admin === true || obj.is_admin === 1) return true
+        return false
+      }
+    }
+    if (typeof obj.isAdmin === 'boolean') return obj.isAdmin
+    if (typeof obj.is_admin === 'boolean') return obj.is_admin
+    if (typeof obj.is_admin === 'number') return obj.is_admin !== 0
+    return undefined
+  }
+  const fromUser = check(rawUser)
+  if (fromUser !== undefined) return fromUser
+  const fromTop = check(topLevel)
+  if (fromTop !== undefined) return fromTop
+  return false
+}
+
+export function normalizeBillingUser(
+  rawUser: unknown,
+  topLevel?: Record<string, unknown> | null,
+): BillingUser | null {
+  if (!rawUser || typeof rawUser !== 'object') return null
+  const rec = rawUser as Record<string, unknown>
+  const isAdmin = resolveUserIsAdmin(rec, topLevel)
+  const role: BillingUserRole = isAdmin ? 'admin' : 'member'
+  return {
+    id: typeof rec.id === 'number' || typeof rec.id === 'string' ? rec.id : '',
+    email: typeof rec.email === 'string' ? rec.email : '',
+    email_verified: Boolean(rec.email_verified ?? rec.emailVerified),
+    role,
+    isAdmin,
+    is_admin: isAdmin,
+  }
+}
+
+export function isBillingAdmin(user?: Partial<BillingUser> | null): boolean {
+  if (!user) return false
+  return resolveUserIsAdmin(user as Record<string, unknown>)
 }
 
 export type BillingWallet = {
@@ -29,19 +82,33 @@ async function billJson<T>(path: string, init?: RequestInit): Promise<T> {
 
 export async function fetchAuthMe(): Promise<{
   user: BillingUser | null
+  role: BillingUserRole
+  isAdmin: boolean
   wallet?: BillingWallet
   /** 计费开关：前端闸门据此与服务端 guard 用同一边界判断是否要求登录 */
   billingEnabled?: boolean
 }> {
-  return billJson('/api/auth/me')
+  const raw = await billJson<Record<string, unknown>>('/api/auth/me')
+  const user = normalizeBillingUser(raw.user, raw)
+  const isAdmin = user ? user.isAdmin : resolveUserIsAdmin(null, raw)
+  const role: BillingUserRole = isAdmin ? 'admin' : 'member'
+  return {
+    user,
+    role,
+    isAdmin,
+    wallet: (raw.wallet as BillingWallet | undefined) ?? undefined,
+    billingEnabled: typeof raw.billingEnabled === 'boolean' ? raw.billingEnabled : undefined,
+  }
 }
 
 export async function loginBilling(email: string, password: string) {
-  return billJson<{ user: BillingUser }>('/api/auth/login', {
+  const raw = await billJson<Record<string, unknown>>('/api/auth/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, password }),
   })
+  const user = normalizeBillingUser(raw.user, raw)
+  return { user: user as BillingUser }
 }
 
 export async function registerBilling(email: string, password: string) {
@@ -91,12 +158,20 @@ export async function fetchRechargePacks(): Promise<RechargePack[]> {
   return j.packs
 }
 
-export async function startRecharge(packId: string) {
-  return billJson<{ url_qrcode?: string; url?: string; trade_order_id: string }>('/api/billing/recharge', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ packId }),
-  })
+export async function startRecharge(packId: string, returnUrl?: string) {
+  const resolvedReturnUrl =
+    returnUrl || (typeof window !== 'undefined' ? window.location.href : undefined)
+  return billJson<{ url_qrcode?: string; url?: string; trade_order_id: string; credits?: number }>(
+    '/api/billing/recharge',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        packId,
+        returnUrl: resolvedReturnUrl,
+      }),
+    },
+  )
 }
 
 export type RechargeOrderStatus = 'pending' | 'paid' | 'failed' | 'closed'

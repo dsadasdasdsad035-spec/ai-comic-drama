@@ -41,6 +41,8 @@ export type NavItem = {
   crumb: string
   /** 左栏计数徽标的数据源；没有就是不显示计数 */
   countKey?: 'characters' | 'assets'
+  /** 仅管理员可见（非管理员在主导航彻底隐藏） */
+  adminOnly?: boolean
 }
 
 export const NAV_GROUPS: Array<{ id: NavGroupId; label: string }> = [
@@ -54,8 +56,17 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'creative', label: '创意', group: 'create', icon: Sparkles, crumb: '创意' },
   { id: 'assets', label: '素材', group: 'create', icon: Images, crumb: '素材', countKey: 'assets' },
   { id: 'board', label: '画布', group: 'create', icon: Clapperboard, crumb: '画布' },
-  { id: 'settings', label: '设置', group: 'system', icon: SettingsIcon, crumb: '设置' },
+  { id: 'settings', label: '设置', group: 'system', icon: SettingsIcon, crumb: '设置', adminOnly: true },
 ]
+
+export function getVisibleNavItems(opts: { isAdmin: boolean; hiddenViews?: ViewId[] }): NavItem[] {
+  const hidden = opts.hiddenViews ?? []
+  return NAV_ITEMS.filter((item) => {
+    if (item.adminOnly && !opts.isAdmin) return false
+    if (hidden.includes(item.id)) return false
+    return true
+  })
+}
 
 /**
  * 全局导航（与具体项目无关）。
@@ -70,8 +81,8 @@ export type GlobalNavItem = {
   icon: LucideIcon
   /** 目标 hash，由外壳直接 navigate */
   hash: string
-  /** 仅 Web 端计费管理员可见 */
-  webAdminOnly?: boolean
+  /** 仅管理员可见（Web 端与桌面端一致，以 /api/auth/me 为准） */
+  adminOnly?: boolean
 }
 
 export const GLOBAL_NAV_ITEMS: GlobalNavItem[] = [
@@ -81,10 +92,10 @@ export const GLOBAL_NAV_ITEMS: GlobalNavItem[] = [
 
 export const BILLING_ADMIN_NAV_ITEM: GlobalNavItem = {
   id: 'billing-admin',
-  label: '费率后台',
+  label: '计费与账单',
   icon: Receipt,
   hash: '#/billing-admin',
-  webAdminOnly: true,
+  adminOnly: true,
 }
 
 /** 检测当前是否运行在 Electron 桌面端 */
@@ -95,8 +106,8 @@ export function isDesktopClient(): boolean {
   return typeof navigator !== 'undefined' && /electron/i.test(navigator.userAgent || '')
 }
 
-export function getVisibleGlobalNavItems(opts: { isAdmin: boolean; isDesktop: boolean }): GlobalNavItem[] {
-  return opts.isAdmin && !opts.isDesktop
+export function getVisibleGlobalNavItems(opts: { isAdmin: boolean; isDesktop?: boolean }): GlobalNavItem[] {
+  return opts.isAdmin
     ? [...GLOBAL_NAV_ITEMS, BILLING_ADMIN_NAV_ITEM]
     : GLOBAL_NAV_ITEMS
 }

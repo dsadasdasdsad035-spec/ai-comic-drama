@@ -84,6 +84,74 @@ export function creditWallet(userId, credits, type, refType, refId, meta) {
   return appendLedger(userId, type, microFromCredits(credits), refType, refId, meta)
 }
 
+/**
+ * 原子幂等入账支付订单：在单一 IMMEDIATE 事务内更新 payment_orders 并增加钱包余额，
+ * 避免异步回调与管理员主动对账并发导致重复入账。
+ */
+export function settlePaymentOrderPaid(tradeOrderId, payload = {}, opts = {}) {
+  const idStr = String(tradeOrderId || '').trim()
+  if (!idStr) throw new Error('缺少订单号')
+  const openOrderId = String(
+    opts.openOrderId || payload?.open_order_id || payload?.transaction_id || '',
+  ).trim()
+
+  return withBillingTxn((d) => {
+    const order = d.prepare('SELECT * FROM payment_orders WHERE trade_order_id = ?').get(idStr)
+    if (!order) throw Object.assign(new Error('订单不存在'), { status: 404, code: 'order_not_found' })
+    if (order.status === 'paid') {
+      return {
+        settled: false,
+        alreadyPaid: true,
+        credits: creditsFromMicro(order.credits_micro),
+        order,
+      }
+    }
+    const upd = d
+      .prepare(
+        `UPDATE payment_orders
+         SET status = 'paid',
+             paid_at = COALESCE(paid_at, datetime('now')),
+             xunhu_open_order_id = CASE WHEN ? != '' THEN ? ELSE xunhu_open_order_id END,
+             notify_payload = ?
+         WHERE id = ? AND status != 'paid'`,
+      )
+      .run(openOrderId, openOrderId, JSON.stringify(payload || {}), order.id)
+
+    if (!upd.changes) {
+      const fresh = d.prepare('SELECT * FROM payment_orders WHERE id = ?').get(order.id)
+      return {
+        settled: false,
+        alreadyPaid: true,
+        credits: creditsFromMicro(order.credits_micro),
+        order: fresh || order,
+      }
+    }
+
+    const w = walletRow(order.user_id)
+    const addMicro = Math.max(0, Number(order.credits_micro || 0))
+    const nextBalance = Number(w.balance_micro) + addMicro
+    d.prepare("UPDATE wallets SET balance_micro = ?, updated_at = datetime('now') WHERE user_id = ?").run(
+      nextBalance,
+      order.user_id,
+    )
+    const meta = { pack_id: order.pack_id, ...(opts.meta || {}) }
+    d.prepare(
+      `INSERT INTO ledger_entries
+       (user_id, type, amount_micro, balance_after_micro, ref_type, ref_id, meta_json, client_type, trace_id)
+       VALUES (?, 'recharge', ?, ?, 'payment_order', ?, ?, 'web', '')`,
+    ).run(order.user_id, addMicro, nextBalance, order.trade_order_id, JSON.stringify(meta))
+
+    const fresh = d.prepare('SELECT * FROM payment_orders WHERE id = ?').get(order.id)
+    return {
+      settled: true,
+      alreadyPaid: false,
+      credits: creditsFromMicro(addMicro),
+      balance_after_micro: nextBalance,
+      order: fresh || { ...order, status: 'paid' },
+    }
+  })
+}
+
 /** 原子预扣：在事务内执行条件更新，防止并发超卖 */
 export function holdCredits(userId, credits) {
   const micro = Math.max(0, microFromCredits(credits))

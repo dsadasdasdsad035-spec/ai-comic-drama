@@ -32,8 +32,8 @@ import './knowledge.css'
 
 type Props = {
   toast: (message: string) => void
-  /** 跳到设置页的知识库面板；未配置时引导用 */
-  onOpenSettings: () => void
+  /** 跳到设置页的知识库面板；未配置时引导用（仅管理员传入） */
+  onOpenSettings?: () => void
 }
 
 type DocTypeFilter = 'all' | 'pdf' | 'md' | 'txt' | 'other'
@@ -429,14 +429,18 @@ export default function KnowledgeView({ toast, onOpenSettings }: Props) {
                 </small>
               </li>
             </ol>
-            <button
-              type="button"
-              className="kb-btn-primary"
-              data-knowledge-goto-settings
-              onClick={onOpenSettings}
-            >
-              前往设置配置
-            </button>
+            {onOpenSettings ? (
+              <button
+                type="button"
+                className="kb-btn-primary"
+                data-knowledge-goto-settings
+                onClick={onOpenSettings}
+              >
+                前往设置配置
+              </button>
+            ) : (
+              <p className="kb-empty-hint">如需启用知识库，请联系平台管理员在系统设置中完成配置。</p>
+            )}
           </div>
         </div>
       </div>

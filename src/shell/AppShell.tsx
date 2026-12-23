@@ -26,6 +26,8 @@ export type AppShellProps = {
   onOpenGlobal?: (hash: string) => void
   /** 当前全局页的 hash（项目视图下为空），用于左栏高亮 */
   activeGlobal?: string
+  /** 当前用户是否为管理员；控制左栏系统设置与计费后台入口可见性 */
+  isAdmin?: boolean
   children: ReactNode
 }
 
@@ -52,6 +54,7 @@ export default function AppShell({
   onIntent,
   onOpenGlobal,
   activeGlobal,
+  isAdmin = false,
   children,
 }: AppShellProps) {
   const item = navItemOf(view)
@@ -91,6 +94,7 @@ export default function AppShell({
           onNavigate={onNavigate}
           onOpenGlobal={onOpenGlobal}
           activeGlobal={activeGlobal}
+          isAdmin={isAdmin}
           projectSlot={projectSlot}
           collapsed={collapsed}
           onToggleCollapsed={onToggleCollapsed}

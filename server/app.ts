@@ -210,12 +210,22 @@ import {
   videoUrlFromTask,
 } from './apimart.mjs'
 import { getApimartFetch, getExternalFetch } from './apimart-network.mjs'
-import { handleBillingHttp, initBilling } from './billing/http.mjs'
-import { parseBearer, parseSessionCookie, sessionFromToken } from './billing/auth.mjs'
+import { ensureBillingInit, handleBillingHttp, initBilling } from './billing/http.mjs'
+import {
+  extractSessionToken,
+  getSessionFromRequest,
+  isAdminUser,
+  parseBearer,
+  parseSessionCookie,
+  requireAdmin,
+  sessionFromToken,
+  type BillingSession,
+} from './billing/auth.mjs'
 import {
   billingModeInfo,
   proxyRemoteBilling,
   proxyRemoteMedia,
+  remoteBillingAuthHeader,
   remoteBillingBase,
   shouldProxyRemoteBilling,
   shouldProxyRemoteMedia,
@@ -1436,6 +1446,86 @@ function withKeyStatus(s: AppSettings): AppSettings {
     // 知识库 Key 同理；环境兜底的来源单独标出，避免用户分不清该改哪边
     knowledge: redactKbSettings(s.knowledge, process.env) as unknown as AppSettings['knowledge'],
   } as AppSettings
+}
+
+/**
+ * 普通会员（非管理员）创作画布只读设置视图：
+ * 保留模型目录、默认路由、环节预算、定价和自定义音色等创作必需元数据，
+ * 彻底清除所有明文 apiKey、渠道密钥、上游地址和服务器磁盘路径。
+ */
+function redactSettingsForMember(s: AppSettings): AppSettings {
+  const safe = withKeyStatus(s) as any
+  const stockRaw = safe.stock && typeof safe.stock === 'object' ? safe.stock : {}
+  const stockSanitized: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(stockRaw)) {
+    if (v && typeof v === 'object') {
+      stockSanitized[k] = {
+        ...(v as Record<string, unknown>),
+        apiKey: '',
+        baseUrl: '',
+      }
+    } else {
+      stockSanitized[k] = v
+    }
+  }
+  const creativeRaw = safe.creative && typeof safe.creative === 'object' ? safe.creative : undefined
+  const creativeSanitized = creativeRaw
+    ? {
+        ...creativeRaw,
+        ingest: creativeRaw.ingest
+          ? {
+              ...creativeRaw.ingest,
+              dtk: creativeRaw.ingest.dtk
+                ? {
+                    ...creativeRaw.ingest.dtk,
+                    baseUrl: '',
+                    apiKey: '',
+                  }
+                : undefined,
+            }
+          : undefined,
+      }
+    : undefined
+  const kbSanitized =
+    safe.knowledge && typeof safe.knowledge === 'object'
+      ? {
+          ...safe.knowledge,
+          baseUrl: '',
+          apiKey: '',
+        }
+      : undefined
+  return {
+    providers: safe.providers.map((p: Provider) => ({
+      id: p.id,
+      label: p.label,
+      kind: p.kind,
+      baseUrl: '',
+      apiKey: '',
+      ...(p.caps ? { caps: p.caps } : {}),
+      keyAvailable: Boolean(p.keyAvailable),
+    })),
+    models: safe.models,
+    defaults: safe.defaults,
+    stageModels: safe.stageModels,
+    stageMaxTokens: safe.stageMaxTokens,
+    pricing: safe.pricing,
+    agentLimits: safe.agentLimits,
+    agentHostMode: safe.agentHostMode,
+    customVoices: safe.customVoices,
+    creative: creativeSanitized,
+    stock: stockSanitized as AppSettings['stock'],
+    knowledge: kbSanitized as AppSettings['knowledge'],
+    lipSync: safe.lipSync
+      ? {
+          provider: safe.lipSync.provider || 'off',
+          ...(safe.lipSync.pricePerSecond !== undefined ? { pricePerSecond: safe.lipSync.pricePerSecond } : {}),
+        }
+      : undefined,
+    apiKey: '',
+    rules: safe.rules,
+    skillsMigrated: safe.skillsMigrated,
+    presetsVersion: safe.presetsVersion,
+  }
 }
 
 /**
@@ -3376,6 +3466,102 @@ export function authorizeStudioRequest(req: any): {
   return { ok: true, publicBase, sessionToken: token || undefined }
 }
 
+const remoteAdminCache = new Map<string, { exp: number; session: BillingSession | null }>()
+const REMOTE_ADMIN_CACHE_TTL_MS = 15_000
+
+async function resolveRemoteSession(req: any): Promise<BillingSession | null> {
+  const base = remoteBillingBase()
+  if (!base) return null
+  const token = extractSessionToken(req)
+  if (!token) return null
+  const cacheKey = `${base}|${crypto.createHash('sha256').update(token).digest('hex')}`
+  const hit = remoteAdminCache.get(cacheKey)
+  if (hit && hit.exp > Date.now()) return hit.session
+  const headers: Record<string, string> = {
+    accept: 'application/json',
+    cookie: `sb_session=${encodeURIComponent(token)}`,
+  }
+  const authHeader = remoteBillingAuthHeader()
+  if (authHeader) headers.authorization = authHeader
+  else headers.authorization = `Bearer ${token}`
+  try {
+    const r = await fetch(`${base}/api/auth/me`, {
+      method: 'GET',
+      headers,
+      signal: AbortSignal.timeout(5_000),
+    })
+    if (!r.ok) return null
+    const j: any = await r.json().catch(() => null)
+    const u = j?.user
+    if (!u || !u.email) {
+      remoteAdminCache.set(cacheKey, { exp: Date.now() + 5_000, session: null })
+      return null
+    }
+    const isAdmin =
+      Boolean(u.isAdmin) ||
+      Boolean(u.is_admin) ||
+      String(u.role || '').trim().toLowerCase() === 'admin'
+    const session: BillingSession = {
+      userId: Number(u.id || 0),
+      email: String(u.email),
+      role: isAdmin ? 'admin' : 'member',
+      isAdmin,
+      emailVerified: Boolean(u.email_verified ?? u.emailVerified),
+      rawToken: token,
+    }
+    remoteAdminCache.set(cacheKey, { exp: Date.now() + REMOTE_ADMIN_CACHE_TTL_MS, session })
+    return session
+  } catch {
+    return null
+  }
+}
+
+async function resolveCurrentSession(req: any, root: string): Promise<BillingSession | null> {
+  if (remoteBillingBase()) {
+    return await resolveRemoteSession(req)
+  }
+  try {
+    ensureBillingInit(root)
+    return getSessionFromRequest(req)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 后端统一管理员守卫（支持 local 账本与 desktop remote 云端计费双模式）：
+ * - 未登录：返回 HTTP 401 { ok: false, code: 'login_required', message }
+ * - 非管理员：返回 HTTP 403 { ok: false, code: 'admin_required', message: '仅管理员可访问此功能' }
+ */
+export async function requireAdminAccess(
+  req: any,
+  res: any,
+  root: string = appRoot || process.cwd(),
+): Promise<BillingSession | null> {
+  if (!remoteBillingBase()) {
+    try {
+      ensureBillingInit(root)
+    } catch {
+      /* 忽略初始化异常，由 requireAdmin 统一按未登录拒绝 */
+    }
+    return requireAdmin(req, res)
+  }
+  const session = await resolveRemoteSession(req)
+  if (!session) {
+    res.statusCode = 401
+    res.setHeader('Content-Type', 'application/json; charset=utf-8')
+    res.end(JSON.stringify({ ok: false, kind: 'auth', code: 'login_required', message: '请先登录' }))
+    return null
+  }
+  if (!isAdminUser(session)) {
+    res.statusCode = 403
+    res.setHeader('Content-Type', 'application/json; charset=utf-8')
+    res.end(JSON.stringify({ ok: false, kind: 'auth', code: 'admin_required', message: '仅管理员可访问此功能' }))
+    return null
+  }
+  return { ...session, role: 'admin', isAdmin: true }
+}
+
 export function runServerStartupTasks(root: string) {
   /**
    * 内置案例种子：异步灌入，不阻塞启动。
@@ -4299,6 +4485,7 @@ export function createAppHandler({ root }: { root: string }) {
           return
         }
         if (url === '/api/mcp/servers' && req.method === 'GET') {
+          if (!(await requireAdminAccess(req, res, root))) return
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           try {
             res.end(JSON.stringify({ ok: true, servers: listConfiguredMcpServers() }))
@@ -4309,6 +4496,7 @@ export function createAppHandler({ root }: { root: string }) {
           return
         }
         if (url === '/api/mcp/install' && req.method === 'POST') {
+          if (!(await requireAdminAccess(req, res, root))) return
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           try {
             dbPath(resolveRoot(root))
@@ -4324,6 +4512,7 @@ export function createAppHandler({ root }: { root: string }) {
           return
         }
         if (url.startsWith('/api/mcp/servers/')) {
+          if (!(await requireAdminAccess(req, res, root))) return
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           const serverId = decodeURIComponent(url.slice('/api/mcp/servers/'.length).replace(/\/+$/, ''))
           try {
@@ -4428,6 +4617,7 @@ export function createAppHandler({ root }: { root: string }) {
           return
         }
         if (url === '/api/skillhub/install' && req.method === 'POST') {
+          if (!(await requireAdminAccess(req, res, root))) return
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           try {
             dbPath(resolveRoot(root))
@@ -4508,6 +4698,7 @@ export function createAppHandler({ root }: { root: string }) {
         }
 
         if (url.startsWith('/api/skill-installs/') && req.method === 'DELETE') {
+          if (!(await requireAdminAccess(req, res, root))) return
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           try {
             dbPath(resolveRoot(root))
@@ -4533,6 +4724,7 @@ export function createAppHandler({ root }: { root: string }) {
         }
 
         if (url === '/api/skills/upload' && req.method === 'POST') {
+          if (!(await requireAdminAccess(req, res, root))) return
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           try {
             dbPath(resolveRoot(root))
@@ -4593,6 +4785,7 @@ export function createAppHandler({ root }: { root: string }) {
         }
 
         if (url === '/api/skills/upload-zip' && req.method === 'POST') {
+          if (!(await requireAdminAccess(req, res, root))) return
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           try {
             dbPath(resolveRoot(root))
@@ -4752,6 +4945,7 @@ export function createAppHandler({ root }: { root: string }) {
               throw new Error('市场/上传来源的技能请在设置里卸载后重装，不支持正文覆盖')
             }
             if (req.method === 'PUT') {
+              if (!(await requireAdminAccess(req, res, root))) return
               const body = await readJson(req)
               const submitted = String(body.body || '')
               const { body: skillBody } = splitSkillText(submitted)
@@ -4775,6 +4969,7 @@ export function createAppHandler({ root }: { root: string }) {
               return
             }
             if (req.method === 'DELETE') {
+              if (!(await requireAdminAccess(req, res, root))) return
               const builtin = readSkillFile(root, id)
               deleteSkillOverride(id)
               // 覆盖重置会把正文换回内置版本：技能根指向的目录不变，
@@ -4794,6 +4989,7 @@ export function createAppHandler({ root }: { root: string }) {
 
         // ---- 创意专家：内置 experts/ + settings creativeExperts ----
         if (url === '/api/experts/import-zip' && req.method === 'POST') {
+          if (!(await requireAdminAccess(req, res, root))) return
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           try {
             dbPath(resolveRoot(root))
@@ -4811,6 +5007,7 @@ export function createAppHandler({ root }: { root: string }) {
         }
 
         if (url === '/api/bots/mcp/servers/test' && req.method === 'POST') {
+          if (!(await requireAdminAccess(req, res, root))) return
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           try {
             const body = await readJson(req)
@@ -4824,6 +5021,7 @@ export function createAppHandler({ root }: { root: string }) {
         }
 
         if (url === '/api/bots/mcp/servers' || url.startsWith('/api/bots/mcp/servers/')) {
+          if (!(await requireAdminAccess(req, res, root))) return
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           try {
             const tail =
@@ -5860,6 +6058,7 @@ export function createAppHandler({ root }: { root: string }) {
               return
             }
             if (!subPath && req.method === 'POST') {
+              if (!(await requireAdminAccess(req, res, root))) return
               const body = await readJson(req)
               const connector = upsertBotConnector(body || {})
               if (connector?.provider === 'feishu') {
@@ -5882,6 +6081,7 @@ export function createAppHandler({ root }: { root: string }) {
               return
             }
             if (parts.length === 1 && req.method === 'PATCH') {
+              if (!(await requireAdminAccess(req, res, root))) return
               const existing = getBotConnector(parts[0])
               if (!existing) {
                 res.statusCode = 404
@@ -5899,6 +6099,7 @@ export function createAppHandler({ root }: { root: string }) {
               return
             }
             if (parts.length === 1 && req.method === 'DELETE') {
+              if (!(await requireAdminAccess(req, res, root))) return
               const existing = getBotConnector(parts[0])
               if (existing?.provider === 'feishu') {
                 await stopFeishuWsBridge(parts[0])
@@ -5913,6 +6114,7 @@ export function createAppHandler({ root }: { root: string }) {
               return
             }
             if (parts.length === 3 && parts[1] === 'ws' && parts[2] === 'reconnect' && req.method === 'POST') {
+              if (!(await requireAdminAccess(req, res, root))) return
               const existing = getBotConnector(parts[0])
               if (!existing) {
                 res.statusCode = 404
@@ -5926,6 +6128,7 @@ export function createAppHandler({ root }: { root: string }) {
               return
             }
             if (parts.length === 2 && parts[1] === 'oauth-url' && req.method === 'GET') {
+              if (!(await requireAdminAccess(req, res, root))) return
               const q = new URL(req.url || '/', 'http://local').searchParams
               const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim() || 'http'
               const host = String(req.headers['x-forwarded-host'] || req.headers.host || '127.0.0.1').split(',')[0].trim()
@@ -5977,6 +6180,7 @@ export function createAppHandler({ root }: { root: string }) {
               return
             }
             if (parts.length === 2 && parts[1] === 'test' && req.method === 'POST') {
+              if (!(await requireAdminAccess(req, res, root))) return
               const result = await testBotConnectorConnection(parts[0])
               res.statusCode = result.statusCode || (result.ok ? 200 : 400)
               res.end(JSON.stringify(result))
@@ -6538,6 +6742,7 @@ export function createAppHandler({ root }: { root: string }) {
               return
             }
             if (!tail && req.method === 'PUT') {
+              if (!(await requireAdminAccess(req, res, root))) return
               const body = await readJson(req)
               saveCustomExperts(body?.experts || [])
               // 专家集合变了要让宿主重新编译 preset：否则新建的专家要等下一次重启才出现
@@ -6558,21 +6763,93 @@ export function createAppHandler({ root }: { root: string }) {
           return
         }
 
+        // ---- 可用模型脱敏只读列表（普通会员创作页可用，绝不暴露任何 apiKey/baseUrl） ----
+        if (url === '/api/models' && req.method === 'GET') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const safe = redactSettingsForMember(getAppSettings())
+            res.end(
+              JSON.stringify({
+                ok: true,
+                models: safe.models,
+                defaults: safe.defaults,
+                stageModels: safe.stageModels,
+                stageMaxTokens: safe.stageMaxTokens,
+                pricing: safe.pricing,
+                providers: safe.providers,
+              }),
+            )
+          } catch (e: any) {
+            res.statusCode = 500
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+
+        // ---- 管理员专用完整系统设置读接口（强校验 admin） ----
+        if (url === '/api/settings/admin') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          if (req.method !== 'GET') {
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '只支持 GET' }))
+            return
+          }
+          if (!(await requireAdminAccess(req, res, root))) return
+          try {
+            res.end(
+              JSON.stringify({
+                ok: true,
+                settings: withKeyStatus(getAppSettings()),
+                db: dbPath(resolveRoot(root)),
+              }),
+            )
+          } catch (e: any) {
+            res.statusCode = 500
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+
         // ---- 设置页：大模型 + 技能规则包，存 SQLite settings 表 ----
         if (url === '/api/settings') {
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           try {
             if (req.method === 'GET') {
+              const q = new URL(req.url || '/', 'http://local').searchParams
+              const wantsAdminView = q.get('admin') === '1' || q.get('scope') === 'admin'
+              if (wantsAdminView) {
+                if (!(await requireAdminAccess(req, res, root))) return
+                res.end(
+                  JSON.stringify({
+                    ok: true,
+                    settings: withKeyStatus(getAppSettings()),
+                    db: dbPath(resolveRoot(root)),
+                  }),
+                )
+                return
+              }
+              const session = await resolveCurrentSession(req, root)
+              if (session && isAdminUser(session)) {
+                res.end(
+                  JSON.stringify({
+                    ok: true,
+                    settings: withKeyStatus(getAppSettings()),
+                    db: dbPath(resolveRoot(root)),
+                  }),
+                )
+                return
+              }
               res.end(
                 JSON.stringify({
                   ok: true,
-                  settings: withKeyStatus(getAppSettings()),
-                  db: dbPath(resolveRoot(root)),
+                  redacted: true,
+                  settings: redactSettingsForMember(getAppSettings()),
                 }),
               )
               return
             }
             if (req.method === 'PUT') {
+              if (!(await requireAdminAccess(req, res, root))) return
               const body = await readJson(req)
               const settings = saveAppSettings(body || {})
               res.end(JSON.stringify({ ok: true, settings: withKeyStatus(settings) }))
@@ -6595,6 +6872,7 @@ export function createAppHandler({ root }: { root: string }) {
             res.end(JSON.stringify({ ok: false, message: '只支持 POST' }))
             return
           }
+          if (!(await requireAdminAccess(req, res, root))) return
           try {
             const body = await readJson(req)
             const s = getAppSettings()
@@ -6640,6 +6918,7 @@ export function createAppHandler({ root }: { root: string }) {
             res.end(JSON.stringify({ ok: false, message: '只支持 POST' }))
             return
           }
+          if (!(await requireAdminAccess(req, res, root))) return
           try {
             const body = await readJson(req)
             const s = getAppSettings()
@@ -8719,6 +8998,7 @@ export function createAppHandler({ root }: { root: string }) {
             }
 
             if (url === '/api/knowledge/test' && req.method === 'POST') {
+              if (!(await requireAdminAccess(req, res, root))) return
               const r = await kbClient.test()
               /*
                * 连接成功后顺手把本应用的对话模型配置推给上游。
@@ -8776,6 +9056,7 @@ export function createAppHandler({ root }: { root: string }) {
             }
 
             if (url === '/api/knowledge/bases' && req.method === 'POST') {
+              if (!(await requireAdminAccess(req, res, root))) return
               const body = await readJson(req)
               const name = String(body?.name || '').trim()
               if (!name) throw new Error('知识库名称不能为空')
@@ -8794,6 +9075,7 @@ export function createAppHandler({ root }: { root: string }) {
 
             const baseMatch = url.match(/^\/api\/knowledge\/bases\/([^/]+)$/)
             if (baseMatch) {
+              if (!(await requireAdminAccess(req, res, root))) return
               const kbId = decodeURIComponent(baseMatch[1])
               const db = openDatabase(resolveRoot(root))
               if (req.method === 'PATCH' || req.method === 'PUT') {
@@ -8908,6 +9190,7 @@ export function createAppHandler({ root }: { root: string }) {
             }
 
             if (url === '/api/knowledge/upload' && req.method === 'POST') {
+              if (!(await requireAdminAccess(req, res, root))) return
               const q = new URL(req.url || '', 'http://x').searchParams
               const { base, slug } = requireKnowledgeBase(q.get('kbId'), root)
               const filename = String(q.get('filename') || '').trim()
@@ -8935,6 +9218,7 @@ export function createAppHandler({ root }: { root: string }) {
             }
 
             if (url === '/api/knowledge/remove' && req.method === 'POST') {
+              if (!(await requireAdminAccess(req, res, root))) return
               const body = await readJson(req)
               const { base, slug } = requireKnowledgeBase(body?.kbId, root)
               const r = await kbClient.removeDocs(slug, body?.locations)
@@ -8943,6 +9227,7 @@ export function createAppHandler({ root }: { root: string }) {
             }
 
             if (url === '/api/knowledge/purge' && req.method === 'POST') {
+              if (!(await requireAdminAccess(req, res, root))) return
               const body = await readJson(req)
               // 彻底删除不依赖具体库：文档在实例文档池里，可被多个库挂载
               const r = await kbClient.purgeDocs(body?.locations)

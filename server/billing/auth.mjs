@@ -31,12 +31,13 @@ export function registerUser(email, password) {
   const d = getBillingDb()
   const exists = d.prepare('SELECT id FROM users WHERE email = ?').get(e)
   if (exists) throw authError('该邮箱已注册', 409)
+  // 严格写死默认角色为 member，绝不允许通过注册入参提权
   const info = d
-    .prepare('INSERT INTO users (email, password_hash) VALUES (?, ?)')
+    .prepare("INSERT INTO users (email, password_hash, role) VALUES (?, ?, 'member')")
     .run(e, hashPassword(p))
   const userId = Number(info.lastInsertRowid)
   d.prepare('INSERT INTO wallets (user_id) VALUES (?)').run(userId)
-  return { userId, email: e }
+  return { userId, email: e, role: 'member' }
 }
 
 export function ensureVerifyStore() {
@@ -139,11 +140,16 @@ export function loginUser(email, password) {
   getBillingDb()
     .prepare('INSERT INTO user_sessions (user_id, token_hash, expires_at) VALUES (?, ?, ?)')
     .run(row.id, hashToken(token), exp)
+  const role = resolveUserRole({ email: row.email, role: row.role })
+  const isAdmin = role === 'admin'
   return {
     token,
     user: {
       id: row.id,
       email: row.email,
+      role,
+      isAdmin,
+      is_admin: isAdmin,
       email_verified: Boolean(row.email_verified_at),
     },
   }
@@ -158,7 +164,7 @@ export function sessionFromToken(rawToken) {
   if (!rawToken) return null
   const row = getBillingDb()
     .prepare(
-      `SELECT s.user_id, s.expires_at, u.email, u.email_verified_at, u.disabled
+      `SELECT s.user_id, s.expires_at, u.email, u.role, u.email_verified_at, u.disabled
        FROM user_sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ?`,
     )
@@ -166,17 +172,45 @@ export function sessionFromToken(rawToken) {
   if (!row) return null
   if (new Date(row.expires_at).getTime() < Date.now()) return null
   if (row.disabled) return null
+  const dbRole = String(row.role || '').trim().toLowerCase() === 'admin' ? 'admin' : 'member'
+  const role = resolveUserRole({ email: row.email, role: dbRole })
+  const isAdmin = role === 'admin'
   return {
     userId: row.user_id,
     email: row.email,
+    role,
+    dbRole,
+    isAdmin,
     emailVerified: Boolean(row.email_verified_at),
   }
 }
 
-export function isBillingAdmin(email) {
-  const admin = String(process.env.BILLING_ADMIN_EMAIL || '').trim().toLowerCase()
-  if (!admin) return false
-  return String(email || '').trim().toLowerCase() === admin
+export function parseAdminEmails(envValue = process.env.BILLING_ADMIN_EMAIL) {
+  return String(envValue || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+}
+
+export function isAdminUser(user) {
+  if (!user) return false
+  if (typeof user === 'string') {
+    const email = user.trim().toLowerCase()
+    return Boolean(email) && parseAdminEmails().includes(email)
+  }
+  const role = String(user.role || '').trim().toLowerCase()
+  if (role === 'admin') return true
+  const email = String(user.email || '').trim().toLowerCase()
+  if (!email) return false
+  return parseAdminEmails().includes(email)
+}
+
+export function resolveUserRole(user) {
+  return isAdminUser(user) ? 'admin' : 'member'
+}
+
+export function isBillingAdmin(emailOrUser) {
+  return isAdminUser(emailOrUser)
 }
 
 export function parseSessionCookie(cookieHeader) {
@@ -192,4 +226,55 @@ export function parseBearer(authHeader) {
   const h = String(authHeader || '')
   if (!h.startsWith('Bearer ')) return null
   return h.slice(7).trim()
+}
+
+export function extractSessionToken(req) {
+  const headerSession = String(req?.headers?.['x-sb-session'] || '').trim()
+  if (headerSession) return headerSession
+  return parseBearer(req?.headers?.authorization) || parseSessionCookie(req?.headers?.cookie) || null
+}
+
+export function getSessionFromRequest(req) {
+  const raw = extractSessionToken(req)
+  if (!raw) return null
+  try {
+    const s = sessionFromToken(raw)
+    return s ? { ...s, rawToken: raw } : null
+  } catch {
+    return null
+  }
+}
+
+function sendAuthJson(res, status, payload) {
+  res.statusCode = status
+  res.setHeader('Content-Type', 'application/json; charset=utf-8')
+  res.end(JSON.stringify(payload))
+}
+
+/**
+ * 统一管理员守卫 helper：
+ * - 传入 res 时：未登录直接返回 HTTP 401 { ok:false, code:"login_required", message } 并返回 null；
+ *   已登录但非管理员强返 HTTP 403 { ok:false, code:"admin_required", message:"仅管理员可访问此功能" } 并返回 null；
+ *   校验通过时返回管理员会话对象。
+ * - 不传 res 时：抛出带 status/code 的 Error，便于 try/catch 统一响应。
+ */
+export function requireAdmin(req, res = null) {
+  const session = getSessionFromRequest(req)
+  if (!session) {
+    const payload = { ok: false, kind: 'auth', code: 'login_required', message: '请先登录' }
+    if (res) {
+      sendAuthJson(res, 401, payload)
+      return null
+    }
+    throw Object.assign(new Error(payload.message), { status: 401, kind: 'auth', code: 'login_required' })
+  }
+  if (!isAdminUser(session)) {
+    const payload = { ok: false, kind: 'auth', code: 'admin_required', message: '仅管理员可访问此功能' }
+    if (res) {
+      sendAuthJson(res, 403, payload)
+      return null
+    }
+    throw Object.assign(new Error(payload.message), { status: 403, kind: 'auth', code: 'admin_required' })
+  }
+  return { ...session, role: 'admin', isAdmin: true }
 }

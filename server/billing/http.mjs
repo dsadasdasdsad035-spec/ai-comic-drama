@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { openBillingDb } from './db.mjs'
+import { ensureBillingDb, openBillingDb } from './db.mjs'
 import {
   registerAndNotify,
   resendVerification,
@@ -9,7 +9,8 @@ import {
   sessionFromToken,
   parseSessionCookie,
   parseBearer,
-  isBillingAdmin,
+  requireAdmin,
+  resolveUserRole,
   grantSignupBonusOnce,
 } from './auth.mjs'
 import {
@@ -18,8 +19,8 @@ import {
   publicBillingSettings,
   isBillingEnabled,
 } from './settings.mjs'
-import { getWalletSummary, listLedger, creditWallet } from './wallet.mjs'
-import { microFromCredits, testPackEnabled } from './constants.mjs'
+import { getWalletSummary, listLedger, settlePaymentOrderPaid } from './wallet.mjs'
+import { microFromCredits, testPackEnabled, TEST_RECHARGE_PACK } from './constants.mjs'
 import { createPayment, verifyNotify, xunhuConfigured, queryPayment } from './xunhupay.mjs'
 import { getBillingDb, withBillingTxn } from './db.mjs'
 import { seedPriceCatalogIfEmpty } from './price-catalog.mjs'
@@ -34,6 +35,12 @@ let billingRoot = ''
 export function initBilling(appRoot) {
   billingRoot = appRoot
   openBillingDb(appRoot)
+  seedPriceCatalogIfEmpty()
+}
+
+export function ensureBillingInit(appRoot) {
+  billingRoot = appRoot || billingRoot || process.cwd()
+  ensureBillingDb(billingRoot)
   seedPriceCatalogIfEmpty()
 }
 
@@ -98,18 +105,10 @@ function plainText(res, status, body) {
   res.end(body)
 }
 
-/** 订单入账（幂等）：已 paid 直接返回 */
+/** 订单入账（原子幂等）：已 paid 直接返回 */
 function settleOrderPaid(order, payload = {}) {
-  const d = getBillingDb()
-  if (order.status === 'paid') return false
-  d.prepare(
-    `UPDATE payment_orders SET status = 'paid', paid_at = datetime('now'), notify_payload = ? WHERE trade_order_id = ?`,
-  ).run(JSON.stringify(payload), order.trade_order_id)
-  const credits = order.credits_micro / 1_000_000
-  creditWallet(order.user_id, credits, 'recharge', 'payment_order', order.trade_order_id, {
-    pack_id: order.pack_id,
-  })
-  return true
+  const out = settlePaymentOrderPaid(order.trade_order_id, payload)
+  return out.settled
 }
 
 function publicBase(req) {
@@ -204,9 +203,18 @@ export async function handleBillingHttp(req, res, url, readJson, appRoot) {
         json(res, 200, { ok: true, user: null, billingEnabled })
         return true
       }
+      const role = resolveUserRole(s)
+      const isAdmin = role === 'admin'
       json(res, 200, {
         ok: true,
-        user: { id: s.userId, email: s.email, email_verified: s.emailVerified, is_admin: isBillingAdmin(s.email) },
+        user: {
+          id: s.userId,
+          email: s.email,
+          role,
+          isAdmin,
+          is_admin: isAdmin,
+          email_verified: s.emailVerified,
+        },
         wallet: getWalletSummary(s.userId),
         billingEnabled,
       })
@@ -290,21 +298,13 @@ export async function handleBillingHttp(req, res, url, readJson, appRoot) {
     }
 
     if (url === '/api/billing/settings' && req.method === 'GET') {
-      const s = requireSession(req)
-      if (!isBillingAdmin(s.email)) {
-        json(res, 403, { ok: false, message: '需要计费管理员权限' })
-        return true
-      }
+      if (!requireAdmin(req, res)) return true
       json(res, 200, { ok: true, settings: publicBillingSettings() })
       return true
     }
 
     if (url === '/api/billing/settings' && req.method === 'PATCH') {
-      const s = requireSession(req)
-      if (!isBillingAdmin(s.email)) {
-        json(res, 403, { ok: false, message: '需要计费管理员权限' })
-        return true
-      }
+      if (!requireAdmin(req, res)) return true
       const body = await readJson(req)
       const next = patchBillingSettings(body || {})
       // 邮件配置可能变了，丢弃缓存的 transporter，否则要用旧账号才生效
@@ -314,11 +314,7 @@ export async function handleBillingHttp(req, res, url, readJson, appRoot) {
     }
 
     if (url === '/api/billing/email-status' && req.method === 'GET') {
-      const s = requireSession(req)
-      if (!isBillingAdmin(s.email)) {
-        json(res, 403, { ok: false, message: '需要计费管理员权限' })
-        return true
-      }
+      if (!requireAdmin(req, res)) return true
       const cfg = resolveEmailConfig()
       json(res, 200, {
         ok: true,
@@ -334,13 +330,10 @@ export async function handleBillingHttp(req, res, url, readJson, appRoot) {
     }
 
     if (url === '/api/billing/email-test' && req.method === 'POST') {
-      const s = requireSession(req)
-      if (!isBillingAdmin(s.email)) {
-        json(res, 403, { ok: false, message: '需要计费管理员权限' })
-        return true
-      }
+      const admin = requireAdmin(req, res)
+      if (!admin) return true
       const body = await readJson(req)
-      const to = String(body.to || s.email).trim()
+      const to = String(body.to || admin.email).trim()
       if (!to) {
         json(res, 400, { ok: false, message: '请填写收件邮箱' })
         return true
@@ -367,8 +360,8 @@ export async function handleBillingHttp(req, res, url, readJson, appRoot) {
         json(res, 400, { ok: false, message: '无效的充值档位' })
         return true
       }
-      // 低于 1 元的档位只允许在测试开关下购买，避免测试档被公开薅积分
-      if (Number(pack.price_cny) < 1 && !testPackEnabled()) {
+      // 低于 0.1 元的测试档位（如 1 分钱）只允许在测试开关下购买，避免测试档被公开薅积分
+      if ((pack.id === TEST_RECHARGE_PACK.id || Number(pack.price_cny) < 0.1) && !testPackEnabled()) {
         json(res, 403, { ok: false, message: '该测试档位未启用（需 BILLING_TEST_PACK=1）' })
         return true
       }
@@ -380,12 +373,13 @@ export async function handleBillingHttp(req, res, url, readJson, appRoot) {
          VALUES (?, ?, ?, ?, ?, 'pending')`,
       ).run(s.userId, tradeOrderId, packId, pack.price_cny, creditsMicro)
       const notifyUrl = String(process.env.XUNHUPAY_NOTIFY_URL || `${publicBase(req)}/api/billing/xunhupay/notify`)
+      const returnUrl = String(body.returnUrl || process.env.XUNHUPAY_RETURN_URL || `${publicBase(req)}/#/account`)
       const pay = await createPayment({
         tradeOrderId,
         totalFeeCny: pack.price_cny,
         title: `积分充值-${pack.title}`,
         notifyUrl,
-        returnUrl: String(body.returnUrl || ''),
+        returnUrl,
       })
       d.prepare('UPDATE payment_orders SET xunhu_open_order_id = ? WHERE trade_order_id = ?').run(
         String(pay.open_order_id || ''),
@@ -402,21 +396,13 @@ export async function handleBillingHttp(req, res, url, readJson, appRoot) {
     }
 
     if (url === '/api/billing/reconcile' && req.method === 'GET') {
-      const s = requireSession(req)
-      if (!isBillingAdmin(s.email)) {
-        json(res, 403, { ok: false, message: '需要计费管理员权限' })
-        return true
-      }
+      if (!requireAdmin(req, res)) return true
       json(res, 200, { ok: true, report: buildReconciliationReport() })
       return true
     }
 
     if (url === '/api/billing/simulate-paid' && req.method === 'POST') {
-      const s = requireSession(req)
-      if (!isBillingAdmin(s.email)) {
-        json(res, 403, { ok: false, message: '需要计费管理员权限' })
-        return true
-      }
+      if (!requireAdmin(req, res)) return true
       const body = await readJson(req)
       const out = simulatePaymentPaid(String(body.trade_order_id || ''))
       json(res, 200, { ok: true, ...out })
@@ -438,12 +424,21 @@ export async function handleBillingHttp(req, res, url, readJson, appRoot) {
         plainText(res, 404, 'fail: order not found')
         return true
       }
+      const openOrderId = String(body.open_order_id || body.transaction_id || order.xunhu_open_order_id || '').trim()
+      const status = String(body.status || 'OD')
       if (order.status === 'paid') {
+        console.info(
+          '[billing] xunhupay notify',
+          JSON.stringify({ tradeOrderId: tradeId, openOrderId, status, credited: false }),
+        )
         plainText(res, 200, 'success')
         return true
       }
-      const status = String(body.status || 'OD')
       if (status !== 'OD') {
+        console.info(
+          '[billing] xunhupay notify',
+          JSON.stringify({ tradeOrderId: tradeId, openOrderId, status, credited: false }),
+        )
         plainText(res, 200, 'success')
         return true
       }
@@ -452,7 +447,11 @@ export async function handleBillingHttp(req, res, url, readJson, appRoot) {
         plainText(res, 400, 'fail: amount mismatch')
         return true
       }
-      settleOrderPaid(order, body)
+      const credited = Boolean(settleOrderPaid(order, body))
+      console.info(
+        '[billing] xunhupay notify',
+        JSON.stringify({ tradeOrderId: tradeId, openOrderId, status, credited }),
+      )
       plainText(res, 200, 'success')
       return true
     }
@@ -461,7 +460,12 @@ export async function handleBillingHttp(req, res, url, readJson, appRoot) {
     return true
   } catch (e) {
     const status = e.status || 500
-    json(res, status, { ok: false, kind: e.kind || 'api', message: e.message || String(e) })
+    json(res, status, {
+      ok: false,
+      kind: e.kind || 'api',
+      ...(e.code ? { code: e.code } : {}),
+      message: e.message || String(e),
+    })
     return true
   }
 }

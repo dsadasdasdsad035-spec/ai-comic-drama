@@ -116,11 +116,15 @@ export type BillingClientType = 'web' | 'desktop';
 
 export type BillingLedgerStatus = 'charged' | 'refunded' | 'held' | 'failed';
 
+export type BillingUserRole = 'admin' | 'member';
+
 export interface BillingUserSummary {
   id: string;
   email?: string;
   name?: string;
-  role?: 'admin' | 'user' | string;
+  role: BillingUserRole;
+  isAdmin: boolean;
+  is_admin?: boolean;
 }
 
 export interface BillingMeResponse {
@@ -173,6 +177,142 @@ export interface BillingLedgerResponse {
   };
 }
 
+/* ===== 管理员全平台账单 / 支付订单 / 会员余额类型（P1） ===== */
+
+export interface AdminUsageQuery {
+  keyword?: string;
+  userId?: string;
+  model?: string;
+  capability?: PriceCapability | 'all';
+  status?: BillingLedgerStatus | 'all';
+  from?: string;
+  to?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface AdminUsageItem {
+  id: string;
+  createdAt: string;
+  userId: string;
+  userEmail: string;
+  capability: PriceCapability;
+  model: string;
+  upstreamModelId?: string;
+  usageText: string;
+  upstreamCostMicro: number;
+  platformProfitMicro: number;
+  totalChargeMicro: number;
+  status: BillingLedgerStatus;
+  clientType: BillingClientType;
+  projectName?: string;
+  traceId?: string;
+}
+
+export interface AdminUsageSummary {
+  totalCostMicro: number;
+  totalProfitMicro: number;
+  totalRevenueMicro: number;
+  totalCalls: number;
+  chargedCount: number;
+  refundedCount: number;
+  heldCount: number;
+}
+
+export interface AdminUsageResponse {
+  items: AdminUsageItem[];
+  total: number;
+  summary: AdminUsageSummary;
+}
+
+export type AdminOrderStatus = 'pending' | 'paid' | 'failed' | 'closed' | 'error' | string;
+
+export interface AdminOrdersQuery {
+  keyword?: string;
+  status?: AdminOrderStatus | 'all';
+  from?: string;
+  to?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface AdminOrderItem {
+  id: string;
+  tradeOrderId: string;
+  providerOrderId: string;
+  userId: string;
+  userEmail: string;
+  packId?: string;
+  packTitle: string;
+  amountMicro: number;
+  creditsMicro: number;
+  status: AdminOrderStatus;
+  channel: string;
+  createdAt: string;
+  paidAt: string;
+  note?: string;
+}
+
+export interface AdminOrdersSummary {
+  totalPaidMicro: number;
+  paidCount: number;
+  pendingCount: number;
+  failedCount: number;
+  closedCount: number;
+  totalCount: number;
+}
+
+export interface AdminOrdersResponse {
+  items: AdminOrderItem[];
+  total: number;
+  summary: AdminOrdersSummary;
+}
+
+export interface AdminOrderReconcileResult {
+  ok: boolean;
+  orderId: string;
+  status: AdminOrderStatus;
+  message: string;
+  credited?: boolean;
+  order?: AdminOrderItem;
+}
+
+export interface AdminUsersQuery {
+  keyword?: string;
+  role?: BillingUserRole | 'all';
+  limit?: number;
+  offset?: number;
+}
+
+export interface AdminUserItem {
+  id: string;
+  email: string;
+  role: BillingUserRole;
+  isAdmin: boolean;
+  emailVerified: boolean;
+  balanceMicro: number;
+  heldMicro: number;
+  totalRechargedMicro: number;
+  totalSpentMicro: number;
+  createdAt: string;
+  lastActiveAt: string;
+}
+
+export interface AdminUsersSummary {
+  totalUsers: number;
+  adminCount: number;
+  memberCount: number;
+  totalBalanceMicro: number;
+  totalRechargedMicro: number;
+  totalSpentMicro: number;
+}
+
+export interface AdminUsersResponse {
+  items: AdminUserItem[];
+  total: number;
+  summary: AdminUsersSummary;
+}
+
 /* ===== 常量与枚举文案 ===== */
 
 export const MICRO_PER_YUAN = 1_000_000;
@@ -222,6 +362,11 @@ export const DEFAULT_METRIC_BY_CAPABILITY: Record<PriceCapability, PriceMetric> 
 export function yuanToMicro(yuan: number): number {
   if (!Number.isFinite(yuan)) return 0;
   return Math.round(yuan * MICRO_PER_YUAN);
+}
+
+export function centsToMicro(cents: number): number {
+  if (!Number.isFinite(cents)) return 0;
+  return Math.round(cents * 10_000);
 }
 
 export function microToYuan(micro: number): number {

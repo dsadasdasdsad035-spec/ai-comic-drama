@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
+  ArrowLeft,
   Blocks,
   ChevronRight,
   Clapperboard,
   Cpu,
   Database,
   HardDrive,
+  LogIn,
   Search,
+  ShieldAlert,
   X,
 } from 'lucide-react'
 import CatalogDialog from './CatalogDialog'
@@ -20,6 +23,7 @@ import {
   type SettingsSearchEntry,
 } from './settingsNav'
 import { useSettingsWorkbench } from './useSettingsWorkbench'
+import '../billing/billing.css'
 
 export type { SettingsInitialSection }
 
@@ -29,6 +33,16 @@ type Props = {
   currentProjectName?: string
   onProjectsDeleted?: (names: string[]) => void | Promise<void>
   initialSection?: SettingsInitialSection
+  /** 仅管理员允许加载与修改系统设置；非管理员直访时拦截，不发起配置读写请求 */
+  isAdmin?: boolean
+  /** 会话权限探测中：等待确定后再决定渲染守卫还是工作台 */
+  authLoading?: boolean
+  /** 是否已登录；用于未登录时额外提供「前往登录」快捷按钮 */
+  isAuthenticated?: boolean
+  /** 一键返回创作（画布/概览） */
+  onBackToCreate?: () => void
+  /** 前往登录/账号页 */
+  onOpenAccount?: () => void
 }
 
 function HubIcon({ name }: { name: SettingsHubIcon }) {
@@ -48,6 +62,59 @@ function HubIcon({ name }: { name: SettingsHubIcon }) {
 }
 
 export default function SettingsPage(props: Props) {
+  if (props.authLoading) {
+    return (
+      <main className="settings">
+        <div className="wb-empty">正在验证访问权限…</div>
+      </main>
+    )
+  }
+
+  if (!props.isAdmin) {
+    return (
+      <main className="settings bp-guard-page" data-settings-forbidden>
+        <section className="bp-guard-card" role="region" aria-labelledby="settings-guard-title">
+          <div className="bp-guard-icon" aria-hidden="true">
+            <ShieldAlert size={24} />
+          </div>
+          <h2 id="settings-guard-title" className="bp-guard-title">
+            仅管理员可访问系统设置
+          </h2>
+          <p className="bp-guard-desc">
+            模型渠道、API Key、默认模型路由与系统级配置仅对平台管理员开放。您的个人余额、在线充值与消费明细均可在顶部账户中心直接查看与操作。
+          </p>
+          <div className="bp-guard-actions">
+            {props.onBackToCreate && (
+              <button
+                type="button"
+                className="bp-btn bp-btn-primary"
+                data-settings-guard-back
+                onClick={props.onBackToCreate}
+              >
+                <ArrowLeft size={14} aria-hidden />
+                返回创作
+              </button>
+            )}
+            {!props.isAuthenticated && props.onOpenAccount && (
+              <button
+                type="button"
+                className="bp-btn"
+                onClick={props.onOpenAccount}
+              >
+                <LogIn size={14} aria-hidden />
+                前往登录
+              </button>
+            )}
+          </div>
+        </section>
+      </main>
+    )
+  }
+
+  return <SettingsWorkbenchView {...props} />
+}
+
+function SettingsWorkbenchView(props: Props) {
   const wb = useSettingsWorkbench(props)
   const [searchQuery, setSearchQuery] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)

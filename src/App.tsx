@@ -37,7 +37,7 @@ import PromptDialog from './PromptDialog'
 import AppShell from './shell/AppShell'
 import ProjectHub from './shell/ProjectHub'
 import OverviewPage from './shell/OverviewPage'
-import { EPISODE_VIEWS, isDesktopClient, type ViewId } from './shell/nav'
+import { EPISODE_VIEWS, type ViewId } from './shell/nav'
 import {
   ROUTE_EVENT,
   accountHash,
@@ -54,7 +54,7 @@ import {
   writeLastView,
   type Route,
 } from './shell/route'
-import AdminPricePanel from './billing/AdminPricePanel'
+import BillingAdminConsole from './billing/BillingAdminConsole'
 import { BalanceBadge } from './billing/BalanceBadge'
 import { UserBillingDrawer } from './billing/UserBillingDrawer'
 import { InsufficientBalanceModal } from './billing/InsufficientBalanceModal'
@@ -611,8 +611,7 @@ function Shell() {
    * 只探会话与计费开关，不拉充值/流水（见 useSession 的注释）。
    */
   const session = useSession()
-  const isDesktop = useMemo(() => isDesktopClient(), [])
-  const isWebAdmin = !isDesktop && Boolean(session.user?.is_admin)
+  const isAdmin = session.isAdmin
   const [billingDrawerOpen, setBillingDrawerOpen] = useState(false)
   const [insufficientModal, setInsufficientModal] = useState<{
     open: boolean
@@ -1017,25 +1016,34 @@ function Shell() {
     }
   }, [])
 
-  // 上次视图按项目记：刷新、从大厅重开都回到离开时的视图
+  // 上次视图按项目记：刷新、从大厅重开都回到离开时的视图（非管理员不记录设置页，避免下次自动落入受限路由）
   useEffect(() => {
-    if (route.kind === 'project') writeLastView(route.project, route.view)
-  }, [route])
+    if (route.kind !== 'project') return
+    if (route.view === 'settings' && !isAdmin) return
+    writeLastView(route.project, route.view)
+  }, [route, isAdmin])
 
   /** 切项目：剧本有未保存分集时先确认；切换期间禁止写回旧数据 */
   const changeProject = useCallback(
     (next: string) => {
       if (next === projectName) return
       setReadyProject('')
-      navigate(projectHash(next, readLastView(next)))
+      const saved = readLastView(next)
+      const targetView: ViewId = saved === 'settings' && !isAdmin ? 'overview' : saved
+      navigate(projectHash(next, targetView))
     },
-    [projectName],
+    [projectName, isAdmin],
   )
 
   /** 打开项目：有上次视图就恢复，没有落概览 */
-  const openProject = useCallback((name: string, target?: ViewId) => {
-    navigate(projectHash(name, target ?? readLastView(name)))
-  }, [])
+  const openProject = useCallback(
+    (name: string, target?: ViewId) => {
+      const saved = target ?? readLastView(name)
+      const targetView: ViewId = saved === 'settings' && !isAdmin ? 'overview' : saved
+      navigate(projectHash(name, targetView))
+    },
+    [isAdmin],
+  )
 
   /**
    * 项目删除后的上下文回退。顺序不能改：
@@ -1105,6 +1113,11 @@ function Shell() {
         return
       }
       if (next === 'settings') {
+        if (!isAdmin) {
+          setToast('仅管理员可访问系统设置')
+          window.setTimeout(() => setToast(''), 2800)
+          return
+        }
         setSettingsInitialSection(opts?.settingsSection)
       } else {
         setSettingsInitialSection(undefined)
@@ -1115,7 +1128,7 @@ function Shell() {
       if (route.kind !== 'project') return
       navigate(projectHash(route.project, next))
     },
-    [view, route],
+    [view, route, isAdmin],
   )
 
   const openScriptHub = useCallback(() => {
@@ -2030,9 +2043,9 @@ function Shell() {
     reloadSettings()
   }, [reloadSettings])
 
-  // 旧规则包只迁移一次；失败不影响使用，下次打开再试。
+  // 旧规则包只迁移一次；仅管理员执行配置写回，避免普通会员触发管理员专属写请求。
   useEffect(() => {
-    if (!appSettings || appSettings.skillsMigrated) return
+    if (!isAdmin || !appSettings || appSettings.skillsMigrated) return
     let alive = true
     ensureSkillsMigrated(appSettings)
       .then((changed) => {
@@ -2042,7 +2055,7 @@ function Shell() {
     return () => {
       alive = false
     }
-  }, [appSettings, reloadSettings])
+  }, [isAdmin, appSettings, reloadSettings])
 
   /** Inspector 无角色映射时的音色列表：仅跟设置页默认配音模型 */
   const defaultAudioModelKey = appSettings?.defaults?.audio || ''
@@ -4777,6 +4790,8 @@ function Shell() {
             onOpenAccount={() => navigate(accountHash())}
             accountEmail={session.user?.email ?? null}
             accountReady={session.status !== 'loading'}
+            isAdmin={isAdmin}
+            onOpenBillingAdmin={() => navigate(billingAdminHash())}
           />
         </div>
       ) : gated.kind === 'bots' ? (
@@ -4795,14 +4810,14 @@ function Shell() {
             </nav>
             <div className="spacer" />
             <div className="topbar-tools">
-              {isWebAdmin && (
+              {isAdmin && (
                 <button
                   type="button"
                   className="btn-ghost"
                   onClick={() => navigate(billingAdminHash())}
-                  title="打开 Web 端费率管理后台"
+                  title="打开计费与账单管理后台"
                 >
-                  费率后台
+                  计费与账单
                 </button>
               )}
               <BalanceBadge
@@ -4841,14 +4856,14 @@ function Shell() {
             </nav>
             <div className="spacer" />
             <div className="topbar-tools">
-              {isWebAdmin && (
+              {isAdmin && (
                 <button
                   type="button"
                   className="btn-ghost"
                   onClick={() => navigate(billingAdminHash())}
-                  title="打开 Web 端费率管理后台"
+                  title="打开计费与账单管理后台"
                 >
-                  费率后台
+                  计费与账单
                 </button>
               )}
               <BalanceBadge
@@ -4867,7 +4882,7 @@ function Shell() {
                 setToast(m)
                 window.setTimeout(() => setToast(''), 3000)
               }}
-              onOpenSettings={() => changeView('settings', { settingsSection: 'knowledge' })}
+              onOpenSettings={isAdmin ? () => changeView('settings', { settingsSection: 'knowledge' }) : undefined}
             />
           </div>
         </div>
@@ -4882,7 +4897,7 @@ function Shell() {
                 /
               </span>
               <span className="crumb crumb-view" aria-current="page">
-                费率管理后台
+                计费与账单管理
               </span>
             </nav>
             <div className="spacer" />
@@ -4898,28 +4913,34 @@ function Shell() {
             </div>
           </header>
           <div className="app-main">
-            {isWebAdmin ? (
-              <AdminPricePanel />
+            {session.status === 'loading' ? (
+              <div className="bp-guard-page">
+                <div className="bp-state-box">正在验证管理员权限…</div>
+              </div>
+            ) : isAdmin ? (
+              <BillingAdminConsole />
             ) : (
-              <div style={{ padding: '48px 24px', maxWidth: 520, margin: '0 auto', textAlign: 'center' }}>
-                <h2 style={{ marginBottom: 12 }}>无访问权限</h2>
-                <p style={{ color: 'var(--muted, #888)', marginBottom: 24, lineHeight: 1.6 }}>
-                  {isDesktop
-                    ? '费率管理后台仅限 Web 端计费管理员访问，桌面端暂不开放此入口。'
-                    : session.status === 'authenticated'
-                      ? '当前账号不是计费管理员，无法访问费率管理后台。'
-                      : '请先使用 Web 端计费管理员账号登录。'}
-                </p>
-                <div style={{ display: 'flex', gap: 12, justifyContent: 'center' }}>
-                  <button type="button" className="btn" onClick={replaceWithHub}>
-                    返回项目大厅
-                  </button>
-                  {!isDesktop && session.status !== 'authenticated' && (
-                    <button type="button" className="btn-primary" onClick={() => navigate(accountHash())}>
-                      前往登录
+              <div className="bp-guard-page" data-billing-admin-forbidden>
+                <section className="bp-guard-card" role="region" aria-labelledby="billing-admin-guard-title">
+                  <h2 id="billing-admin-guard-title" className="bp-guard-title">
+                    仅管理员可访问计费与账单管理
+                  </h2>
+                  <p className="bp-guard-desc">
+                    {session.status === 'authenticated'
+                      ? '当前账号为普通会员，无法查看或修改全平台定价、消费账单与支付订单。个人余额与消费明细可在顶部账户中心查看。'
+                      : '请先使用管理员账号登录后访问计费与账单管理后台。'}
+                  </p>
+                  <div className="bp-guard-actions">
+                    <button type="button" className="bp-btn bp-btn-primary" onClick={replaceWithHub}>
+                      返回创作
                     </button>
-                  )}
-                </div>
+                    {session.status !== 'authenticated' && (
+                      <button type="button" className="bp-btn" onClick={() => navigate(accountHash())}>
+                        前往登录
+                      </button>
+                    )}
+                  </div>
+                </section>
               </div>
             )}
           </div>
@@ -4946,7 +4967,16 @@ function Shell() {
         onNavigate={changeView}
         onReturnHub={replaceWithHub}
         onOpenGlobal={(hash) => navigate(hash)}
-        activeGlobal={route.kind === 'knowledge' ? knowledgeHash() : route.kind === 'bots' ? botsHash() : ''}
+        activeGlobal={
+          route.kind === 'knowledge'
+            ? knowledgeHash()
+            : route.kind === 'bots'
+              ? botsHash()
+              : route.kind === 'billing-admin'
+                ? billingAdminHash()
+                : ''
+        }
+        isAdmin={isAdmin}
         projectSlot={
           <ProjectMenu
             currentProjectName={projectName}
@@ -4965,19 +4995,19 @@ function Shell() {
         }
         globalTools={
           <>
-            {hasKey === false && (
+            {isAdmin && hasKey === false && (
               <span className="warn-chip" title="未在 ~/.canghe-skills/.env 找到 ARK_API_KEY">
                 未配置密钥
               </span>
             )}
-            {isWebAdmin && (
+            {isAdmin && (
               <button
                 type="button"
                 className="btn-ghost"
                 onClick={() => navigate(billingAdminHash())}
-                title="打开 Web 端费率管理后台"
+                title="打开计费与账单管理后台"
               >
-                费率后台
+                计费与账单
               </button>
             )}
             <BalanceBadge
@@ -4994,7 +5024,10 @@ function Shell() {
         counts={{ assets: designSheetCount + characters.length }}
         collapsed={railCollapsed}
         onToggleCollapsed={toggleRail}
-        hiddenViews={studioEnabled ? [] : ['creative']}
+        hiddenViews={[
+          ...(studioEnabled ? [] : (['creative'] as ViewId[])),
+          ...(!isAdmin ? (['settings'] as ViewId[]) : []),
+        ]}
         onIntent={(target) => {
           // 只关心创意入口：其它视图是亚毫秒的组件替换，没有可预热的成本
           if (target === 'creative') setStudioIntent(true)
@@ -5023,6 +5056,11 @@ function Shell() {
           <Settings
             currentProjectName={projectName}
             initialSection={settingsInitialSection}
+            isAdmin={isAdmin}
+            authLoading={session.status === 'loading'}
+            isAuthenticated={session.status === 'authenticated'}
+            onBackToCreate={() => changeView('board')}
+            onOpenAccount={() => navigate(accountHash())}
             onSaved={reloadSettings}
             onProjectsDeleted={applyProjectDeletion}
             toast={(m) => {

@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react'
-import { LogIn, Search, Sparkles, UserRound } from 'lucide-react'
+import { LogIn, Receipt, Search, Sparkles, UserRound } from 'lucide-react'
 import type { ProjectSummary } from '../api'
 import ProjectMenu from '../project/ProjectMenu'
 import NewProjectDialog from '../project/NewProjectDialog'
@@ -21,6 +21,10 @@ export type ProjectHubProps = {
   accountEmail: string | null
   /** 会话是否已确定；未知时按钮禁用，避免「登录」闪一下就变成邮箱 */
   accountReady: boolean
+  /** 管理员标识：仅管理员可见「计费与账单」入口 */
+  isAdmin?: boolean
+  /** 打开管理员计费与账单后台 */
+  onOpenBillingAdmin?: () => void
 }
 
 /**
@@ -39,6 +43,8 @@ export default function ProjectHub({
   onOpenAccount,
   accountEmail,
   accountReady,
+  isAdmin = false,
+  onOpenBillingAdmin,
 }: ProjectHubProps) {
   const [query, setQuery] = useState('')
   const [creating, setCreating] = useState(false)
@@ -100,6 +106,18 @@ export default function ProjectHub({
           onDeleted={onDeleted}
           variant="bar"
         />
+        {isAdmin && onOpenBillingAdmin && (
+          <button
+            type="button"
+            className="hub-account"
+            data-hub-billing-admin
+            onClick={onOpenBillingAdmin}
+            title="打开计费与账单管理后台"
+          >
+            <Receipt size={14} aria-hidden />
+            <span>计费与账单</span>
+          </button>
+        )}
         {/*
          * 账号入口。账号是跨项目身份，所以它在大厅而不是项目侧栏；
          * 会话未知时禁用而不是显示「登录」——否则已登录用户每次冷启动

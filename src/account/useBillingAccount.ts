@@ -15,6 +15,7 @@ import {
   fetchLedger,
   fetchRechargePacks,
   fetchReconciliationReport,
+  isBillingAdmin,
   loginBilling,
   logoutBilling,
   patchBillingSettingsAdmin,
@@ -28,6 +29,20 @@ import {
   type EmailStatus,
   type RechargePack,
 } from '../billingApi'
+import { formatCredits } from './format'
+
+/** 站内收款码弹窗承载的待支付订单 */
+export type ActivePaymentOrder = {
+  orderId: string
+  packId: string
+  packTitle: string
+  amountCny: number
+  credits: number
+  urlQrcode: string
+  url?: string
+  checking?: boolean
+  timedOut?: boolean
+}
 
 /** 一条流水（服务端已把 micro 换算成 credits） */
 export type LedgerRow = {
@@ -68,18 +83,36 @@ export function useBillingAccount({ toast }: { toast: (message: string) => void 
   const [emailStatus, setEmailStatus] = useState<EmailStatus | null>(null)
   const [busy, setBusy] = useState<AccountAction>(null)
   const [payingPackId, setPayingPackId] = useState<string | null>(null)
+  const [activePaymentOrder, setActivePaymentOrder] = useState<ActivePaymentOrder | null>(null)
   const [loading, setLoading] = useState(true)
   /** 静默刷新失败时保留原因：否则档位/流水会静默变空，用户无从判断 */
   const [loadError, setLoadError] = useState<string | null>(null)
 
   /** 轮询代次：取消支付或离开页面时自增，让旧循环自然退出 */
   const pollGen = useRef(0)
+  // 同步镜像当前收款码订单，确保手动查单与 3 秒自动轮询互斥不重复入账提示
+  const activeOrderRef = useRef<ActivePaymentOrder | null>(null)
+  const checkingPaymentRef = useRef(false)
   // toast 多为内联箭头函数，每次渲染都变；用 ref 固定避免所有回调反复重建
   const toastRef = useRef(toast)
   toastRef.current = toast
   // 供回调读取当前动作，避免把 busy 写进依赖导致回调抖动
   const busyRef = useRef<AccountAction>(null)
   busyRef.current = busy
+
+  const updateActivePaymentOrder = useCallback(
+    (
+      next:
+        | ActivePaymentOrder
+        | null
+        | ((prev: ActivePaymentOrder | null) => ActivePaymentOrder | null),
+    ) => {
+      const resolved = typeof next === 'function' ? next(activeOrderRef.current) : next
+      activeOrderRef.current = resolved
+      setActivePaymentOrder(resolved)
+    },
+    [],
+  )
 
   const refresh = useCallback(async (opts?: { silent?: boolean }) => {
     if (!opts?.silent) setBusy('refresh')
@@ -89,6 +122,9 @@ export function useBillingAccount({ toast }: { toast: (message: string) => void 
       setWallet(me.wallet || null)
       if (!me.user) {
         // 登出后清空上一账号的残留：否则档位、流水、管理员面板会留在未登录界面
+        pollGen.current += 1
+        updateActivePaymentOrder(null)
+        setPayingPackId(null)
         setPacks([])
         setLedger([])
         setAdminSettings(null)
@@ -101,7 +137,7 @@ export function useBillingAccount({ toast }: { toast: (message: string) => void 
       setPacks(nextPacks)
       setLedger(nextLedger.entries as LedgerRow[])
       setLoadError(null)
-      if (me.user.is_admin) {
+      if (isBillingAdmin(me.user)) {
         const [adm, rec, mail] = await Promise.all([
           fetchBillingSettingsAdmin(),
           fetchReconciliationReport().catch(() => null),
@@ -120,7 +156,7 @@ export function useBillingAccount({ toast }: { toast: (message: string) => void 
       if (!opts?.silent) setBusy(null)
       setLoading(false)
     }
-  }, [])
+  }, [updateActivePaymentOrder])
 
   useEffect(() => {
     void refresh({ silent: true })
@@ -208,22 +244,73 @@ export function useBillingAccount({ toast }: { toast: (message: string) => void 
     }
   }, [user])
 
+  const handleOrderPaid = useCallback(
+    async (reportedCredits: number | undefined, fallbackCredits: number) => {
+      pollGen.current += 1
+      updateActivePaymentOrder(null)
+      setPayingPackId(null)
+      setBusy((prev) => (prev === 'recharge' ? null : prev))
+      await refresh({ silent: true })
+      const credited =
+        typeof reportedCredits === 'number' && Number.isFinite(reportedCredits) && reportedCredits > 0
+          ? reportedCredits
+          : fallbackCredits
+      toastRef.current(
+        credited > 0 ? `充值成功，已到账 +${formatCredits(credited)} 积分` : '充值成功，余额已刷新',
+      )
+    },
+    [refresh, updateActivePaymentOrder],
+  )
+
+  const handleOrderClosed = useCallback(() => {
+    pollGen.current += 1
+    updateActivePaymentOrder(null)
+    setPayingPackId(null)
+    setBusy((prev) => (prev === 'recharge' ? null : prev))
+    toastRef.current('订单已关闭或失败，请重新发起充值')
+  }, [updateActivePaymentOrder])
+
   /**
-   * 发起充值：打开支付页并轮询到账。
-   * 轮询最长 120 秒，用户可取消（cancelPay）或离开页面立即失效。
+   * 发起充值：优先在站内弹出收款码弹窗并每 3 秒轮询到账；
+   * 若渠道未返回 url_qrcode 但返回了支付页 url，再降级新窗口打开。
+   * 轮询最长 120 秒，用户可关闭弹窗 / 取消（cancelPay）或离开页面立即失效。
    */
   const pay = useCallback(
     async (pack: RechargePack) => {
       if (busyRef.current) return
       setBusy('recharge')
       setPayingPackId(pack.id)
+      updateActivePaymentOrder(null)
       const pollId = ++pollGen.current
       try {
         const order = await startRecharge(pack.id)
-        const url = order.url_qrcode || order.url
-        if (url) window.open(url, '_blank', 'noopener')
-        toastRef.current('已打开支付页，到账后自动更新余额')
+        if (pollGen.current !== pollId) return
+
         const tradeId = order.trade_order_id
+        const expectedCredits =
+          typeof order.credits === 'number' && Number.isFinite(order.credits) && order.credits > 0
+            ? order.credits
+            : pack.credits_total
+
+        if (order.url_qrcode) {
+          updateActivePaymentOrder({
+            orderId: tradeId,
+            packId: pack.id,
+            packTitle: pack.title,
+            amountCny: pack.price_cny,
+            credits: expectedCredits,
+            urlQrcode: order.url_qrcode,
+            url: order.url || undefined,
+            checking: false,
+            timedOut: false,
+          })
+        } else if (order.url) {
+          window.open(order.url, '_blank', 'noopener')
+          toastRef.current('已打开支付页，到账后自动更新余额')
+        } else {
+          toastRef.current('支付订单已创建，正在等待到账')
+        }
+
         const deadline = Date.now() + 120_000
         while (Date.now() < deadline) {
           if (pollGen.current !== pollId) return
@@ -231,20 +318,28 @@ export function useBillingAccount({ toast }: { toast: (message: string) => void 
           if (pollGen.current !== pollId) return
           try {
             const st = await fetchRechargeOrderStatus(tradeId)
+            if (pollGen.current !== pollId) return
             if (st.status === 'paid') {
-              await refresh({ silent: true })
-              toastRef.current('充值已到账')
+              await handleOrderPaid(st.credits, expectedCredits)
               return
             }
             if (st.status === 'failed' || st.status === 'closed') {
-              toastRef.current('订单已关闭或失败，请重新发起充值')
+              handleOrderClosed()
               return
             }
           } catch {
             /* 轮询忽略瞬时网络错误，等下一次 */
           }
         }
-        toastRef.current('仍未检测到入账，请确认支付完成或联系管理员查看虎皮椒回调')
+        if (pollGen.current !== pollId) return
+        if (activeOrderRef.current?.orderId === tradeId) {
+          updateActivePaymentOrder((prev) =>
+            prev && prev.orderId === tradeId ? { ...prev, timedOut: true } : prev,
+          )
+          toastRef.current('自动轮询已暂停，如已完成支付可点击「立即查询」或刷新余额')
+        } else {
+          toastRef.current('仍未检测到入账，请确认支付完成或联系管理员查看虎皮椒回调')
+        }
       } catch (e) {
         toastRef.current((e as Error).message)
       } finally {
@@ -255,15 +350,52 @@ export function useBillingAccount({ toast }: { toast: (message: string) => void 
         }
       }
     },
-    [refresh],
+    [handleOrderClosed, handleOrderPaid, updateActivePaymentOrder],
   )
+
+  const closePaymentOrder = useCallback(() => {
+    pollGen.current += 1
+    updateActivePaymentOrder(null)
+    setPayingPackId(null)
+    setBusy((prev) => (prev === 'recharge' ? null : prev))
+  }, [updateActivePaymentOrder])
+
+  const checkPaymentOrderNow = useCallback(async () => {
+    const order = activeOrderRef.current
+    if (!order || checkingPaymentRef.current) return
+    checkingPaymentRef.current = true
+    updateActivePaymentOrder((prev) =>
+      prev && prev.orderId === order.orderId ? { ...prev, checking: true } : prev,
+    )
+    try {
+      const st = await fetchRechargeOrderStatus(order.orderId)
+      if (!activeOrderRef.current || activeOrderRef.current.orderId !== order.orderId) return
+      if (st.status === 'paid') {
+        await handleOrderPaid(st.credits, order.credits)
+        return
+      }
+      if (st.status === 'failed' || st.status === 'closed') {
+        handleOrderClosed()
+        return
+      }
+      toastRef.current('暂未检测到支付入账，请确认支付完成后稍候再试')
+    } catch (e) {
+      toastRef.current((e as Error).message || '查询支付状态失败，请稍后重试')
+    } finally {
+      checkingPaymentRef.current = false
+      updateActivePaymentOrder((prev) =>
+        prev && prev.orderId === order.orderId ? { ...prev, checking: false } : prev,
+      )
+    }
+  }, [handleOrderClosed, handleOrderPaid, updateActivePaymentOrder])
 
   const cancelPay = useCallback(() => {
     pollGen.current += 1
+    updateActivePaymentOrder(null)
     setPayingPackId(null)
-    setBusy(null)
+    setBusy((prev) => (prev === 'recharge' ? null : prev))
     toastRef.current('已停止等待，若已完成支付可点刷新余额')
-  }, [])
+  }, [updateActivePaymentOrder])
 
   /** 管理员字段写入：统一处理错误，避免 onChange 抛未捕获 Promise */
   const patchAdmin = useCallback(async (patch: AdminSettings) => {
@@ -310,6 +442,7 @@ export function useBillingAccount({ toast }: { toast: (message: string) => void 
     emailStatus,
     busy,
     payingPackId,
+    activePaymentOrder,
     loading,
     loadError,
     refresh,
@@ -320,6 +453,8 @@ export function useBillingAccount({ toast }: { toast: (message: string) => void 
     sendTest,
     pay,
     cancelPay,
+    closePaymentOrder,
+    checkPaymentOrderNow,
     patchAdmin,
     refreshEmailStatus,
     refreshReconcile,

@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
 export function initBilling(appRoot: string): void
+export function ensureBillingInit(appRoot?: string): void
 export function handleBillingHttp(
   req: IncomingMessage,
   res: ServerResponse,

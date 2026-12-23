@@ -888,9 +888,621 @@
 @media (prefers-reduced-motion: reduce) {
   .bp-btn,
   .bp-tab,
+  .bp-console-tab,
   .bp-switch,
   .bp-switch-thumb,
   .bp-table tbody tr {
     transition: none;
   }
+  .bp-spin {
+    animation: none;
+  }
+}
+
+/* ==========================================================================
+   权限拦截引导卡片（系统设置 / 管理员后台通用，严格使用语义 Token）
+   ========================================================================== */
+
+.bp-guard-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-5);
+  background: var(--bg);
+}
+
+.bp-guard-card {
+  width: 100%;
+  max-width: 460px;
+  padding: 28px 26px;
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+}
+
+.bp-guard-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--r-full);
+  background: var(--warn-dim);
+  color: var(--warn);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bp-guard-title {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.bp-guard-desc {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.65;
+  color: var(--text-2);
+}
+
+.bp-guard-actions {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* ==========================================================================
+   管理员「计费与账单管理」统一控制台（4 Tab + KPI 汇总卡 + 明细表 + 分页）
+   ========================================================================== */
+
+.bp-console {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--fs-md);
+}
+
+.bp-console-head {
+  padding: 0 var(--sp-5);
+  background: var(--chrome-2);
+  border-bottom: 1px solid var(--chrome-line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  flex-wrap: wrap;
+}
+
+.bp-console-head-left {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.bp-console-title {
+  margin: 0;
+  padding: 12px 0;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.bp-console-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.bp-console-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 13px 14px 11px;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+
+.bp-console-tab:hover {
+  color: var(--text);
+}
+
+.bp-console-tab:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-radius: var(--r-sm);
+}
+
+.bp-console-tab[aria-selected='true'] {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+
+.bp-console-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.bp-root.is-embedded .bp-header {
+  height: auto;
+  min-height: 44px;
+  padding: 8px 24px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+
+/* 等宽 KPI 汇总卡网格 */
+.bp-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5) var(--sp-2);
+}
+
+@media (max-width: 960px) {
+  .bp-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.bp-kpi-card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.bp-kpi-label {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.bp-kpi-value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bp-kpi-value.is-accent {
+  color: var(--accent);
+}
+
+.bp-kpi-value.is-ok {
+  color: var(--ok);
+}
+
+.bp-kpi-value.is-warn {
+  color: var(--warn);
+}
+
+.bp-kpi-value.is-danger {
+  color: var(--danger);
+}
+
+.bp-kpi-sub {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 筛选条与筛选标签 */
+.bp-filter-bar {
+  padding: var(--sp-3) var(--sp-5);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.bp-filter-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.bp-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--r-full);
+  background: var(--accent-dim);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+
+.bp-filter-chip-close {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
+/* 单元格多行排版与等宽字符 */
+.bp-cell-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bp-cell-primary {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text);
+  line-height: 1.35;
+}
+
+.bp-cell-sub {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  line-height: 1.25;
+}
+
+.bp-cell-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+
+.bp-cell-nowrap {
+  white-space: nowrap;
+}
+
+.bp-cell-ellipsis {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 状态与角色语义徽标 */
+.bp-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--r-full);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.bp-status-pill.is-ok {
+  background: var(--ok-dim);
+  color: var(--ok);
+}
+
+.bp-status-pill.is-warn {
+  background: var(--warn-dim);
+  color: var(--warn);
+}
+
+.bp-status-pill.is-danger {
+  background: var(--danger-dim);
+  color: var(--danger);
+}
+
+.bp-status-pill.is-accent {
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+.bp-status-pill.is-muted {
+  background: var(--bg-2);
+  border: 1px solid var(--line-2);
+  color: var(--muted);
+}
+
+.bp-role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--r-full);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.bp-role-pill.is-admin {
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+.bp-role-pill.is-member {
+  background: var(--bg-2);
+  border: 1px solid var(--line-2);
+  color: var(--text-2);
+}
+
+/* 分页器 */
+.bp-pagination {
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--panel-2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.bp-pagination-info {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.bp-pagination-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+@keyframes bp-rotate {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.bp-spin {
+  animation: bp-rotate 0.85s linear infinite;
+}
+
+/* ==========================================================================
+   站内收款码支付弹窗（复用 ChatGPT Dark / Light 双主题语义 Token）
+   ========================================================================== */
+
+.bp-pay-overlay {
+  z-index: var(--z-modal, 60);
+}
+
+.bp-pay-modal {
+  width: 400px;
+  max-width: 100%;
+  border-radius: var(--r-lg);
+}
+
+.bp-pay-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent);
+}
+
+.bp-pay-body {
+  align-items: center;
+  gap: 14px;
+  padding: 18px 20px 16px;
+}
+
+.bp-pay-summary {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+}
+
+.bp-pay-pack {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.bp-pay-pack-title {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bp-pay-credits {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-xs);
+  color: var(--ok);
+  font-weight: 500;
+}
+
+.bp-pay-amount {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.bp-pay-amount-currency {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text-2);
+  margin-right: 2px;
+}
+
+.bp-pay-qr-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+/* 收款码容器始终保持纯白底与留白，保证暗色与亮色主题下的扫码识别率 */
+.bp-pay-qr-frame {
+  width: 224px;
+  height: 224px;
+  padding: 14px;
+  border-radius: var(--r-lg);
+  background: #ffffff;
+  border: 1px solid var(--line-2);
+  box-shadow: var(--shadow-node);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bp-pay-qr-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.bp-pay-qr-fallback {
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  color: #5d5d5d;
+  text-align: center;
+  padding: 8px;
+}
+
+.bp-pay-scan-tip {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  text-align: center;
+}
+
+.bp-pay-poll-status {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  background: var(--accent-dim);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  text-align: center;
+}
+
+.bp-pay-poll-status.is-paused {
+  background: var(--warn-dim);
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.bp-pay-order-id {
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bp-pay-footer {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 14px 20px 16px;
+}
+
+.bp-pay-check-btn {
+  width: 100%;
+  height: 36px;
+  font-size: var(--fs-sm);
+}
+
+.bp-pay-ext-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  text-decoration: none;
+  padding: 2px 4px;
+  border-radius: var(--r-sm);
+  transition: color var(--dur-fast) var(--ease);
+}
+
+.bp-pay-ext-link:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.bp-pay-ext-link:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }

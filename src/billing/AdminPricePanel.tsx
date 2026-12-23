@@ -219,9 +219,11 @@ function buildAuditDiffs(before: PriceAuditSnapshot | null, after: PriceAuditSna
 
 export interface AdminPricePanelProps {
   className?: string;
+  /** 嵌入计费与账单控制台 Tab 内时隐藏重复的主标题，仅保留热生效标记与操作条 */
+  embedded?: boolean;
 }
 
-export const AdminPricePanel: React.FC<AdminPricePanelProps> = ({ className }) => {
+export const AdminPricePanel: React.FC<AdminPricePanelProps> = ({ className, embedded = false }) => {
   const [rules, setRules] = useState<PriceRule[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -523,12 +525,12 @@ export const AdminPricePanel: React.FC<AdminPricePanelProps> = ({ className }) =
 
   if (forbidden) {
     return (
-      <div className={`bp-root ${className ?? ''}`}>
+      <div className={`bp-root ${embedded ? 'is-embedded' : ''} ${className ?? ''}`.trim()}>
         <div className="bp-state-box">
           <ShieldAlert size={36} color="var(--danger)" />
-          <div className="bp-state-title">无权访问管理员费率后台</div>
+          <div className="bp-state-title">无权访问计费与定价设置</div>
           <div className="bp-state-desc">
-            费率与计费管理仅对 Web 端管理员账号开放。请使用管理员账号登录后重试。
+            计费定价规则管理仅对平台管理员开放，请使用管理员账号登录后重试。
           </div>
         </div>
       </div>
@@ -556,11 +558,11 @@ export const AdminPricePanel: React.FC<AdminPricePanelProps> = ({ className }) =
   const previewFinalFmt = formatCurrencyMicro(previewFinalUnit);
 
   return (
-    <div className={`bp-root ${className ?? ''}`}>
+    <div className={`bp-root ${embedded ? 'is-embedded' : ''} ${className ?? ''}`.trim()}>
       {/* 顶部上下文带 */}
       <header className="bp-header">
         <div className="bp-header-left">
-          <h1 className="bp-title">费率与计费管理</h1>
+          {!embedded && <h1 className="bp-title">费率与计费管理</h1>}
           <span className="bp-hot-badge">
             <span className="bp-hot-dot" />
             保存即免重启热生效

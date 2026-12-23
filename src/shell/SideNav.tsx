@@ -1,6 +1,11 @@
 import type { ReactNode } from 'react'
 import { ChevronLeft, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
-import { GLOBAL_NAV_ITEMS, NAV_GROUPS, NAV_ITEMS, type ViewId } from './nav'
+import {
+  getVisibleGlobalNavItems,
+  getVisibleNavItems,
+  NAV_GROUPS,
+  type ViewId,
+} from './nav'
 
 export type SideNavProps = {
   view: ViewId
@@ -31,6 +36,8 @@ export type SideNavProps = {
   onOpenGlobal?: (hash: string) => void
   /** 当前是否停在某个全局页；用于高亮（项目视图下为空） */
   activeGlobal?: string
+  /** 当前用户是否为管理员；非管理员彻底隐藏系统设置与计费管理后台入口 */
+  isAdmin?: boolean
 }
 
 /**
@@ -53,7 +60,11 @@ export default function SideNav({
   onIntent,
   onOpenGlobal,
   activeGlobal = '',
+  isAdmin = false,
 }: SideNavProps) {
+  const visibleNavItems = getVisibleNavItems({ isAdmin, hiddenViews })
+  const visibleGlobalItems = getVisibleGlobalNavItems({ isAdmin })
+
   return (
     <aside className="rail" data-collapsed={collapsed ? 'true' : 'false'} aria-label="项目导航">
       <div className="rail-head">
@@ -72,7 +83,7 @@ export default function SideNav({
 
       <nav className="rail-nav viewtabs" aria-label="项目视图">
         {NAV_GROUPS.map((group) => {
-          const items = NAV_ITEMS.filter((i) => i.group === group.id && !hiddenViews.includes(i.id))
+          const items = visibleNavItems.filter((i) => i.group === group.id)
           if (!items.length) return null
           return (
             <div className="rail-group" role="group" aria-label={group.label} key={group.id}>
@@ -107,12 +118,12 @@ export default function SideNav({
             </div>
           )
         })}
-        {onOpenGlobal && GLOBAL_NAV_ITEMS.length ? (
+        {onOpenGlobal && visibleGlobalItems.length ? (
           <div className="rail-group" role="group" aria-label="全局" key="global">
             <div className="rail-group-title" aria-hidden>
               全局
             </div>
-            {GLOBAL_NAV_ITEMS.map((item) => {
+            {visibleGlobalItems.map((item) => {
               const Icon = item.icon
               const active = item.hash === activeGlobal
               return (

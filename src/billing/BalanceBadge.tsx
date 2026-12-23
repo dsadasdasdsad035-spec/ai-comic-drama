@@ -14,10 +14,15 @@ export interface UserWalletSummary {
 
 export interface AuthMeResponse {
   ok?: boolean
+  role?: 'admin' | 'member' | string
+  isAdmin?: boolean
+  is_admin?: boolean
   user?: {
-    id: string
+    id: string | number
     email?: string
     email_verified?: boolean
+    role?: 'admin' | 'member' | string
+    isAdmin?: boolean
     is_admin?: boolean
   } | null
   wallet?: UserWalletSummary | null

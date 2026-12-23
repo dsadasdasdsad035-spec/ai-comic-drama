@@ -2,6 +2,7 @@
 export const CREDIT_MICRO = 1_000_000
 
 export const DEFAULT_RECHARGE_PACKS = [
+  { id: 'mini', title: '0.1元体验包', price_cny: 0.1, credits_total: 0.14, credits_bonus: 0, enabled: true },
   { id: 'starter', title: '体验包', price_cny: 72.5, credits_total: 100, credits_bonus: 0, enabled: true },
   { id: 'standard', title: '标准包', price_cny: 181.25, credits_total: 260, credits_bonus: 10, enabled: true },
   { id: 'pro', title: '专业包', price_cny: 362.5, credits_total: 550, credits_bonus: 50, enabled: true },

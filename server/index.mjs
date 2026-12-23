@@ -91,6 +91,7 @@ const {
   listStudioModels,
   listStudioRoutes,
   onSettingsChanged,
+  requireAdminAccess,
   runServerShutdownTasks,
   runServerStartupTasks,
   serveFile,
@@ -673,15 +674,18 @@ const server = http.createServer((req, res) => {
       return
     }
     if (req.method === 'POST') {
-      // 处理函数是同步的：读 body 走 readBody 的 Promise，不能直接 await
-      readBody(req)
-        .then(async (body) => {
+      // 修改全局创意宿主开关属于系统级设置，仅管理员可操作
+      Promise.resolve(requireAdminAccess(req, res, ROOT))
+        .then(async (admin) => {
+          if (!admin) return
+          const body = await readBody(req)
           const enabled = setStudioEnabled(body?.enabled)
           // 关掉就立刻停宿主；打开不在请求里拉起，避免把「点开关」变成一次长启动
           if (!enabled) await creativeHost?.stop()
           res.end(JSON.stringify({ ok: true, enabled }))
         })
         .catch((e) => {
+          if (res.writableEnded) return
           res.statusCode = 400
           res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
         })

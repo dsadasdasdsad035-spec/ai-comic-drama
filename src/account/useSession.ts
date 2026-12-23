@@ -11,12 +11,20 @@
  *   「后端挂了」渲染成「请登录」。
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { fetchAuthMe, type BillingUser } from '../billingApi'
+import {
+  fetchAuthMe,
+  isBillingAdmin,
+  normalizeBillingUser,
+  type BillingUser,
+  type BillingUserRole,
+} from '../billingApi'
 
 export type SessionStatus = 'loading' | 'anonymous' | 'authenticated'
 
 export type Session = {
   user: BillingUser | null
+  role: BillingUserRole
+  isAdmin: boolean
   status: SessionStatus
   /** 计费开关；未知时按 false 处理（等于不拦，与服务端 skipBilling 一致） */
   billingEnabled: boolean
@@ -45,9 +53,10 @@ export function useSession(): Session {
     try {
       const me = await fetchAuthMe()
       if (!aliveRef.current) return
-      setUserState(me.user ?? null)
+      const normalized = normalizeBillingUser(me.user, me as unknown as Record<string, unknown>)
+      setUserState(normalized)
       setBillingEnabled(Boolean(me.billingEnabled))
-      setStatus(me.user ? 'authenticated' : 'anonymous')
+      setStatus(normalized ? 'authenticated' : 'anonymous')
       setError(null)
     } catch (e) {
       if (!aliveRef.current) return
@@ -62,9 +71,13 @@ export function useSession(): Session {
   }, [refresh])
 
   const setUser = useCallback((next: BillingUser | null) => {
-    setUserState(next)
-    setStatus(next ? 'authenticated' : 'anonymous')
+    const normalized = next ? normalizeBillingUser(next) : null
+    setUserState(normalized)
+    setStatus(normalized ? 'authenticated' : 'anonymous')
   }, [])
 
-  return { user, status, billingEnabled, error, refresh, setUser }
+  const isAdmin = isBillingAdmin(user)
+  const role: BillingUserRole = isAdmin ? 'admin' : 'member'
+
+  return { user, role, isAdmin, status, billingEnabled, error, refresh, setUser }
 }
