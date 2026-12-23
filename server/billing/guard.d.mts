@@ -31,7 +31,21 @@ export function guardApimartText(args: {
   model: string
   body: Record<string, unknown>
 }): ApimartBillingCtx
-export function finalizeApimartText(ctx: ApimartBillingCtx | null | undefined, usage: unknown): void
+export type UpstreamSettlementMeta = {
+  response?: unknown
+  upstream?: unknown
+  taskData?: unknown
+  taskDatas?: unknown[]
+  costMeta?: unknown
+  usage?: unknown
+  headers?: unknown
+}
+
+export function finalizeApimartText(
+  ctx: ApimartBillingCtx | null | undefined,
+  usage: unknown,
+  upstreamMeta?: UpstreamSettlementMeta | null,
+): void
 export function guardApimartImage(args: {
   provider?: { apiKey?: string; kind?: string }
   req: IncomingMessage
@@ -41,7 +55,10 @@ export function guardApimartImage(args: {
 }): ApimartBillingCtx
 export function finalizeApimartImage(
   ctx: ApimartBillingCtx | null | undefined,
-  actualCreditsOrOpts?: number | { produced?: number; actualCredits?: number | null } | null,
+  actualCreditsOrOpts?:
+    | number
+    | ({ produced?: number; actualCredits?: number | null } & UpstreamSettlementMeta)
+    | null,
 ): void
 export function guardApimartVideo(args: {
   provider?: { apiKey?: string; kind?: string }
@@ -51,7 +68,13 @@ export function guardApimartVideo(args: {
   res?: string
   projectId?: string
 }): ApimartBillingCtx
-export function finalizeApimartVideo(ctx: ApimartBillingCtx | null | undefined, actualCredits?: number | null): void
+export function finalizeApimartVideo(
+  ctx: ApimartBillingCtx | null | undefined,
+  actualCreditsOrOpts?:
+    | number
+    | ({ actualCredits?: number | null } & UpstreamSettlementMeta)
+    | null,
+): void
 export function guardApimartAudio(args: {
   provider?: { apiKey?: string; kind?: string }
   req: IncomingMessage
@@ -63,7 +86,7 @@ export function guardApimartAudio(args: {
 }): ApimartBillingCtx
 export function finalizeApimartAudio(
   ctx: ApimartBillingCtx | null | undefined,
-  usageOrChars?: number | { chars?: number } | null,
+  usageOrChars?: number | ({ chars?: number } & UpstreamSettlementMeta) | null,
 ): void
 export function guardApimartMusic(args: {
   provider?: { apiKey?: string; kind?: string }
@@ -75,7 +98,10 @@ export function guardApimartMusic(args: {
 }): ApimartBillingCtx
 export function finalizeApimartMusic(
   ctx: ApimartBillingCtx | null | undefined,
-  actualCreditsOrOpts?: number | { count?: number; qty?: number; actualCredits?: number | null } | null,
+  actualCreditsOrOpts?:
+    | number
+    | ({ count?: number; qty?: number; actualCredits?: number | null } & UpstreamSettlementMeta)
+    | null,
 ): void
 export function releaseApimartHold(ctx: ApimartBillingCtx | null | undefined, reason?: string): void
 export function upstreamApimartBillingMessage(err: Error): BillingGuardError & { kind: string }

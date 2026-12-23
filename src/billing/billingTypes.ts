@@ -5,6 +5,7 @@ export type PriceMetric =
   | 'text_out'
   | 'image'
   | 'video_second'
+  | 'audio_char'
   | 'audio_kchar'
   | 'request';
 
@@ -22,15 +23,15 @@ export interface PriceRule {
   metric: PriceMetric;
   specKey: string;
   pricingMode: PricingMode;
-  /** 上游三方单价（微元，1 元 = 1,000,000 微元） */
+  /** 上游三方单价（微积分，1 Credit = 1,000,000 微积分） */
   upstreamUnitMicro: number;
-  /** 费率加成（例如 0.1 表示 +10%） */
+  /** 费率加成（例如 0.20 表示 +20%，即 1.20x） */
   markupRate: number;
-  /** 固定加价（微元，例如 100000 表示 +¥0.10） */
+  /** 固定加价（微积分，例如 100000 表示 +0.10 Credits） */
   markupFixedMicro: number;
-  /** 用户最终单价（微元） */
+  /** 用户最终单价（微积分） */
   finalUnitMicro: number;
-  /** 平台单次/单位参考毛利（微元） */
+  /** 平台单次/单位参考毛利（微积分） */
   marginUnitMicro: number;
   enabled: boolean;
   note: string;
@@ -108,6 +109,40 @@ export interface PriceAuditLog {
   after: PriceAuditSnapshot | null;
   reason: string;
   createdAt: string;
+}
+
+/* ===== 管理员全局一键调价 / 恢复推荐模板类型 ===== */
+
+export interface BulkMarkupRequest {
+  /** 目标倍率（例如 1.20 表示 1.20x，即加价 20%） */
+  multiplier: number;
+  /** 可选加价百分比（例如 20 表示 +20%，未传时按 (multiplier - 1) * 100 推导） */
+  markupPct?: number;
+  /** 调价原因（选填，写入审计日志） */
+  reason?: string;
+}
+
+export interface BulkMarkupResponse {
+  ok: boolean;
+  updatedCount: number;
+  multiplier: number;
+  markupPct: number;
+  markupRate: number;
+  message: string;
+  rules?: PriceRule[];
+}
+
+export interface ResetRecommendedRequest {
+  reason?: string;
+}
+
+export interface ResetRecommendedResponse {
+  ok: boolean;
+  updatedCount: number;
+  createdCount?: number;
+  multiplier: number;
+  message: string;
+  rules?: PriceRule[];
 }
 
 /* ===== 用户余额与账单明细类型（供轨道 B / 双端统一复用） ===== */
@@ -316,7 +351,13 @@ export interface AdminUsersResponse {
 /* ===== 常量与枚举文案 ===== */
 
 export const MICRO_PER_YUAN = 1_000_000;
-export const TINY_AMOUNT_THRESHOLD_MICRO = 100; // ¥0.0001 = 100 微元
+export const MICRO_PER_CREDIT = 1_000_000;
+export const TINY_AMOUNT_THRESHOLD_MICRO = 100; // 0.0001 Credits / 元 = 100 微单位
+/** 参考换算：1 Credit ≈ ¥0.70（$1 = ¥7.00 = 10 Credits） */
+export const CNY_PER_CREDIT = 0.7;
+/** 亏损红线倍率：< 1.05x（加价率 < 5%）未覆盖支付手续费 */
+export const LOSS_REDLINE_MULTIPLIER = 1.05;
+export const LOSS_REDLINE_WARNING_TEXT = '低于 1.05x 亏损红线（未覆盖支付手续费）';
 
 export const CAPABILITY_LABELS: Record<PriceCapability, string> = {
   text: '文本',
@@ -345,6 +386,7 @@ export const METRIC_UNIT_LABELS: Record<PriceMetric, string> = {
   text_out: '1M tokens',
   image: '张',
   video_second: '秒',
+  audio_char: '字符',
   audio_kchar: '千字',
   request: '次',
 };
@@ -353,11 +395,29 @@ export const DEFAULT_METRIC_BY_CAPABILITY: Record<PriceCapability, PriceMetric> 
   text: 'text_in',
   image: 'image',
   video: 'video_second',
-  audio: 'audio_kchar',
+  audio: 'audio_char',
   vision: 'text_in',
 };
 
-/* ===== 微元 / 元 转换与格式化辅助函数 ===== */
+/* ===== 微积分 / Credits 与微元转换与格式化辅助函数 ===== */
+
+export function creditsToMicro(credits: number): number {
+  if (!Number.isFinite(credits)) return 0;
+  return Math.round(credits * MICRO_PER_CREDIT);
+}
+
+export function microToCredits(micro: number): number {
+  if (!Number.isFinite(micro)) return 0;
+  return micro / MICRO_PER_CREDIT;
+}
+
+/** 将微积分转为不带科学计数法的表单输入字符串（支持最小 0.000001 Credits） */
+export function microToCreditsInput(micro: number): string {
+  if (!Number.isFinite(micro) || micro === 0) return '0';
+  const credits = micro / MICRO_PER_CREDIT;
+  const fixed = credits.toFixed(6);
+  return fixed.replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
+}
 
 export function yuanToMicro(yuan: number): number {
   if (!Number.isFinite(yuan)) return 0;
@@ -375,16 +435,74 @@ export function microToYuan(micro: number): number {
 }
 
 export interface FormattedCurrency {
-  /** 主展示文案（满足常规 2 位 / 小额 4 位 / < ¥0.0001 规则） */
+  /** 主展示文案（满足常规 2 位 / 小额 4 位 / < 0.0001 规则） */
   text: string;
   /** 悬浮 title 展示的 6 位小数精确值 */
   exactTitle: string;
-  /** 是否触发极小额 < ¥0.0001 规则 */
+  /** 是否触发极小额 < 0.0001 规则 */
   isTiny: boolean;
 }
 
 /**
- * 财务金额格式化：
+ * Credits（积分）金额格式化：
+ * - 常规 2 位小数；存在更细精度（如 0.2925 / 0.00005）时自动保留 4 位或 6 位，避免单价失真；
+ * - 悬浮 title 提供 6 位小数精确 Credits 与人民币参考换算（1 Credit ≈ ¥0.70）。
+ */
+export function formatCreditsMicro(
+  micro: number,
+  opts?: {
+    decimals?: 2 | 4 | 6;
+    showSign?: boolean;
+    compactTiny?: boolean;
+    unitLabel?: string;
+  },
+): FormattedCurrency {
+  const safeMicro = Number.isFinite(micro) ? Math.round(micro) : 0;
+  const absMicro = Math.abs(safeMicro);
+  const absCredits = absMicro / MICRO_PER_CREDIT;
+  const sign = safeMicro < 0 ? '-' : opts?.showSign && safeMicro > 0 ? '+' : '';
+  const unitLabel = opts?.unitLabel ?? 'Credits';
+  const unitSuffix = unitLabel ? ` ${unitLabel}` : '';
+  const refCny = absCredits * CNY_PER_CREDIT;
+  const exactTitle = `${sign}${absCredits.toFixed(6)} Credits（参考 ≈ ¥${refCny.toFixed(4)}）`;
+
+  if (absMicro > 0 && absMicro < TINY_AMOUNT_THRESHOLD_MICRO) {
+    if (opts?.compactTiny) {
+      return {
+        text: `${sign}< 0.0001${unitSuffix}`,
+        exactTitle,
+        isTiny: true,
+      };
+    }
+    return {
+      text: `${sign}${absCredits.toFixed(6)}${unitSuffix}`,
+      exactTitle,
+      isTiny: true,
+    };
+  }
+
+  let decimals: number;
+  if (opts?.decimals != null) {
+    decimals = opts.decimals;
+  } else if (absMicro === 0) {
+    decimals = 2;
+  } else if (absMicro % 100 !== 0) {
+    decimals = 6;
+  } else if (absMicro % 10_000 !== 0) {
+    decimals = 4;
+  } else {
+    decimals = 2;
+  }
+
+  return {
+    text: `${sign}${absCredits.toFixed(decimals)}${unitSuffix}`,
+    exactTitle,
+    isTiny: false,
+  };
+}
+
+/**
+ * 财务金额格式化（人民币 ¥，供订单/既有控制台复用）：
  * - 常规保留 2 位小数；
  * - 小额（如 Token 费用）可指定 decimals=4，或绝对值 < ¥0.01 时自动保留 4 位小数；
  * - 非 0 且绝对值 < ¥0.0001（100 微元）时显示 `< ¥0.0001`，exactTitle 为 6 位小数精确值。
@@ -400,7 +518,6 @@ export function formatCurrencyMicro(
 ): FormattedCurrency {
   const safeMicro = Number.isFinite(micro) ? Math.round(micro) : 0;
   const absMicro = Math.abs(safeMicro);
-  const yuan = safeMicro / MICRO_PER_YUAN;
   const absYuan = absMicro / MICRO_PER_YUAN;
   const symbol = opts?.prefix ?? '¥';
   const sp = opts?.spaceAfterSymbol ? ' ' : '';
@@ -424,12 +541,49 @@ export function formatCurrencyMicro(
 }
 
 /**
- * 格式化费率加成展示，例如 0.1 -> "+0.10 费率 (+10%)"
+ * 计算规则的等效加价倍率（不受极小单价取整误差影响）：
+ * - rate_add: 1 + markupRate
+ * - fixed_add: upstream > 0 ? 1 + fixed / upstream : (fixed > 0 ? Infinity : 1)
+ * - hybrid: upstream > 0 ? 1 + markupRate + fixed / upstream : (fixed > 0 ? Infinity : 1 + markupRate)
+ */
+export function computeEffectiveMultiplier(
+  upstreamUnitMicro: number,
+  pricingMode: PricingMode,
+  markupRate: number,
+  markupFixedMicro: number,
+): number {
+  const upstream = Math.max(0, Number.isFinite(upstreamUnitMicro) ? upstreamUnitMicro : 0);
+  const rate = pricingMode === 'fixed_add' ? 0 : Math.max(0, Number.isFinite(markupRate) ? markupRate : 0);
+  const fixed = pricingMode === 'rate_add' ? 0 : Math.max(0, Number.isFinite(markupFixedMicro) ? markupFixedMicro : 0);
+
+  if (pricingMode === 'rate_add') {
+    return 1 + rate;
+  }
+  if (upstream <= 0) {
+    return fixed > 0 ? Number.POSITIVE_INFINITY : 1 + rate;
+  }
+  return 1 + rate + fixed / upstream;
+}
+
+/** 判断倍率是否低于 1.05x 亏损红线（保留 1e-9 容差避免浮点 1.0499999998 误报） */
+export function isBelowLossRedline(multiplier: number): boolean {
+  if (!Number.isFinite(multiplier)) return false;
+  return multiplier < LOSS_REDLINE_MULTIPLIER - 1e-9;
+}
+
+/** 格式化倍率展示，例如 1.2 -> "1.20x" */
+export function formatMultiplier(multiplier: number): string {
+  if (!Number.isFinite(multiplier)) return '∞';
+  return `${multiplier.toFixed(2)}x`;
+}
+
+/**
+ * 格式化费率加成展示，例如 0.2 -> "1.20x (+20%)"
  */
 export function formatMarkupRate(rate: number): string {
   const safe = Number.isFinite(rate) ? rate : 0;
   const pct = Math.round(safe * 10000) / 100;
-  return `+${safe.toFixed(2)} 费率 (${pct}%)`;
+  return `${(1 + safe).toFixed(2)}x (+${pct}%)`;
 }
 
 /**

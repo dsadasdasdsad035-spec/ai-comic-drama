@@ -32,7 +32,10 @@ import type {
 import NeedsYouCard from './NeedsYouCard'
 import DispatchLiveDrawer from './DispatchLiveDrawer'
 import OrchRunPanel from './OrchRunPanel'
+import { ITEM_STATUS_META } from './itemStatusMeta'
 import './taskCenterOrca.css'
+
+export { ITEM_STATUS_META }
 
 export interface ItemDetailDrawerProps {
   itemId: number | null
@@ -226,18 +229,6 @@ function readFileAsDataUrl(file: File): Promise<string> {
     reader.onerror = () => reject(reader.error || new Error('读取文件失败'))
     reader.readAsDataURL(file)
   })
-}
-
-export const ITEM_STATUS_META: Record<
-  BotItemStatus,
-  { label: string; icon: string; tone: 'warn' | 'accent' | 'muted' | 'ok' | 'cancelled' | 'planned' }
-> = {
-  planned: { label: '已计划', icon: '◇', tone: 'planned' },
-  needs_you: { label: '待你决策', icon: '●', tone: 'warn' },
-  in_progress: { label: '进行中', icon: '◌', tone: 'accent' },
-  waiting: { label: '等待外部', icon: '○', tone: 'muted' },
-  done: { label: '已完成', icon: '✓', tone: 'ok' },
-  cancelled: { label: '已取消', icon: '⊘', tone: 'cancelled' },
 }
 
 function normalizeJobStatus(

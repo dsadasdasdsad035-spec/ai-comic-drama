@@ -1037,6 +1037,10 @@ export function apimartResponseToChatCompletion(response) {
   }
   text = text.trim()
   const finishReason = toolCallsRaw.length ? 'tool_calls' : 'stop'
+  const costMeta = {}
+  for (const k of ['credits_cost', 'cost_credits', 'credits', 'actual_credits', 'credits_used', 'total_credits', 'cost_usd', 'usd_cost', 'total_cost', 'cost']) {
+    if (j?.[k] !== undefined && j[k] !== null) costMeta[k] = j[k]
+  }
   return {
     choices: [
       {
@@ -1050,6 +1054,7 @@ export function apimartResponseToChatCompletion(response) {
       },
     ],
     ...(j?.usage && typeof j.usage === 'object' ? { usage: j.usage } : {}),
+    ...costMeta,
   }
 }
 
@@ -1117,6 +1122,7 @@ export function parseChatBody(raw, contentType = '') {
   let content = ''
   let finish = ''
   let usage = null
+  const costMeta = {}
   for (const line of text.split(/\r?\n/)) {
     const trimmed = line.trim()
     if (!trimmed.startsWith('data:')) continue
@@ -1140,10 +1146,15 @@ export function parseChatBody(raw, contentType = '') {
     if (choice?.message?.content) content += contentText(choice.message.content)
     if (choice?.finish_reason) finish = String(choice.finish_reason)
     if (body?.usage && typeof body.usage === 'object') usage = body.usage
+    for (const k of ['credits_cost', 'cost_credits', 'credits', 'actual_credits', 'credits_used', 'total_credits', 'cost_usd', 'usd_cost', 'total_cost', 'cost']) {
+      if (body?.[k] !== undefined && body[k] !== null) costMeta[k] = body[k]
+      else if (obj?.[k] !== undefined && obj[k] !== null) costMeta[k] = obj[k]
+    }
   }
   return {
     choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: finish || 'stop' }],
     usage,
+    ...costMeta,
   }
 }
 

@@ -18,6 +18,7 @@ export declare class ChatStreamParser {
   finishReason: string
   error: string
   usage: Record<string, unknown> | null
+  costMeta: Record<string, unknown> | null
   push(chunk: string): {
     deltas: string[]
     chars: number
@@ -41,5 +42,6 @@ export declare class ChatStreamParser {
     toolCalls: FinalToolCall[]
     toolDeltas: ToolCallDelta[]
     usage: Record<string, unknown> | null
+    costMeta: Record<string, unknown> | null
   }
 }

@@ -15,8 +15,11 @@ import {
   BillingLedgerResponse,
   BillingMeResponse,
   BillingUserRole,
+  BulkMarkupRequest,
+  BulkMarkupResponse,
   centsToMicro,
   computeFinalUnitMicro,
+  creditsToMicro,
   DEFAULT_METRIC_BY_CAPABILITY,
   PriceAuditAction,
   PriceAuditLog,
@@ -28,6 +31,8 @@ import {
   PriceSimulateRequest,
   PriceSimulateResponse,
   PricingMode,
+  ResetRecommendedRequest,
+  ResetRecommendedResponse,
   yuanToMicro,
 } from './billingTypes';
 
@@ -126,6 +131,7 @@ function normalizeMetric(v: unknown, capability: PriceCapability): PriceMetric {
     s === 'text_out' ||
     s === 'image' ||
     s === 'video_second' ||
+    s === 'audio_char' ||
     s === 'audio_kchar' ||
     s === 'request'
   ) {
@@ -142,14 +148,30 @@ function normalizePriceRule(raw: JsonRecord): PriceRule {
   const upstreamUnitMicro =
     raw.upstreamUnitMicro != null || raw.upstream_unit_micro != null
       ? Math.round(asNumber(raw.upstreamUnitMicro ?? raw.upstream_unit_micro, 0))
-      : yuanToMicro(asNumber(raw.upstreamUnitPrice ?? raw.upstream_unit_price, 0));
+      : creditsToMicro(
+          asNumber(
+            raw.upstreamUnitCredits ??
+              raw.upstream_unit_credits ??
+              raw.upstreamUnitPrice ??
+              raw.upstream_unit_price,
+            0,
+          ),
+        );
 
   const markupRate = asNumber(raw.markupRate ?? raw.markup_rate, 0);
 
   const markupFixedMicro =
     raw.markupFixedMicro != null || raw.markup_fixed_micro != null
       ? Math.round(asNumber(raw.markupFixedMicro ?? raw.markup_fixed_micro, 0))
-      : yuanToMicro(asNumber(raw.markupFixed ?? raw.markup_fixed, 0));
+      : creditsToMicro(
+          asNumber(
+            raw.markupFixedCredits ??
+              raw.markup_fixed_credits ??
+              raw.markupFixed ??
+              raw.markup_fixed,
+            0,
+          ),
+        );
 
   const computedFinal = computeFinalUnitMicro(
     upstreamUnitMicro,
@@ -499,6 +521,137 @@ export async function listAdminPriceAuditLogs(query?: {
   return arr.map((item) => normalizeAuditLog((item ?? {}) as JsonRecord));
 }
 
+export async function bulkUpdateAdminPricingMarkup(
+  req: BulkMarkupRequest,
+): Promise<BulkMarkupResponse> {
+  const safeMult = Number(req.multiplier);
+  if (!Number.isFinite(safeMult) || safeMult <= 0) {
+    throw new BillingApiError('请输入有效的倍率数值', 400, 'INVALID_MULTIPLIER');
+  }
+  const markupRate = Math.max(0, Math.round((safeMult - 1) * 1_000_000) / 1_000_000);
+  const markupPct =
+    req.markupPct !== undefined && Number.isFinite(req.markupPct)
+      ? Math.round(req.markupPct * 100) / 100
+      : Math.round((safeMult - 1) * 10000) / 100;
+
+  const payload: JsonRecord = {
+    multiplier: safeMult,
+    markup_multiplier: safeMult,
+    markupPct,
+    markup_pct: markupPct,
+    markupRate,
+    markup_rate: markupRate,
+  };
+  if (req.reason?.trim()) {
+    payload.reason = req.reason.trim();
+  }
+
+  const res = await requestJson<JsonRecord>('/api/billing/admin/pricing/bulk-markup', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+
+  const rawRules = Array.isArray(res?.rules)
+    ? (res.rules as unknown[])
+    : Array.isArray(res?.items)
+      ? (res.items as unknown[])
+      : undefined;
+  const rules = rawRules
+    ? rawRules.map((item) => normalizePriceRule((item ?? {}) as JsonRecord))
+    : undefined;
+
+  const updatedCount = Math.round(
+    asNumber(
+      res?.updatedCount ??
+        res?.updated_count ??
+        res?.updated ??
+        res?.affected ??
+        res?.changes ??
+        res?.count,
+      rules ? rules.length : 0,
+    ),
+  );
+  const finalMult = asNumber(res?.multiplier ?? res?.markup_multiplier, safeMult);
+  const finalPct = asNumber(
+    res?.markupPct ?? res?.markup_pct,
+    Math.round((finalMult - 1) * 10000) / 100,
+  );
+  const finalRate = asNumber(res?.markupRate ?? res?.markup_rate, Math.max(0, finalMult - 1));
+  const defaultMsg =
+    updatedCount > 0
+      ? `全局倍率已调整为 ${finalMult.toFixed(2)}x（+${finalPct}%），共更新 ${updatedCount} 条规则，免重启热生效`
+      : `全局倍率已调整为 ${finalMult.toFixed(2)}x（+${finalPct}%），免重启热生效`;
+
+  return {
+    ok: asBool(res?.ok, true),
+    updatedCount,
+    multiplier: finalMult,
+    markupPct: finalPct,
+    markupRate: finalRate,
+    message: asString(res?.message ?? res?.detail, defaultMsg),
+    rules,
+  };
+}
+
+export async function resetRecommendedAdminPricing(
+  req?: ResetRecommendedRequest,
+): Promise<ResetRecommendedResponse> {
+  const payload: JsonRecord = {
+    reason: req?.reason?.trim() || '一键恢复推荐 1.20x 费率模板',
+  };
+
+  const res = await requestJson<JsonRecord>('/api/billing/admin/pricing/reset-recommended', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+
+  const rawRules = Array.isArray(res?.rules)
+    ? (res.rules as unknown[])
+    : Array.isArray(res?.items)
+      ? (res.items as unknown[])
+      : undefined;
+  const rules = rawRules
+    ? rawRules.map((item) => normalizePriceRule((item ?? {}) as JsonRecord))
+    : undefined;
+
+  const updatedCount = Math.round(
+    asNumber(
+      res?.updatedCount ??
+        res?.updated_count ??
+        res?.resetCount ??
+        res?.reset_count ??
+        res?.totalCount ??
+        res?.total_count ??
+        res?.updated ??
+        res?.count,
+      rules ? rules.length : 0,
+    ),
+  );
+  const createdCount =
+    res?.createdCount != null || res?.created_count != null || res?.insertedCount != null || res?.inserted_count != null
+      ? Math.round(
+          asNumber(
+            res?.createdCount ?? res?.created_count ?? res?.insertedCount ?? res?.inserted_count,
+            0,
+          ),
+        )
+      : undefined;
+  const multiplier = asNumber(res?.multiplier ?? res?.markup_multiplier, 1.2);
+  const defaultMsg =
+    updatedCount > 0
+      ? `已恢复推荐 ${multiplier.toFixed(2)}x 费率模板（共生效 ${updatedCount} 条规则），免重启热生效`
+      : `已恢复推荐 ${multiplier.toFixed(2)}x 费率模板，免重启热生效`;
+
+  return {
+    ok: asBool(res?.ok, true),
+    updatedCount,
+    createdCount,
+    multiplier,
+    message: asString(res?.message ?? res?.detail, defaultMsg),
+    rules,
+  };
+}
+
 /* ===== 用户余额与账单明细 API（供双端统一复用） ===== */
 
 function rangeToFromIso(range?: BillingLedgerQuery['range']): string | null {
@@ -693,7 +846,12 @@ function formatUsageFallback(raw: JsonRecord, capability: PriceCapability): stri
   if (qty > 0) {
     if (capability === 'image') return `${qty} 张${specSuffix}`;
     if (capability === 'video') return `${qty} 秒${specSuffix}`;
-    if (capability === 'audio') return `${qty} 千字${specSuffix}`;
+    if (capability === 'audio') {
+      const metric = asString(raw.metric ?? meta.metric, '').toLowerCase();
+      if (metric === 'audio_char') return `${qty} 字符${specSuffix}`;
+      if (metric === 'request') return `${qty} 次${specSuffix}`;
+      return `${qty} 千字${specSuffix}`;
+    }
     return `${qty}${specSuffix}`;
   }
   return '-';

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Background,
   BackgroundVariant,
@@ -25,18 +25,13 @@ import ShotNode from './ShotNode'
 import CharNode from './CharNode'
 import AssetNode from './AssetNode'
 import ShotEdge from './ShotEdge'
-import Inspector from './Inspector'
-import Timeline from './Timeline'
-import AssetBoard from './AssetBoard'
 import ThemeToggle from './ThemeToggle'
 import { ThemeProvider, useTheme } from './theme'
-import Preview from './Preview'
 import EpPicker from './EpisodeBar'
 import ProjectMenu from './project/ProjectMenu'
 import PromptDialog from './PromptDialog'
 import AppShell from './shell/AppShell'
 import ProjectHub from './shell/ProjectHub'
-import OverviewPage from './shell/OverviewPage'
 import { EPISODE_VIEWS, type ViewId } from './shell/nav'
 import {
   ROUTE_EVENT,
@@ -54,12 +49,9 @@ import {
   writeLastView,
   type Route,
 } from './shell/route'
-import BillingAdminConsole from './billing/BillingAdminConsole'
 import { BalanceBadge } from './billing/BalanceBadge'
-import { UserBillingDrawer } from './billing/UserBillingDrawer'
 import { InsufficientBalanceModal } from './billing/InsufficientBalanceModal'
 import { useRailCollapsed } from './shell/useRail'
-import TaskCenter from './TaskCenter'
 import ToolMenu from './ToolMenu'
 import BoardMenu from './BoardMenu'
 import { effectiveProdKind } from './shotProdKind'
@@ -75,14 +67,11 @@ import {
   resolveImageModelKey,
 } from './assetCardGeneration'
 import type { ShotProdKind } from './types'
-import TransitionPanel from './TransitionPanel'
 import { loadInspectorPrefs, saveInspectorPrefs } from './inspectorLayout'
 import NodeContextMenu from './NodeContextMenu'
 import EdgeContextMenu from './EdgeContextMenu'
-import Settings, { type SettingsInitialSection } from './Settings'
-import AccountPage from './account/AccountPage'
+import type { SettingsInitialSection } from './Settings'
 import { useSession } from './account/useSession'
-import IntakeDialog from './intake/IntakeDialog'
 import WorkbenchBar from './WorkbenchBar'
 import { auditKeyframePrompt } from './promptAudit'
 import {
@@ -96,10 +85,6 @@ import {
   validateShotNos,
 } from './canvasShotOps'
 import { formatEpisodeLabel, reconcileProjectShots } from './shotRows'
-import BoardEpisodeGrid from './board/BoardEpisodeGrid'
-import ScriptEpisodeHub from './board/ScriptEpisodeHub'
-import ScriptEpisodeDetail from './board/ScriptEpisodeDetail'
-import EpisodeScriptImportDialog from './board/EpisodeScriptImportDialog'
 import { episodeScriptUi } from './board/episodeScriptUi'
 import {
   blankEpisode,
@@ -108,9 +93,6 @@ import {
   planDeleteEpisodeScript,
 } from './board/episodeOps'
 import { resolveEpisodeTarget, setEpisodeTargetSeconds } from './productionContext'
-import StudioFrame from './creative/StudioFrame'
-import KnowledgeView from './knowledge/KnowledgeView'
-import BotWorkspaceView from './bots/BotWorkspaceView'
 import { postStudioCanvasContext } from './creative/pushStudioCanvasContext'
 import { useStudioProjectSync } from './creative/useStudioProjectSync'
 import { resolveStudioMount } from './creative/keepalive'
@@ -200,7 +182,6 @@ import {
 import { resolveVideoUpstreamRecover } from './videoRecover'
 import { COMPOSE_HINT, composeReference } from './compose'
 import { bizSignature, nodeToShot, shotToData } from './shotSync'
-import { downloadEpisodeMarkdown } from './storyboardMarkdown'
 import { buildShotRefIndex } from './shotRefIndex'
 import {
   assetNodesFromAssets,
@@ -232,7 +213,6 @@ import {
 } from './canvasLayoutStore'
 import { readCharacters, toProject } from './charMap'
 import { STAGE_PICK_KEY, stageModelKey, type StagePick } from './ModelSelect'
-import { ensureSkillsMigrated } from './skills/migrate'
 import { buildEditList, transitionFor } from './editList'
 import { buildEpisodeSrt, buildShotCaptions } from './captions'
 import {
@@ -244,6 +224,29 @@ import {
 
 const nodeTypes = { shot: ShotNode, char: CharNode, asset: AssetNode }
 const edgeTypes = { shot: ShotEdge }
+
+// 非首屏重型视图、弹窗与 3D 入口统一按需懒加载，避免拉高首屏入口包体积
+const LazyBillingAdminConsole = lazy(() => import('./billing/BillingAdminConsole'))
+const LazyUserBillingDrawer = lazy(() =>
+  import('./billing/UserBillingDrawer').then((m) => ({ default: m.UserBillingDrawer })),
+)
+const LazySettings = lazy(() => import('./Settings'))
+const LazyAccountPage = lazy(() => import('./account/AccountPage'))
+const LazyBotWorkspaceView = lazy(() => import('./bots/BotWorkspaceView'))
+const LazyKnowledgeView = lazy(() => import('./knowledge/KnowledgeView'))
+const LazyAssetBoard = lazy(() => import('./AssetBoard'))
+const LazyStudioFrame = lazy(() => import('./creative/StudioFrame'))
+const LazyOverviewPage = lazy(() => import('./shell/OverviewPage'))
+const LazyBoardEpisodeGrid = lazy(() => import('./board/BoardEpisodeGrid'))
+const LazyIntakeDialog = lazy(() => import('./intake/IntakeDialog'))
+const LazyEpisodeScriptImportDialog = lazy(() => import('./board/EpisodeScriptImportDialog'))
+const LazyPreview = lazy(() => import('./Preview'))
+const LazyInspector = lazy(() => import('./Inspector'))
+const LazyTimeline = lazy(() => import('./Timeline'))
+const LazyTransitionPanel = lazy(() => import('./TransitionPanel'))
+const LazyTaskCenter = lazy(() => import('./TaskCenter'))
+
+const VIEW_FALLBACK = <div className="wb-empty">加载中…</div>
 
 const COLORS = ['#fbbf24', '#f87171', '#38bdf8', '#a3e635', '#c084fc']
 const STORAGE_KEY = 'storyboard-canvas-v1'
@@ -2047,7 +2050,8 @@ function Shell() {
   useEffect(() => {
     if (!isAdmin || !appSettings || appSettings.skillsMigrated) return
     let alive = true
-    ensureSkillsMigrated(appSettings)
+    void import('./skills/migrate')
+      .then(({ ensureSkillsMigrated }) => ensureSkillsMigrated(appSettings))
       .then((changed) => {
         if (alive && changed) reloadSettings()
       })
@@ -4613,7 +4617,8 @@ function Shell() {
    * 导出当前集：数据取自项目级镜头（含画面描述与完整提示词），
    * 不用画布节点——节点没有 desc，且只覆盖当前集的一部分。
    */
-  const exportEpisode = () => {
+  const exportEpisode = async () => {
+    const { downloadEpisodeMarkdown } = await import('./storyboardMarkdown')
     const doc = downloadEpisodeMarkdown(
       {
         projectName: currentSummary.title || projectName || '未命名',
@@ -4827,12 +4832,16 @@ function Shell() {
                 onRecharge={() => navigate(accountHash())}
                 onOpenLedger={() => setBillingDrawerOpen(true)}
               />
-              <TaskCenter />
+              <Suspense fallback={null}>
+                <LazyTaskCenter />
+              </Suspense>
               <ThemeToggle />
             </div>
           </header>
           <div className="app-main">
-            <BotWorkspaceView />
+            <Suspense fallback={VIEW_FALLBACK}>
+              <LazyBotWorkspaceView />
+            </Suspense>
           </div>
         </div>
       ) : gated.kind === 'knowledge' ? (
@@ -4877,13 +4886,15 @@ function Shell() {
             </div>
           </header>
           <div className="app-main">
-            <KnowledgeView
-              toast={(m) => {
-                setToast(m)
-                window.setTimeout(() => setToast(''), 3000)
-              }}
-              onOpenSettings={isAdmin ? () => changeView('settings', { settingsSection: 'knowledge' }) : undefined}
-            />
+            <Suspense fallback={VIEW_FALLBACK}>
+              <LazyKnowledgeView
+                toast={(m) => {
+                  setToast(m)
+                  window.setTimeout(() => setToast(''), 3000)
+                }}
+                onOpenSettings={isAdmin ? () => changeView('settings', { settingsSection: 'knowledge' }) : undefined}
+              />
+            </Suspense>
           </div>
         </div>
       ) : gated.kind === 'billing-admin' ? (
@@ -4918,7 +4929,9 @@ function Shell() {
                 <div className="bp-state-box">正在验证管理员权限…</div>
               </div>
             ) : isAdmin ? (
-              <BillingAdminConsole />
+              <Suspense fallback={VIEW_FALLBACK}>
+                <LazyBillingAdminConsole />
+              </Suspense>
             ) : (
               <div className="bp-guard-page" data-billing-admin-forbidden>
                 <section className="bp-guard-card" role="region" aria-labelledby="billing-admin-guard-title">
@@ -4950,16 +4963,18 @@ function Shell() {
          * 账号页不套 AppShell：未登录时左栏所有项目菜单都不可用，留着外壳
          * 只会提供一堆点不动的入口。它自己是一整屏，见 AccountPage。
          */
-        <AccountPage
-          next={gated.next}
-          session={session}
-          onLoggedIn={handleLoggedIn}
-          onBackToHub={replaceWithHub}
-          toast={(m) => {
-            setToast(m)
-            window.setTimeout(() => setToast(''), 2800)
-          }}
-        />
+        <Suspense fallback={VIEW_FALLBACK}>
+          <LazyAccountPage
+            next={gated.next}
+            session={session}
+            onLoggedIn={handleLoggedIn}
+            onBackToHub={replaceWithHub}
+            toast={(m) => {
+              setToast(m)
+              window.setTimeout(() => setToast(''), 2800)
+            }}
+          />
+        </Suspense>
       ) : (
       <AppShell
         view={view}
@@ -5017,7 +5032,9 @@ function Shell() {
               onRecharge={() => navigate(accountHash())}
               onOpenLedger={() => setBillingDrawerOpen(true)}
             />
-            <TaskCenter />
+            <Suspense fallback={null}>
+              <LazyTaskCenter />
+            </Suspense>
           </>
         }
         railFooter={<ThemeToggle />}
@@ -5034,102 +5051,112 @@ function Shell() {
         }}
       >
         {view === 'overview' ? (
-          <OverviewPage
-            project={currentSummary}
-            shots={projectShots}
-            episodes={episodes}
-            charactersCount={characters.length}
-            onNavigate={changeView}
-            onIntake={() => setIntakeOpen(true)}
-            onOpenEpisode={(no) => {
-              changeView('board', { boardPhase: 'canvas' })
-              enterBoardEpisode(no)
-            }}
-          />
+          <Suspense fallback={VIEW_FALLBACK}>
+            <LazyOverviewPage
+              project={currentSummary}
+              shots={projectShots}
+              episodes={episodes}
+              charactersCount={characters.length}
+              onNavigate={changeView}
+              onIntake={() => setIntakeOpen(true)}
+              onOpenEpisode={(no) => {
+                changeView('board', { boardPhase: 'canvas' })
+                enterBoardEpisode(no)
+              }}
+            />
+          </Suspense>
         ) : view === 'creative' ? (
           // 常驻模式下由下面的 keepalive 容器承担渲染，这里留空避免落进画布分支
           studioMount.mode === 'inline' ? (
             // 创意会话整体交给宿主：这里只放容器与错误态
-            <StudioFrame projectName={projectName} />
+            <Suspense fallback={VIEW_FALLBACK}>
+              <LazyStudioFrame projectName={projectName} />
+            </Suspense>
           ) : null
         ) : view === 'settings' ? (
-          <Settings
-            currentProjectName={projectName}
-            initialSection={settingsInitialSection}
-            isAdmin={isAdmin}
-            authLoading={session.status === 'loading'}
-            isAuthenticated={session.status === 'authenticated'}
-            onBackToCreate={() => changeView('board')}
-            onOpenAccount={() => navigate(accountHash())}
-            onSaved={reloadSettings}
-            onProjectsDeleted={applyProjectDeletion}
-            toast={(m) => {
-              setToast(m)
-              window.setTimeout(() => setToast(''), 2800)
-            }}
-          />
+          <Suspense fallback={VIEW_FALLBACK}>
+            <LazySettings
+              currentProjectName={projectName}
+              initialSection={settingsInitialSection}
+              isAdmin={isAdmin}
+              authLoading={session.status === 'loading'}
+              isAuthenticated={session.status === 'authenticated'}
+              onBackToCreate={() => changeView('board')}
+              onOpenAccount={() => navigate(accountHash())}
+              onSaved={reloadSettings}
+              onProjectsDeleted={applyProjectDeletion}
+              toast={(m) => {
+                setToast(m)
+                window.setTimeout(() => setToast(''), 2800)
+              }}
+            />
+          </Suspense>
         ) : view === 'assets' ? (
-          <AssetBoard
-            projectName={projectName}
-            settings={appSettings}
-            onDesignCountChange={setDesignSheetCount}
-            stagePick={stagePick}
-            onPickStage={pickStageModel}
-            imageModelKey={modelPick.image}
-            onPickImageModel={(key) => pickModelKey('image', key)}
-            onCanvasDesignIds={onCanvasDesignIds}
-            onPush={pushDesigns}
-            onPushView={pushDesignView}
-            onAddAssetCard={addAssetCardFromStock}
-            price={price}
-            missing={missingMedia}
-            onImageMissing={markMissing}
-            projectAspect={projectAspect}
-            characters={characters}
-            patch={patchCharacter}
-            selectedShot={selected ? { id: selected.id, no: selected.data.no } : null}
-            selectedShotBudget={
-              selectedVideoRequest
-                ? {
-                    used: selectedVideoRequest.refs.length,
-                    max: null,
-                    expression: Boolean(selected?.data.useExpressionRef),
-                    omitted: selectedVideoRequest.omitted.length,
-                  }
-                : null
-            }
-            onInject={injectCharacter}
-            onAdd={addCharacter}
-            onDelete={deleteCharacter}
-            onRename={renameCharacter}
-            viewModel={modelPick.view}
-            onPickViewModel={(key) => pickModelKey('view', key)}
-            onPersist={saveCharactersNow}
-            onPublishSheet={publishExpressionSheet}
-            charsOn={charsOn}
-            onToggleChars={toggleChars}
-            toast={(m) => {
-              setToast(m)
-              window.setTimeout(() => setToast(''), 3000)
-            }}
-          />
+          <Suspense fallback={VIEW_FALLBACK}>
+            <LazyAssetBoard
+              projectName={projectName}
+              settings={appSettings}
+              onDesignCountChange={setDesignSheetCount}
+              stagePick={stagePick}
+              onPickStage={pickStageModel}
+              imageModelKey={modelPick.image}
+              onPickImageModel={(key) => pickModelKey('image', key)}
+              onCanvasDesignIds={onCanvasDesignIds}
+              onPush={pushDesigns}
+              onPushView={pushDesignView}
+              onAddAssetCard={addAssetCardFromStock}
+              price={price}
+              missing={missingMedia}
+              onImageMissing={markMissing}
+              projectAspect={projectAspect}
+              characters={characters}
+              patch={patchCharacter}
+              selectedShot={selected ? { id: selected.id, no: selected.data.no } : null}
+              selectedShotBudget={
+                selectedVideoRequest
+                  ? {
+                      used: selectedVideoRequest.refs.length,
+                      max: null,
+                      expression: Boolean(selected?.data.useExpressionRef),
+                      omitted: selectedVideoRequest.omitted.length,
+                    }
+                  : null
+              }
+              onInject={injectCharacter}
+              onAdd={addCharacter}
+              onDelete={deleteCharacter}
+              onRename={renameCharacter}
+              viewModel={modelPick.view}
+              onPickViewModel={(key) => pickModelKey('view', key)}
+              onPersist={saveCharactersNow}
+              onPublishSheet={publishExpressionSheet}
+              charsOn={charsOn}
+              onToggleChars={toggleChars}
+              toast={(m) => {
+                setToast(m)
+                window.setTimeout(() => setToast(''), 3000)
+              }}
+            />
+          </Suspense>
         ) : view === 'board' && boardPhase === 'episodes' ? (
-          <BoardEpisodeGrid
-            projectReady={readyProject === projectName && Boolean(projectName)}
-            episodes={episodes}
-            shots={projectShots}
-            onPick={enterBoardEpisode}
-            onAddEpisode={() => void handleAddEpisode()}
-            onOpenScript={openScriptEpisode}
-            onOpenScriptHub={openScriptHub}
-            addBusy={addEpisodeBusy}
-            projectTitle={currentSummary.title || projectName}
-            refIndex={buildShotRefIndex(characters, nodes)}
-            onNotice={(m) => {
-              setToast(m)
-              window.setTimeout(() => setToast(''), 3200)
-            }}
-          />
+          <Suspense fallback={VIEW_FALLBACK}>
+            <LazyBoardEpisodeGrid
+              projectReady={readyProject === projectName && Boolean(projectName)}
+              episodes={episodes}
+              shots={projectShots}
+              onPick={enterBoardEpisode}
+              onAddEpisode={() => void handleAddEpisode()}
+              onOpenScript={openScriptEpisode}
+              onOpenScriptHub={openScriptHub}
+              addBusy={addEpisodeBusy}
+              projectTitle={currentSummary.title || projectName}
+              refIndex={buildShotRefIndex(characters, nodes)}
+              onNotice={(m) => {
+                setToast(m)
+                window.setTimeout(() => setToast(''), 3200)
+              }}
+            />
+          </Suspense>
         ) : (
         <div className="canvas-workspace" data-canvas-shots data-board-phase="canvas">
             <WorkbenchBar
@@ -5540,19 +5567,22 @@ function Shell() {
               />
             )}
 
-            <Timeline
-              nodes={episodeShots}
-              edges={edges}
-              activeId={selId}
-              charImages={charImages}
-              onPick={pickShot}
-              onPatch={patch}
-              onOpenTransition={openTransition}
-            />
+            <Suspense fallback={null}>
+              <LazyTimeline
+                nodes={episodeShots}
+                edges={edges}
+                activeId={selId}
+                charImages={charImages}
+                onPick={pickShot}
+                onPatch={patch}
+                onOpenTransition={openTransition}
+              />
+            </Suspense>
           </div>
 
+          <Suspense fallback={null}>
           {selEdge && selEdgeSource && selEdgeTarget ? (
-            <TransitionPanel
+            <LazyTransitionPanel
               edge={selEdge}
               source={selEdgeSource}
               target={selEdgeTarget}
@@ -5563,7 +5593,7 @@ function Shell() {
               onClose={() => setSelEdgeId(null)}
             />
           ) : (
-            <Inspector
+            <LazyInspector
             node={selected}
             patch={patch}
             onDelete={removeShot}
@@ -5606,6 +5636,7 @@ function Shell() {
             canvasNodes={nodes}
           />
           )}
+          </Suspense>
         </main>
         </div>
         )}
@@ -5617,59 +5648,67 @@ function Shell() {
         */}
         {studioMount.mode === 'keepalive' ? (
           <div className="view-keepalive" data-active={studioMount.visible ? 'true' : 'false'}>
-            <StudioFrame active={studioMount.visible} projectName={projectName} />
+            <Suspense fallback={VIEW_FALLBACK}>
+              <LazyStudioFrame active={studioMount.visible} projectName={projectName} />
+            </Suspense>
           </div>
         ) : null}
       </AppShell>
       )}
 
         {scriptImportOpen ? (
-          <EpisodeScriptImportDialog
-            projectName={readyProject}
-            episodes={episodes}
-            hintEpNo={scriptHintEpNo}
-            toast={(m) => {
-              setToast(m)
-              window.setTimeout(() => setToast(''), 3000)
-            }}
-            onClose={() => setScriptImportOpen(false)}
-            onApply={handleApplyScriptEpisodes}
-          />
+          <Suspense fallback={null}>
+            <LazyEpisodeScriptImportDialog
+              projectName={readyProject}
+              episodes={episodes}
+              hintEpNo={scriptHintEpNo}
+              toast={(m) => {
+                setToast(m)
+                window.setTimeout(() => setToast(''), 3000)
+              }}
+              onClose={() => setScriptImportOpen(false)}
+              onApply={handleApplyScriptEpisodes}
+            />
+          </Suspense>
         ) : null}
 
         {intakeOpen ? (
-          <IntakeDialog
-            target="shots"
-            projectName={readyProject}
-            epNo={epNo}
-            settings={appSettings}
-            stagePick={stagePick}
-            shots={projectShots}
-            episodes={episodes}
-            chars={characters}
-            characterSheets={characters}
-            refIndex={buildShotRefIndex(characters, nodes)}
-            toast={(m) => {
-              setToast(m)
-              window.setTimeout(() => setToast(''), 2800)
-            }}
-            onClose={() => setIntakeOpen(false)}
-            onApply={applyShotImport}
-          />
+          <Suspense fallback={null}>
+            <LazyIntakeDialog
+              target="shots"
+              projectName={readyProject}
+              epNo={epNo}
+              settings={appSettings}
+              stagePick={stagePick}
+              shots={projectShots}
+              episodes={episodes}
+              chars={characters}
+              characterSheets={characters}
+              refIndex={buildShotRefIndex(characters, nodes)}
+              toast={(m) => {
+                setToast(m)
+                window.setTimeout(() => setToast(''), 2800)
+              }}
+              onClose={() => setIntakeOpen(false)}
+              onApply={applyShotImport}
+            />
+          </Suspense>
         ) : null}
 
         {preview && (
-          <Preview
-            nodes={nodes}
-            edges={edges}
-            startId={selId}
-            onClose={() => setPreview(false)}
-            onPick={pickShot}
-            assReady={assReady}
-            epNo={epNo}
-            onEpChange={setEpNo}
-            projectName={projectName}
-          />
+          <Suspense fallback={null}>
+            <LazyPreview
+              nodes={nodes}
+              edges={edges}
+              startId={selId}
+              onClose={() => setPreview(false)}
+              onPick={pickShot}
+              assReady={assReady}
+              epNo={epNo}
+              onEpChange={setEpNo}
+              projectName={projectName}
+            />
+          </Suspense>
         )}
 
         {toast && <div className="toast">{toast}</div>}
@@ -5734,14 +5773,18 @@ function Shell() {
           onCancel={() => setClearPromptOpen(false)}
           onConfirm={confirmClearCanvas}
         />
-        <UserBillingDrawer
-          open={billingDrawerOpen}
-          onClose={() => setBillingDrawerOpen(false)}
-          onRecharge={() => {
-            setBillingDrawerOpen(false)
-            navigate(accountHash())
-          }}
-        />
+        {billingDrawerOpen ? (
+          <Suspense fallback={null}>
+            <LazyUserBillingDrawer
+              open={billingDrawerOpen}
+              onClose={() => setBillingDrawerOpen(false)}
+              onRecharge={() => {
+                setBillingDrawerOpen(false)
+                navigate(accountHash())
+              }}
+            />
+          </Suspense>
+        ) : null}
 
         <InsufficientBalanceModal
           open={insufficientModal.open}

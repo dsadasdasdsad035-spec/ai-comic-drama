@@ -42,6 +42,7 @@ export class ChatStreamParser {
     this.toolDeltas = []
     this.callPrefix = Math.random().toString(36).slice(2, 8)
     this.usage = null
+    this.costMeta = null
   }
 
   push(chunk) {
@@ -94,6 +95,15 @@ export class ChatStreamParser {
       return null
     }
     if (body?.usage && typeof body.usage === 'object') this.usage = body.usage
+    for (const k of ['credits_cost', 'cost_credits', 'credits', 'actual_credits', 'credits_used', 'total_credits', 'cost_usd', 'usd_cost', 'total_cost', 'cost']) {
+      if (body?.[k] !== undefined && body[k] !== null) {
+        if (!this.costMeta) this.costMeta = {}
+        this.costMeta[k] = body[k]
+      } else if (json?.[k] !== undefined && json[k] !== null) {
+        if (!this.costMeta) this.costMeta = {}
+        this.costMeta[k] = json[k]
+      }
+    }
     const choice = body?.choices?.[0]
     if (!choice) return null
     if (choice.finish_reason) this.finishReason = String(choice.finish_reason)
@@ -199,6 +209,7 @@ export class ChatStreamParser {
       toolCalls: this.finalToolCalls(),
       toolDeltas: this.takeToolDeltas(),
       usage: this.usage,
+      costMeta: this.costMeta,
     }
   }
 }

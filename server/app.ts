@@ -2075,7 +2075,7 @@ function resumeApimartVideoJob(opts: {
         })
       }
       if (apimartVidBill && !apimartVidBill.skipBilling) {
-        finalizeApimartVideo(apimartVidBill)
+        finalizeApimartVideo(apimartVidBill, { taskData: data })
       }
     } catch (e) {
       releaseApimartHold(apimartVidBill || undefined)
@@ -2105,6 +2105,7 @@ export function serveFile(res: any, req: any, file: string, mime: string) {
     return
   }
   const size = fs.statSync(file).size
+  const isHead = (req?.method || 'GET') === 'HEAD'
   const range = String(req.headers?.range || '')
   res.setHeader('Content-Type', mime)
   res.setHeader('Accept-Ranges', 'bytes')
@@ -2122,10 +2123,18 @@ export function serveFile(res: any, req: any, file: string, mime: string) {
     res.statusCode = 206
     res.setHeader('Content-Range', `bytes ${start}-${end}/${size}`)
     res.setHeader('Content-Length', String(end - start + 1))
+    if (isHead) {
+      res.end()
+      return
+    }
     fs.createReadStream(file, { start, end }).pipe(res)
     return
   }
   res.setHeader('Content-Length', String(size))
+  if (isHead) {
+    res.end()
+    return
+  }
   fs.createReadStream(file).pipe(res)
 }
 
@@ -4364,7 +4373,7 @@ export function createAppHandler({ root }: { root: string }) {
               const parsed = parseChatBody(raw, r.headers.get('content-type') || '')
               if (vlmBill) {
                 try {
-                  finalizeApimartText(vlmBill, (parsed as any)?.usage)
+                  finalizeApimartText(vlmBill, (parsed as any)?.usage, { response: parsed, headers: r.headers })
                   vlmBill = null
                 } catch (billErr: any) {
                   vlmBill = null
@@ -7622,7 +7631,7 @@ export function createAppHandler({ root }: { root: string }) {
               if (!text.trim()) throw new Error('视觉模型没有返回内容')
               if (apimartVisionBill) {
                 try {
-                  finalizeApimartText(apimartVisionBill, (j as any)?.usage)
+                  finalizeApimartText(apimartVisionBill, (j as any)?.usage, { response: j, headers: r.headers })
                   apimartVisionBill = null
                 } catch (billErr: any) {
                   apimartVisionBill = null
@@ -8013,7 +8022,7 @@ export function createAppHandler({ root }: { root: string }) {
                   })
                   try {
                     if (apimartBillingCtx) {
-                      finalizeApimartText(apimartBillingCtx, j?.usage)
+                      finalizeApimartText(apimartBillingCtx, j?.usage, { response: j, headers: upstream.headers })
                       apimartBillingCtx = null
                     }
                   } catch (billErr: any) {
@@ -8117,7 +8126,10 @@ export function createAppHandler({ root }: { root: string }) {
                 })
                 try {
                   if (apimartBillingCtx) {
-                    finalizeApimartText(apimartBillingCtx, parser.usage)
+                    finalizeApimartText(apimartBillingCtx, parser.usage, {
+                      costMeta: parser.costMeta,
+                      headers: upstream.headers,
+                    })
                     apimartBillingCtx = null
                   }
                 } catch (billErr: any) {
@@ -8193,7 +8205,9 @@ export function createAppHandler({ root }: { root: string }) {
               }
             }
             try {
-              if (apimartBillingCtx) finalizeApimartText(apimartBillingCtx, j?.usage)
+              if (apimartBillingCtx) {
+                finalizeApimartText(apimartBillingCtx, j?.usage, { response: j, headers: r.headers })
+              }
             } catch (billErr: any) {
               res.statusCode = 402
               res.end(JSON.stringify({ ok: false, kind: 'billing', message: billErr?.message || String(billErr) }))
@@ -8536,7 +8550,7 @@ export function createAppHandler({ root }: { root: string }) {
                   // 本次 LLM 已经实际产出并消耗 token，立刻结算（覆盖后续编译失败触发重试的消耗）
                   if (scultaBill) {
                     try {
-                      finalizeApimartText(scultaBill, (j as any)?.usage)
+                      finalizeApimartText(scultaBill, (j as any)?.usage, { response: j, headers: r.headers })
                       scultaBill = null
                     } catch (billErr: any) {
                       scultaBill = null
@@ -8868,7 +8882,7 @@ export function createAppHandler({ root }: { root: string }) {
               const out = String((j as any)?.choices?.[0]?.message?.content ?? (j as any)?.reply ?? '')
               if (!out.trim()) throw new Error('翻译模型没有返回内容')
               if (stockBill) {
-                finalizeApimartText(stockBill, (j as any)?.usage)
+                finalizeApimartText(stockBill, (j as any)?.usage, { response: j, headers: r.headers })
                 stockBill = null
               }
               return out
@@ -9911,7 +9925,7 @@ export function createAppHandler({ root }: { root: string }) {
             if (apimartAnalyzeBill && !apimartAnalyzeBill.skipBilling) {
               const finalizeVision = (billingGuard as any).finalizeApimartVision
               if (typeof finalizeVision === 'function') finalizeVision(apimartAnalyzeBill, usage)
-              else finalizeApimartText(apimartAnalyzeBill, usage)
+              else finalizeApimartText(apimartAnalyzeBill, usage, { response: data, headers: upstream.headers })
               apimartAnalyzeBill = null
             }
             res.end(JSON.stringify({ ok: true, text: textOut, model, usage }))
@@ -10491,7 +10505,7 @@ export function createAppHandler({ root }: { root: string }) {
                 seconds = seconds || (await probeDuration(path.join(outDir, name)))
               }
               if (apimartMusicBill && !apimartMusicBill.skipBilling) {
-                billingGuard.finalizeApimartMusic(apimartMusicBill, { count: 1 })
+                billingGuard.finalizeApimartMusic(apimartMusicBill, { count: 1, taskData: done })
                 apimartMusicBill = null as any
               }
               res.end(
@@ -11222,7 +11236,7 @@ export function createAppHandler({ root }: { root: string }) {
                     })
                   }
                   if (apimartVidBill && !apimartVidBill.skipBilling) {
-                    finalizeApimartVideo(apimartVidBill)
+                    finalizeApimartVideo(apimartVidBill, { taskData: done })
                   }
                 } catch (e) {
                   const err = e as ApimartError & { taskId?: string }
@@ -11628,7 +11642,7 @@ export function createAppHandler({ root }: { root: string }) {
               for (const u of urls) {
                 files.push(await downloadApimartResult({ url: u, signal: routeAbort.signal }))
               }
-              return files
+              return { files, taskData }
             }
 
             const settled = await Promise.allSettled(Array.from({ length: n }, () => callApimart()))
@@ -11640,7 +11654,10 @@ export function createAppHandler({ root }: { root: string }) {
               }
               return
             }
-            const fulfilled = settled.filter((s): s is PromiseFulfilledResult<any> => s.status === 'fulfilled')
+            const fulfilled = settled.filter(
+              (s): s is PromiseFulfilledResult<{ files: { bytes: Buffer; contentType: string }[]; taskData: unknown }> =>
+                s.status === 'fulfilled',
+            )
             const timedOut = settled.filter(
               (s) => s.status === 'rejected' && (s.reason as Error & { kind?: string })?.kind === 'timeout',
             ).length
@@ -11662,9 +11679,10 @@ export function createAppHandler({ root }: { root: string }) {
             }
 
             try {
-              const produced = fulfilled.reduce((acc, s) => acc + (s.value?.length || 0), 0)
+              const produced = fulfilled.reduce((acc, s) => acc + (s.value?.files?.length || 0), 0)
+              const taskDatas = fulfilled.map((s) => s.value?.taskData).filter(Boolean)
               if (apimartImgBill && !apimartImgBill.skipBilling) {
-                finalizeApimartImage(apimartImgBill, { produced: Math.max(1, produced) })
+                finalizeApimartImage(apimartImgBill, { produced: Math.max(1, produced), taskDatas })
               }
             } catch (billErr: any) {
               res.statusCode = 402
@@ -11674,7 +11692,7 @@ export function createAppHandler({ root }: { root: string }) {
 
             fs.mkdirSync(outDir, { recursive: true })
             const urls: string[] = []
-            for (const item of fulfilled.flatMap((s) => s.value as { bytes: Buffer; contentType: string }[])) {
+            for (const item of fulfilled.flatMap((s) => s.value.files)) {
               const ext = /jpeg|jpg/i.test(item.contentType)
                 ? 'jpg'
                 : /webp/i.test(item.contentType)

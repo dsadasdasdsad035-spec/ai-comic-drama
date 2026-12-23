@@ -1,13 +1,18 @@
 /** 1 Credit = 1e6 微单位，避免浮点误差 */
 export const CREDIT_MICRO = 1_000_000
 
+/** 基准汇率与积分换算：$1 = ¥7.00 = 10 Credits（即 ¥0.70 = 1 Credit） */
+export const CNY_PER_USD = 7.0
+export const CREDITS_PER_USD = 10
+
+/** 默认 6 档充值套餐（$1 = ¥7.00 = 10 Credits，零赠送） */
 export const DEFAULT_RECHARGE_PACKS = [
-  { id: 'mini', title: '0.1元体验包', price_cny: 0.1, credits_total: 0.1, credits_bonus: 0, enabled: true },
-  { id: 'starter', title: '体验包', price_cny: 72.5, credits_total: 72.5, credits_bonus: 0, enabled: true },
-  { id: 'standard', title: '标准包', price_cny: 181.25, credits_total: 181.25, credits_bonus: 0, enabled: true },
-  { id: 'pro', title: '专业包', price_cny: 362.5, credits_total: 362.5, credits_bonus: 0, enabled: true },
-  { id: 'business', title: '商业包', price_cny: 725, credits_total: 725, credits_bonus: 0, enabled: true },
-  { id: 'enterprise', title: '企业包', price_cny: 3625, credits_total: 3625, credits_bonus: 0, enabled: true },
+  { id: 'mini', title: '0.1元体验包', price_cny: 0.1, credits_total: 0.14, credits_bonus: 0, enabled: true },
+  { id: 'starter', title: '体验包', price_cny: 70, credits_total: 100, credits_bonus: 0, enabled: true },
+  { id: 'standard', title: '标准包', price_cny: 175, credits_total: 250, credits_bonus: 0, enabled: true },
+  { id: 'pro', title: '专业包', price_cny: 350, credits_total: 500, credits_bonus: 0, enabled: true },
+  { id: 'business', title: '商业包', price_cny: 700, credits_total: 1000, credits_bonus: 0, enabled: true },
+  { id: 'enterprise', title: '企业包', price_cny: 3500, credits_total: 5000, credits_bonus: 0, enabled: true },
 ]
 
 /** 联调用的 1 分钱档位：仅 BILLING_TEST_PACK=1 时注入默认值，避免新库丢失测试档 */
@@ -33,7 +38,7 @@ export const DEFAULT_BILLING_SETTINGS = {
   billing_enabled: true,
   signup_bonus_credits: 20,
   usage_markup_percent: 0,
-  fx_usd_cny: 7.25,
+  fx_usd_cny: CNY_PER_USD,
   recharge_packs: defaultRechargePacks(),
   price_catalog_synced_at: null,
   // 验证邮件：库内配置优先于环境变量，桌面端因此也能在 UI 里配置

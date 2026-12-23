@@ -12,6 +12,9 @@ import {
   estimateVideoBreakdown,
   estimateAudioBreakdown,
   estimateMusicBreakdown,
+  extractUpstreamActualCostCredits,
+  aggregateUpstreamActualCostCredits,
+  settleUpstreamActualBreakdown,
   creditsToMicro,
   seedPriceCatalogIfEmpty,
 } from './price-catalog.mjs'
@@ -108,9 +111,35 @@ export function guardApimartText({ provider, req, model, body }) {
   }
 }
 
-export function finalizeApimartText(ctx, usage) {
+function formatUpstreamActualMeta(extracted, actualBreak) {
+  if (!extracted) return null
+  return {
+    credits: extracted.upstreamCostCredits,
+    upstream_cost_micro: actualBreak.upstream_cost_micro,
+    raw_value: extracted.rawValue,
+    unit: extracted.unit,
+    field: extracted.field,
+    markup_rate: actualBreak.markup_rate,
+    ...(extracted.batchCount ? { batch_count: extracted.batchCount } : {}),
+  }
+}
+
+export function finalizeApimartText(ctx, usage, upstreamMeta = null) {
   if (ctx?.skipBilling || !ctx?.session) return
-  const actualBreak = settleTextBreakdown(ctx.model, usage)
+  const headers = upstreamMeta?.headers || usage?.headers || null
+  const extracted = extractUpstreamActualCostCredits(
+    [usage, upstreamMeta?.response, upstreamMeta?.upstream, upstreamMeta?.costMeta, upstreamMeta],
+    headers,
+  )
+  const actualBreak = extracted
+    ? settleUpstreamActualBreakdown(extracted.upstreamCostCredits, {
+        capability: 'text',
+        model: ctx.model,
+        metric: 'text_out',
+        specKey: 'default',
+      })
+    : settleTextBreakdown(ctx.model, usage)
+  const pricingSource = extracted ? 'upstream_actual' : 'local_catalog'
   const actual = actualBreak.total_charged
   const hold = ctx.holdCredits ?? ctx.estimateCredits ?? actual
   try {
@@ -120,6 +149,8 @@ export function finalizeApimartText(ctx, usage) {
       trace_id: ctx.traceId,
       client_type: ctx.clientType || 'web',
       project_id: ctx.projectId || '',
+      pricingSource,
+      ...(extracted ? { upstream_actual: formatUpstreamActualMeta(extracted, actualBreak) } : {}),
       upstream_cost_micro: actualBreak.upstream_cost_micro,
       platform_markup_micro: actualBreak.platform_markup_micro,
       total_charge_micro: actualBreak.total_charge_micro,
@@ -174,9 +205,26 @@ export function finalizeApimartImage(ctx, actualCreditsOrOpts = null) {
 
   let actualBreak = null
   let actual = ctx.estimateCredits
-  let qty = ctx.qty ?? 1
+  let qty = produced !== null ? produced : (ctx.qty ?? 1)
+  let pricingSource = 'local_catalog'
+  let extracted = null
 
-  if (produced !== null) {
+  if (opts && (rawActualCredits === null || rawActualCredits === undefined)) {
+    extracted = Array.isArray(opts.taskDatas) && opts.taskDatas.length > 0
+      ? aggregateUpstreamActualCostCredits(opts.taskDatas, opts.headers || null)
+      : extractUpstreamActualCostCredits([opts.upstream, opts.response, opts.taskData, opts], opts.headers || null)
+  }
+
+  if (extracted) {
+    actualBreak = settleUpstreamActualBreakdown(extracted.upstreamCostCredits, {
+      capability: 'image',
+      model: ctx.model,
+      metric: 'image',
+      specKey: ctx.specKey || 'default',
+    })
+    actual = actualBreak.total_charged
+    pricingSource = 'upstream_actual'
+  } else if (produced !== null) {
     qty = produced
     actualBreak = estimateImageBreakdown(ctx.model, produced, ctx.specKey || 'default')
     actual = rawActualCredits !== null && rawActualCredits !== undefined ? Number(rawActualCredits) : actualBreak.total_charged
@@ -227,6 +275,8 @@ export function finalizeApimartImage(ctx, actualCreditsOrOpts = null) {
     trace_id: ctx.traceId,
     client_type: ctx.clientType || 'web',
     project_id: ctx.projectId || '',
+    pricingSource,
+    ...(extracted ? { upstream_actual: formatUpstreamActualMeta(extracted, actualBreak) } : {}),
     ...(actualBreak
       ? {
           upstream_cost_micro: actualBreak.upstream_cost_micro,
@@ -268,11 +318,40 @@ export function guardApimartVideo({ provider, req, model, seconds, res = '480p',
   }
 }
 
-export function finalizeApimartVideo(ctx, actualCredits = null) {
+export function finalizeApimartVideo(ctx, actualCreditsOrOpts = null) {
   if (ctx?.skipBilling || !ctx?.session) return
-  const actual = actualCredits ?? ctx.estimateCredits
+  const opts =
+    actualCreditsOrOpts && typeof actualCreditsOrOpts === 'object' ? actualCreditsOrOpts : null
+  const rawActualCredits = opts ? opts.actualCredits ?? null : actualCreditsOrOpts
+  const extracted =
+    opts && (rawActualCredits === null || rawActualCredits === undefined)
+      ? extractUpstreamActualCostCredits(
+          [opts.upstream, opts.response, opts.taskData, opts.usage, opts],
+          opts.headers || null,
+        )
+      : null
+
+  let actualBreak = null
+  let actual = ctx.estimateCredits
+  let pricingSource = 'local_catalog'
+
+  if (extracted) {
+    actualBreak = settleUpstreamActualBreakdown(extracted.upstreamCostCredits, {
+      capability: 'video',
+      model: ctx.model,
+      metric: 'video_second',
+      specKey: ctx.specKey || '480p',
+    })
+    actual = actualBreak.total_charged
+    pricingSource = 'upstream_actual'
+  } else if (rawActualCredits !== null && rawActualCredits !== undefined) {
+    actual = Number(rawActualCredits)
+  } else {
+    actual = ctx.estimateCredits
+    actualBreak = ctx.estimateBreakdown || estimateVideoBreakdown(ctx.model, ctx.seconds, ctx.specKey || '480p')
+  }
+
   const hold = ctx.holdCredits ?? actual
-  const useEstBreak = actualCredits === null && ctx.estimateBreakdown
   settleFromHold(ctx.session.userId, hold, actual, {
     cap: 'video',
     model: ctx.model,
@@ -281,11 +360,13 @@ export function finalizeApimartVideo(ctx, actualCredits = null) {
     trace_id: ctx.traceId,
     client_type: ctx.clientType || 'web',
     project_id: ctx.projectId || '',
-    ...(useEstBreak
+    pricingSource,
+    ...(extracted ? { upstream_actual: formatUpstreamActualMeta(extracted, actualBreak) } : {}),
+    ...(actualBreak
       ? {
-          upstream_cost_micro: ctx.estimateBreakdown.upstream_cost_micro,
-          platform_markup_micro: ctx.estimateBreakdown.platform_markup_micro,
-          total_charge_micro: ctx.estimateBreakdown.total_charge_micro,
+          upstream_cost_micro: actualBreak.upstream_cost_micro,
+          platform_markup_micro: actualBreak.platform_markup_micro,
+          total_charge_micro: actualBreak.total_charge_micro,
         }
       : {}),
   })
@@ -334,13 +415,25 @@ export function guardApimartAudio({
 
 export function finalizeApimartAudio(ctx, usageOrChars = null) {
   if (ctx?.skipBilling || !ctx?.session) return
+  const opts = usageOrChars && typeof usageOrChars === 'object' ? usageOrChars : null
   const actualChars =
-    usageOrChars && typeof usageOrChars === 'object'
-      ? Math.max(1, Math.round(Number(usageOrChars.chars ?? ctx.chars ?? ctx.qty ?? 1) || 1))
+    opts
+      ? Math.max(1, Math.round(Number(opts.chars ?? ctx.chars ?? ctx.qty ?? 1) || 1))
       : usageOrChars !== null && usageOrChars !== undefined
         ? Math.max(1, Math.round(Number(usageOrChars) || 1))
         : Math.max(1, Math.round(Number(ctx.chars ?? ctx.qty ?? 1) || 1))
-  const actualBreak = estimateAudioBreakdown(ctx.model, actualChars, ctx.specKey || 'default')
+  const extracted = opts
+    ? extractUpstreamActualCostCredits([opts.upstream, opts.response, opts.usage, opts], opts.headers || null)
+    : null
+  const actualBreak = extracted
+    ? settleUpstreamActualBreakdown(extracted.upstreamCostCredits, {
+        capability: 'audio',
+        model: ctx.model,
+        metric: 'audio_char',
+        specKey: ctx.specKey || 'default',
+      })
+    : estimateAudioBreakdown(ctx.model, actualChars, ctx.specKey || 'default')
+  const pricingSource = extracted ? 'upstream_actual' : 'local_catalog'
   const actual = actualBreak.total_charged
   const hold = ctx.holdCredits ?? ctx.estimateCredits ?? actual
   try {
@@ -352,6 +445,8 @@ export function finalizeApimartAudio(ctx, usageOrChars = null) {
       trace_id: ctx.traceId,
       client_type: ctx.clientType || 'web',
       project_id: ctx.projectId || '',
+      pricingSource,
+      ...(extracted ? { upstream_actual: formatUpstreamActualMeta(extracted, actualBreak) } : {}),
       upstream_cost_micro: actualBreak.upstream_cost_micro,
       platform_markup_micro: actualBreak.platform_markup_micro,
       total_charge_micro: actualBreak.total_charge_micro,
@@ -411,22 +506,46 @@ export function finalizeApimartMusic(ctx, actualCreditsOrOpts = null) {
       ? Math.max(1, Math.round(Number(opts.count ?? opts.qty)))
       : Math.max(1, Math.round(Number(ctx.qty ?? 1) || 1))
   const rawActualCredits = opts ? opts.actualCredits ?? null : actualCreditsOrOpts
-  let actualBreak = estimateMusicBreakdown(ctx.model || 'flowmusic', qty, ctx.specKey || 'default')
-  let actual = actualBreak.total_charged
-  if (rawActualCredits !== null && rawActualCredits !== undefined) {
-    actual = Number(rawActualCredits)
-    const actualMicro = creditsToMicro(actual)
-    if (actualBreak.total_charge_micro > 0 && actualMicro !== actualBreak.total_charge_micro) {
-      const upstreamMicro = Math.round(
-        (actualBreak.upstream_cost_micro * actualMicro) / actualBreak.total_charge_micro,
-      )
-      actualBreak = {
-        upstream_cost_micro: upstreamMicro,
-        platform_markup_micro: actualMicro - upstreamMicro,
-        total_charge_micro: actualMicro,
+  const extracted =
+    opts && (rawActualCredits === null || rawActualCredits === undefined)
+      ? extractUpstreamActualCostCredits(
+          [opts.upstream, opts.response, opts.taskData, opts],
+          opts.headers || null,
+        )
+      : null
+
+  let actualBreak = null
+  let actual = 0
+  let pricingSource = 'local_catalog'
+
+  if (extracted) {
+    actualBreak = settleUpstreamActualBreakdown(extracted.upstreamCostCredits, {
+      capability: 'audio',
+      model: ctx.model || 'flowmusic',
+      metric: 'request',
+      specKey: ctx.specKey || 'default',
+    })
+    actual = actualBreak.total_charged
+    pricingSource = 'upstream_actual'
+  } else {
+    actualBreak = estimateMusicBreakdown(ctx.model || 'flowmusic', qty, ctx.specKey || 'default')
+    actual = actualBreak.total_charged
+    if (rawActualCredits !== null && rawActualCredits !== undefined) {
+      actual = Number(rawActualCredits)
+      const actualMicro = creditsToMicro(actual)
+      if (actualBreak.total_charge_micro > 0 && actualMicro !== actualBreak.total_charge_micro) {
+        const upstreamMicro = Math.round(
+          (actualBreak.upstream_cost_micro * actualMicro) / actualBreak.total_charge_micro,
+        )
+        actualBreak = {
+          upstream_cost_micro: upstreamMicro,
+          platform_markup_micro: actualMicro - upstreamMicro,
+          total_charge_micro: actualMicro,
+        }
       }
     }
   }
+
   const hold = ctx.holdCredits ?? ctx.estimateCredits ?? actual
   try {
     settleFromHold(ctx.session.userId, hold, actual, {
@@ -438,6 +557,8 @@ export function finalizeApimartMusic(ctx, actualCreditsOrOpts = null) {
       trace_id: ctx.traceId,
       client_type: ctx.clientType || 'web',
       project_id: ctx.projectId || '',
+      pricingSource,
+      ...(extracted ? { upstream_actual: formatUpstreamActualMeta(extracted, actualBreak) } : {}),
       upstream_cost_micro: actualBreak.upstream_cost_micro,
       platform_markup_micro: actualBreak.platform_markup_micro,
       total_charge_micro: actualBreak.total_charge_micro,

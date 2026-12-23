@@ -9,6 +9,10 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  CUSTOM_RECHARGE_MAX_CNY,
+  CUSTOM_RECHARGE_MIN_CNY,
+  CUSTOM_RECHARGE_PACK_ID,
+  calcCustomRechargeCredits,
   fetchAuthMe,
   fetchBillingSettingsAdmin,
   fetchEmailStatus,
@@ -271,33 +275,51 @@ export function useBillingAccount({ toast }: { toast: (message: string) => void 
   }, [updateActivePaymentOrder])
 
   /**
-   * 发起充值：优先在站内弹出收款码弹窗并每 3 秒轮询到账；
+   * 发起充值（固定档位与自定义金额共用）：
+   * 优先在站内弹出收款码弹窗并每 3 秒轮询到账；
    * 若渠道未返回 url_qrcode 但返回了支付页 url，再降级新窗口打开。
    * 轮询最长 120 秒，用户可关闭弹窗 / 取消（cancelPay）或离开页面立即失效。
    */
-  const pay = useCallback(
-    async (pack: RechargePack) => {
-      if (busyRef.current) return
+  const executeRecharge = useCallback(
+    async (params: {
+      packId: string
+      packTitle: string
+      amountCny: number
+      fallbackCredits: number
+      customAmountCny?: number
+    }): Promise<boolean> => {
+      if (busyRef.current) return false
       setBusy('recharge')
-      setPayingPackId(pack.id)
+      setPayingPackId(params.packId)
       updateActivePaymentOrder(null)
       const pollId = ++pollGen.current
       try {
-        const order = await startRecharge(pack.id)
-        if (pollGen.current !== pollId) return
+        const order = await startRecharge(
+          params.packId,
+          params.packId === CUSTOM_RECHARGE_PACK_ID
+            ? { customAmountCny: params.customAmountCny }
+            : undefined,
+        )
+        if (pollGen.current !== pollId) return false
 
         const tradeId = order.trade_order_id
         const expectedCredits =
           typeof order.credits === 'number' && Number.isFinite(order.credits) && order.credits > 0
             ? order.credits
-            : pack.credits_total
+            : params.fallbackCredits
+        const resolvedAmountCny =
+          typeof order.amount_cny === 'number' &&
+          Number.isFinite(order.amount_cny) &&
+          order.amount_cny > 0
+            ? order.amount_cny
+            : params.amountCny
 
         if (order.url_qrcode) {
           updateActivePaymentOrder({
             orderId: tradeId,
-            packId: pack.id,
-            packTitle: pack.title,
-            amountCny: pack.price_cny,
+            packId: params.packId,
+            packTitle: params.packTitle,
+            amountCny: resolvedAmountCny,
             credits: expectedCredits,
             urlQrcode: order.url_qrcode,
             url: order.url || undefined,
@@ -313,25 +335,25 @@ export function useBillingAccount({ toast }: { toast: (message: string) => void 
 
         const deadline = Date.now() + 120_000
         while (Date.now() < deadline) {
-          if (pollGen.current !== pollId) return
+          if (pollGen.current !== pollId) return false
           await new Promise((r) => setTimeout(r, 3000))
-          if (pollGen.current !== pollId) return
+          if (pollGen.current !== pollId) return false
           try {
             const st = await fetchRechargeOrderStatus(tradeId)
-            if (pollGen.current !== pollId) return
+            if (pollGen.current !== pollId) return false
             if (st.status === 'paid') {
               await handleOrderPaid(st.credits, expectedCredits)
-              return
+              return true
             }
             if (st.status === 'failed' || st.status === 'closed') {
               handleOrderClosed()
-              return
+              return false
             }
           } catch {
             /* 轮询忽略瞬时网络错误，等下一次 */
           }
         }
-        if (pollGen.current !== pollId) return
+        if (pollGen.current !== pollId) return false
         if (activeOrderRef.current?.orderId === tradeId) {
           updateActivePaymentOrder((prev) =>
             prev && prev.orderId === tradeId ? { ...prev, timedOut: true } : prev,
@@ -340,8 +362,10 @@ export function useBillingAccount({ toast }: { toast: (message: string) => void 
         } else {
           toastRef.current('仍未检测到入账，请确认支付完成或联系管理员查看虎皮椒回调')
         }
+        return false
       } catch (e) {
         toastRef.current((e as Error).message)
+        return false
       } finally {
         // 只有还是自己这一轮才收尾，避免覆盖下一轮的状态
         if (pollGen.current === pollId) {
@@ -351,6 +375,46 @@ export function useBillingAccount({ toast }: { toast: (message: string) => void 
       }
     },
     [handleOrderClosed, handleOrderPaid, updateActivePaymentOrder],
+  )
+
+  const pay = useCallback(
+    async (pack: RechargePack) => {
+      await executeRecharge({
+        packId: pack.id,
+        packTitle: pack.title,
+        amountCny: pack.price_cny,
+        fallbackCredits: pack.credits_total,
+      })
+    },
+    [executeRecharge],
+  )
+
+  const rechargeCustom = useCallback(
+    async (amountCny: number): Promise<boolean> => {
+      if (
+        typeof amountCny !== 'number' ||
+        !Number.isFinite(amountCny) ||
+        amountCny < CUSTOM_RECHARGE_MIN_CNY ||
+        amountCny > CUSTOM_RECHARGE_MAX_CNY
+      ) {
+        toastRef.current(`请输入 ¥${CUSTOM_RECHARGE_MIN_CNY} ~ ¥${CUSTOM_RECHARGE_MAX_CNY} 之间的充值金额`)
+        return false
+      }
+      const scaled = amountCny * 100
+      if (Math.abs(scaled - Math.round(scaled)) > 1e-6) {
+        toastRef.current('充值金额最多支持 2 位小数')
+        return false
+      }
+      const normalized = Math.round(scaled) / 100
+      return executeRecharge({
+        packId: CUSTOM_RECHARGE_PACK_ID,
+        packTitle: '自定义金额充值',
+        amountCny: normalized,
+        fallbackCredits: calcCustomRechargeCredits(normalized),
+        customAmountCny: normalized,
+      })
+    },
+    [executeRecharge],
   )
 
   const closePaymentOrder = useCallback(() => {
@@ -452,6 +516,7 @@ export function useBillingAccount({ toast }: { toast: (message: string) => void 
     resendVerify,
     sendTest,
     pay,
+    rechargeCustom,
     cancelPay,
     closePaymentOrder,
     checkPaymentOrderNow,

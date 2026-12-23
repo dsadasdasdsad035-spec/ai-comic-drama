@@ -19,6 +19,7 @@ import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { MEDIA_DIRS, ensureMediaDir, ensureStateDir, resolveStateRoot, resolveStaticRoot } from './paths.mjs'
+import { createStaticHandler } from './static-serve.mjs'
 import { startAnythingLlm } from '../desktop/main/anythingllm.mjs'
 import { applyDefaultProjectsDir } from './default-projects-dir.mjs'
 import { loadDotEnv } from './load-env.mjs'
@@ -94,108 +95,16 @@ const {
   requireAdminAccess,
   runServerShutdownTasks,
   runServerStartupTasks,
-  serveFile,
   studioCreativeMaxTokens,
   studioDefaultModel,
 } = app
 
-/**
- * 静态资源的 Content-Type。
- * 不能复用 app.ts 的 mimeOf —— 那个函数是给媒体文件用的，未知扩展名一律返回
- * image/png（媒体语义里 png 是安全默认），拿它给 .js 用会让浏览器拒绝执行模块。
- */
-const STATIC_MIME = {
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.html': 'text/html; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.map': 'application/json; charset=utf-8',
-  '.txt': 'text/plain; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.gif': 'image/gif',
-  '.avif': 'image/avif',
-  '.woff2': 'font/woff2',
-  '.woff': 'font/woff',
-  '.ttf': 'font/ttf',
-  '.mp4': 'video/mp4',
-  '.webm': 'video/webm',
-  '.mp3': 'audio/mpeg',
-  '.wav': 'audio/wav',
-  '.vtt': 'text/vtt; charset=utf-8',
-  '.glb': 'model/gltf-binary',
-  '.gltf': 'model/gltf+json',
-}
-
-function staticMime(file) {
-  return STATIC_MIME[path.extname(file).toLowerCase()] || 'application/octet-stream'
-}
-
-/** 判断 file 是否在 dir 内（挡掉 ../ 与绝对路径） */
-function insideDir(dir, file) {
-  const rel = path.relative(dir, file)
-  return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel)
-}
-
-function json404(res, message) {
-  res.statusCode = 404
-  res.setHeader('Content-Type', 'application/json; charset=utf-8')
-  res.end(JSON.stringify({ ok: false, message }))
-}
-
-/** 静态层：dist 真实文件 > 只读资产兜底 > 入口 HTML（SPA 回退） */
-function serveStatic(req, res) {
-  const method = req.method || 'GET'
-  const urlPath = (req.url || '').split('?')[0]
-
-  if (method !== 'GET' && method !== 'HEAD') {
-    res.statusCode = 405
-    res.end()
-    return
-  }
-  // 未实现的接口不能回退成 HTML，否则前端拿到 200 的页面当 JSON 解析
-  if (urlPath.startsWith('/api/')) {
-    json404(res, `接口不存在：${urlPath}`)
-    return
-  }
-
-  let rel = ''
-  try {
-    rel = decodeURIComponent(urlPath).replace(/^\/+/, '')
-  } catch {
-    res.statusCode = 400
-    res.end()
-    return
-  }
-
-  if (rel) {
-    const candidates = [{ base: DIST_DIR, file: path.join(DIST_DIR, rel) }]
-    const top = rel.split('/')[0]
-    if (STATIC_PUBLIC_DIRS.includes(top)) {
-      candidates.push({ base: STATIC_ROOT, file: path.join(STATIC_ROOT, rel) })
-    }
-    for (const c of candidates) {
-      if (!insideDir(c.base, c.file)) continue
-      if (fs.existsSync(c.file) && fs.statSync(c.file).isFile()) {
-        serveFile(res, req, c.file, staticMime(c.file))
-        return
-      }
-    }
-  }
-
-  const indexFile = path.join(DIST_DIR, 'index.html')
-  if (fs.existsSync(indexFile)) {
-    serveFile(res, req, indexFile, 'text/html; charset=utf-8')
-    return
-  }
-  res.statusCode = 404
-  res.end('未找到前端产物：请先运行 npm run build')
-}
+/** 静态层：dist 真实文件 > public 只读目录/favicon 兜底 > 入口 HTML（SPA 回退） */
+const serveStatic = createStaticHandler({
+  distDir: DIST_DIR,
+  staticRoot: STATIC_ROOT,
+  publicDirs: STATIC_PUBLIC_DIRS,
+})
 
 runServerStartupTasks(ROOT)
 void ensureBlenderBridgeExtension({

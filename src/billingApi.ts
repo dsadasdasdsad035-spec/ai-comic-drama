@@ -158,20 +158,61 @@ export async function fetchRechargePacks(): Promise<RechargePack[]> {
   return j.packs
 }
 
-export async function startRecharge(packId: string, returnUrl?: string) {
+export const CUSTOM_RECHARGE_PACK_ID = 'custom'
+export const CUSTOM_RECHARGE_MIN_CNY = 0.1
+export const CUSTOM_RECHARGE_MAX_CNY = 50000
+
+/** 自定义金额预计到账积分（按 ¥7.00 = 10 积分，零赠送，保留两位小数） */
+export function calcCustomRechargeCredits(amountCny: number): number {
+  if (!Number.isFinite(amountCny) || amountCny <= 0) return 0
+  return Math.round((amountCny / 7) * 10 * 100) / 100
+}
+
+export type StartRechargeOptions = {
+  returnUrl?: string
+  customAmountCny?: number
+}
+
+export async function startRecharge(
+  packId: string,
+  returnUrlOrOptions?: string | StartRechargeOptions,
+  customAmountCnyArg?: number,
+) {
+  const opts: StartRechargeOptions =
+    typeof returnUrlOrOptions === 'string'
+      ? { returnUrl: returnUrlOrOptions, customAmountCny: customAmountCnyArg }
+      : {
+          returnUrl: returnUrlOrOptions?.returnUrl,
+          customAmountCny: returnUrlOrOptions?.customAmountCny ?? customAmountCnyArg,
+        }
   const resolvedReturnUrl =
-    returnUrl || (typeof window !== 'undefined' ? window.location.href : undefined)
-  return billJson<{ url_qrcode?: string; url?: string; trade_order_id: string; credits?: number }>(
-    '/api/billing/recharge',
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        packId,
-        returnUrl: resolvedReturnUrl,
-      }),
-    },
-  )
+    opts.returnUrl || (typeof window !== 'undefined' ? window.location.href : undefined)
+  const payload: {
+    packId: string
+    returnUrl?: string
+    customAmountCny?: number
+  } = {
+    packId,
+    returnUrl: resolvedReturnUrl,
+  }
+  if (
+    packId === CUSTOM_RECHARGE_PACK_ID &&
+    typeof opts.customAmountCny === 'number' &&
+    Number.isFinite(opts.customAmountCny)
+  ) {
+    payload.customAmountCny = opts.customAmountCny
+  }
+  return billJson<{
+    url_qrcode?: string
+    url?: string
+    trade_order_id: string
+    credits?: number
+    amount_cny?: number
+  }>('/api/billing/recharge', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
 }
 
 export type RechargeOrderStatus = 'pending' | 'paid' | 'failed' | 'closed'

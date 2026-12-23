@@ -58,11 +58,65 @@ export default defineConfig({
     // 运行时媒体不再被拷进产物：dist 只放前端代码，媒体由 SB_MEDIA_ROOT 决定。
     // 只读资产（public/presets）由独立入口的静态层兜底。
     copyPublicDir: false,
+    modulePreload: {
+      // 过滤掉 3D 引擎与按需懒加载重型图表 chunk，避免首屏 HTML/入口提前拉取
+      resolveDependencies(_filename, deps) {
+        return deps.filter(
+          (dep) =>
+            !dep.includes('babylon') &&
+            !dep.includes('mermaid') &&
+            !dep.includes('Material3d'),
+        )
+      },
+    },
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes('node_modules/@babylonjs/inspector')) return 'babylon-inspector'
-          if (id.includes('node_modules/@babylonjs/')) return 'babylon'
+          const normalized = id.replace(/\\/g, '/')
+          // 将 Rollup/Vite 共享运行时辅助模块固定在基础 React vendor 中，
+          // 避免被 Rollup 提升到 babylon 等按需大 chunk 导致首屏入口反向静态 import babylon
+          if (
+            normalized.includes('commonjsHelpers') ||
+            normalized.includes('vite/preload-helper') ||
+            normalized.includes('vite/modulepreload-polyfill')
+          ) {
+            return 'vendor-react'
+          }
+          if (normalized.includes('/node_modules/@babylonjs/inspector/')) return 'babylon-inspector'
+          if (normalized.includes('/node_modules/@babylonjs/')) return 'babylon'
+          if (
+            normalized.includes('/node_modules/mermaid/') ||
+            normalized.includes('/node_modules/cytoscape/') ||
+            normalized.includes('/node_modules/dagre-d3-es/') ||
+            normalized.includes('/node_modules/elkjs/')
+          ) {
+            return 'mermaid'
+          }
+          if (
+            normalized.includes('/node_modules/react/') ||
+            normalized.includes('/node_modules/react-dom/') ||
+            normalized.includes('/node_modules/scheduler/')
+          ) {
+            return 'vendor-react'
+          }
+          if (normalized.includes('/node_modules/@xyflow/')) return 'vendor-react-flow'
+          if (
+            normalized.includes('/node_modules/konva/') ||
+            normalized.includes('/node_modules/react-konva/')
+          ) {
+            return 'vendor-konva'
+          }
+          if (
+            normalized.includes('/node_modules/react-markdown/') ||
+            normalized.includes('/node_modules/remark-') ||
+            normalized.includes('/node_modules/rehype-') ||
+            normalized.includes('/node_modules/mdast-') ||
+            normalized.includes('/node_modules/micromark') ||
+            normalized.includes('/node_modules/unist-') ||
+            normalized.includes('/node_modules/hast-')
+          ) {
+            return 'vendor-markdown'
+          }
         },
       },
     },

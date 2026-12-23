@@ -111,6 +111,47 @@ function settleOrderPaid(order, payload = {}) {
   return out.settled
 }
 
+const CUSTOM_RECHARGE_MIN_CNY = 0.1
+const CUSTOM_RECHARGE_MAX_CNY = 50000
+const CUSTOM_RECHARGE_CNY_PER_TEN_CREDITS = 7
+const CUSTOM_RECHARGE_INVALID_MSG = '自定义充值金额须在 0.1 ~ 50000 元之间，且最多 2 位小数'
+
+/** 校验并换算自定义充值金额（¥7.00 = 10 Credits，零赠送） */
+function parseCustomRecharge(rawAmount) {
+  if (
+    rawAmount === null ||
+    rawAmount === undefined ||
+    typeof rawAmount === 'boolean' ||
+    typeof rawAmount === 'object'
+  ) {
+    return { ok: false, message: CUSTOM_RECHARGE_INVALID_MSG }
+  }
+  if (typeof rawAmount === 'string' && rawAmount.trim() === '') {
+    return { ok: false, message: CUSTOM_RECHARGE_INVALID_MSG }
+  }
+  const amount = Number(rawAmount)
+  if (
+    !Number.isFinite(amount) ||
+    amount < CUSTOM_RECHARGE_MIN_CNY ||
+    amount > CUSTOM_RECHARGE_MAX_CNY ||
+    Math.abs(Math.round(amount * 100) - amount * 100) >= 1e-6
+  ) {
+    return { ok: false, message: CUSTOM_RECHARGE_INVALID_MSG }
+  }
+  const amountFen = Math.round(amount * 100)
+  const amountCny = amountFen / 100
+  const credits = Math.round((amountCny / CUSTOM_RECHARGE_CNY_PER_TEN_CREDITS) * 10 * 100) / 100
+  const creditsMicro = Math.round(credits * 1_000_000)
+  return {
+    ok: true,
+    amountCny,
+    amountFen,
+    credits,
+    creditsMicro,
+    title: `自定义充值 ¥${amountCny.toFixed(2)}（${credits} 积分）`,
+  }
+}
+
 function publicBase(req) {
   const host = req.headers?.host || '127.0.0.1:5273'
   const proto = String(req.headers['x-forwarded-proto'] || 'http')
@@ -353,31 +394,66 @@ export async function handleBillingHttp(req, res, url, readJson, appRoot) {
         json(res, 503, { ok: false, kind: 'config', message: '虎皮椒未配置：请设置 XUNHUPAY_APPID 与 XUNHUPAY_SECRET' })
         return true
       }
-      const body = await readJson(req)
-      const packId = String(body.packId || '')
-      const pack = getBillingSettings().recharge_packs.find((p) => p.id === packId && p.enabled !== false)
-      if (!pack) {
-        json(res, 400, { ok: false, message: '无效的充值档位' })
-        return true
+      const body = (await readJson(req)) || {}
+      const rawPackId = String(body.packId ?? body.pack_id ?? '').trim()
+      const rawCustomAmount =
+        body.customAmountCny !== undefined
+          ? body.customAmountCny
+          : body.amountCny !== undefined
+            ? body.amountCny
+            : body.amount_cny
+      const isCustom = rawPackId === 'custom' || (!rawPackId && rawCustomAmount !== undefined)
+
+      let orderPackId = ''
+      let amountCny = 0
+      let amountFen = 0
+      let credits = 0
+      let creditsMicro = 0
+      let orderTitle = ''
+
+      if (isCustom) {
+        const parsed = parseCustomRecharge(rawCustomAmount)
+        if (!parsed.ok) {
+          json(res, 400, { ok: false, message: parsed.message })
+          return true
+        }
+        orderPackId = 'custom'
+        amountCny = parsed.amountCny
+        amountFen = parsed.amountFen
+        credits = parsed.credits
+        creditsMicro = parsed.creditsMicro
+        orderTitle = parsed.title
+      } else {
+        const pack = getBillingSettings().recharge_packs.find((p) => p.id === rawPackId && p.enabled !== false)
+        if (!pack) {
+          json(res, 400, { ok: false, message: '无效的充值档位' })
+          return true
+        }
+        // 低于 0.1 元的测试档位（如 1 分钱）只允许在测试开关下购买，避免测试档被公开薅积分
+        if ((pack.id === TEST_RECHARGE_PACK.id || Number(pack.price_cny) < 0.1) && !testPackEnabled()) {
+          json(res, 403, { ok: false, message: '该测试档位未启用（需 BILLING_TEST_PACK=1）' })
+          return true
+        }
+        orderPackId = rawPackId
+        amountCny = Number(pack.price_cny)
+        amountFen = Math.round(amountCny * 100)
+        credits = pack.credits_total
+        creditsMicro = microFromCredits(pack.credits_total)
+        orderTitle = `积分充值-${pack.title}`
       }
-      // 低于 0.1 元的测试档位（如 1 分钱）只允许在测试开关下购买，避免测试档被公开薅积分
-      if ((pack.id === TEST_RECHARGE_PACK.id || Number(pack.price_cny) < 0.1) && !testPackEnabled()) {
-        json(res, 403, { ok: false, message: '该测试档位未启用（需 BILLING_TEST_PACK=1）' })
-        return true
-      }
+
       const tradeOrderId = `sb_${s.userId}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`
-      const creditsMicro = microFromCredits(pack.credits_total)
       const d = getBillingDb()
       d.prepare(
         `INSERT INTO payment_orders (user_id, trade_order_id, pack_id, amount_cny, credits_micro, status)
          VALUES (?, ?, ?, ?, ?, 'pending')`,
-      ).run(s.userId, tradeOrderId, packId, pack.price_cny, creditsMicro)
+      ).run(s.userId, tradeOrderId, orderPackId, amountCny, creditsMicro)
       const notifyUrl = String(process.env.XUNHUPAY_NOTIFY_URL || `${publicBase(req)}/api/billing/xunhupay/notify`)
       const returnUrl = String(body.returnUrl || process.env.XUNHUPAY_RETURN_URL || `${publicBase(req)}/#/account`)
       const pay = await createPayment({
         tradeOrderId,
-        totalFeeCny: pack.price_cny,
-        title: `积分充值-${pack.title}`,
+        totalFeeCny: amountCny,
+        title: orderTitle,
         notifyUrl,
         returnUrl,
       })
@@ -388,9 +464,12 @@ export async function handleBillingHttp(req, res, url, readJson, appRoot) {
       json(res, 200, {
         ok: true,
         trade_order_id: tradeOrderId,
+        pack_id: orderPackId,
+        amount_cny: amountCny,
+        amount_fen: amountFen,
         url: pay.url,
         url_qrcode: pay.url_qrcode,
-        credits: pack.credits_total,
+        credits,
       })
       return true
     }

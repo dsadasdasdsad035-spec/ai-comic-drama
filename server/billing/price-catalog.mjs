@@ -1,31 +1,304 @@
 import { getBillingDb, withBillingTxn } from './db.mjs'
 import { getBillingSettings } from './settings.mjs'
-import { CREDIT_MICRO, creditsFromMicro, microFromCredits } from './constants.mjs'
+import { CREDIT_MICRO, CREDITS_PER_USD, creditsFromMicro, microFromCredits } from './constants.mjs'
 
 export const VALID_CAPABILITIES = new Set(['text', 'image', 'video', 'audio', 'vision'])
 export const VALID_METRICS = new Set(['text_in', 'text_out', 'image', 'video_second', 'audio_char', 'audio_kchar', 'request'])
 export const VALID_MARKUP_MODES = new Set(['fixed_add', 'rate_add', 'hybrid'])
 
+/** 推荐定价与风控常量 */
+export const RECOMMENDED_MARKUP_RATE = 0.2
+export const FALLBACK_MARKUP_RATE = 0.25
+export const LOSS_LINE_MULTIPLIER = 1.05
+export const BULK_MULTIPLIER_MIN = 1.0
+export const BULK_MULTIPLIER_MAX = 5.0
+
 const SCALE = 1_000_000n
 const HALF_SCALE = 500_000n
+const SEED_SCHEMA_VERSION = 2
 
-/** 黄金价样例（Credits）；与 apimart.ai 定价页 order-of-magnitude 对齐 */
+/**
+ * 推荐定价模板（Credits）；与 apib.ai / apimart.ai 真实成本对齐：
+ * - 常规显式模型：统一温和加价 +20%（rate_add, markup_rate = 0.20, 折合 1.20x）
+ * - Seedance 2.5：按真实实测成本（720p 5s = 16.902 Credits → 3.38 Credits/秒；480p 1.50/秒；1080p 7.605/秒）+20%
+ * - 未配价模型通配符 '*'：按能力维度统一 +25%（markup_rate = 0.25, 1.25x）保底防倒挂
+ */
 export const SEED_ROWS = [
-  { capability: 'image', model_key: 'seedream-5-0-pro', metric: 'image', spec_key: 'default', credits_per_unit: 0.36 },
-  { capability: 'image', model_key: 'seedream-5-0-pro', metric: 'image', spec_key: '1K', credits_per_unit: 0.2925 },
-  { capability: 'text', model_key: 'nano-banana-2-lite', metric: 'text_in', spec_key: 'default', credits_per_unit: 0.000002 },
-  { capability: 'text', model_key: 'nano-banana-2-lite', metric: 'text_out', spec_key: 'default', credits_per_unit: 0.000012 },
-  { capability: 'text', model_key: 'gpt-5.1', metric: 'text_in', spec_key: 'default', credits_per_unit: 0.000004 },
-  { capability: 'text', model_key: 'gpt-5.1', metric: 'text_out', spec_key: 'default', credits_per_unit: 0.000024 },
-  { capability: 'video', model_key: 'seedance', metric: 'video_second', spec_key: '480p', credits_per_unit: 0.08 },
-  { capability: 'video', model_key: 'seedance', metric: 'video_second', spec_key: '720p', credits_per_unit: 0.15 },
-  { capability: 'audio', model_key: 'gpt-4o-mini-tts', metric: 'audio_char', spec_key: 'default', credits_per_unit: 0.00005 },
-  { capability: 'audio', model_key: 'flowmusic', metric: 'request', spec_key: 'default', credits_per_unit: 0.2 },
+  // --- 图像 ---
+  {
+    capability: 'image',
+    model_key: 'seedream-5-0-pro',
+    metric: 'image',
+    spec_key: 'default',
+    credits_per_unit: 0.36,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedream 5.0 Pro 默认生图（推荐 1.20x）',
+  },
+  {
+    capability: 'image',
+    model_key: 'seedream-5-0-pro',
+    metric: 'image',
+    spec_key: '1K',
+    credits_per_unit: 0.2925,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedream 5.0 Pro 1K 生图（推荐 1.20x）',
+  },
+  // --- 文本 ---
+  {
+    capability: 'text',
+    model_key: 'nano-banana-2-lite',
+    metric: 'text_in',
+    spec_key: 'default',
+    credits_per_unit: 0.000002,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Nano Banana 2 Lite 输入 token（推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'nano-banana-2-lite',
+    metric: 'text_out',
+    spec_key: 'default',
+    credits_per_unit: 0.000012,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Nano Banana 2 Lite 输出 token（推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'gpt-5.1',
+    metric: 'text_in',
+    spec_key: 'default',
+    credits_per_unit: 0.000004,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'GPT-5.1 输入 token（推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'gpt-5.1',
+    metric: 'text_out',
+    spec_key: 'default',
+    credits_per_unit: 0.000024,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'GPT-5.1 输出 token（推荐 1.20x）',
+  },
+  // --- 视频：Seedance 2.5（修正 22.5 倍低估及 1080p 穿透） ---
+  {
+    capability: 'video',
+    model_key: 'seedance-2.5',
+    metric: 'video_second',
+    spec_key: '480p',
+    credits_per_unit: 1.5,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.5 480p（按 720p 实测像素比折算，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance-2.5',
+    metric: 'video_second',
+    spec_key: '720p',
+    credits_per_unit: 3.38,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.5 720p（实测 5s=16.902 Credits → 3.38/秒，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance-2.5',
+    metric: 'video_second',
+    spec_key: '1080p',
+    credits_per_unit: 7.605,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.5 1080p（720p × 2.25 像素比防穿透，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance-2.5',
+    metric: 'video_second',
+    spec_key: 'default',
+    credits_per_unit: 3.38,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.5 默认按 720p 计价（推荐 1.20x）',
+  },
+  // --- 视频：Seedance 1.x / 2.0 兼容规则（补齐 1080p 防穿透） ---
+  {
+    capability: 'video',
+    model_key: 'seedance',
+    metric: 'video_second',
+    spec_key: '480p',
+    credits_per_unit: 0.08,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 1.x/2.0 480p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance',
+    metric: 'video_second',
+    spec_key: '720p',
+    credits_per_unit: 0.15,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 1.x/2.0 720p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance',
+    metric: 'video_second',
+    spec_key: '1080p',
+    credits_per_unit: 0.34,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 1.x/2.0 1080p（防穿透，推荐 1.20x）',
+  },
+  // --- 音频 / 音乐 ---
+  {
+    capability: 'audio',
+    model_key: 'gpt-4o-mini-tts',
+    metric: 'audio_char',
+    spec_key: 'default',
+    credits_per_unit: 0.00005,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'GPT-4o mini TTS 按字符计费（推荐 1.20x）',
+  },
+  {
+    capability: 'audio',
+    model_key: 'flowmusic',
+    metric: 'request',
+    spec_key: 'default',
+    credits_per_unit: 0.2,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Flow Music 文生音乐按次计费（推荐 1.20x）',
+  },
+  // --- 未显式配价模型通配符 '*' 兜底规则（统一 +25% 保底防倒挂） ---
+  {
+    capability: 'text',
+    model_key: '*',
+    metric: 'text_in',
+    spec_key: 'default',
+    credits_per_unit: 0.000004,
+    markup_mode: 'rate_add',
+    markup_rate: FALLBACK_MARKUP_RATE,
+    note: '未配价文本模型输入兜底（+25% 保底防倒挂）',
+  },
+  {
+    capability: 'text',
+    model_key: '*',
+    metric: 'text_out',
+    spec_key: 'default',
+    credits_per_unit: 0.000024,
+    markup_mode: 'rate_add',
+    markup_rate: FALLBACK_MARKUP_RATE,
+    note: '未配价文本模型输出兜底（+25% 保底防倒挂）',
+  },
+  {
+    capability: 'image',
+    model_key: '*',
+    metric: 'image',
+    spec_key: 'default',
+    credits_per_unit: 0.36,
+    markup_mode: 'rate_add',
+    markup_rate: FALLBACK_MARKUP_RATE,
+    note: '未配价生图模型兜底（+25% 保底防倒挂）',
+  },
+  {
+    capability: 'video',
+    model_key: '*',
+    metric: 'video_second',
+    spec_key: '480p',
+    credits_per_unit: 0.5,
+    markup_mode: 'rate_add',
+    markup_rate: FALLBACK_MARKUP_RATE,
+    note: '未配价视频模型 480p 兜底（+25% 保底防倒挂）',
+  },
+  {
+    capability: 'video',
+    model_key: '*',
+    metric: 'video_second',
+    spec_key: '720p',
+    credits_per_unit: 1.0,
+    markup_mode: 'rate_add',
+    markup_rate: FALLBACK_MARKUP_RATE,
+    note: '未配价视频模型 720p 兜底（+25% 保底防倒挂）',
+  },
+  {
+    capability: 'video',
+    model_key: '*',
+    metric: 'video_second',
+    spec_key: '1080p',
+    credits_per_unit: 2.25,
+    markup_mode: 'rate_add',
+    markup_rate: FALLBACK_MARKUP_RATE,
+    note: '未配价视频模型 1080p 兜底（+25% 保底防倒挂）',
+  },
+  {
+    capability: 'video',
+    model_key: '*',
+    metric: 'video_second',
+    spec_key: 'default',
+    credits_per_unit: 1.0,
+    markup_mode: 'rate_add',
+    markup_rate: FALLBACK_MARKUP_RATE,
+    note: '未配价视频模型默认兜底（+25% 保底防倒挂）',
+  },
+  {
+    capability: 'audio',
+    model_key: '*',
+    metric: 'audio_char',
+    spec_key: 'default',
+    credits_per_unit: 0.00005,
+    markup_mode: 'rate_add',
+    markup_rate: FALLBACK_MARKUP_RATE,
+    note: '未配价配音模型兜底（+25% 保底防倒挂）',
+  },
+  {
+    capability: 'audio',
+    model_key: '*',
+    metric: 'request',
+    spec_key: 'default',
+    credits_per_unit: 0.2,
+    markup_mode: 'rate_add',
+    markup_rate: FALLBACK_MARKUP_RATE,
+    note: '未配价音乐/音频按次兜底（+25% 保底防倒挂）',
+  },
+  {
+    capability: 'vision',
+    model_key: '*',
+    metric: 'text_in',
+    spec_key: 'default',
+    credits_per_unit: 0.000004,
+    markup_mode: 'rate_add',
+    markup_rate: FALLBACK_MARKUP_RATE,
+    note: '未配价视觉模型输入兜底（+25% 保底防倒挂）',
+  },
+  {
+    capability: 'vision',
+    model_key: '*',
+    metric: 'text_out',
+    spec_key: 'default',
+    credits_per_unit: 0.000024,
+    markup_mode: 'rate_add',
+    markup_rate: FALLBACK_MARKUP_RATE,
+    note: '未配价视觉模型输出兜底（+25% 保底防倒挂）',
+  },
 ]
+
+export const RECOMMENDED_PRICE_RULES = SEED_ROWS
 
 /** 内存缓存：绑定当前 DB 实例引用，避免测试切换独立 DB 文件时读到旧缓存 */
 let cacheDbRef = null
 let rulesCache = null
+/** 记录已在当前进程完成种子初始化/升级的 DB 实例，避免重复扫描及复活管理员硬删除的规则 */
+const seededDbRefs = new WeakSet()
 
 export function invalidatePriceRulesCache() {
   rulesCache = null
@@ -52,8 +325,34 @@ function capabilityForMetric(metric) {
   return 'text'
 }
 
+function readSeedVersion(d) {
+  try {
+    const row = d.prepare('SELECT json FROM billing_settings WHERE id = 1').get()
+    if (!row) return 0
+    const obj = JSON.parse(String(row.json || '{}'))
+    return Number(obj.price_seed_version) || 0
+  } catch {
+    return 0
+  }
+}
+
+function writeSeedVersion(d, version) {
+  try {
+    const row = d.prepare('SELECT json FROM billing_settings WHERE id = 1').get()
+    if (!row) return
+    const obj = JSON.parse(String(row.json || '{}'))
+    if (Number(obj.price_seed_version) === version) return
+    obj.price_seed_version = version
+    d.prepare('UPDATE billing_settings SET json = ? WHERE id = 1').run(JSON.stringify(obj))
+  } catch {
+    /* ignore malformed settings */
+  }
+}
+
 export function seedPriceCatalogIfEmpty() {
   const d = getBillingDb()
+  if (seededDbRefs.has(d)) return
+
   const oldCount = d.prepare('SELECT COUNT(*) AS c FROM price_catalog').get().c
   if (oldCount === 0) {
     const ins = d.prepare(
@@ -63,32 +362,83 @@ export function seedPriceCatalogIfEmpty() {
     for (const r of SEED_ROWS) ins.run(r.model_key, r.metric, r.spec_key, r.credits_per_unit)
   }
 
+  const insRule = d.prepare(
+    `INSERT OR IGNORE INTO price_rules
+     (capability, model_key, metric, spec_key, upstream_unit_micro, markup_mode, markup_rate, markup_fixed_micro, enabled, note, updated_by, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1, ?, 'system', datetime('now'))`,
+  )
+
   const ruleCount = d.prepare('SELECT COUNT(*) AS c FROM price_rules').get().c
   if (ruleCount === 0) {
-    const insRule = d.prepare(
-      `INSERT OR IGNORE INTO price_rules
-       (capability, model_key, metric, spec_key, upstream_unit_micro, markup_mode, markup_rate, markup_fixed_micro, enabled, note, updated_by, updated_at)
-       VALUES (?, ?, ?, ?, ?, 'rate_add', 0.0, 0, 1, 'seed', 'system', datetime('now'))`,
+    for (const r of SEED_ROWS) {
+      const cap = r.capability || capabilityForMetric(r.metric)
+      const mode = r.markup_mode || 'rate_add'
+      const rate = r.markup_rate ?? (r.model_key === '*' ? FALLBACK_MARKUP_RATE : RECOMMENDED_MARKUP_RATE)
+      insRule.run(cap, r.model_key, r.metric, r.spec_key, microFromCredits(r.credits_per_unit), mode, rate, r.note || 'seed')
+    }
+    writeSeedVersion(d, SEED_SCHEMA_VERSION)
+    seededDbRefs.add(d)
+    invalidatePriceRulesCache()
+    return
+  }
+
+  const currentSeedVersion = readSeedVersion(d)
+  if (currentSeedVersion < SEED_SCHEMA_VERSION) {
+    let changed = false
+
+    // 兼容存量数据库：若库内全部规则仍为未人工调整过的旧 0% 加价，启动/加载时平滑升级至推荐 1.20x（+20%）
+    const auditCount = d.prepare('SELECT COUNT(*) AS c FROM price_audit_logs').get().c
+    const nonLegacyCount = d
+      .prepare(
+        `SELECT COUNT(*) AS c FROM price_rules
+         WHERE updated_by != 'system'
+            OR markup_mode != 'rate_add'
+            OR ABS(markup_rate) > 1e-9
+            OR markup_fixed_micro != 0`,
+      )
+      .get().c
+
+    if (auditCount === 0 && nonLegacyCount === 0) {
+      d.prepare(
+        `UPDATE price_rules
+         SET markup_mode = 'rate_add',
+             markup_rate = CASE WHEN model_key = '*' THEN ? ELSE ? END,
+             markup_fixed_micro = 0,
+             note = CASE WHEN note = '' OR note = 'seed' THEN '自动升级至推荐 1.20x' ELSE note END,
+             updated_at = datetime('now')
+         WHERE updated_by = 'system'`,
+      ).run(FALLBACK_MARKUP_RATE, RECOMMENDED_MARKUP_RATE)
+      changed = true
+    }
+
+    // 补齐缺失的新增默认规则（Seedance 2.5 修正、seedance 1080p、flowmusic、全能力 '*' 兜底规则）
+    const insLegacy = d.prepare(
+      `INSERT OR IGNORE INTO price_catalog (model_key, metric, spec_key, credits_per_unit, synced_at)
+       VALUES (?, ?, ?, ?, datetime('now'))`,
     )
     for (const r of SEED_ROWS) {
       const cap = r.capability || capabilityForMetric(r.metric)
-      insRule.run(cap, r.model_key, r.metric, r.spec_key, microFromCredits(r.credits_per_unit))
+      const mode = r.markup_mode || 'rate_add'
+      const rate = r.markup_rate ?? (r.model_key === '*' ? FALLBACK_MARKUP_RATE : RECOMMENDED_MARKUP_RATE)
+      const res = insRule.run(
+        cap,
+        r.model_key,
+        r.metric,
+        r.spec_key,
+        microFromCredits(r.credits_per_unit),
+        mode,
+        rate,
+        r.note || 'seed',
+      )
+      insLegacy.run(r.model_key, r.metric, r.spec_key, r.credits_per_unit)
+      if (Number(res.changes) > 0) changed = true
     }
-    invalidatePriceRulesCache()
-  } else {
-    // 兼容存量库升级：若缺失新增的音乐默认按次计费规则，补齐种子行
-    const hasMusic = d
-      .prepare("SELECT 1 FROM price_rules WHERE capability = 'audio' AND model_key = 'flowmusic' AND metric = 'request' AND spec_key = 'default'")
-      .get()
-    if (!hasMusic) {
-      d.prepare(
-        `INSERT OR IGNORE INTO price_rules
-         (capability, model_key, metric, spec_key, upstream_unit_micro, markup_mode, markup_rate, markup_fixed_micro, enabled, note, updated_by, updated_at)
-         VALUES ('audio', 'flowmusic', 'request', 'default', ?, 'rate_add', 0.0, 0, 1, 'seed', 'system', datetime('now'))`,
-      ).run(microFromCredits(0.2))
-      invalidatePriceRulesCache()
-    }
+
+    writeSeedVersion(d, SEED_SCHEMA_VERSION)
+    if (changed) invalidatePriceRulesCache()
   }
+
+  seededDbRefs.add(d)
 }
 
 function loadRulesCache() {
@@ -189,19 +539,20 @@ function markupMult() {
  * 3. 通配符 '*' + 精确 spec_key
  * 4. 通配符 '*' + 'default'
  */
-export function lookupPriceRule(capability, modelKey, metric, specKey = 'default') {
+export function lookupPriceRule(capability, modelKey, metric, specKey = 'default', opts = {}) {
   const rules = loadRulesCache()
   const cap = String(capability || capabilityForMetric(metric))
   const mk = String(modelKey || '')
   const mt = String(metric || '')
   const sk = String(specKey || 'default')
+  const includeWildcard = opts?.includeWildcard !== false
 
   const enabledRules = rules.filter((r) => r.enabled && r.capability === cap && r.metric === mt)
   const candidates = [
     enabledRules.find((r) => r.model_key === mk && r.spec_key === sk),
     sk !== 'default' ? enabledRules.find((r) => r.model_key === mk && r.spec_key === 'default') : null,
-    enabledRules.find((r) => r.model_key === '*' && r.spec_key === sk),
-    sk !== 'default' ? enabledRules.find((r) => r.model_key === '*' && r.spec_key === 'default') : null,
+    includeWildcard ? enabledRules.find((r) => r.model_key === '*' && r.spec_key === sk) : null,
+    includeWildcard && sk !== 'default' ? enabledRules.find((r) => r.model_key === '*' && r.spec_key === 'default') : null,
   ]
   for (const hit of candidates) {
     if (hit) return hit
@@ -225,7 +576,7 @@ function lookupLegacyRow(modelKey, metric, specKey = 'default') {
   return {
     upstream_unit_micro: upstreamMicro,
     markup_mode: 'rate_add',
-    markup_rate: Math.max(0, p / 100),
+    markup_rate: Math.max(FALLBACK_MARKUP_RATE, p / 100),
     markup_fixed_micro: 0,
   }
 }
@@ -237,10 +588,11 @@ function resolveRuleOrFallback(capability, modelKey, metric, specKey, fallbackMo
     lookupLegacyRow(modelKey, metric, specKey) ||
     (fallbackModelKey ? lookupLegacyRow(fallbackModelKey, metric, specKey) : null)
   if (rule) return rule
+  const settingsMarkup = Number(getBillingSettings().usage_markup_percent) || 0
   return {
     upstream_unit_micro: microFromCredits(fallbackCreditsPerUnit),
     markup_mode: 'rate_add',
-    markup_rate: Math.max(0, (Number(getBillingSettings().usage_markup_percent) || 0) / 100),
+    markup_rate: Math.max(FALLBACK_MARKUP_RATE, settingsMarkup / 100),
     markup_fixed_micro: 0,
   }
 }
@@ -251,9 +603,18 @@ export function modelKeyFromId(model) {
   if (/seedream.*5.*0.*pro/i.test(m)) return 'seedream-5-0-pro'
   if (/nano-banana.*lite/i.test(m)) return 'nano-banana-2-lite'
   if (/gpt-5/i.test(m)) return 'gpt-5.1'
+  if (/seedance[-_ ]?v?2[.\-_ ]5(?=$|[^0-9])|seedance[-_ ]?v?2\.5/i.test(m)) return 'seedance-2.5'
   if (/seedance|doubao-seedance/i.test(m)) return 'seedance'
   if (/flowmusic/i.test(m)) return 'flowmusic'
   return m.split('/').pop().split(':')[0] || 'default'
+}
+
+function normalizeVideoSpec(res) {
+  const r = String(res || '480p').trim().toLowerCase()
+  if (r.includes('1080')) return '1080p'
+  if (r.includes('720')) return '720p'
+  if (r.includes('480')) return '480p'
+  return 'default'
 }
 
 export function estimateTextBreakdown(model, promptTokensEst, maxOutputTokens) {
@@ -308,22 +669,48 @@ export function estimateImageBreakdown(model, n = 1, specKey = 'default') {
 
 export function estimateVideoBreakdown(model, seconds, res = '480p') {
   const key = modelKeyFromId(model)
-  const spec = res === '720p' ? '720p' : res === '1080p' ? '1080p' : '480p'
-  const rule = resolveRuleOrFallback('video', key, 'video_second', spec, 'seedance', 0.08)
+  const spec = normalizeVideoSpec(res)
+  const isSeedance25 = key === 'seedance-2.5'
+  const fallbackUnit = isSeedance25
+    ? spec === '1080p'
+      ? 7.605
+      : spec === '720p' || spec === 'default'
+        ? 3.38
+        : 1.5
+    : spec === '1080p'
+      ? 2.25
+      : spec === '720p' || spec === 'default'
+        ? 1.0
+        : 0.5
+  const rule = resolveRuleOrFallback(
+    'video',
+    key,
+    'video_second',
+    spec,
+    isSeedance25 ? 'seedance-2.5' : null,
+    fallbackUnit,
+  )
   return calculateRuleCharge(rule, Math.max(1, Number(seconds) || 5))
 }
 
 export function estimateAudioBreakdown(model, chars = 1, specKey = 'default') {
   const key = modelKeyFromId(model)
   const count = Math.max(0, Number(chars) || 0)
-  const charRule =
-    lookupPriceRule('audio', key, 'audio_char', specKey) ||
-    lookupPriceRule('audio', 'gpt-4o-mini-tts', 'audio_char', specKey)
-  if (charRule) return calculateRuleCharge(charRule, count)
-  const kcharRule =
-    lookupPriceRule('audio', key, 'audio_kchar', specKey) ||
-    lookupPriceRule('audio', 'gpt-4o-mini-tts', 'audio_kchar', specKey)
-  if (kcharRule) return calculateRuleCharge(kcharRule, count / 1000)
+  // 1. 优先精确命中该模型的 audio_char / audio_kchar 规则，防止被通配符 '*' 截胡
+  const exactChar = lookupPriceRule('audio', key, 'audio_char', specKey, { includeWildcard: false })
+  if (exactChar) return calculateRuleCharge(exactChar, count)
+  const exactKchar = lookupPriceRule('audio', key, 'audio_kchar', specKey, { includeWildcard: false })
+  if (exactKchar) return calculateRuleCharge(exactKchar, count / 1000)
+  // 2. 命中通配符 '*' 兜底规则（+25% 防倒挂）
+  const wildcardChar = lookupPriceRule('audio', '*', 'audio_char', specKey)
+  if (wildcardChar) return calculateRuleCharge(wildcardChar, count)
+  const wildcardKchar = lookupPriceRule('audio', '*', 'audio_kchar', specKey)
+  if (wildcardKchar) return calculateRuleCharge(wildcardKchar, count / 1000)
+  // 3. 兜底回退
+  const fallbackChar = lookupPriceRule('audio', 'gpt-4o-mini-tts', 'audio_char', specKey)
+  if (fallbackChar) return calculateRuleCharge(fallbackChar, count)
+  const fallbackKchar = lookupPriceRule('audio', 'gpt-4o-mini-tts', 'audio_kchar', specKey)
+  if (fallbackKchar) return calculateRuleCharge(fallbackKchar, count / 1000)
   const fallback = resolveRuleOrFallback('audio', key, 'audio_char', specKey, 'gpt-4o-mini-tts', 0.00005)
   return calculateRuleCharge(fallback, count)
 }
@@ -332,6 +719,277 @@ export function estimateMusicBreakdown(model = 'flowmusic', count = 1, specKey =
   const key = modelKeyFromId(model) || 'flowmusic'
   const rule = resolveRuleOrFallback('audio', key, 'request', specKey, 'flowmusic', 0.2)
   return calculateRuleCharge(rule, Math.max(1, Number(count) || 1))
+}
+
+// ---------- 双层结算：第 1 层上游实扣提取与按倍率结算 ----------
+
+const UPSTREAM_CREDITS_KEYS = [
+  'credits_cost',
+  'cost_credits',
+  'credits',
+  'actual_credits',
+  'credits_used',
+  'total_credits',
+]
+
+const UPSTREAM_USD_KEYS = [
+  'cost_usd',
+  'usd_cost',
+  'total_cost',
+  'cost',
+]
+
+const UPSTREAM_CREDITS_HEADERS = [
+  'x-credits',
+  'x-credits-cost',
+  'x-cost-credits',
+  'x-usage-credits',
+  'x-apimart-credits',
+]
+
+const UPSTREAM_USD_HEADERS = [
+  'x-cost-usd',
+  'x-cost',
+  'x-usage-cost',
+  'x-apimart-cost',
+]
+
+function parsePositiveNumber(value) {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value > 0 ? value : null
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed) return null
+    const n = Number(trimmed)
+    return Number.isFinite(n) && n > 0 ? n : null
+  }
+  return null
+}
+
+function readHeaderValue(headers, name) {
+  if (!headers) return null
+  if (typeof headers.get === 'function') {
+    return headers.get(name)
+  }
+  if (typeof headers === 'object') {
+    const lower = name.toLowerCase()
+    for (const [k, v] of Object.entries(headers)) {
+      if (String(k).toLowerCase() === lower) return v
+    }
+  }
+  return null
+}
+
+function collectCandidateObjects(source) {
+  const list = Array.isArray(source) ? source : [source]
+  const usageObjs = []
+  const topObjs = []
+  const headerBags = []
+  const seenUsage = new Set()
+  const seenTop = new Set()
+
+  const addUsage = (obj, prefix) => {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj) || seenUsage.has(obj)) return
+    seenUsage.add(obj)
+    usageObjs.push({ obj, prefix })
+  }
+  const addTop = (obj, prefix) => {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj) || seenTop.has(obj)) return
+    seenTop.add(obj)
+    topObjs.push({ obj, prefix })
+  }
+
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue
+    if (item.headers) headerBags.push(item.headers)
+    if (item.usage && typeof item.usage === 'object') addUsage(item.usage, 'usage')
+    if (item.data?.usage && typeof item.data.usage === 'object') addUsage(item.data.usage, 'data.usage')
+    if (item.result?.usage && typeof item.result.usage === 'object') addUsage(item.result.usage, 'result.usage')
+    if (item.response?.usage && typeof item.response.usage === 'object') addUsage(item.response.usage, 'response.usage')
+    if (item.taskData?.usage && typeof item.taskData.usage === 'object') addUsage(item.taskData.usage, 'taskData.usage')
+
+    addTop(item, '')
+    if (item.data && typeof item.data === 'object') addTop(item.data, 'data')
+    if (item.result && typeof item.result === 'object') addTop(item.result, 'result')
+    if (item.response && typeof item.response === 'object') addTop(item.response, 'response')
+    if (item.taskData && typeof item.taskData === 'object') addTop(item.taskData, 'taskData')
+    if (item.upstream && typeof item.upstream === 'object') addTop(item.upstream, 'upstream')
+  }
+
+  return { usageObjs, topObjs, headerBags }
+}
+
+/**
+ * 从上游响应对象（usage / 顶层 JSON / 异步任务 data）或响应头中提取有效正数实扣 Credits。
+ * 优先级：
+ * 1. Credits 原生字段（usage -> top-level -> response headers）
+ * 2. USD 成本字段（自动按 CREDITS_PER_USD = 10 换算为 Credits：usage -> top-level -> response headers）
+ * 均无有效正数时返回 null（交由第 2 层本地费率表兜底）。
+ */
+export function extractUpstreamActualCostCredits(source, headers = null) {
+  const { usageObjs, topObjs, headerBags } = collectCandidateObjects(source)
+  const allHeaders = headers ? [headers, ...headerBags] : headerBags
+
+  const buildHit = (rawValue, unit, field) => {
+    const upstreamCostCredits = unit === 'usd' ? rawValue * CREDITS_PER_USD : rawValue
+    if (!Number.isFinite(upstreamCostCredits) || upstreamCostCredits <= 0) return null
+    return {
+      upstreamCostCredits,
+      upstreamCostMicro: Math.max(1, microFromCredits(upstreamCostCredits)),
+      rawValue,
+      unit,
+      field,
+    }
+  }
+
+  // 1. Credits 字段优先
+  for (const { obj, prefix } of usageObjs) {
+    for (const k of UPSTREAM_CREDITS_KEYS) {
+      const n = parsePositiveNumber(obj[k])
+      if (n !== null) return buildHit(n, 'credits', prefix ? `${prefix}.${k}` : k)
+    }
+  }
+  for (const { obj, prefix } of topObjs) {
+    for (const k of UPSTREAM_CREDITS_KEYS) {
+      const n = parsePositiveNumber(obj[k])
+      if (n !== null) return buildHit(n, 'credits', prefix ? `${prefix}.${k}` : k)
+    }
+  }
+  for (const bag of allHeaders) {
+    for (const h of UPSTREAM_CREDITS_HEADERS) {
+      const n = parsePositiveNumber(readHeaderValue(bag, h))
+      if (n !== null) return buildHit(n, 'credits', `header:${h}`)
+    }
+  }
+
+  // 2. USD 成本字段换算（USD * 10 = Credits）
+  for (const { obj, prefix } of usageObjs) {
+    for (const k of UPSTREAM_USD_KEYS) {
+      const n = parsePositiveNumber(obj[k])
+      if (n !== null) return buildHit(n, 'usd', prefix ? `${prefix}.${k}` : k)
+    }
+  }
+  for (const { obj, prefix } of topObjs) {
+    for (const k of UPSTREAM_USD_KEYS) {
+      const n = parsePositiveNumber(obj[k])
+      if (n !== null) return buildHit(n, 'usd', prefix ? `${prefix}.${k}` : k)
+    }
+  }
+  for (const bag of allHeaders) {
+    for (const h of UPSTREAM_USD_HEADERS) {
+      const n = parsePositiveNumber(readHeaderValue(bag, h))
+      if (n !== null) return buildHit(n, 'usd', `header:${h}`)
+    }
+  }
+
+  return null
+}
+
+/**
+ * 批量任务（如多张生图 n > 1）聚合上游实扣：
+ * 仅当所有已完成子任务都返回了有效正数实扣时汇总使用第 1 层，否则返回 null 回退本地费率表防漏扣。
+ */
+export function aggregateUpstreamActualCostCredits(sources, headers = null) {
+  if (!Array.isArray(sources) || sources.length === 0) return null
+  let totalCredits = 0
+  let totalMicro = 0
+  const fields = new Set()
+  const units = new Set()
+  for (const item of sources) {
+    const hit = extractUpstreamActualCostCredits(item, headers)
+    if (!hit) return null
+    totalCredits += hit.upstreamCostCredits
+    totalMicro += hit.upstreamCostMicro
+    fields.add(hit.field)
+    units.add(hit.unit)
+  }
+  if (!(totalCredits > 0)) return null
+  return {
+    upstreamCostCredits: totalCredits,
+    upstreamCostMicro: Math.max(1, totalMicro),
+    rawValue: totalCredits,
+    unit: units.size === 1 ? [...units][0] : 'credits',
+    field: [...fields].join(','),
+    batchCount: sources.length,
+  }
+}
+
+/** 解析用于上游实报实销的加价倍率（对应规则优先，缺省回退全局默认 0.20） */
+export function resolveUpstreamMarkupRate({
+  capability = 'text',
+  model = '',
+  metric = '',
+  specKey = 'default',
+  markupRate = null,
+} = {}) {
+  if (markupRate !== null && markupRate !== undefined && Number.isFinite(Number(markupRate)) && Number(markupRate) >= 0) {
+    return Number(markupRate)
+  }
+  const key = modelKeyFromId(model)
+  const cap = String(capability || 'text')
+  const spec = cap === 'video' ? normalizeVideoSpec(specKey) : String(specKey || 'default')
+
+  let rule = null
+  try {
+    if (cap === 'text' || cap === 'vision') {
+      const m1 = metric || 'text_out'
+      const m2 = m1 === 'text_out' ? 'text_in' : 'text_out'
+      rule = lookupPriceRule(cap, key, m1, spec) || lookupPriceRule(cap, key, m2, spec)
+    } else if (cap === 'image') {
+      rule = lookupPriceRule('image', key, metric || 'image', spec)
+    } else if (cap === 'video') {
+      rule = lookupPriceRule('video', key, metric || 'video_second', spec)
+    } else if (cap === 'audio' && metric === 'request') {
+      rule = lookupPriceRule('audio', key || 'flowmusic', 'request', spec)
+    } else if (cap === 'audio') {
+      rule =
+        lookupPriceRule('audio', key, 'audio_char', spec, { includeWildcard: false }) ||
+        lookupPriceRule('audio', key, 'audio_kchar', spec, { includeWildcard: false }) ||
+        lookupPriceRule('audio', '*', 'audio_char', spec) ||
+        lookupPriceRule('audio', '*', 'audio_kchar', spec)
+    }
+  } catch {
+    rule = null
+  }
+
+  if (rule && Number.isFinite(Number(rule.markup_rate)) && Number(rule.markup_rate) >= 0) {
+    return Number(rule.markup_rate)
+  }
+  try {
+    const pct = Number(getBillingSettings().usage_markup_percent) || 0
+    if (pct > 0) return pct / 100
+  } catch {
+    /* ignore */
+  }
+  return RECOMMENDED_MARKUP_RATE
+}
+
+/**
+ * 第 1 层（上游实报实销）整数微元结算：
+ * 按 upstreamCostCredits × (1 + markupRate) 精确拆分上游成本与平台毛利。
+ */
+export function settleUpstreamActualBreakdown(upstreamCostCredits, opts = {}) {
+  const credits = Number(upstreamCostCredits)
+  if (!Number.isFinite(credits) || credits <= 0) {
+    throw new Error('upstreamCostCredits 必须为正数')
+  }
+  const markupRate = resolveUpstreamMarkupRate(opts)
+  const upstreamMicro = Math.max(1, microFromCredits(credits))
+  const charge = calculateRuleCharge(
+    {
+      upstream_unit_micro: upstreamMicro,
+      markup_mode: 'rate_add',
+      markup_rate: markupRate,
+      markup_fixed_micro: 0,
+    },
+    1,
+  )
+  return {
+    ...charge,
+    markup_rate: markupRate,
+    pricingSource: 'upstream_actual',
+  }
 }
 
 // ---------- 向后兼容的既有导出函数 ----------
@@ -608,6 +1266,252 @@ export function deletePriceRule(id, operatorUserId = 'admin', reason = '', opts 
 
   invalidatePriceRulesCache()
   return result
+}
+
+/**
+ * 批量调整全站（或指定 capability）启用规则的加价倍率（rate_add 语义）。
+ * 支持传入 multiplier（1.0 ~ 5.0，如 1.20）或 markupRate（0 ~ 4.0，如 0.20）。
+ * 在单事务内更新 price_rules、写入 price_audit_logs 审计日志并立即刷新内存缓存热生效。
+ */
+export function bulkUpdateMarkupRate({
+  multiplier,
+  markupRate,
+  markup_rate,
+  capability = '',
+  operatorEmail = '',
+  operatorUserId = '',
+  reason = '',
+} = {}) {
+  const rawMultiplier = multiplier
+  const rawMarkupRate = markupRate !== undefined ? markupRate : markup_rate
+
+  let resolvedRate = null
+  let resolvedMultiplier = null
+
+  if (rawMultiplier !== undefined && rawMultiplier !== null && rawMultiplier !== '') {
+    const m = Number(rawMultiplier)
+    if (!Number.isFinite(m) || m < BULK_MULTIPLIER_MIN || m > BULK_MULTIPLIER_MAX) {
+      throw validationError(
+        `加价倍率 multiplier 须在 ${BULK_MULTIPLIER_MIN.toFixed(1)} ~ ${BULK_MULTIPLIER_MAX.toFixed(1)} 之间`,
+      )
+    }
+    resolvedMultiplier = Math.round(m * 1_000_000) / 1_000_000
+    resolvedRate = Math.round((resolvedMultiplier - 1) * 1_000_000) / 1_000_000
+  } else if (rawMarkupRate !== undefined && rawMarkupRate !== null && rawMarkupRate !== '') {
+    const r = Number(rawMarkupRate)
+    const maxRate = BULK_MULTIPLIER_MAX - 1
+    if (!Number.isFinite(r) || r < 0 || r > maxRate) {
+      throw validationError(`加价比例 markupRate 须在 0 ~ ${maxRate.toFixed(1)} 之间（对应 1.0x ~ 5.0x）`)
+    }
+    resolvedRate = Math.round(r * 1_000_000) / 1_000_000
+    resolvedMultiplier = Math.round((1 + resolvedRate) * 1_000_000) / 1_000_000
+  } else {
+    throw validationError('缺少参数：请提供 multiplier（1.0 ~ 5.0）或 markupRate（0 ~ 4.0）')
+  }
+
+  const rawCap = String(capability || '').trim().toLowerCase()
+  const capFilter = rawCap && rawCap !== 'all' ? rawCap : ''
+  if (capFilter && !VALID_CAPABILITIES.has(capFilter)) {
+    throw validationError(`不支持的能力类型: ${capFilter}`)
+  }
+
+  const operator = String(operatorEmail || operatorUserId || 'admin').trim() || 'admin'
+  const auditReason =
+    String(reason || '').trim() ||
+    `批量调整加价倍率至 ${resolvedMultiplier.toFixed(2)}x${capFilter ? `（${capFilter}）` : '（全站）'}`
+
+  const affected = withBillingTxn((d) => {
+    const targetRows = capFilter
+      ? d.prepare('SELECT * FROM price_rules WHERE enabled = 1 AND capability = ? ORDER BY id ASC').all(capFilter)
+      : d.prepare('SELECT * FROM price_rules WHERE enabled = 1 ORDER BY id ASC').all()
+
+    const upd = d.prepare(
+      `UPDATE price_rules
+       SET markup_mode = 'rate_add',
+           markup_rate = ?,
+           markup_fixed_micro = 0,
+           updated_by = ?,
+           updated_at = datetime('now')
+       WHERE id = ?`,
+    )
+    const getById = d.prepare('SELECT * FROM price_rules WHERE id = ?')
+
+    let count = 0
+    for (const row of targetRows) {
+      const before = normalizeRuleRow(row)
+      upd.run(resolvedRate, operator, before.id)
+      const after = normalizeRuleRow(getById.get(before.id))
+      writeAuditLog(d, {
+        ruleId: before.id,
+        operatorUserId: operator,
+        action: 'update',
+        before,
+        after,
+        reason: auditReason,
+      })
+      count++
+    }
+    return count
+  })
+
+  invalidatePriceRulesCache()
+
+  const warning =
+    resolvedMultiplier < LOSS_LINE_MULTIPLIER
+      ? `当前加价倍率 ${resolvedMultiplier.toFixed(2)}x 低于 ${LOSS_LINE_MULTIPLIER.toFixed(2)}x 亏损红线（需覆盖支付手续费与汇率波动）`
+      : null
+
+  return {
+    affected,
+    updatedCount: affected,
+    updated_count: affected,
+    multiplier: resolvedMultiplier,
+    markupRate: resolvedRate,
+    markup_rate: resolvedRate,
+    capability: capFilter || null,
+    ...(warning ? { warning } : {}),
+    rules: listPriceRules(),
+  }
+}
+
+/**
+ * 一键恢复推荐 1.20x 温和加价模板（含 Seedance 2.5 修正单价与全能力 +25% 通配符兜底规则）。
+ * 在单事务内更新/补齐 price_rules、同步 price_catalog、写入 price_audit_logs 审计日志并立即刷新缓存。
+ */
+export function resetToRecommendedPricing({ operatorEmail = '', operatorUserId = '', reason = '' } = {}) {
+  const operator = String(operatorEmail || operatorUserId || 'admin').trim() || 'admin'
+  const auditReason =
+    String(reason || '').trim() ||
+    '一键恢复推荐 1.20x 温和加价模板（含 Seedance 2.5 修正与 +25% 兜底规则）'
+
+  const { updatedCount, createdCount } = withBillingTxn((d) => {
+    const findRule = d.prepare(
+      'SELECT * FROM price_rules WHERE capability = ? AND model_key = ? AND metric = ? AND spec_key = ?',
+    )
+    const updRule = d.prepare(
+      `UPDATE price_rules
+       SET upstream_unit_micro = ?,
+           markup_mode = ?,
+           markup_rate = ?,
+           markup_fixed_micro = 0,
+           enabled = 1,
+           note = ?,
+           updated_by = ?,
+           updated_at = datetime('now')
+       WHERE id = ?`,
+    )
+    const insRule = d.prepare(
+      `INSERT INTO price_rules
+       (capability, model_key, metric, spec_key, upstream_unit_micro, markup_mode, markup_rate, markup_fixed_micro, enabled, note, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, datetime('now'))`,
+    )
+    const upsertLegacy = d.prepare(
+      `INSERT INTO price_catalog (model_key, metric, spec_key, credits_per_unit, synced_at)
+       VALUES (?, ?, ?, ?, datetime('now'))
+       ON CONFLICT(model_key, metric, spec_key)
+       DO UPDATE SET credits_per_unit = excluded.credits_per_unit, synced_at = datetime('now')`,
+    )
+    const getById = d.prepare('SELECT * FROM price_rules WHERE id = ?')
+
+    const touchedIds = new Set()
+    let updated = 0
+    let created = 0
+
+    for (const r of SEED_ROWS) {
+      const cap = r.capability || capabilityForMetric(r.metric)
+      const upstreamMicro = microFromCredits(r.credits_per_unit)
+      const mode = r.markup_mode || 'rate_add'
+      const rate = r.markup_rate ?? (r.model_key === '*' ? FALLBACK_MARKUP_RATE : RECOMMENDED_MARKUP_RATE)
+      const note = r.note || '推荐模板'
+
+      upsertLegacy.run(r.model_key, r.metric, r.spec_key, r.credits_per_unit)
+
+      const existing = findRule.get(cap, r.model_key, r.metric, r.spec_key)
+      if (existing) {
+        const before = normalizeRuleRow(existing)
+        updRule.run(upstreamMicro, mode, rate, note, operator, before.id)
+        const after = normalizeRuleRow(getById.get(before.id))
+        writeAuditLog(d, {
+          ruleId: before.id,
+          operatorUserId: operator,
+          action: 'update',
+          before,
+          after,
+          reason: auditReason,
+        })
+        touchedIds.add(before.id)
+        updated++
+      } else {
+        const info = insRule.run(cap, r.model_key, r.metric, r.spec_key, upstreamMicro, mode, rate, note, operator)
+        const newId = Number(info.lastInsertRowid)
+        const after = normalizeRuleRow(getById.get(newId))
+        writeAuditLog(d, {
+          ruleId: newId,
+          operatorUserId: operator,
+          action: 'create',
+          before: {},
+          after,
+          reason: auditReason,
+        })
+        touchedIds.add(newId)
+        created++
+      }
+    }
+
+    // 对管理员自建的已启用扩展规则，同步回推荐加价比例（通配符 '*' +25%，其他 +20%），不删除自建规则
+    const allEnabled = d.prepare('SELECT * FROM price_rules WHERE enabled = 1 ORDER BY id ASC').all()
+    const updCustom = d.prepare(
+      `UPDATE price_rules
+       SET markup_mode = 'rate_add',
+           markup_rate = ?,
+           markup_fixed_micro = 0,
+           updated_by = ?,
+           updated_at = datetime('now')
+       WHERE id = ?`,
+    )
+    for (const row of allEnabled) {
+      const id = Number(row.id)
+      if (touchedIds.has(id)) continue
+      const before = normalizeRuleRow(row)
+      const targetRate = before.model_key === '*' ? FALLBACK_MARKUP_RATE : RECOMMENDED_MARKUP_RATE
+      if (
+        before.markup_mode === 'rate_add' &&
+        Math.abs(before.markup_rate - targetRate) < 1e-9 &&
+        before.markup_fixed_micro === 0
+      ) {
+        continue
+      }
+      updCustom.run(targetRate, operator, id)
+      const after = normalizeRuleRow(getById.get(id))
+      writeAuditLog(d, {
+        ruleId: id,
+        operatorUserId: operator,
+        action: 'update',
+        before,
+        after,
+        reason: auditReason,
+      })
+      updated++
+    }
+
+    writeSeedVersion(d, SEED_SCHEMA_VERSION)
+    return { updatedCount: updated, createdCount: created }
+  })
+
+  invalidatePriceRulesCache()
+
+  return {
+    affected: updatedCount + createdCount,
+    updatedCount,
+    updated_count: updatedCount,
+    createdCount,
+    created_count: createdCount,
+    recommendedMultiplier: 1 + RECOMMENDED_MARKUP_RATE,
+    recommended_multiplier: 1 + RECOMMENDED_MARKUP_RATE,
+    fallbackMultiplier: 1 + FALLBACK_MARKUP_RATE,
+    fallback_multiplier: 1 + FALLBACK_MARKUP_RATE,
+    rules: listPriceRules(),
+  }
 }
 
 export function listPriceAuditLogs({ rule_id, limit = 50, offset = 0 } = {}) {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import GenErrorNote from './GenErrorNote'
 import { KIND_LABEL, clearFinished, totalCost, useTasks } from './tasks'
 import { listBotGroupsApi, listBotsApi } from './bots/botP1Api'
@@ -17,9 +17,11 @@ import {
   useBotTaskStore,
 } from './bots/botTaskApi'
 import type { BotItem, BotItemStatus } from './bots/botTaskTypes'
-import ItemDetailDrawer, { ITEM_STATUS_META } from './bots/ItemDetailDrawer'
+import { ITEM_STATUS_META } from './bots/itemStatusMeta'
 import NeedsYouCard from './bots/NeedsYouCard'
 import './bots/taskCenterFilters.css'
+
+const LazyItemDetailDrawer = lazy(() => import('./bots/ItemDetailDrawer'))
 
 type TabKey = 'needs_you' | 'all' | 'planned' | 'in_progress' | 'waiting' | 'done' | 'cancelled'
 
@@ -854,12 +856,16 @@ export default function TaskCenter() {
         )}
       </div>
 
-      {/* 右侧 540px Item 详情抽屉 */}
-      <ItemDetailDrawer
-        itemId={selectedItemId}
-        streamingByJobId={botStore.streamingByJobId}
-        onClose={() => setSelectedItemId(null)}
-      />
+      {/* 右侧 540px Item 详情抽屉（按需懒加载） */}
+      {selectedItemId !== null ? (
+        <Suspense fallback={null}>
+          <LazyItemDetailDrawer
+            itemId={selectedItemId}
+            streamingByJobId={botStore.streamingByJobId}
+            onClose={() => setSelectedItemId(null)}
+          />
+        </Suspense>
+      ) : null}
     </>
   )
 }

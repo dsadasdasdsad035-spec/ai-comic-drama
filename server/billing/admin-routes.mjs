@@ -20,6 +20,8 @@ import {
   listPriceAuditLogs,
   simulatePrice,
   seedPriceCatalogIfEmpty,
+  bulkUpdateMarkupRate,
+  resetToRecommendedPricing,
 } from './price-catalog.mjs'
 import { getBillingSettings } from './settings.mjs'
 import { queryUserBillingDetails, settlePaymentOrderPaid } from './wallet.mjs'
@@ -696,6 +698,8 @@ export function queryAdminUsers(filters = {}) {
  * - POST   /api/billing/admin/prices/simulate         （实时试算：返回上游成本、平台毛利、用户实付）
  * - POST   /api/billing/admin/prices/preview          （同 simulate，兼容架构文档路径）
  * - GET    /api/billing/admin/prices/audit            （调价审计日志查询）
+ * - POST   /api/billing/admin/pricing/bulk-markup     （全局/按能力一键批量调整加价倍率 + 审计日志 + 热生效）
+ * - POST   /api/billing/admin/pricing/reset-recommended（一键恢复推荐 1.20x 模板含 Seedance 2.5 与 +25% 兜底）
  * - GET    /api/billing/admin/usage                   （全平台消费账单汇总与明细分页）
  * - GET    /api/billing/admin/orders                  （全平台支付订单汇总与明细分页）
  * - POST   /api/billing/admin/orders/:id/reconcile    （向虎皮椒主动查单对账并幂等补账）
@@ -797,6 +801,38 @@ export async function handleBillingAdminHttp(req, res, url, readJson) {
         offset,
       })
       json(res, 200, { ok: true, ...out })
+      return true
+    }
+
+    // --- 全局一键批量调价 & 一键恢复推荐模板 ---
+    if (
+      (pathname === '/api/billing/admin/pricing/bulk-markup' ||
+        pathname === '/api/billing/admin/prices/bulk-markup') &&
+      req.method === 'POST'
+    ) {
+      const body = (await readJson(req)) || {}
+      const result = bulkUpdateMarkupRate({
+        multiplier: body.multiplier,
+        markupRate: body.markupRate ?? body.markup_rate,
+        capability: body.capability || '',
+        operatorEmail: String(admin.email || admin.userId || 'admin'),
+        reason: body.reason || '',
+      })
+      json(res, 200, { ok: true, ...result })
+      return true
+    }
+
+    if (
+      (pathname === '/api/billing/admin/pricing/reset-recommended' ||
+        pathname === '/api/billing/admin/prices/reset-recommended') &&
+      req.method === 'POST'
+    ) {
+      const body = (await readJson(req)) || {}
+      const result = resetToRecommendedPricing({
+        operatorEmail: String(admin.email || admin.userId || 'admin'),
+        reason: body.reason || '',
+      })
+      json(res, 200, { ok: true, ...result })
       return true
     }
 
