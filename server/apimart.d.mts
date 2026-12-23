@@ -34,10 +34,12 @@ export interface ApimartCatalogEntry {
   features?: Record<string, unknown>
 }
 
+export declare const DEFAULT_APIMART_BASE_URL: string
 export declare const APIMART_DEFAULT_VOICE: string
 export declare const APIMART_VOICES: { id: string; label: string }[]
 export declare const APIMART_TTS_MODELS: string[]
 
+export declare function defaultApimartBaseUrl(): string
 export declare function resolveBaseUrl(baseUrl?: string): string
 export declare function errorFromResponse(text: string, status: number): ApimartError
 export declare function isSupportedVideoModel(model: string): boolean

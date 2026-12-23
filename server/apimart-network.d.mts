@@ -5,7 +5,7 @@ export declare function resolveSystemHttpsProxy(): string
 /** 兼容旧名，与 resolveSystemHttpsProxy 等价 */
 export declare function resolveApimartHttpsProxy(): string
 
-/** APIMart 专用：apimart.ai 强制 IPv4，其余主机照常解析 */
+/** APIMart（APIB）专用：apib.ai / apimart.ai 强制 IPv4，其余主机照常解析 */
 export declare function getApimartFetch(
   overrideProxy?: string,
 ): (url: string, init?: Record<string, unknown>) => Promise<Response>

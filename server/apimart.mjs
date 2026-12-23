@@ -17,7 +17,8 @@ export { resolveApimartHttpsProxy } from './apimart-network.mjs'
 
 const defaultFetchImpl = (...args) => getApimartFetch()(...args)
 
-const DEFAULT_BASE = 'https://api.apimart.ai/v1'
+export const DEFAULT_APIMART_BASE_URL = 'https://api.apib.ai/v1'
+const DEFAULT_BASE = DEFAULT_APIMART_BASE_URL
 const CATALOG_TIMEOUT_MS = 30_000
 const SUBMIT_TIMEOUT_MS = 30_000
 const UPLOAD_TIMEOUT_MS = 60_000
@@ -53,8 +54,13 @@ export class ApimartError extends Error {
   }
 }
 
+export function defaultApimartBaseUrl() {
+  const env = String(process.env.APIB_BASE_URL || process.env.APIMART_BASE_URL || '').trim()
+  return (env || DEFAULT_BASE).replace(/\/+$/, '')
+}
+
 export function resolveBaseUrl(baseUrl) {
-  return String(baseUrl || DEFAULT_BASE).replace(/\/+$/, '')
+  return String(baseUrl || defaultApimartBaseUrl()).replace(/\/+$/, '')
 }
 
 /**

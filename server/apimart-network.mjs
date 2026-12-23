@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process'
 import dns from 'node:dns'
 import { Agent, fetch as undiciFetch, ProxyAgent } from 'undici'
 
-const APIMART_HOST_RE = /apimart\.ai/i
+const APIMART_HOST_RE = /(?:apib|apimart)\.ai/i
 
 /** 解析可用代理：显式环境变量优先，其次 macOS 系统设置；没有则返回空串 */
 export function resolveSystemHttpsProxy() {
@@ -37,7 +37,7 @@ export function resolveSystemHttpsProxy() {
 /** 兼容旧名：APIMart 与其它外部站点用的是同一套代理解析 */
 export const resolveApimartHttpsProxy = resolveSystemHttpsProxy
 
-/** 部分 DNS 会给 apimart.ai 错误的 AAAA；直连时强制 IPv4 */
+/** 部分 DNS 会给 apib.ai / apimart.ai 错误的 AAAA；直连时强制 IPv4 */
 const apimartIpv4Agent = new Agent({
   connect: {
     family: 4,

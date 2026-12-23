@@ -181,8 +181,11 @@ import {
 } from './video.mjs'
 import {
   ApimartError,
+  DEFAULT_APIMART_BASE_URL,
   APIMART_DEFAULT_VOICE,
   APIMART_VOICES,
+  defaultApimartBaseUrl,
+  resolveBaseUrl as resolveApimartBaseUrl,
   buildImagePayload as buildApimartImagePayload,
   buildVideoPayload as buildApimartVideoPayload,
   downloadResult as downloadApimartResult,
@@ -705,7 +708,7 @@ const DEFAULT_PROVIDERS: Provider[] = [
     id: 'apimart',
     label: 'APIMart（APIB）',
     kind: 'apimart',
-    baseUrl: 'https://api.apimart.ai/v1',
+    baseUrl: DEFAULT_APIMART_BASE_URL,
     note: '文本 / 图像 / 视频 / 配音；Key 可留空沿用 .env 的 APIB_API_KEY / APIMART_API_KEY；余额不足时网关返回 402',
     caps: ['text', 'image', 'video', 'audio'],
   },
@@ -999,11 +1002,27 @@ const V5_PRESET_MODEL_KEYS = new Set(['ark-plan-vision-deepseek-flash'])
 const V10_BROKEN_VISION_KEY = 'ark-plan-vision-deepseek-flash'
 const V10_VISION_FALLBACK_KEY = 'apimart-text-gemini-3-5-flash'
 
+function normalizeApimartProviderBaseUrl(rawBase: string): string {
+  const trimmed = String(rawBase || '').trim()
+  const envBase = String(process.env.APIB_BASE_URL || process.env.APIMART_BASE_URL || '')
+    .trim()
+    .replace(/\/+$/, '')
+  const fallback = envBase || defaultApimartBaseUrl()
+  if (!trimmed) return fallback
+  // APIMart 旧默认网关（api.apimart.ai）迁移到 api.apib.ai（兼容环境变量覆盖）；用户自定义的其他地址不动
+  if (/^https:\/\/api\.apimart\.ai(?:\/v1)?\/?$/i.test(trimmed)) return fallback
+  if (envBase && /^https:\/\/api\.apib\.ai(?:\/v1)?\/?$/i.test(trimmed)) return envBase
+  return trimmed
+}
+
 /** v6-v8：APIMart 渠道与已接入运行时的预置模型；不改变任何默认模型 */
 function mergeApimartPresets(providers: Provider[], models: ModelEntry[]) {
   const providerIds = new Set(providers.map((p) => p.id))
   const modelKeys = new Set(models.map((m) => m.key))
-  const addProviders = DEFAULT_PROVIDERS.filter((p) => p.id === 'apimart' && !providerIds.has(p.id))
+  const addProviders = DEFAULT_PROVIDERS.filter((p) => p.id === 'apimart' && !providerIds.has(p.id)).map((p) => ({
+    ...p,
+    baseUrl: normalizeApimartProviderBaseUrl(p.baseUrl),
+  }))
   const addModels = DEFAULT_MODELS.filter((m) => m.provider === 'apimart' && !modelKeys.has(m.key))
   return {
     providers: [...providers, ...addProviders],
@@ -1173,11 +1192,7 @@ function normalizeSettings(raw: any): AppSettings {
       const def = DEFAULT_PROVIDERS.find((d) => d.id === p.id)
       const { keyAvailable: _keyAvailable, ...rest } = p
       const rawBase = String(p.baseUrl || def?.baseUrl || '')
-      // APIMart 旧默认网关（api.apib.ai）迁移到 api.apimart.ai；用户自定义的其他地址不动
-      const baseUrl =
-        p.id === 'apimart' && /^https:\/\/api\.apib\.ai(?:\/v1)?\/?$/i.test(rawBase)
-          ? 'https://api.apimart.ai/v1'
-          : rawBase
+      const baseUrl = p.id === 'apimart' || p.kind === 'apimart' ? normalizeApimartProviderBaseUrl(rawBase) : rawBase
       return {
         ...rest,
         baseUrl,
@@ -1227,7 +1242,11 @@ function normalizeSettings(raw: any): AppSettings {
     )
   }
   const legacy = (raw?.models || {}) as Record<string, string>
-  const providers = DEFAULT_PROVIDERS.map((p) => (p.id === 'ark' ? { ...p, apiKey } : { ...p }))
+  const providers = DEFAULT_PROVIDERS.map((p) => {
+    if (p.id === 'ark') return { ...p, apiKey }
+    if (p.id === 'apimart') return { ...p, baseUrl: normalizeApimartProviderBaseUrl(p.baseUrl) }
+    return { ...p }
+  })
   const models = DEFAULT_MODELS.map((m) => {
     if (m.key === 'ark-text-lite' && legacy.lite) return { ...m, model: legacy.lite }
     if (m.key === 'ark-text-pro' && legacy.pro) return { ...m, model: legacy.pro }
@@ -1687,7 +1706,7 @@ function pickVideoModel(
 
 function providerBaseUrl(provider?: Provider): string {
   if (provider?.kind === 'apimart') {
-    return String(provider.baseUrl || 'https://api.apimart.ai/v1').replace(/\/+$/, '')
+    return resolveApimartBaseUrl(provider.baseUrl)
   }
   return String(provider?.baseUrl || 'https://ark.cn-beijing.volces.com/api/v3').replace(/\/+$/, '')
 }
@@ -2583,7 +2602,7 @@ async function synthesize(
   const ownKey = providerKey(provider)
   if (kind === 'apimart') {
     if (!ownKey) throw new Error('APIMart 渠道没有填 API Key，去设置页填一下')
-    const base = String(provider?.baseUrl || 'https://api.apimart.ai/v1').replace(/\/+$/, '')
+    const base = resolveApimartBaseUrl(provider?.baseUrl)
     const model = entry?.model || 'gpt-4o-mini-tts'
     const supportsInstructions = /gpt-4o-mini-tts/i.test(model)
     const applied = ['pace']
@@ -6892,7 +6911,7 @@ export function createAppHandler({ root }: { root: string }) {
               return
             }
             const entries = await fetchApimartCatalog({
-              baseUrl: String(p.baseUrl || 'https://api.apimart.ai/v1'),
+              baseUrl: resolveApimartBaseUrl(p.baseUrl),
               apiKey: key,
             })
             res.end(JSON.stringify({ ok: true, entries }))
@@ -8409,12 +8428,10 @@ export function createAppHandler({ root }: { root: string }) {
               if (!entry || !provider) throw new Error('没有可用的文本模型，请在设置页配置模型')
               const key = providerKey(provider)
               if (!key) throw new Error('所选文本模型缺少 API Key')
-              const base = String(
-                provider.baseUrl ||
-                  (provider.kind === 'apimart'
-                    ? 'https://api.apimart.ai/v1'
-                    : 'https://ark.cn-beijing.volces.com/api/v3'),
-              ).replace(/\/+$/, '')
+              const base =
+                provider.kind === 'apimart'
+                  ? resolveApimartBaseUrl(provider.baseUrl)
+                  : String(provider.baseUrl || 'https://ark.cn-beijing.volces.com/api/v3').replace(/\/+$/, '')
 
               const engine = body.engine === 'cli' || body.engine === 'wasm' ? body.engine : 'auto'
               const cliPath = String(body.cliPath || '')
@@ -9783,7 +9800,7 @@ export function createAppHandler({ root }: { root: string }) {
               res.end(JSON.stringify({ ok: false, message: '缺少待上传的媒体内容（dataUrl / base64 / ref）' }))
               return
             }
-            const baseUrl = String(apimartProvider.baseUrl || 'https://api.apimart.ai/v1').replace(/\/+$/, '')
+            const baseUrl = resolveApimartBaseUrl(apimartProvider.baseUrl)
             const uploaded =
               url === '/api/uploads/images'
                 ? await uploadApimartImage({
@@ -9857,7 +9874,7 @@ export function createAppHandler({ root }: { root: string }) {
               res.end(JSON.stringify({ ok: false, kind: 'missing-key', message: missingKeyMessage(provider) }))
               return
             }
-            const baseUrl = String(provider.baseUrl || 'https://api.apimart.ai/v1').replace(/\/+$/, '')
+            const baseUrl = resolveApimartBaseUrl(provider.baseUrl)
             const contentParts: any[] = []
             if (prompt) contentParts.push({ type: 'text', text: prompt })
             const frames = Array.isArray(body.frames) ? body.frames : []
@@ -10427,7 +10444,7 @@ export function createAppHandler({ root }: { root: string }) {
             }
 
             try {
-              const base = String(provider.baseUrl || 'https://api.apimart.ai/v1').replace(/\/+$/, '')
+              const base = resolveApimartBaseUrl(provider.baseUrl)
               const fetchImpl = getApimartFetch() as typeof fetch
               const t0 = Date.now()
               const payload: Record<string, unknown> = {
@@ -10957,7 +10974,7 @@ export function createAppHandler({ root }: { root: string }) {
                     ok: false,
                     kind: 'network',
                     message: px
-                      ? `无法经代理 ${px} 连接 APIMart，请检查 Clash/Surge 规则是否放行 api.apimart.ai`
+                      ? `无法经代理 ${px} 连接 APIMart，请检查 Clash/Surge 规则是否放行 api.apib.ai`
                       : '无法连接 APIMart：请开启系统 HTTP/HTTPS 代理，或设置环境变量 HTTPS_PROXY（桌面端会自动读取 macOS 系统代理）',
                   }),
                 )
@@ -11507,7 +11524,7 @@ export function createAppHandler({ root }: { root: string }) {
           }
 
           if (kind === 'apimart') {
-            const base = String(imgProvider?.baseUrl || 'https://api.apimart.ai/v1').replace(/\/+$/, '')
+            const base = resolveApimartBaseUrl(imgProvider?.baseUrl)
             const ratio = String(body.ratio || '16:9')
             const n = Math.min(4, Math.max(1, Number(body.n) || 1))
             const featureRef = imgEntry.features?.imageRef
@@ -11540,7 +11557,7 @@ export function createAppHandler({ root }: { root: string }) {
                   ok: false,
                   kind: 'network',
                   message: px
-                    ? `无法经代理 ${px} 连接 APIMart，请检查代理规则是否放行 api.apimart.ai`
+                    ? `无法经代理 ${px} 连接 APIMart，请检查代理规则是否放行 api.apib.ai`
                     : '无法连接 APIMart：请开启系统 HTTP/HTTPS 代理，或设置环境变量 HTTPS_PROXY（桌面端会自动读取 macOS 系统代理）',
                 }),
               )

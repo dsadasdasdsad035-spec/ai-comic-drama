@@ -101,7 +101,7 @@ export const PROVIDER_PRESETS: AddPreset[] = [
     id: 'apimart',
     label: 'APIMart（APIB）',
     kind: 'apimart',
-    baseUrl: 'https://api.apimart.ai/v1',
+    baseUrl: 'https://api.apib.ai/v1',
     note: '文本 / 图像 / 视频 / 配音；目录可同步全部模型',
     caps: ['text', 'image', 'video', 'audio'],
   },

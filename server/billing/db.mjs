@@ -174,17 +174,39 @@ function ensureDefaultRechargePacks(d) {
   if (!row) return
   try {
     const obj = JSON.parse(String(row.json || '{}'))
-    if (!Array.isArray(obj.recharge_packs)) return
-    const mini = DEFAULT_RECHARGE_PACKS.find((p) => p.id === 'mini')
-    if (!mini) return
-    const exists = obj.recharge_packs.some(
-      (p) => p && (p.id === mini.id || Math.abs(Number(p.price_cny) - mini.price_cny) < 1e-6),
-    )
-    if (exists) return
-    const nextPacks = [...obj.recharge_packs]
-    const starterIdx = nextPacks.findIndex((p) => p && p.id === 'starter')
-    if (starterIdx >= 0) nextPacks.splice(starterIdx, 0, { ...mini })
-    else nextPacks.unshift({ ...mini })
+    let changed = false
+    let nextPacks = Array.isArray(obj.recharge_packs) ? [...obj.recharge_packs] : null
+    if (!nextPacks) {
+      nextPacks = DEFAULT_RECHARGE_PACKS.map((p) => ({ ...p }))
+      changed = true
+    } else {
+      const mini = DEFAULT_RECHARGE_PACKS.find((p) => p.id === 'mini')
+      if (mini) {
+        const exists = nextPacks.some(
+          (p) => p && (p.id === mini.id || Math.abs(Number(p.price_cny) - mini.price_cny) < 1e-6),
+        )
+        if (!exists) {
+          const starterIdx = nextPacks.findIndex((p) => p && p.id === 'starter')
+          if (starterIdx >= 0) nextPacks.splice(starterIdx, 0, { ...mini })
+          else nextPacks.unshift({ ...mini })
+          changed = true
+        }
+      }
+      // 存量档位幂等同步：全部统一为等额（credits_total = price_cny）、零赠送（credits_bonus = 0）
+      nextPacks = nextPacks.map((p) => {
+        if (!p || typeof p !== 'object') return p
+        const price = Number(p.price_cny)
+        if (!Number.isFinite(price)) return p
+        const curTotal = Number(p.credits_total)
+        const curBonus = Number(p.credits_bonus)
+        if (curTotal !== price || curBonus !== 0) {
+          changed = true
+          return { ...p, credits_total: price, credits_bonus: 0 }
+        }
+        return p
+      })
+    }
+    if (!changed) return
     obj.recharge_packs = nextPacks
     d.prepare('UPDATE billing_settings SET json = ? WHERE id = 1').run(JSON.stringify(obj))
   } catch {
