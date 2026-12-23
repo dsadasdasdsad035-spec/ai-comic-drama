@@ -54,6 +54,15 @@ const apimartIpv4Agent = new Agent({
   bodyTimeout: 120_000,
 })
 
+function isLoopbackUrl(url) {
+  try {
+    const h = new URL(String(url)).hostname.toLowerCase()
+    return h === '127.0.0.1' || h === 'localhost' || h === '::1' || h === '[::1]'
+  } catch {
+    return false
+  }
+}
+
 /**
  * @param {string} [overrideProxy] 设置页或单次调用可覆盖
  */
@@ -61,7 +70,7 @@ export function getApimartFetch(overrideProxy = '') {
   const proxy = String(overrideProxy || resolveSystemHttpsProxy()).trim()
   if (proxy) {
     const dispatcher = new ProxyAgent(proxy)
-    return (url, init) => undiciFetch(url, { ...init, dispatcher })
+    return (url, init) => undiciFetch(url, { ...init, dispatcher: isLoopbackUrl(url) ? apimartIpv4Agent : dispatcher })
   }
   return (url, init) => undiciFetch(url, { ...init, dispatcher: apimartIpv4Agent })
 }

@@ -36,10 +36,19 @@ export const REMOTE_MODEL_ROUTES = [
   '/api/seedream',
   '/api/seedance',
   '/api/voice',
+  '/api/voice-timeline',
+  '/api/music',
+  '/api/vision',
+  '/api/sculta/generate',
+  '/api/prompt-cases/vlm-proxy',
+  '/api/stock/search',
   '/api/video/analyze',
   '/api/uploads',
   '/v1/chat/completions',
 ]
+
+/** 不应误走远程计费中转的纯本地子路由 */
+const REMOTE_MODEL_EXCLUDES = new Set(['/api/voice-timeline/export'])
 
 /**
  * 线上产出的媒体目录。
@@ -99,11 +108,12 @@ export function remoteBillingAuthHeader() {
   return `Basic ${Buffer.from(pair).toString('base64')}`
 }
 
-/** 这个 URL 是否该转给线上（未配置线上地址时恒为 false） */
+/** 这个 URL 是否该转给线上（未配置线上地址时恒为 false，此时桌面端走本地内置计费账本） */
 export function shouldProxyRemoteBilling(url) {
   if (!remoteBillingBase()) return false
   const path = String(url || '').split('?')[0]
-  // /api/seedance 还有 /recover 这类子路径，按前缀判断
+  if (REMOTE_MODEL_EXCLUDES.has(path)) return false
+  // /api/seedance 还有 /recover、/api/prompt-cases/vlm-proxy 还有 /v1/chat/completions，按前缀判断
   if (REMOTE_MODEL_ROUTES.some((r) => path === r || path.startsWith(`${r}/`))) return true
   return REMOTE_PREFIXES.some((p) => path.startsWith(p))
 }
@@ -115,10 +125,10 @@ export function shouldProxyRemoteMedia(url) {
   return REMOTE_MEDIA_PREFIXES.some((x) => p.startsWith(x))
 }
 
-/** 当前计费模式，给 /api/health 与日志用 */
+/** 当前计费模式（计费强制常开：remote 走云端中转，local 走本地内置计费账本），给 /api/health 与日志用 */
 export function billingModeInfo() {
   const base = remoteBillingBase()
-  return { mode: base ? 'remote' : 'local', base }
+  return { mode: base ? 'remote' : 'local', base, billingEnabled: true }
 }
 
 function jsonError(res, status, kind, message) {

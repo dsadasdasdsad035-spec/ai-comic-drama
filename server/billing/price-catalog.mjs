@@ -20,6 +20,7 @@ export const SEED_ROWS = [
   { capability: 'video', model_key: 'seedance', metric: 'video_second', spec_key: '480p', credits_per_unit: 0.08 },
   { capability: 'video', model_key: 'seedance', metric: 'video_second', spec_key: '720p', credits_per_unit: 0.15 },
   { capability: 'audio', model_key: 'gpt-4o-mini-tts', metric: 'audio_char', spec_key: 'default', credits_per_unit: 0.00005 },
+  { capability: 'audio', model_key: 'flowmusic', metric: 'request', spec_key: 'default', credits_per_unit: 0.2 },
 ]
 
 /** 内存缓存：绑定当前 DB 实例引用，避免测试切换独立 DB 文件时读到旧缓存 */
@@ -74,6 +75,19 @@ export function seedPriceCatalogIfEmpty() {
       insRule.run(cap, r.model_key, r.metric, r.spec_key, microFromCredits(r.credits_per_unit))
     }
     invalidatePriceRulesCache()
+  } else {
+    // 兼容存量库升级：若缺失新增的音乐默认按次计费规则，补齐种子行
+    const hasMusic = d
+      .prepare("SELECT 1 FROM price_rules WHERE capability = 'audio' AND model_key = 'flowmusic' AND metric = 'request' AND spec_key = 'default'")
+      .get()
+    if (!hasMusic) {
+      d.prepare(
+        `INSERT OR IGNORE INTO price_rules
+         (capability, model_key, metric, spec_key, upstream_unit_micro, markup_mode, markup_rate, markup_fixed_micro, enabled, note, updated_by, updated_at)
+         VALUES ('audio', 'flowmusic', 'request', 'default', ?, 'rate_add', 0.0, 0, 1, 'seed', 'system', datetime('now'))`,
+      ).run(microFromCredits(0.2))
+      invalidatePriceRulesCache()
+    }
   }
 }
 
@@ -238,6 +252,7 @@ export function modelKeyFromId(model) {
   if (/nano-banana.*lite/i.test(m)) return 'nano-banana-2-lite'
   if (/gpt-5/i.test(m)) return 'gpt-5.1'
   if (/seedance|doubao-seedance/i.test(m)) return 'seedance'
+  if (/flowmusic/i.test(m)) return 'flowmusic'
   return m.split('/').pop().split(':')[0] || 'default'
 }
 
@@ -311,6 +326,12 @@ export function estimateAudioBreakdown(model, chars = 1, specKey = 'default') {
   if (kcharRule) return calculateRuleCharge(kcharRule, count / 1000)
   const fallback = resolveRuleOrFallback('audio', key, 'audio_char', specKey, 'gpt-4o-mini-tts', 0.00005)
   return calculateRuleCharge(fallback, count)
+}
+
+export function estimateMusicBreakdown(model = 'flowmusic', count = 1, specKey = 'default') {
+  const key = modelKeyFromId(model) || 'flowmusic'
+  const rule = resolveRuleOrFallback('audio', key, 'request', specKey, 'flowmusic', 0.2)
+  return calculateRuleCharge(rule, Math.max(1, Number(count) || 1))
 }
 
 // ---------- 向后兼容的既有导出函数 ----------

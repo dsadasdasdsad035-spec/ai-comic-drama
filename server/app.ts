@@ -3349,7 +3349,7 @@ export function authorizeStudioRequest(req: any): {
   status?: number
   message?: string
   publicBase: string
-  /** 账号模式下当前操作员的会话令牌：模型门面用它把账记到人头上 */
+  /** 当前操作员的会话令牌（本地与远端计费模式均提取，供模型门面与工具桥精确记账） */
   sessionToken?: string
 } {
   const forwardedProto = String(req?.headers?.['x-forwarded-proto'] || '').split(',')[0].trim()
@@ -3358,10 +3358,20 @@ export function authorizeStudioRequest(req: any): {
   const publicBase =
     String(process.env.SB_PUBLIC_URL || '').replace(/\/+$/, '') || `${proto}://${host}/studio`
 
-  if (billingModeInfo().mode !== 'remote') return { ok: true, publicBase }
+  const headerSession = String(req?.headers?.['x-sb-session'] || '').trim()
+  const token = headerSession || parseSessionCookie(req?.headers?.cookie) || parseBearer(req?.headers?.authorization)
+  let session: ReturnType<typeof sessionFromToken> = null
+  try {
+    session = token ? sessionFromToken(token) : null
+  } catch {
+    session = null
+  }
 
-  const token = parseSessionCookie(req?.headers?.cookie) || parseBearer(req?.headers?.authorization)
-  const session = token ? sessionFromToken(token) : null
+  if (billingModeInfo().mode !== 'remote') {
+    // 本地账本模式：放行创意入口，同时透传有效 sessionToken 供 /v1/chat/completions 记账
+    return { ok: true, publicBase, ...(session && token ? { sessionToken: token } : {}) }
+  }
+
   if (!session) return { ok: false, status: 401, message: '未登录或会话已过期', publicBase }
   return { ok: true, publicBase, sessionToken: token || undefined }
 }
@@ -3571,9 +3581,10 @@ export function createAppHandler({ root }: { root: string }) {
           res.end(
             JSON.stringify({
               hasKey: Boolean(readApiKey()),
-              // 账号与钱包走本地账本还是线上服务（桌面端共用账号时是 remote）
+              // 账号与钱包走本地账本还是线上服务（计费强制常开）
               billingMode: billing.mode,
               billingBase: billing.base,
+              billingEnabled: true,
               ffmpegAss: ff.ass,
               ffmpegCaptionFont: ff.font || '',
               ffmpegPath: ff.bin,
@@ -4080,44 +4091,91 @@ export function createAppHandler({ root }: { root: string }) {
               res.end(JSON.stringify({ ok: false, message: '视觉模型渠道没有 API Key' }))
               return
             }
+            let vlmBill: ReturnType<typeof guardApimartText> | null = null
+            if (provider.kind === 'apimart') {
+              vlmBill = guardApimartText({
+                provider,
+                req,
+                model: entry.model,
+                body: {
+                  messages: body?.messages || [],
+                  maxTokens: Number(body?.max_tokens) || 1800,
+                  projectId: body?.projectId || body?.project || '',
+                },
+              })
+              if (vlmBill?.error) {
+                res.statusCode = vlmBill.error.status || 402
+                res.end(JSON.stringify({ ok: false, ...vlmBill.error }))
+                return
+              }
+            }
             const base = String(provider.baseUrl || '').replace(/\/+$/, '')
             // apimart 必须走它自己的 fetch（代理 + IPv4）
             const doFetch = provider.kind === 'apimart' ? getApimartFetch() : fetch
-            const r = await doFetch(`${base}/chat/completions`, {
-              method: 'POST',
-              headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                model: entry.model,
-                messages: body?.messages || [],
-                max_tokens: Number(body?.max_tokens) || 1800,
-                temperature: 0.2,
-                ...(body?.stream ? { stream: true } : {}),
-              }),
-            })
-            const raw = await r.text()
-            if (!r.ok) {
-              /**
-               * 透传上游状态码而不是一律 502：限流（429）与上游 5xx 是「可以再试」
-               * 的信号，压成 502 会让调用方分不清该重试还是该改配置。
-               * 429/5xx 时给一句人话，其余保留原文摘要便于排查。
-               */
-              const retryable = r.status === 429 || r.status >= 500
-              res.statusCode = retryable ? r.status : 502
-              res.end(
-                JSON.stringify({
-                  ok: false,
-                  kind: retryable ? 'upstream-busy' : 'upstream-error',
-                  message: retryable
-                    ? `视觉模型服务暂时不可用（${provider.label || provider.kind} ${r.status}），稍后重试；本次未产出视觉判定`
-                    : `${provider.label || provider.kind} ${r.status}: ${raw.slice(0, 300)}`,
-                  detail: raw.slice(0, 300),
+            try {
+              const r = await doFetch(`${base}/chat/completions`, {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  model: entry.model,
+                  messages: body?.messages || [],
+                  max_tokens: Number(body?.max_tokens) || 1800,
+                  temperature: 0.2,
+                  ...(body?.stream ? { stream: true } : {}),
                 }),
-              )
-              return
+              })
+              const raw = await r.text()
+              if (!r.ok) {
+                if (vlmBill) {
+                  releaseApimartHold(vlmBill, 'vlm_proxy_upstream_error')
+                  vlmBill = null
+                }
+                if (provider.kind === 'apimart' && r.status === 402) {
+                  const up = upstreamApimartBillingMessage(new Error(raw.slice(0, 200)))
+                  res.statusCode = 402
+                  res.end(JSON.stringify({ ok: false, ...up }))
+                  return
+                }
+                /**
+                 * 透传上游状态码而不是一律 502：限流（429）与上游 5xx 是「可以再试」
+                 * 的信号，压成 502 会让调用方分不清该重试还是该改配置。
+                 * 429/5xx 时给一句人话，其余保留原文摘要便于排查。
+                 */
+                const retryable = r.status === 429 || r.status >= 500
+                res.statusCode = retryable ? r.status : 502
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    kind: retryable ? 'upstream-busy' : 'upstream-error',
+                    message: retryable
+                      ? `视觉模型服务暂时不可用（${provider.label || provider.kind} ${r.status}），稍后重试；本次未产出视觉判定`
+                      : `${provider.label || provider.kind} ${r.status}: ${raw.slice(0, 300)}`,
+                    detail: raw.slice(0, 300),
+                  }),
+                )
+                return
+              }
+              // SSE → 普通 JSON：rea-video 只认非流式响应
+              const parsed = parseChatBody(raw, r.headers.get('content-type') || '')
+              if (vlmBill) {
+                try {
+                  finalizeApimartText(vlmBill, (parsed as any)?.usage)
+                  vlmBill = null
+                } catch (billErr: any) {
+                  vlmBill = null
+                  res.statusCode = 402
+                  res.end(JSON.stringify({ ok: false, kind: 'billing', message: billErr?.message || String(billErr) }))
+                  return
+                }
+              }
+              res.end(JSON.stringify(parsed))
+            } catch (fetchErr) {
+              if (vlmBill) {
+                releaseApimartHold(vlmBill, 'vlm_proxy_exception')
+                vlmBill = null
+              }
+              throw fetchErr
             }
-            // SSE → 普通 JSON：rea-video 只认非流式响应
-            const parsed = parseChatBody(raw, r.headers.get('content-type') || '')
-            res.end(JSON.stringify(parsed))
           } catch (e: any) {
             res.statusCode = 502
             res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
@@ -7205,6 +7263,24 @@ export function createAppHandler({ root }: { root: string }) {
               res.end(JSON.stringify({ ok: false, kind: 'no-key', message: `渠道「${provider.label || provider.kind}」没有 API Key` }))
               return
             }
+            let apimartVisionBill: ReturnType<typeof guardApimartText> | null = null
+            if (provider.kind === 'apimart') {
+              apimartVisionBill = guardApimartText({
+                provider,
+                req,
+                model: entry.model,
+                body: {
+                  prompt,
+                  maxTokens: Number(body.maxTokens) || 1800,
+                  projectId: body.projectId || body.project || '',
+                },
+              })
+              if (apimartVisionBill?.error) {
+                res.statusCode = apimartVisionBill.error.status || 402
+                res.end(JSON.stringify({ ok: false, ...apimartVisionBill.error }))
+                return
+              }
+            }
             const base = String(provider.baseUrl || 'https://ark.cn-beijing.volces.com/api/v3').replace(/\/+$/, '')
             const messages: { role: string; content: unknown }[] = []
             if (body.system) messages.push({ role: 'system', content: String(body.system) })
@@ -7216,31 +7292,63 @@ export function createAppHandler({ root }: { root: string }) {
               ],
             })
             const deepThink = deepSeekThinking(entry, provider, entry.model, Boolean(body.json))
-            const r = await fetch(`${base}/chat/completions`, {
-              method: 'POST',
-              headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-              body: JSON.stringify({
+            const doFetch = provider.kind === 'apimart' ? getApimartFetch() : fetch
+            try {
+              const r = await doFetch(`${base}/chat/completions`, {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  model: entry.model,
+                  messages,
+                  max_tokens: Number(body.maxTokens) || 1800,
+                  temperature: 0.2,
+                  ...(deepThink ? { thinking: { type: deepThink } } : {}),
+                }),
+              })
+              const raw = await r.text()
+              if (!r.ok) {
+                if (provider.kind === 'apimart' && r.status === 402) {
+                  if (apimartVisionBill) {
+                    releaseApimartHold(apimartVisionBill, 'vision_upstream_402')
+                    apimartVisionBill = null
+                  }
+                  const up = upstreamApimartBillingMessage(new Error(raw.slice(0, 200)))
+                  res.statusCode = 402
+                  res.end(JSON.stringify({ ok: false, ...up }))
+                  return
+                }
+                throw new Error(`${provider.label || provider.kind} ${r.status}: ${raw.slice(0, 300)}`)
+              }
+              const j = parseChatBody(raw, r.headers.get('content-type') || '')
+              const text = String(j?.choices?.[0]?.message?.content ?? j?.reply ?? '')
+              if (!text.trim()) throw new Error('视觉模型没有返回内容')
+              if (apimartVisionBill) {
+                try {
+                  finalizeApimartText(apimartVisionBill, (j as any)?.usage)
+                  apimartVisionBill = null
+                } catch (billErr: any) {
+                  apimartVisionBill = null
+                  res.statusCode = 402
+                  res.end(JSON.stringify({ ok: false, kind: 'billing', message: billErr?.message || String(billErr) }))
+                  return
+                }
+              }
+              res.end(JSON.stringify({
+                ok: true,
+                text,
+                ...(body.json ? { json: extractJson(text) } : {}),
                 model: entry.model,
-                messages,
-                max_tokens: Number(body.maxTokens) || 1800,
-                temperature: 0.2,
-                ...(deepThink ? { thinking: { type: deepThink } } : {}),
-              }),
-            })
-            const raw = await r.text()
-            if (!r.ok) throw new Error(`${provider.label || provider.kind} ${r.status}: ${raw.slice(0, 300)}`)
-            const j = parseChatBody(raw, r.headers.get('content-type') || '')
-            const text = String(j?.choices?.[0]?.message?.content ?? j?.reply ?? '')
-            if (!text.trim()) throw new Error('视觉模型没有返回内容')
-            res.end(JSON.stringify({
-              ok: true,
-              text,
-              ...(body.json ? { json: extractJson(text) } : {}),
-              model: entry.model,
-              modelKey: entry.key,
-              modelLabel: entry.label,
-              provider: provider.label || provider.kind,
-            }))
+                modelKey: entry.key,
+                modelLabel: entry.label,
+                provider: provider.label || provider.kind,
+              }))
+            } catch (visionErr) {
+              if (apimartVisionBill) {
+                releaseApimartHold(apimartVisionBill, 'vision_failed')
+                apimartVisionBill = null
+              }
+              throw visionErr
+            }
           } catch (e: any) {
             res.statusCode = 500
             res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
@@ -7547,6 +7655,16 @@ export function createAppHandler({ root }: { root: string }) {
                 })
                 if (!upstream.ok) {
                   const raw = await upstream.text()
+                  if (apimartBillingCtx) {
+                    releaseApimartHold(apimartBillingCtx, 'text_stream_upstream_error')
+                    apimartBillingCtx = null
+                  }
+                  if (kind === 'apimart' && upstream.status === 402) {
+                    const up = upstreamApimartBillingMessage(new Error(raw.slice(0, 200)))
+                    send({ type: 'error', ...up })
+                    res.end()
+                    return
+                  }
                   // 上下文超限：单独给 kind，前端据此给可操作出路，而不是裸露渠道报文
                   const overflow =
                     [400, 413, 422].includes(upstream.status) && isContextOverflowText(raw)
@@ -7570,6 +7688,10 @@ export function createAppHandler({ root }: { root: string }) {
                   const toolCalls = normalizeToolCalls(message?.tool_calls, `call_${Date.now().toString(36)}`)
                   const text = String(message?.content ?? j?.reply ?? '')
                   if (!text.trim() && !toolCalls.length) {
+                    if (apimartBillingCtx) {
+                      releaseApimartHold(apimartBillingCtx, 'text_stream_empty_fallback')
+                      apimartBillingCtx = null
+                    }
                     send({ type: 'error', message: '模型没有返回内容' })
                     res.end()
                     return
@@ -7591,6 +7713,15 @@ export function createAppHandler({ root }: { root: string }) {
                     ...(j?.choices?.[0]?.finish_reason ? { finishReason: j.choices[0].finish_reason } : {}),
                     ...(j?.usage ? { usage: j.usage } : {}),
                   })
+                  try {
+                    if (apimartBillingCtx) {
+                      finalizeApimartText(apimartBillingCtx, j?.usage)
+                      apimartBillingCtx = null
+                    }
+                  } catch (billErr: any) {
+                    apimartBillingCtx = null
+                    if (!closed) send({ type: 'error', message: billErr?.message || String(billErr) })
+                  }
                   res.end()
                   return
                 }
@@ -7649,11 +7780,19 @@ export function createAppHandler({ root }: { root: string }) {
                 const text = parser.text.trim()
                 const toolCalls = parser.finalToolCalls()
                 if (parser.error) {
+                  if (apimartBillingCtx) {
+                    releaseApimartHold(apimartBillingCtx, 'text_stream_parser_error')
+                    apimartBillingCtx = null
+                  }
                   send({ type: 'error', message: parser.error.slice(0, 600) })
                   res.end()
                   return
                 }
                 if (!text && !toolCalls.length) {
+                  if (apimartBillingCtx) {
+                    releaseApimartHold(apimartBillingCtx, 'text_stream_empty')
+                    apimartBillingCtx = null
+                  }
                   send({
                     type: 'error',
                     message: `模型没有返回内容（finish=${parser.finishReason || '?'}）`,
@@ -7679,13 +7818,20 @@ export function createAppHandler({ root }: { root: string }) {
                   ...(parser.usage ? { usage: parser.usage } : {}),
                 })
                 try {
-                  if (apimartBillingCtx) finalizeApimartText(apimartBillingCtx, parser.usage)
+                  if (apimartBillingCtx) {
+                    finalizeApimartText(apimartBillingCtx, parser.usage)
+                    apimartBillingCtx = null
+                  }
                 } catch (billErr: any) {
+                  apimartBillingCtx = null
                   if (!closed) send({ type: 'error', message: billErr?.message || String(billErr) })
                 }
                 res.end()
               } catch (e: any) {
-                if (apimartBillingCtx) releaseApimartHold(apimartBillingCtx)
+                if (apimartBillingCtx) {
+                  releaseApimartHold(apimartBillingCtx, 'text_stream_exception')
+                  apimartBillingCtx = null
+                }
                 if (!closed) {
                   const overflow = isContextOverflowText(e?.message)
                   send(
@@ -8040,29 +8186,76 @@ export function createAppHandler({ root }: { root: string }) {
               const doFetch = provider.kind === 'apimart' ? getApimartFetch() : fetch
 
               for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-                let r: Response
-                try {
-                  r = await doFetch(`${base}/chat/completions`, {
-                    method: 'POST',
-                    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      model: entry.model,
-                      temperature: 0.2,
-                      messages: convo,
-                    }),
-                    signal: AbortSignal.timeout(90_000),
+                let scultaBill: ReturnType<typeof guardApimartText> | null = null
+                if (provider.kind === 'apimart') {
+                  scultaBill = guardApimartText({
+                    provider,
+                    req,
+                    model: entry.model,
+                    body: { messages: convo, projectId: projectName },
                   })
-                } catch (fetchErr: any) {
-                  throw new Error(explainTextFetchError(fetchErr, provider, base))
+                  if (scultaBill?.error) {
+                    res.statusCode = scultaBill.error.status || 402
+                    res.end(JSON.stringify({ ok: false, ...scultaBill.error }))
+                    return
+                  }
                 }
-                if (!r.ok) {
-                  const errTxt = await r.text().catch(() => '')
-                  throw new Error(`模型请求失败 (${r.status})：${errTxt.slice(0, 200)}`)
+                let r: Response
+                let raw = ''
+                let j: any = null
+                let reply = ''
+                try {
+                  try {
+                    r = await doFetch(`${base}/chat/completions`, {
+                      method: 'POST',
+                      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        model: entry.model,
+                        temperature: 0.2,
+                        messages: convo,
+                      }),
+                      signal: AbortSignal.timeout(90_000),
+                    })
+                  } catch (fetchErr: any) {
+                    throw new Error(explainTextFetchError(fetchErr, provider, base))
+                  }
+                  if (!r.ok) {
+                    const errTxt = await r.text().catch(() => '')
+                    if (provider.kind === 'apimart' && r.status === 402) {
+                      if (scultaBill) {
+                        releaseApimartHold(scultaBill, 'sculta_upstream_402')
+                        scultaBill = null
+                      }
+                      const up = upstreamApimartBillingMessage(new Error(errTxt.slice(0, 200)))
+                      res.statusCode = 402
+                      res.end(JSON.stringify({ ok: false, ...up }))
+                      return
+                    }
+                    throw new Error(`模型请求失败 (${r.status})：${errTxt.slice(0, 200)}`)
+                  }
+                  raw = await r.text()
+                  j = parseChatBody(raw, r.headers.get('content-type') || '')
+                  reply = String((j as any)?.choices?.[0]?.message?.content ?? (j as any)?.reply ?? '').trim()
+                  if (!reply) throw new Error('模型未返回内容')
+                  // 本次 LLM 已经实际产出并消耗 token，立刻结算（覆盖后续编译失败触发重试的消耗）
+                  if (scultaBill) {
+                    try {
+                      finalizeApimartText(scultaBill, (j as any)?.usage)
+                      scultaBill = null
+                    } catch (billErr: any) {
+                      scultaBill = null
+                      res.statusCode = 402
+                      res.end(JSON.stringify({ ok: false, kind: 'billing', message: billErr?.message || String(billErr) }))
+                      return
+                    }
+                  }
+                } catch (attemptErr) {
+                  if (scultaBill) {
+                    releaseApimartHold(scultaBill, 'sculta_attempt_failed')
+                    scultaBill = null
+                  }
+                  throw attemptErr
                 }
-                const raw = await r.text()
-                const j = parseChatBody(raw, r.headers.get('content-type') || '')
-                const reply = String((j as any)?.choices?.[0]?.message?.content ?? (j as any)?.reply ?? '').trim()
-                if (!reply) throw new Error('模型未返回内容')
 
                 const extracted = extractScultaCodeBlock(reply)
                 lastCode = extracted.code
@@ -8339,31 +8532,57 @@ export function createAppHandler({ root }: { root: string }) {
             if (!entry || !provider) throw new Error('没有可用的文本模型')
             const key = providerKey(provider)
             if (!key) throw new Error('文本模型缺少 API Key')
-            const base = String(provider.baseUrl || 'https://ark.cn-beijing.volces.com/api/v3').replace(/\/+$/, '')
-            const r = await fetch(`${base}/chat/completions`, {
-              method: 'POST',
-              headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-              body: JSON.stringify({
+            let stockBill: ReturnType<typeof guardApimartText> | null = null
+            if (provider.kind === 'apimart') {
+              stockBill = guardApimartText({
+                provider,
+                req,
                 model: entry.model,
-                temperature: 0,
-                max_tokens: 64,
-                messages: [
-                  {
-                    role: 'system',
-                    content:
-                      '你是图库检索关键词翻译器。把中文影视检索词译成公开图库（Unsplash/Pexels/Mixkit）标签习惯的英文名词短语（2–5 个词）。只输出译文，不要解释、不要引号、不要句号。',
-                  },
-                  { role: 'user', content: String(text) },
-                ],
-              }),
-              signal: AbortSignal.timeout(Math.max(1000, timeoutMs)),
-            })
-            if (!r.ok) throw new Error(`翻译请求失败 ${r.status}`)
-            const raw = await r.text()
-            const j = parseChatBody(raw, r.headers.get('content-type') || '')
-            const out = String((j as any)?.choices?.[0]?.message?.content ?? (j as any)?.reply ?? '')
-            if (!out.trim()) throw new Error('翻译模型没有返回内容')
-            return out
+                body: { prompt: String(text), maxTokens: 64 },
+              })
+              // 未登录或余额不足时抛错，由 translateQuery 优雅降级为不翻译直接搜原词，不阻塞图库搜索
+              if (stockBill?.error) {
+                throw new Error(stockBill.error.message || stockBill.error.code || 'billing_blocked')
+              }
+            }
+            const base = String(provider.baseUrl || 'https://ark.cn-beijing.volces.com/api/v3').replace(/\/+$/, '')
+            const doFetch = provider.kind === 'apimart' ? getApimartFetch() : fetch
+            try {
+              const r = await doFetch(`${base}/chat/completions`, {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  model: entry.model,
+                  temperature: 0,
+                  max_tokens: 64,
+                  messages: [
+                    {
+                      role: 'system',
+                      content:
+                        '你是图库检索关键词翻译器。把中文影视检索词译成公开图库（Unsplash/Pexels/Mixkit）标签习惯的英文名词短语（2–5 个词）。只输出译文，不要解释、不要引号、不要句号。',
+                    },
+                    { role: 'user', content: String(text) },
+                  ],
+                }),
+                signal: AbortSignal.timeout(Math.max(1000, timeoutMs)),
+              })
+              if (!r.ok) throw new Error(`翻译请求失败 ${r.status}`)
+              const raw = await r.text()
+              const j = parseChatBody(raw, r.headers.get('content-type') || '')
+              const out = String((j as any)?.choices?.[0]?.message?.content ?? (j as any)?.reply ?? '')
+              if (!out.trim()) throw new Error('翻译模型没有返回内容')
+              if (stockBill) {
+                finalizeApimartText(stockBill, (j as any)?.usage)
+                stockBill = null
+              }
+              return out
+            } catch (translateErr) {
+              if (stockBill) {
+                releaseApimartHold(stockBill, 'stock_translate_failed')
+                stockBill = null
+              }
+              throw translateErr
+            }
           }
           const fail = (e: any, fallbackStatus = 502) => {
             const isStock = e instanceof StockError
@@ -9438,34 +9657,87 @@ export function createAppHandler({ root }: { root: string }) {
             const stamp = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
             const sampleProject = String(body.project || '').trim()
             const lines = Array.isArray(body.lines) ? body.lines.slice(0, 12) : []
-            const fullVoiceText = lines.length
-              ? lines.map((l: any) => String(l?.text || '').trim()).filter(Boolean).join('\n')
-              : text
-            const voiceChars = fullVoiceText.length
 
-            // /api/voice 配音计费守卫：独立 audio / audio_char 计费维度
-            const voicePick = pickModel('audio', voiceKey)
-            let apimartVoiceBill: any = null
-            if (voicePick.provider?.kind === 'apimart') {
-              const voiceModel = voicePick.entry?.model || 'gpt-4o-mini-tts'
-              apimartVoiceBill = billingGuard.guardApimartAudio({
-                provider: voicePick.provider,
-                req,
-                model: voiceModel,
-                chars: voiceChars,
-                text: fullVoiceText,
-                projectId: sampleProject,
-              })
-              if (apimartVoiceBill?.error) {
-                res.statusCode = apimartVoiceBill.error.status
-                res.end(JSON.stringify({ ok: false, ...apimartVoiceBill.error }))
-                return
+            // /api/voice 配音计费守卫：覆盖单句与多说话人 lines[] 单句覆盖 modelKey 的 APIMart 调用
+            const apimartVoiceBills: Array<{ ctx: any; chars: number }> = []
+            const releaseVoiceBilling = (reason = 'voice_failed') => {
+              while (apimartVoiceBills.length > 0) {
+                const item = apimartVoiceBills.pop()
+                if (item?.ctx && !item.ctx.skipBilling) {
+                  try {
+                    releaseApimartHold(item.ctx, reason)
+                  } catch {
+                    /* 释放失败不掩盖原错误 */
+                  }
+                }
               }
             }
             const settleVoiceBilling = () => {
-              if (!apimartVoiceBill || apimartVoiceBill.skipBilling) return
-              billingGuard.finalizeApimartAudio(apimartVoiceBill, { chars: voiceChars })
-              apimartVoiceBill = null
+              const pending = apimartVoiceBills.splice(0, apimartVoiceBills.length)
+              for (const item of pending) {
+                if (!item?.ctx || item.ctx.skipBilling) continue
+                billingGuard.finalizeApimartAudio(item.ctx, { chars: item.chars })
+              }
+            }
+
+            if (lines.length > 0) {
+              // 按 (provider, model) 聚合每一句实际走 APIMart 的文本，防止顶层非 APIMart + 单句覆盖 APIMart 绕过计费
+              const grouped = new Map<string, { provider: any; model: string; texts: string[]; chars: number }>()
+              for (let i = 0; i < lines.length; i++) {
+                const t = String(lines[i]?.text || '').trim()
+                if (!t) continue
+                if (t.length > 400) {
+                  res.statusCode = 400
+                  res.end(JSON.stringify({ ok: false, message: `第 ${i + 1} 句台词过长（上限 400 字）` }))
+                  return
+                }
+                const lineModelKey = String(lines[i]?.modelKey || voiceKey || '').trim()
+                const linePick = pickModel('audio', lineModelKey)
+                if (linePick.provider?.kind === 'apimart') {
+                  const lineModel = linePick.entry?.model || 'gpt-4o-mini-tts'
+                  const gKey = `${linePick.provider.id || 'apimart'}::${lineModel}`
+                  const cur = grouped.get(gKey) || { provider: linePick.provider, model: lineModel, texts: [], chars: 0 }
+                  cur.texts.push(t)
+                  cur.chars += t.length
+                  grouped.set(gKey, cur)
+                }
+              }
+              for (const group of grouped.values()) {
+                const bill = billingGuard.guardApimartAudio({
+                  provider: group.provider,
+                  req,
+                  model: group.model,
+                  chars: group.chars,
+                  text: group.texts.join('\n'),
+                  projectId: sampleProject,
+                })
+                if (bill?.error) {
+                  releaseVoiceBilling('voice_guard_rejected')
+                  res.statusCode = bill.error.status || 402
+                  res.end(JSON.stringify({ ok: false, ...bill.error }))
+                  return
+                }
+                apimartVoiceBills.push({ ctx: bill, chars: group.chars })
+              }
+            } else {
+              const voicePick = pickModel('audio', voiceKey)
+              if (voicePick.provider?.kind === 'apimart') {
+                const voiceModel = voicePick.entry?.model || 'gpt-4o-mini-tts'
+                const bill = billingGuard.guardApimartAudio({
+                  provider: voicePick.provider,
+                  req,
+                  model: voiceModel,
+                  chars: text.length,
+                  text,
+                  projectId: sampleProject,
+                })
+                if (bill?.error) {
+                  res.statusCode = bill.error.status || 402
+                  res.end(JSON.stringify({ ok: false, ...bill.error }))
+                  return
+                }
+                apimartVoiceBills.push({ ctx: bill, chars: text.length })
+              }
             }
 
             const attachProjectAudio = async (url: string) => {
@@ -9567,13 +9839,7 @@ export function createAppHandler({ root }: { root: string }) {
                 }),
               )
             } catch (voiceErr) {
-              if (apimartVoiceBill && !apimartVoiceBill.skipBilling) {
-                try {
-                  releaseApimartHold(apimartVoiceBill)
-                } catch {
-                  /* 释放失败不掩盖原错误 */
-                }
-              }
+              releaseVoiceBilling('voice_synth_failed')
               throw voiceErr
             }
           } catch (e) {
@@ -9606,64 +9872,98 @@ export function createAppHandler({ root }: { root: string }) {
             const rate = Math.min(260, Math.max(110, Number(body.rate) || 180))
             const sampleProject = String(body.project || '').trim()
             const stamp = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
-
-            await ensureFf()
-            const t0 = Date.now()
-            const outDir = mediaPath(root, 'voices')
-            fs.mkdirSync(outDir, { recursive: true })
-
-            // 逐句合成：任一句失败即抛出，此时还没有写任何输出文件
-            const { files, audioSecs } = await synthesizeTimedCues(cues, async (cue, i) => {
-              const voice = String(cue.voice || body.voice || '').trim() || defaultVoice
-              const one = await synthesize(
-                cue.text,
-                voice,
-                rate,
-                outDir,
-                `${stamp}-${i}`,
-                modelKey,
-                cue.performance || body.performance || undefined,
-                Boolean(voice),
-              )
-              return { file: mediaPathFromUrl(root, one.url), seconds: one.seconds }
-            })
-
-            const { filterComplex, totalSec } = buildTimedMixFilter(cues, audioSecs)
-            const merged = path.join(outDir, `${stamp}-timeline.m4a`)
-            const args: string[] = ['-y']
-            for (const f of files) args.push('-i', f)
-            args.push(
-              '-filter_complex',
-              filterComplex,
-              '-map', '[aout]',
-              '-c:a', 'aac', '-b:a', '192k', '-ar', '48000',
-              merged,
-            )
-            await runFfmpeg(args)
-
-            const overflow = computeTimelineOverflow(cues, audioSecs)
-            const seconds = totalSec || (await probeDuration(merged))
-            let outUrl = ''
-            if (sampleProject) {
-              const saved = saveProjectMedia(root, sampleProject, fs.readFileSync(merged), {
-                ext: 'm4a',
-                prefix: 'voice-timeline',
+            const timelineTexts = cues.map((c: any) => String(c?.text || '').trim()).filter(Boolean)
+            const timelineChars = Math.max(1, timelineTexts.reduce((sum: number, s: string) => sum + s.length, 0))
+            let apimartTimelineBill: any = null
+            if (provPick.provider?.kind === 'apimart') {
+              apimartTimelineBill = billingGuard.guardApimartAudio({
+                provider: provPick.provider,
+                req,
+                model: provPick.entry?.model || 'gpt-4o-mini-tts',
+                chars: timelineChars,
+                text: timelineTexts.join('\n'),
+                projectId: sampleProject,
               })
-              outUrl = saved.url
-            } else {
-              outUrl = `/voices/${path.basename(merged)}`
+              if (apimartTimelineBill?.error) {
+                res.statusCode = apimartTimelineBill.error.status || 402
+                res.end(JSON.stringify({ ok: false, ...apimartTimelineBill.error }))
+                return
+              }
             }
-            res.end(
-              JSON.stringify({
-                ok: true,
-                url: outUrl,
-                seconds,
-                cueCount: cues.length,
-                audioSecs: audioSecs.map((s) => Math.round((Number(s) || 0) * 1000) / 1000),
-                overflow,
-                elapsed: Date.now() - t0,
-              }),
-            )
+
+            try {
+              await ensureFf()
+              const t0 = Date.now()
+              const outDir = mediaPath(root, 'voices')
+              fs.mkdirSync(outDir, { recursive: true })
+
+              // 逐句合成：任一句失败即抛出，此时还没有写任何输出文件
+              const { files, audioSecs } = await synthesizeTimedCues(cues, async (cue, i) => {
+                const voice = String(cue.voice || body.voice || '').trim() || defaultVoice
+                const one = await synthesize(
+                  cue.text,
+                  voice,
+                  rate,
+                  outDir,
+                  `${stamp}-${i}`,
+                  modelKey,
+                  cue.performance || body.performance || undefined,
+                  Boolean(voice),
+                )
+                return { file: mediaPathFromUrl(root, one.url), seconds: one.seconds }
+              })
+
+              const { filterComplex, totalSec } = buildTimedMixFilter(cues, audioSecs)
+              const merged = path.join(outDir, `${stamp}-timeline.m4a`)
+              const args: string[] = ['-y']
+              for (const f of files) args.push('-i', f)
+              args.push(
+                '-filter_complex',
+                filterComplex,
+                '-map', '[aout]',
+                '-c:a', 'aac', '-b:a', '192k', '-ar', '48000',
+                merged,
+              )
+              await runFfmpeg(args)
+
+              const overflow = computeTimelineOverflow(cues, audioSecs)
+              const seconds = totalSec || (await probeDuration(merged))
+              let outUrl = ''
+              if (sampleProject) {
+                const saved = saveProjectMedia(root, sampleProject, fs.readFileSync(merged), {
+                  ext: 'm4a',
+                  prefix: 'voice-timeline',
+                })
+                outUrl = saved.url
+              } else {
+                outUrl = `/voices/${path.basename(merged)}`
+              }
+              if (apimartTimelineBill && !apimartTimelineBill.skipBilling) {
+                billingGuard.finalizeApimartAudio(apimartTimelineBill, { chars: timelineChars })
+                apimartTimelineBill = null
+              }
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  url: outUrl,
+                  seconds,
+                  cueCount: cues.length,
+                  audioSecs: audioSecs.map((s) => Math.round((Number(s) || 0) * 1000) / 1000),
+                  overflow,
+                  elapsed: Date.now() - t0,
+                }),
+              )
+            } catch (timelineErr) {
+              if (apimartTimelineBill && !apimartTimelineBill.skipBilling) {
+                try {
+                  releaseApimartHold(apimartTimelineBill, 'voice_timeline_failed')
+                } catch {
+                  /* 释放失败不掩盖原错误 */
+                }
+                apimartTimelineBill = null
+              }
+              throw timelineErr
+            }
           } catch (e) {
             res.statusCode = 500
             res.end(JSON.stringify({ ok: false, message: (e as Error).message }))
@@ -9827,63 +10127,92 @@ export function createAppHandler({ root }: { root: string }) {
             }
             const title = String(body.title || '画布配乐').trim().slice(0, 80)
             const length = Math.min(240, Math.max(1, Math.round(Number(body.length) || 30)))
-            const base = String(provider.baseUrl || 'https://api.apimart.ai/v1').replace(/\/+$/, '')
-            const fetchImpl = getApimartFetch() as typeof fetch
-            const t0 = Date.now()
-            const payload: Record<string, unknown> = {
-              model: 'flowmusic',
-              title,
-              length,
-              ...(sound ? { sound_prompt: sound.slice(0, 4000) } : {}),
-              ...(lyrics ? { lyrics: lyrics.slice(0, 8000) } : {}),
-            }
-            const bpm = String(body.bpm || '').trim()
-            if (bpm) payload.bpm = bpm
-            const version = String(body.version || '').trim()
-            if (version) payload.version = version
-            const { taskId } = await submitApimartMusic({ baseUrl: base, apiKey, payload, fetchImpl })
-            const done = await pollApimartMusicTask({
-              baseUrl: base,
-              apiKey,
-              taskId,
-              fetchImpl,
-              timeoutMs: 8 * 60 * 1000,
-              intervalMs: 5000,
-            })
-            const remote = musicUrlFromTask(done)
-            if (!remote) throw new Error('音乐任务完成但没有 audio_url')
-            const { bytes, contentType } = await downloadApimartResult({
-              url: remote,
-              fetchImpl,
-              timeoutMs: 180_000,
-            })
-            const ext = /\.wav(\?|$)/i.test(remote) || contentType.includes('wav') ? 'wav' : 'm4a'
             const sampleProject = String(body.project || '').trim()
-            let outUrl = ''
-            let seconds = Number(done?.result?.music?.[0]?.duration) || 0
-            if (sampleProject) {
-              const saved = saveProjectMedia(root, sampleProject, bytes, { ext, prefix: 'music' })
-              outUrl = saved.url
-              const local = mediaPathFromUrl(root, outUrl)
-              if (local && fs.existsSync(local)) seconds = seconds || (await probeDuration(local))
-            } else {
-              const outDir = mediaPath(root, 'generated')
-              fs.mkdirSync(outDir, { recursive: true })
-              const name = `music-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${ext}`
-              fs.writeFileSync(path.join(outDir, name), bytes)
-              outUrl = `/generated/${name}`
-              seconds = seconds || (await probeDuration(path.join(outDir, name)))
+            let apimartMusicBill = billingGuard.guardApimartMusic({
+              provider,
+              req,
+              model: model || 'flowmusic',
+              count: 1,
+              projectId: sampleProject,
+            })
+            if (apimartMusicBill?.error) {
+              res.statusCode = apimartMusicBill.error.status || 402
+              res.end(JSON.stringify({ ok: false, ...apimartMusicBill.error }))
+              return
             }
-            res.end(
-              JSON.stringify({
-                ok: true,
-                url: outUrl,
-                engine: `apimart:flowmusic`,
-                seconds,
+
+            try {
+              const base = String(provider.baseUrl || 'https://api.apimart.ai/v1').replace(/\/+$/, '')
+              const fetchImpl = getApimartFetch() as typeof fetch
+              const t0 = Date.now()
+              const payload: Record<string, unknown> = {
+                model: 'flowmusic',
+                title,
+                length,
+                ...(sound ? { sound_prompt: sound.slice(0, 4000) } : {}),
+                ...(lyrics ? { lyrics: lyrics.slice(0, 8000) } : {}),
+              }
+              const bpm = String(body.bpm || '').trim()
+              if (bpm) payload.bpm = bpm
+              const version = String(body.version || '').trim()
+              if (version) payload.version = version
+              const { taskId } = await submitApimartMusic({ baseUrl: base, apiKey, payload, fetchImpl })
+              const done = await pollApimartMusicTask({
+                baseUrl: base,
+                apiKey,
                 taskId,
-                elapsed: Date.now() - t0,
-              }),
-            )
+                fetchImpl,
+                timeoutMs: 8 * 60 * 1000,
+                intervalMs: 5000,
+              })
+              const remote = musicUrlFromTask(done)
+              if (!remote) throw new Error('音乐任务完成但没有 audio_url')
+              const { bytes, contentType } = await downloadApimartResult({
+                url: remote,
+                fetchImpl,
+                timeoutMs: 180_000,
+              })
+              const ext = /\.wav(\?|$)/i.test(remote) || contentType.includes('wav') ? 'wav' : 'm4a'
+              let outUrl = ''
+              let seconds = Number(done?.result?.music?.[0]?.duration) || 0
+              if (sampleProject) {
+                const saved = saveProjectMedia(root, sampleProject, bytes, { ext, prefix: 'music' })
+                outUrl = saved.url
+                const local = mediaPathFromUrl(root, outUrl)
+                if (local && fs.existsSync(local)) seconds = seconds || (await probeDuration(local))
+              } else {
+                const outDir = mediaPath(root, 'generated')
+                fs.mkdirSync(outDir, { recursive: true })
+                const name = `music-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${ext}`
+                fs.writeFileSync(path.join(outDir, name), bytes)
+                outUrl = `/generated/${name}`
+                seconds = seconds || (await probeDuration(path.join(outDir, name)))
+              }
+              if (apimartMusicBill && !apimartMusicBill.skipBilling) {
+                billingGuard.finalizeApimartMusic(apimartMusicBill, { count: 1 })
+                apimartMusicBill = null as any
+              }
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  url: outUrl,
+                  engine: `apimart:flowmusic`,
+                  seconds,
+                  taskId,
+                  elapsed: Date.now() - t0,
+                }),
+              )
+            } catch (musicErr) {
+              if (apimartMusicBill && !apimartMusicBill.skipBilling) {
+                try {
+                  releaseApimartHold(apimartMusicBill, 'music_failed')
+                } catch {
+                  /* 释放失败不掩盖原错误 */
+                }
+                apimartMusicBill = null as any
+              }
+              throw musicErr
+            }
           } catch (e) {
             const msg = e instanceof ApimartError ? e.message : (e as Error).message
             res.statusCode = e instanceof ApimartError && e.kind === 'bad-request' ? 400 : 500
@@ -11002,6 +11331,7 @@ export function createAppHandler({ root }: { root: string }) {
 
             const settled = await Promise.allSettled(Array.from({ length: n }, () => callApimart()))
             if (routeAbort.signal.aborted) {
+              releaseApimartHold(apimartImgBill || undefined, 'client_aborted')
               if (!res.writableEnded) {
                 res.statusCode = 499
                 res.end(JSON.stringify({ ok: false, message: '请求已取消', kind: 'aborted' }))

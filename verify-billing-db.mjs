@@ -26,7 +26,7 @@ check('二次打开', Boolean(d2))
 
 openBillingDbFile(file)
 const s = getBillingSettings()
-check('billing_enabled 默认 false', s.billing_enabled === false)
+check('billing_enabled 默认强制 true', s.billing_enabled === true)
 check('signup_bonus 20', s.signup_bonus_credits === 20)
 check('五档充值', s.recharge_packs?.length === 5)
 check('starter credits 100', s.recharge_packs?.[0]?.credits_total === 100)

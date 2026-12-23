@@ -1,5 +1,4 @@
 import crypto from 'node:crypto'
-import { isBillingEnabled } from './settings.mjs'
 import {
   sessionFromToken,
   parseSessionCookie,
@@ -12,6 +11,7 @@ import {
   estimateImageBreakdown,
   estimateVideoBreakdown,
   estimateAudioBreakdown,
+  estimateMusicBreakdown,
   creditsToMicro,
   seedPriceCatalogIfEmpty,
 } from './price-catalog.mjs'
@@ -24,9 +24,14 @@ export function isPlatformApimartKey(provider) {
 }
 
 export function sessionFromRequest(req) {
-  const bearer = parseBearer(req.headers?.authorization)
-  const cookie = parseSessionCookie(req.headers?.cookie)
-  return (bearer ? sessionFromToken(bearer) : null) || (cookie ? sessionFromToken(cookie) : null)
+  const bearer = parseBearer(req?.headers?.authorization)
+  const headerSession = String(req?.headers?.['x-sb-session'] || '').trim()
+  const cookie = parseSessionCookie(req?.headers?.cookie)
+  return (
+    (headerSession ? sessionFromToken(headerSession) : null) ||
+    (bearer ? sessionFromToken(bearer) : null) ||
+    (cookie ? sessionFromToken(cookie) : null)
+  )
 }
 
 function clientTypeFromReq(req) {
@@ -39,11 +44,10 @@ function projectIdFromReq(req, body) {
 }
 
 export function billingDecision(provider, req) {
-  if (!isBillingEnabled()) return { skipBilling: true, reason: 'disabled' }
   try {
     seedPriceCatalogIfEmpty()
   } catch {
-    /* 库未初始化时仅做 BYOK/开关判断 */
+    /* 库未初始化时仅做 BYOK/渠道判断 */
   }
   if (provider?.kind !== 'apimart') return { skipBilling: true, reason: 'not-apimart' }
   if (!isPlatformApimartKey(provider)) return { skipBilling: true, reason: 'byok' }
@@ -352,6 +356,92 @@ export function finalizeApimartAudio(ctx, usageOrChars = null) {
       platform_markup_micro: actualBreak.platform_markup_micro,
       total_charge_micro: actualBreak.total_charge_micro,
       usage: { chars: actualChars },
+    })
+  } catch (e) {
+    releaseHold(ctx.session.userId, hold)
+    throw e
+  }
+}
+
+export function guardApimartMusic({
+  provider,
+  req,
+  model = 'flowmusic',
+  count = 1,
+  specKey = 'default',
+  projectId = '',
+}) {
+  const base = billingDecision(provider, req)
+  if (base.skipBilling) return base
+  if (base.error) return base
+  const qty = Math.max(1, Math.round(Number(count) || 1))
+  const estBreak = estimateMusicBreakdown(model, qty, specKey)
+  const est = estBreak.total_charged
+  try {
+    holdCredits(base.session.userId, est)
+  } catch {
+    return {
+      error: {
+        status: 402,
+        kind: 'billing',
+        code: 'user_insufficient_credits',
+        message: '平台积分不足，请充值后再试',
+      },
+    }
+  }
+  return {
+    ...base,
+    cap: 'audio',
+    metric: 'request',
+    model,
+    specKey,
+    holdCredits: est,
+    estimateCredits: est,
+    estimateBreakdown: estBreak,
+    qty,
+    projectId: projectId || projectIdFromReq(req),
+  }
+}
+
+export function finalizeApimartMusic(ctx, actualCreditsOrOpts = null) {
+  if (ctx?.skipBilling || !ctx?.session) return
+  const opts = actualCreditsOrOpts && typeof actualCreditsOrOpts === 'object' ? actualCreditsOrOpts : null
+  const qty =
+    opts && Number.isFinite(Number(opts.count ?? opts.qty)) && Number(opts.count ?? opts.qty) > 0
+      ? Math.max(1, Math.round(Number(opts.count ?? opts.qty)))
+      : Math.max(1, Math.round(Number(ctx.qty ?? 1) || 1))
+  const rawActualCredits = opts ? opts.actualCredits ?? null : actualCreditsOrOpts
+  let actualBreak = estimateMusicBreakdown(ctx.model || 'flowmusic', qty, ctx.specKey || 'default')
+  let actual = actualBreak.total_charged
+  if (rawActualCredits !== null && rawActualCredits !== undefined) {
+    actual = Number(rawActualCredits)
+    const actualMicro = creditsToMicro(actual)
+    if (actualBreak.total_charge_micro > 0 && actualMicro !== actualBreak.total_charge_micro) {
+      const upstreamMicro = Math.round(
+        (actualBreak.upstream_cost_micro * actualMicro) / actualBreak.total_charge_micro,
+      )
+      actualBreak = {
+        upstream_cost_micro: upstreamMicro,
+        platform_markup_micro: actualMicro - upstreamMicro,
+        total_charge_micro: actualMicro,
+      }
+    }
+  }
+  const hold = ctx.holdCredits ?? ctx.estimateCredits ?? actual
+  try {
+    settleFromHold(ctx.session.userId, hold, actual, {
+      cap: 'audio',
+      metric: 'request',
+      model: ctx.model || 'flowmusic',
+      spec_key: ctx.specKey || 'default',
+      qty,
+      trace_id: ctx.traceId,
+      client_type: ctx.clientType || 'web',
+      project_id: ctx.projectId || '',
+      upstream_cost_micro: actualBreak.upstream_cost_micro,
+      platform_markup_micro: actualBreak.platform_markup_micro,
+      total_charge_micro: actualBreak.total_charge_micro,
+      usage: { count: qty },
     })
   } catch (e) {
     releaseHold(ctx.session.userId, hold)

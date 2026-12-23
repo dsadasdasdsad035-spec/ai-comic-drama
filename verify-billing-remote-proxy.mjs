@@ -101,10 +101,18 @@ withEnv({ SB_BILLING_BASE: 'https://rechargeai.cn' }, () => {
     '/api/seedance',
     '/api/seedance?id=v-1',
     '/api/seedance/recover',
+    '/api/voice',
+    '/api/voice-timeline',
+    '/api/music',
+    '/api/vision',
+    '/api/sculta/generate',
+    '/api/prompt-cases/vlm-proxy',
+    '/api/prompt-cases/vlm-proxy/v1/chat/completions',
+    '/api/stock/search',
   ]) {
     check(`转发 ${url}`, () => eq(shouldProxyRemoteBilling(url), true, 'shouldProxy'))
   }
-  for (const url of ['/api/settings', '/api/project', '/generated/a.jpg', '/api/billingx', '/api/vision', '/api/voice']) {
+  for (const url of ['/api/settings', '/api/project', '/generated/a.jpg', '/api/billingx', '/api/voice-timeline/export']) {
     check(`本地保留 ${url}`, () => eq(shouldProxyRemoteBilling(url), false, 'shouldProxy'))
   }
   for (const url of ['/generated/a.jpg', '/videos/a.mp4', '/voices/a.mp3', '/exports/a.mp4', '/publish-packages/a.zip']) {

@@ -25,7 +25,7 @@ import { loadDotEnv } from './load-env.mjs'
 import { dbPath, listProjects, resolveRoot } from './db.mjs'
 import { assertNodeVersion } from './runtime-version.mjs'
 import { createCreativeHost } from './creative-host.mjs'
-import { createOpenAIGateway } from './openai-gateway.mjs'
+import { createOpenAIGateway, createSessionTokenStore } from './openai-gateway.mjs'
 import { createStudioProxy, isStudioPath } from './studio-proxy.mjs'
 import { createStudioStarter } from './studio-start.mjs'
 import {
@@ -258,12 +258,11 @@ let creativeHost = null
 let studioProxy = null
 /** @type {ReturnType<typeof createOpenAIGateway> | null} */
 let gateway = null
-/** 最近一次通过鉴权的操作员会话：模型门面据此把账记到人头上（单操作员，后写覆盖） */
-let studioSessionToken = ''
+/** 按 sessionId 隔离的操作员会话令牌表：多用户并发不串号 */
+const studioSessionStore = createSessionTokenStore()
 /**
  * 创意会话的当前项目：宿主是一个进程服务所有会话，拿不到浏览器里顶栏选了什么，
  * 所以由前端在进入创意视图与切项目时推上来，工具执行时作为默认上下文（后写覆盖）。
- * 与 `studioSessionToken` 同构的单槽位：多标签会互相覆盖，属当前单租户架构的已知限制。
  */
 let studioProject = ''
 /** 门面专用密钥：宿主用 apiKeyEnv 引用它，外部请求无法冒充。可用环境变量覆盖以便联调。 */
@@ -478,7 +477,9 @@ function setupStudio(actualPort) {
     host: creativeHost,
     authorize: (req) => {
       const decision = authorizeStudioRequest(req)
-      if (decision.ok && decision.sessionToken) studioSessionToken = decision.sessionToken
+      if (decision.ok && decision.sessionToken) {
+        studioSessionStore.remember({ req, sessionToken: decision.sessionToken })
+      }
       return decision
     },
     // 只从「还没开始 / 已停止」拉起：崩溃或启动失败后不再自动重试，
@@ -492,7 +493,7 @@ function setupStudio(actualPort) {
     getModels: () => listStudioModels(),
     // 创意环节的输出上限同理：设置页改完，下一轮请求就带上新值
     getCreativeMaxTokens: () => studioCreativeMaxTokens(),
-    getSessionToken: () => studioSessionToken,
+    getSessionToken: (ctx) => studioSessionStore.resolve(ctx),
     studioKey: STUDIO_GATEWAY_KEY,
     log: (line) => console.log(line),
   })
@@ -630,17 +631,18 @@ const server = http.createServer((req, res) => {
             item.url = `/project-assets/${encodeURIComponent(project)}/${encodeURIComponent(fileName)}`
           }
         }
+        const toolSessionId = String(body.sessionId || '')
         const result = await toolBridge.invoke(toolName, toolArgs, {
           projectName: project,
           epNo: episode,
-          sessionToken: studioSessionToken,
+          sessionToken: studioSessionStore.resolve({ req, body, sessionId: toolSessionId }),
           expertId: String(body.expertId || ''),
           /*
            * 会话标识只用于知识库工具的作用域解析。它由宿主插件从
            * `exec.agent.session.id` 注入，模型的参数里没有这个字段，
            * 所以模型没有办法把一次检索指向别的会话选定的库。
            */
-          sessionId: String(body.sessionId || ''),
+          sessionId: toolSessionId,
         })
         // 业务失败也用 200 返回：宿主据此得到「可读失败」而不是传输错误
         res.end(JSON.stringify(result))
@@ -656,6 +658,9 @@ const server = http.createServer((req, res) => {
   // 创意入口开关：前端据此隐藏/显示左栏入口，切回时无需重启应用
   if (reqPath === '/api/studio/enabled') {
     const decision = authorizeStudioRequest(req)
+    if (decision.ok && decision.sessionToken) {
+      studioSessionStore.remember({ req, sessionToken: decision.sessionToken })
+    }
     res.setHeader('Content-Type', 'application/json; charset=utf-8')
     res.setHeader('Cache-Control', 'no-store')
     if (!decision.ok) {
@@ -691,6 +696,9 @@ const server = http.createServer((req, res) => {
   // 名字必须在项目库里存在：默认值会被 32 个工具直接用，放过非法名会让每次调用都失败。
   if (reqPath === '/api/studio/project') {
     const decision = authorizeStudioRequest(req)
+    if (decision.ok && decision.sessionToken) {
+      studioSessionStore.remember({ req, sessionToken: decision.sessionToken })
+    }
     res.setHeader('Content-Type', 'application/json; charset=utf-8')
     res.setHeader('Cache-Control', 'no-store')
     if (!decision.ok) {
@@ -772,6 +780,9 @@ const server = http.createServer((req, res) => {
   // 画布实况：供创意宿主读工具与出片拼装对齐当前节点与模型选择（浏览器推送）。
   if (reqPath === '/api/studio/canvas-context') {
     const decision = authorizeStudioRequest(req)
+    if (decision.ok && decision.sessionToken) {
+      studioSessionStore.remember({ req, sessionToken: decision.sessionToken })
+    }
     res.setHeader('Content-Type', 'application/json; charset=utf-8')
     res.setHeader('Cache-Control', 'no-store')
     if (!decision.ok) {

@@ -19,11 +19,19 @@ import path from 'node:path'
 const HERE = import.meta.dirname
 const PARENT_PID = Number(process.env.SB_DESKTOP_PARENT_PID || 0)
 
-// 桌面端在远端计费模式（SB_BILLING_BASE）下严禁持有上游平台密钥，启动前双重清理
+// 桌面端计费默认强制常开：
+// - 配置了 SB_BILLING_BASE（http/https）时走云端远端计费中转，且严禁持有上游平台密钥；
+// - 未配置 SB_BILLING_BASE 时走本地内置计费账本（不跳过计费）。
 const BILLING_BASE = String(process.env.SB_BILLING_BASE || '').trim()
-if (BILLING_BASE && !/^(local|off|false|0)$/i.test(BILLING_BASE) && /^https?:\/\//i.test(BILLING_BASE)) {
+const IS_REMOTE_BILLING = Boolean(
+  BILLING_BASE && !/^(local|off|false|0)$/i.test(BILLING_BASE) && /^https?:\/\//i.test(BILLING_BASE),
+)
+if (IS_REMOTE_BILLING) {
   delete process.env.APIB_API_KEY
   delete process.env.APIMART_API_KEY
+  console.log(`[desktop] 计费模式：remote（云端计费中转 ${BILLING_BASE}）`)
+} else {
+  console.log('[desktop] 计费模式：local（本地内置计费账本，强制启用）')
 }
 
 await import(pathToFileURL(path.join(HERE, 'index.mjs')).href)

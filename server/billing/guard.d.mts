@@ -65,5 +65,17 @@ export function finalizeApimartAudio(
   ctx: ApimartBillingCtx | null | undefined,
   usageOrChars?: number | { chars?: number } | null,
 ): void
+export function guardApimartMusic(args: {
+  provider?: { apiKey?: string; kind?: string }
+  req: IncomingMessage
+  model?: string
+  count?: number
+  specKey?: string
+  projectId?: string
+}): ApimartBillingCtx
+export function finalizeApimartMusic(
+  ctx: ApimartBillingCtx | null | undefined,
+  actualCreditsOrOpts?: number | { count?: number; qty?: number; actualCredits?: number | null } | null,
+): void
 export function releaseApimartHold(ctx: ApimartBillingCtx | null | undefined, reason?: string): void
 export function upstreamApimartBillingMessage(err: Error): BillingGuardError & { kind: string }

@@ -29,12 +29,15 @@ import {
 } from './server/billing/wallet.mjs'
 import { buildReconciliationReport } from './server/billing/reconcile.mjs'
 import { registerBillingAdminRoutes } from './server/billing/admin-routes.mjs'
-import { patchBillingSettings } from './server/billing/settings.mjs'
+import { patchBillingSettings, getBillingSettings, publicBillingSettings, isBillingEnabled } from './server/billing/settings.mjs'
 import {
+  billingDecision,
   guardApimartImage,
   finalizeApimartImage,
   guardApimartAudio,
   finalizeApimartAudio,
+  guardApimartMusic,
+  finalizeApimartMusic,
   releaseApimartHold,
 } from './server/billing/guard.mjs'
 
@@ -279,8 +282,9 @@ try {
       await handleAdmin(ctx.req, ctx.res, ctx.req.url, ctx.readJson)
       const r = ctx.result()
       assert.equal(r.status, 200)
-      assert.equal(r.json.rules.length, 2)
+      assert.equal(r.json.rules.length, 3)
       assert.ok(r.json.rules.some((x) => x.model_key === 'gpt-4o-mini-tts' && x.metric === 'audio_char'))
+      assert.ok(r.json.rules.some((x) => x.model_key === 'flowmusic' && x.metric === 'request'))
       assert.ok(r.json.rules.some((x) => x.model_key === 'tts-1' && x.metric === 'audio_kchar'))
     }
 
@@ -454,9 +458,60 @@ try {
         releaseApimartHold(failAudioCtx, 'tts_failed')
         const afterRelease = getWalletSummary(userReg.userId)
         assert.equal(afterRelease.balance_micro, beforeHold.balance_micro)
-        assert.equal(afterRelease.frozen_micro, beforeHold.frozen_micro)
-      } finally {
+        assert.equal(afterRelease.hold_micro, beforeHold.hold_micro)
+
+        // 7e. 商业化计费强制常开：即使库里旧值或 patch 为 false，也绝不跳过计费
+        getBillingDb().prepare(`UPDATE billing_settings SET json = '{"billing_enabled":false}' WHERE id = 1`).run()
+        assert.equal(isBillingEnabled(), true)
+        assert.equal(getBillingSettings().billing_enabled, true)
+        assert.equal(publicBillingSettings().billing_enabled, true)
         patchBillingSettings({ billing_enabled: false })
+        assert.equal(getBillingSettings().billing_enabled, true)
+
+        const unauthDec = billingDecision(provider, { headers: {} })
+        assert.equal(unauthDec.skipBilling, false)
+        assert.equal(unauthDec.error?.code, 'login_required')
+        assert.equal(billingDecision({ kind: 'apimart', apiKey: 'sk-byok' }, { headers: {} }).skipBilling, true)
+        assert.equal(billingDecision({ kind: 'ark', apiKey: '' }, { headers: {} }).skipBilling, true)
+
+        // 7f. 音乐按次计费（guardApimartMusic / finalizeApimartMusic / 失败冲正）
+        const musicRule = listPriceRules({ capability: 'audio', model_key: 'flowmusic', metric: 'request' })[0]
+        assert.ok(musicRule, '应内置 flowmusic 默认按次计费规则')
+        updatePriceRule(
+          musicRule.id,
+          { upstream_unit_micro: 200_000, markup_mode: 'fixed_add', markup_fixed_micro: 50_000 },
+          adminReg.userId,
+          '音乐按次加价 0.05',
+        )
+        const musicBefore = getWalletSummary(userReg.userId)
+        const musicCtx = guardApimartMusic({
+          provider,
+          req,
+          model: 'flowmusic',
+          count: 1,
+          projectId: 'proj-music',
+        })
+        assert.equal(musicCtx.skipBilling, false)
+        assert.equal(musicCtx.estimateBreakdown.upstream_cost_micro, 200_000)
+        assert.equal(musicCtx.estimateBreakdown.platform_markup_micro, 50_000)
+        assert.equal(musicCtx.estimateBreakdown.total_charge_micro, 250_000)
+        finalizeApimartMusic(musicCtx, { count: 1 })
+        const musicAfter = getWalletSummary(userReg.userId)
+        assert.equal(musicBefore.balance_micro - musicAfter.balance_micro, 250_000)
+        assert.equal(musicAfter.hold_micro, 0)
+
+        const musicFailCtx = guardApimartMusic({
+          provider,
+          req,
+          model: 'flowmusic',
+          count: 1,
+          projectId: 'proj-music',
+        })
+        assert.equal(getWalletSummary(userReg.userId).hold_micro, 250_000)
+        releaseApimartHold(musicFailCtx, 'music_upstream_error')
+        assert.equal(getWalletSummary(userReg.userId).hold_micro, 0)
+        assert.equal(getWalletSummary(userReg.userId).balance_micro, musicAfter.balance_micro)
+      } finally {
         if (prevApibKey === undefined) delete process.env.APIB_API_KEY
         else process.env.APIB_API_KEY = prevApibKey
       }

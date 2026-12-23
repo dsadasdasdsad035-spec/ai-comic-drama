@@ -4,15 +4,15 @@ import { getBillingDb } from './db.mjs'
 export function getBillingSettings() {
   const row = getBillingDb().prepare('SELECT json FROM billing_settings WHERE id = 1').get()
   try {
-    return { ...DEFAULT_BILLING_SETTINGS, ...JSON.parse(String(row?.json || '{}')) }
+    return { ...DEFAULT_BILLING_SETTINGS, ...JSON.parse(String(row?.json || '{}')), billing_enabled: true }
   } catch {
-    return { ...DEFAULT_BILLING_SETTINGS }
+    return { ...DEFAULT_BILLING_SETTINGS, billing_enabled: true }
   }
 }
 
 export function patchBillingSettings(patch) {
   const cur = getBillingSettings()
-  const next = { ...cur, ...patch }
+  const next = { ...cur, ...patch, billing_enabled: true }
   if (patch.recharge_packs) next.recharge_packs = patch.recharge_packs
   // SMTP 密码是敏感值：payload 里没带这个键就视为「不改」，
   // 显式传空串才代表「清空」，否则每次改其他字段都会把密码冲掉。
@@ -27,9 +27,9 @@ export function patchBillingSettings(patch) {
  */
 export function publicBillingSettings(settings = getBillingSettings()) {
   const { smtp_pass, ...rest } = settings
-  return { ...rest, smtp_pass: '', smtp_pass_set: Boolean(smtp_pass) }
+  return { ...rest, billing_enabled: true, smtp_pass: '', smtp_pass_set: Boolean(smtp_pass) }
 }
 
 export function isBillingEnabled() {
-  return Boolean(getBillingSettings().billing_enabled)
+  return true
 }

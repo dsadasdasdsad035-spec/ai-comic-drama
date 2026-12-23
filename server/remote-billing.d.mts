@@ -12,8 +12,8 @@ export function remoteBillingAuthHeader(): string
 export function shouldProxyRemoteBilling(url: string): boolean
 /** 该 URL 是否属于「线上产出、本机可能还没有」的媒体路径 */
 export function shouldProxyRemoteMedia(url: string): boolean
-/** 当前计费模式：remote（线上共用账号）或 local（本机账本） */
-export function billingModeInfo(): { mode: 'remote' | 'local'; base: string }
+/** 当前计费模式：remote（线上共用账号）或 local（本机内置计费账本），计费强制常开 */
+export function billingModeInfo(): { mode: 'remote' | 'local'; base: string; billingEnabled: true }
 /** 把请求转发到线上服务并写回响应；返回时响应已结束 */
 export function proxyRemoteBilling(
   req: IncomingMessage,

@@ -29,7 +29,7 @@ export function defaultRechargePacks() {
 }
 
 export const DEFAULT_BILLING_SETTINGS = {
-  billing_enabled: false,
+  billing_enabled: true,
   signup_bonus_credits: 20,
   usage_markup_percent: 0,
   fx_usd_cny: 7.25,

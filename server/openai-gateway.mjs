@@ -37,6 +37,105 @@ function errorBody(message, type = 'invalid_request_error', code = '') {
   return { error: { message: String(message || '请求失败'), type, ...(code ? { code } : {}) } }
 }
 
+/** 从请求头、URL 或请求体中提取创意会话 ID（用于多用户并发隔离会话令牌） */
+export function extractStudioSessionId(req, body = null) {
+  const headers = req?.headers || {}
+  const fromHeader = String(
+    headers['x-sb-session-id'] || headers['x-studio-session-id'] || headers['x-session-id'] || '',
+  ).trim()
+  if (fromHeader) return fromHeader
+
+  const fromBody = String(
+    body?.sessionId || body?.session_id || body?.metadata?.session_id || body?.metadata?.sessionId || body?.user || '',
+  ).trim()
+  if (fromBody) return fromBody
+
+  const rawUrl = String(req?.url || '')
+  if (rawUrl) {
+    try {
+      const u = new URL(rawUrl, 'http://placeholder.invalid')
+      const fromQuery = String(u.searchParams.get('sessionId') || u.searchParams.get('session_id') || '').trim()
+      if (fromQuery) return fromQuery
+      const m = u.pathname.match(/\/sessions\/([^/?#]+)/i)
+      if (m && m[1]) return decodeURIComponent(m[1]).trim()
+    } catch {
+      /* 忽略非法 URL */
+    }
+  }
+  return ''
+}
+
+/**
+ * 基于 sessionId 的会话令牌映射表（替代单槽位全局变量 studioSessionToken）。
+ *
+ * 规则：
+ * 1. 指定 sessionId 且有绑定 → 精确返回该会话对应的用户令牌；
+ * 2. 未指定 sessionId 或未绑定 → 仅当近期活跃的不同令牌唯一（单用户/单机模式）时才兜底返回；
+ *    若存在多个不同用户的并发活跃令牌，拒绝猜测并返回空串，防止把 A 用户的扣费记到 B 头上。
+ */
+export function createSessionTokenStore({ ttlMs = 30 * 60_000, maxEntries = 500 } = {}) {
+  /** @type {Map<string, { token: string, updatedAt: number }>} */
+  const bySessionId = new Map()
+  /** @type {Map<string, number>} */
+  const activeTokens = new Map()
+
+  function prune(now = Date.now()) {
+    for (const [sid, entry] of bySessionId.entries()) {
+      if (now - entry.updatedAt > ttlMs) bySessionId.delete(sid)
+    }
+    for (const [tok, at] of activeTokens.entries()) {
+      if (now - at > ttlMs) activeTokens.delete(tok)
+    }
+    while (bySessionId.size > maxEntries) {
+      const oldestKey = bySessionId.keys().next().value
+      if (oldestKey === undefined) break
+      bySessionId.delete(oldestKey)
+    }
+  }
+
+  function remember({ req = null, body = null, sessionId = '', sessionToken = '' } = {}) {
+    const token = String(sessionToken || '').trim()
+    if (!token) return
+    const now = Date.now()
+    prune(now)
+    activeTokens.set(token, now)
+    const sid = String(sessionId || extractStudioSessionId(req, body) || '').trim()
+    if (sid) {
+      bySessionId.delete(sid)
+      bySessionId.set(sid, { token, updatedAt: now })
+    }
+  }
+
+  function resolve({ req = null, body = null, sessionId = '' } = {}) {
+    const now = Date.now()
+    prune(now)
+    const sid = String(sessionId || extractStudioSessionId(req, body) || '').trim()
+    if (sid) {
+      const hit = bySessionId.get(sid)
+      if (hit && now - hit.updatedAt <= ttlMs) return hit.token
+      // 指定了 sessionId 但未绑定：多用户并发下严禁回退到其他用户的令牌
+      return activeTokens.size === 1 ? activeTokens.keys().next().value || '' : ''
+    }
+    // 未携带 sessionId：仅单用户唯一活跃令牌时兜底，多用户并发返回空串防串号
+    return activeTokens.size === 1 ? activeTokens.keys().next().value || '' : ''
+  }
+
+  function forgetToken(sessionToken) {
+    const token = String(sessionToken || '').trim()
+    if (!token) return
+    activeTokens.delete(token)
+    for (const [sid, entry] of bySessionId.entries()) {
+      if (entry.token === token) bySessionId.delete(sid)
+    }
+  }
+
+  return { remember, resolve, forgetToken, size: () => bySessionId.size, activeCount: () => activeTokens.size }
+}
+
+function hasSessionCookie(cookieHeader) {
+  return /(?:^|;\s*)sb_session=[^;\s]+/.test(String(cookieHeader || ''))
+}
+
 /**
  * 创建门面。`baseUrl` 指向应用自身（回环），`getModels` 返回当前可用文本模型，
  * `getSessionToken` 返回当前操作员的会话令牌（账号模式下用于把账记到人头上），
@@ -127,18 +226,26 @@ export function createOpenAIGateway({ baseUrl, getModels, getCreativeMaxTokens, 
       stream: true,
     }
 
-    const sessionToken = typeof getSessionToken === 'function' ? String(getSessionToken() || '') : ''
     const incomingCookie = String(req.headers?.cookie || '').trim()
     const headerSession = String(req.headers?.['x-sb-session'] || '').trim()
     const incomingAuth = String(req.headers?.authorization || '').trim()
     const incomingBearer = incomingAuth.replace(/^Bearer\s+/i, '').trim()
     const isStudioKeyAuth = Boolean(studioKey && incomingBearer === studioKey)
-    const effectiveCookie = sessionToken
-      ? `sb_session=${encodeURIComponent(sessionToken)}`
-      : headerSession
-        ? `sb_session=${encodeURIComponent(headerSession)}`
-        : incomingCookie
-    const shouldForwardAuth = Boolean(!sessionToken && incomingAuth && !(effectiveCookie && isStudioKeyAuth))
+    const hasIncomingUserAuth = Boolean(headerSession || hasSessionCookie(incomingCookie) || (incomingBearer && !isStudioKeyAuth))
+    const sessionId = extractStudioSessionId(req, body)
+    // 请求自带用户凭据优先；仅当请求未自带用户凭据时，才按会话上下文从回调解析令牌，避免多用户并发串号
+    const fallbackSessionToken =
+      !hasIncomingUserAuth && typeof getSessionToken === 'function'
+        ? String(getSessionToken({ req, body, sessionId }) || '')
+        : ''
+    const effectiveCookie = headerSession
+      ? `sb_session=${encodeURIComponent(headerSession)}`
+      : hasSessionCookie(incomingCookie)
+        ? incomingCookie
+        : fallbackSessionToken
+          ? `sb_session=${encodeURIComponent(fallbackSessionToken)}`
+          : incomingCookie
+    const shouldForwardAuth = Boolean(!headerSession && !fallbackSessionToken && incomingAuth && !isStudioKeyAuth)
     const clientType = String(
       req.headers?.['x-client-type'] || req.headers?.['x-sb-client-type'] || req.headers?.['x-sb-client'] || '',
     ).trim()
