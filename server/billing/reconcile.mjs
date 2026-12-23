@@ -1,7 +1,15 @@
 import { creditsFromMicro } from './constants.mjs'
 import { getBillingDb } from './db.mjs'
 import { getBillingSettings } from './settings.mjs'
-import { creditWallet } from './wallet.mjs'
+import { creditWallet, resolveUsageProviderKind } from './wallet.mjs'
+
+function safeJson(raw) {
+  try {
+    return JSON.parse(String(raw || '{}'))
+  } catch {
+    return {}
+  }
+}
 
 function sumMicro(sql, params = []) {
   const row = getBillingDb().prepare(sql).get(...params)
@@ -33,6 +41,41 @@ export function buildReconciliationReport() {
        FROM usage_events WHERE status = 'charged' GROUP BY client_type`,
     )
     .all()
+  const chargedRows = d
+    .prepare(
+      `SELECT model, total_micro, upstream_cost_micro, platform_markup_micro, meta_json
+       FROM usage_events WHERE status = 'charged'`,
+    )
+    .all()
+  const providerAggMap = new Map()
+  for (const r of chargedRows) {
+    const pk = resolveUsageProviderKind(safeJson(r.meta_json), r.model)
+    const cur = providerAggMap.get(pk) || {
+      provider_kind: pk,
+      providerKind: pk,
+      calls: 0,
+      credits_micro: 0,
+      upstream_cost_micro: 0,
+      platform_markup_micro: 0,
+    }
+    cur.calls += 1
+    cur.credits_micro += Number(r.total_micro || 0)
+    cur.upstream_cost_micro += Number(r.upstream_cost_micro || 0)
+    cur.platform_markup_micro += Number(r.platform_markup_micro || 0)
+    providerAggMap.set(pk, cur)
+  }
+  const usageByProvider = [...providerAggMap.values()]
+    .sort((a, b) => b.credits_micro - a.credits_micro)
+    .map((r) => ({
+      provider_kind: r.provider_kind,
+      providerKind: r.providerKind,
+      calls: r.calls,
+      credits: creditsFromMicro(r.credits_micro),
+      upstream_cost: creditsFromMicro(r.upstream_cost_micro),
+      platform_margin: creditsFromMicro(r.platform_markup_micro),
+      total_charged: creditsFromMicro(r.credits_micro),
+    }))
+  const apimartMicro = providerAggMap.get('apimart')?.credits_micro ?? 0
   const orders = d
     .prepare(
       `SELECT status, COUNT(*) AS c, SUM(credits_micro) AS credits_micro, SUM(amount_cny) AS cny
@@ -93,6 +136,7 @@ export function buildReconciliationReport() {
       platform_margin: creditsFromMicro(r.platform_markup_micro ?? 0),
       total_charged: creditsFromMicro(r.credits_micro ?? 0),
     })),
+    usage_by_provider: usageByProvider,
     totals: {
       gifted_credits: creditsFromMicro(giftMicro),
       recharged_credits: creditsFromMicro(rechargeMicro),
@@ -106,10 +150,11 @@ export function buildReconciliationReport() {
       credits: creditsFromMicro(o.credits_micro ?? 0),
       cny: Number(o.cny ?? 0),
     })),
-    /** 渠道对账：用户侧已扣积分 ≈ 应转交上游 APIMart 的 Credits（1:1 代发模型下） */
+    /** 按渠道对账：按各平台托管渠道拆分上游应付成本与平台毛利 */
     channel: {
-      platform_apimart_credits_owed: creditsFromMicro(usageMicro),
-      note: '上游 APIB/APIMART 账户余额需在 apimart 控制台单独核对；此处仅汇总本平台对用户记账的消费额',
+      platform_apimart_credits_owed: creditsFromMicro(apimartMicro || usageMicro),
+      by_provider: usageByProvider,
+      note: '上游各托管渠道账户余额需在对应渠道控制台单独核对；此处按渠道汇总本平台对用户记账的消费额与成本',
     },
     ok: issues.length === 0,
     issues,

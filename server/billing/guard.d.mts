@@ -7,8 +7,17 @@ export type BillingGuardError = {
   message: string
 }
 
+export type BillingProviderLike = {
+  apiKey?: string
+  kind?: string
+  local?: boolean
+  free?: boolean
+  isFree?: boolean
+}
+
 export type ApimartBillingCtx = {
   skipBilling?: boolean
+  providerKind?: string
   session?: { userId: number; email: string; emailVerified: boolean }
   error?: BillingGuardError
   cap?: string
@@ -20,13 +29,16 @@ export type ApimartBillingCtx = {
   seconds?: number
 }
 
-export function isPlatformApimartKey(provider: { apiKey?: string; kind?: string } | undefined): boolean
+export const PROVIDER_MANAGED_ENV_KEYS: Record<string, string[]>
+export function isPlatformManagedProvider(provider: BillingProviderLike | undefined): boolean
+export function isPlatformApimartKey(provider: BillingProviderLike | undefined): boolean
 export function billingDecision(
-  provider: { apiKey?: string; kind?: string } | undefined,
+  provider: BillingProviderLike | undefined,
   req: IncomingMessage,
 ): ApimartBillingCtx & { reason?: string }
 export function guardApimartText(args: {
-  provider?: { apiKey?: string; kind?: string }
+  provider?: BillingProviderLike
+  providerKind?: string
   req: IncomingMessage
   model: string
   body: Record<string, unknown>
@@ -47,11 +59,13 @@ export function finalizeApimartText(
   upstreamMeta?: UpstreamSettlementMeta | null,
 ): void
 export function guardApimartImage(args: {
-  provider?: { apiKey?: string; kind?: string }
+  provider?: BillingProviderLike
+  providerKind?: string
   req: IncomingMessage
   model: string
   n?: number
   specKey?: string
+  projectId?: string
 }): ApimartBillingCtx
 export function finalizeApimartImage(
   ctx: ApimartBillingCtx | null | undefined,
@@ -61,7 +75,8 @@ export function finalizeApimartImage(
     | null,
 ): void
 export function guardApimartVideo(args: {
-  provider?: { apiKey?: string; kind?: string }
+  provider?: BillingProviderLike
+  providerKind?: string
   req: IncomingMessage
   model: string
   seconds: number
@@ -76,7 +91,8 @@ export function finalizeApimartVideo(
     | null,
 ): void
 export function guardApimartAudio(args: {
-  provider?: { apiKey?: string; kind?: string }
+  provider?: BillingProviderLike
+  providerKind?: string
   req: IncomingMessage
   model?: string
   chars?: number
@@ -89,7 +105,8 @@ export function finalizeApimartAudio(
   usageOrChars?: number | ({ chars?: number } & UpstreamSettlementMeta) | null,
 ): void
 export function guardApimartMusic(args: {
-  provider?: { apiKey?: string; kind?: string }
+  provider?: BillingProviderLike
+  providerKind?: string
   req: IncomingMessage
   model?: string
   count?: number

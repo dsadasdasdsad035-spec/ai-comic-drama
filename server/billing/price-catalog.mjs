@@ -6,6 +6,11 @@ export const VALID_CAPABILITIES = new Set(['text', 'image', 'video', 'audio', 'v
 export const VALID_METRICS = new Set(['text_in', 'text_out', 'image', 'video_second', 'audio_char', 'audio_kchar', 'request'])
 export const VALID_MARKUP_MODES = new Set(['fixed_add', 'rate_add', 'hybrid'])
 
+export function normalizeProviderKind(raw, fallback = '*') {
+  const s = String(raw ?? '').trim().toLowerCase()
+  return s || fallback
+}
+
 /** 推荐定价与风控常量 */
 export const RECOMMENDED_MARKUP_RATE = 0.2
 export const FALLBACK_MARKUP_RATE = 0.25
@@ -364,17 +369,18 @@ export function seedPriceCatalogIfEmpty() {
 
   const insRule = d.prepare(
     `INSERT OR IGNORE INTO price_rules
-     (capability, model_key, metric, spec_key, upstream_unit_micro, markup_mode, markup_rate, markup_fixed_micro, enabled, note, updated_by, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1, ?, 'system', datetime('now'))`,
+     (provider_kind, capability, model_key, metric, spec_key, upstream_unit_micro, markup_mode, markup_rate, markup_fixed_micro, enabled, note, updated_by, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, 'system', datetime('now'))`,
   )
 
   const ruleCount = d.prepare('SELECT COUNT(*) AS c FROM price_rules').get().c
   if (ruleCount === 0) {
     for (const r of SEED_ROWS) {
+      const pk = normalizeProviderKind(r.provider_kind ?? r.providerKind, '*')
       const cap = r.capability || capabilityForMetric(r.metric)
       const mode = r.markup_mode || 'rate_add'
       const rate = r.markup_rate ?? (r.model_key === '*' ? FALLBACK_MARKUP_RATE : RECOMMENDED_MARKUP_RATE)
-      insRule.run(cap, r.model_key, r.metric, r.spec_key, microFromCredits(r.credits_per_unit), mode, rate, r.note || 'seed')
+      insRule.run(pk, cap, r.model_key, r.metric, r.spec_key, microFromCredits(r.credits_per_unit), mode, rate, r.note || 'seed')
     }
     writeSeedVersion(d, SEED_SCHEMA_VERSION)
     seededDbRefs.add(d)
@@ -417,10 +423,12 @@ export function seedPriceCatalogIfEmpty() {
        VALUES (?, ?, ?, ?, datetime('now'))`,
     )
     for (const r of SEED_ROWS) {
+      const pk = normalizeProviderKind(r.provider_kind ?? r.providerKind, '*')
       const cap = r.capability || capabilityForMetric(r.metric)
       const mode = r.markup_mode || 'rate_add'
       const rate = r.markup_rate ?? (r.model_key === '*' ? FALLBACK_MARKUP_RATE : RECOMMENDED_MARKUP_RATE)
       const res = insRule.run(
+        pk,
         cap,
         r.model_key,
         r.metric,
@@ -451,6 +459,7 @@ function loadRulesCache() {
 }
 
 function normalizeRuleRow(row) {
+  const providerKind = normalizeProviderKind(row.provider_kind ?? row.providerKind, '*')
   const upstreamUnitMicro = Math.max(0, Math.round(Number(row.upstream_unit_micro) || 0))
   const markupMode = VALID_MARKUP_MODES.has(row.markup_mode) ? row.markup_mode : 'rate_add'
   const markupRate = Number.isFinite(Number(row.markup_rate)) ? Math.max(0, Number(row.markup_rate)) : 0
@@ -466,6 +475,8 @@ function normalizeRuleRow(row) {
   )
   return {
     id: Number(row.id),
+    provider_kind: providerKind,
+    providerKind,
     capability: String(row.capability),
     model_key: String(row.model_key),
     metric: String(row.metric),
@@ -533,11 +544,11 @@ function markupMult() {
 }
 
 /**
- * 规则匹配优先级：
- * 1. 精确 model_key + 精确 spec_key
- * 2. 精确 model_key + 'default'
- * 3. 通配符 '*' + 精确 spec_key
- * 4. 通配符 '*' + 'default'
+ * 规则 4 级优先级匹配（每级内先精确 spec_key 再回退 'default'）：
+ * 1. 精确 provider_kind + 精确 model_key
+ * 2. 精确 provider_kind + 通配符 '*'
+ * 3. 通用 '*' + 精确 model_key
+ * 4. 通用 '*' + 通配符 '*'（+25% 兜底）
  */
 export function lookupPriceRule(capability, modelKey, metric, specKey = 'default', opts = {}) {
   const rules = loadRulesCache()
@@ -545,16 +556,70 @@ export function lookupPriceRule(capability, modelKey, metric, specKey = 'default
   const mk = String(modelKey || '')
   const mt = String(metric || '')
   const sk = String(specKey || 'default')
+  const pk = normalizeProviderKind(opts?.providerKind ?? opts?.provider_kind, '*')
   const includeWildcard = opts?.includeWildcard !== false
 
   const enabledRules = rules.filter((r) => r.enabled && r.capability === cap && r.metric === mt)
-  const candidates = [
-    enabledRules.find((r) => r.model_key === mk && r.spec_key === sk),
-    sk !== 'default' ? enabledRules.find((r) => r.model_key === mk && r.spec_key === 'default') : null,
-    includeWildcard ? enabledRules.find((r) => r.model_key === '*' && r.spec_key === sk) : null,
-    includeWildcard && sk !== 'default' ? enabledRules.find((r) => r.model_key === '*' && r.spec_key === 'default') : null,
-  ]
+  const findBy = (providerKind, model) =>
+    enabledRules.find((r) => r.provider_kind === providerKind && r.model_key === model && r.spec_key === sk) ||
+    (sk !== 'default'
+      ? enabledRules.find((r) => r.provider_kind === providerKind && r.model_key === model && r.spec_key === 'default')
+      : null)
+
+  const candidates = []
+  if (pk !== '*') {
+    candidates.push(findBy(pk, mk))
+    if (includeWildcard) candidates.push(findBy(pk, '*'))
+  }
+  candidates.push(findBy('*', mk))
+  if (includeWildcard) candidates.push(findBy('*', '*'))
+
   for (const hit of candidates) {
+    if (hit) return hit
+  }
+  return null
+}
+
+function lookupAudioRule(modelKey, specKey = 'default', opts = {}) {
+  const rules = loadRulesCache()
+  const mk = String(modelKey || '')
+  const sk = String(specKey || 'default')
+  const pk = normalizeProviderKind(opts?.providerKind ?? opts?.provider_kind, '*')
+  const includeWildcard = opts?.includeWildcard !== false
+
+  const enabled = rules.filter(
+    (r) => r.enabled && r.capability === 'audio' && (r.metric === 'audio_char' || r.metric === 'audio_kchar'),
+  )
+  const findTier = (providerKind, model) => {
+    for (const metric of ['audio_char', 'audio_kchar']) {
+      const exact = enabled.find(
+        (r) => r.provider_kind === providerKind && r.model_key === model && r.metric === metric && r.spec_key === sk,
+      )
+      if (exact) return exact
+      if (sk !== 'default') {
+        const def = enabled.find(
+          (r) =>
+            r.provider_kind === providerKind &&
+            r.model_key === model &&
+            r.metric === metric &&
+            r.spec_key === 'default',
+        )
+        if (def) return def
+      }
+    }
+    return null
+  }
+
+  const tiers = []
+  if (pk !== '*') {
+    tiers.push([pk, mk])
+    if (includeWildcard) tiers.push([pk, '*'])
+  }
+  tiers.push(['*', mk])
+  if (includeWildcard) tiers.push(['*', '*'])
+
+  for (const [tierPk, tierMk] of tiers) {
+    const hit = findTier(tierPk, tierMk)
     if (hit) return hit
   }
   return null
@@ -574,6 +639,8 @@ function lookupLegacyRow(modelKey, metric, specKey = 'default') {
   const upstreamMicro = microFromCredits(Number(row.credits_per_unit))
   const p = Number(getBillingSettings().usage_markup_percent) || 0
   return {
+    provider_kind: '*',
+    providerKind: '*',
     upstream_unit_micro: upstreamMicro,
     markup_mode: 'rate_add',
     markup_rate: Math.max(FALLBACK_MARKUP_RATE, p / 100),
@@ -581,15 +648,18 @@ function lookupLegacyRow(modelKey, metric, specKey = 'default') {
   }
 }
 
-function resolveRuleOrFallback(capability, modelKey, metric, specKey, fallbackModelKey, fallbackCreditsPerUnit) {
+function resolveRuleOrFallback(capability, modelKey, metric, specKey, fallbackModelKey, fallbackCreditsPerUnit, opts = {}) {
+  const providerKind = normalizeProviderKind(opts?.providerKind ?? opts?.provider_kind, '*')
   const rule =
-    lookupPriceRule(capability, modelKey, metric, specKey) ||
-    (fallbackModelKey ? lookupPriceRule(capability, fallbackModelKey, metric, specKey) : null) ||
+    lookupPriceRule(capability, modelKey, metric, specKey, { providerKind }) ||
+    (fallbackModelKey ? lookupPriceRule(capability, fallbackModelKey, metric, specKey, { providerKind }) : null) ||
     lookupLegacyRow(modelKey, metric, specKey) ||
     (fallbackModelKey ? lookupLegacyRow(fallbackModelKey, metric, specKey) : null)
   if (rule) return rule
   const settingsMarkup = Number(getBillingSettings().usage_markup_percent) || 0
   return {
+    provider_kind: providerKind,
+    providerKind,
     upstream_unit_micro: microFromCredits(fallbackCreditsPerUnit),
     markup_mode: 'rate_add',
     markup_rate: Math.max(FALLBACK_MARKUP_RATE, settingsMarkup / 100),
@@ -617,10 +687,11 @@ function normalizeVideoSpec(res) {
   return 'default'
 }
 
-export function estimateTextBreakdown(model, promptTokensEst, maxOutputTokens) {
+export function estimateTextBreakdown(model, promptTokensEst, maxOutputTokens, opts = {}) {
+  const providerKind = normalizeProviderKind(opts?.providerKind ?? opts?.provider_kind, '*')
   const key = modelKeyFromId(model)
-  const inRule = resolveRuleOrFallback('text', key, 'text_in', 'default', 'gpt-5.1', 0.000004)
-  const outRule = resolveRuleOrFallback('text', key, 'text_out', 'default', 'gpt-5.1', 0.000024)
+  const inRule = resolveRuleOrFallback('text', key, 'text_in', 'default', 'gpt-5.1', 0.000004, { providerKind })
+  const outRule = resolveRuleOrFallback('text', key, 'text_out', 'default', 'gpt-5.1', 0.000024, { providerKind })
   const inTok = Math.max(1, Number(promptTokensEst) || 500)
   const outTok = Math.max(1, Number(maxOutputTokens) || 1024)
   const inCharge = calculateRuleCharge(inRule, inTok)
@@ -629,6 +700,8 @@ export function estimateTextBreakdown(model, promptTokensEst, maxOutputTokens) {
   const markupMicro = inCharge.platform_markup_micro + outCharge.platform_markup_micro
   const totalMicro = upstreamMicro + markupMicro
   return {
+    provider_kind: providerKind,
+    providerKind,
     upstream_cost_micro: upstreamMicro,
     platform_markup_micro: markupMicro,
     platform_margin_micro: markupMicro,
@@ -639,10 +712,11 @@ export function estimateTextBreakdown(model, promptTokensEst, maxOutputTokens) {
   }
 }
 
-export function settleTextBreakdown(model, usage) {
+export function settleTextBreakdown(model, usage, opts = {}) {
+  const providerKind = normalizeProviderKind(opts?.providerKind ?? opts?.provider_kind, '*')
   const key = modelKeyFromId(model)
-  const inRule = resolveRuleOrFallback('text', key, 'text_in', 'default', 'gpt-5.1', 0.000004)
-  const outRule = resolveRuleOrFallback('text', key, 'text_out', 'default', 'gpt-5.1', 0.000024)
+  const inRule = resolveRuleOrFallback('text', key, 'text_in', 'default', 'gpt-5.1', 0.000004, { providerKind })
+  const outRule = resolveRuleOrFallback('text', key, 'text_out', 'default', 'gpt-5.1', 0.000024, { providerKind })
   const inTok = Math.max(0, Number(usage?.prompt_tokens) || 0)
   const outTok = Math.max(0, Number(usage?.completion_tokens) || 0)
   const inCharge = calculateRuleCharge(inRule, inTok)
@@ -651,6 +725,8 @@ export function settleTextBreakdown(model, usage) {
   const markupMicro = inCharge.platform_markup_micro + outCharge.platform_markup_micro
   const totalMicro = upstreamMicro + markupMicro
   return {
+    provider_kind: providerKind,
+    providerKind,
     upstream_cost_micro: upstreamMicro,
     platform_markup_micro: markupMicro,
     platform_margin_micro: markupMicro,
@@ -661,13 +737,19 @@ export function settleTextBreakdown(model, usage) {
   }
 }
 
-export function estimateImageBreakdown(model, n = 1, specKey = 'default') {
+export function estimateImageBreakdown(model, n = 1, specKey = 'default', opts = {}) {
+  const providerKind = normalizeProviderKind(opts?.providerKind ?? opts?.provider_kind, '*')
   const key = modelKeyFromId(model)
-  const rule = resolveRuleOrFallback('image', key, 'image', specKey, 'seedream-5-0-pro', 0.36)
-  return calculateRuleCharge(rule, Math.max(1, Number(n) || 1))
+  const rule = resolveRuleOrFallback('image', key, 'image', specKey, 'seedream-5-0-pro', 0.36, { providerKind })
+  return {
+    provider_kind: providerKind,
+    providerKind,
+    ...calculateRuleCharge(rule, Math.max(1, Number(n) || 1)),
+  }
 }
 
-export function estimateVideoBreakdown(model, seconds, res = '480p') {
+export function estimateVideoBreakdown(model, seconds, res = '480p', opts = {}) {
+  const providerKind = normalizeProviderKind(opts?.providerKind ?? opts?.provider_kind, '*')
   const key = modelKeyFromId(model)
   const spec = normalizeVideoSpec(res)
   const isSeedance25 = key === 'seedance-2.5'
@@ -689,36 +771,50 @@ export function estimateVideoBreakdown(model, seconds, res = '480p') {
     spec,
     isSeedance25 ? 'seedance-2.5' : null,
     fallbackUnit,
+    { providerKind },
   )
-  return calculateRuleCharge(rule, Math.max(1, Number(seconds) || 5))
+  return {
+    provider_kind: providerKind,
+    providerKind,
+    ...calculateRuleCharge(rule, Math.max(1, Number(seconds) || 5)),
+  }
 }
 
-export function estimateAudioBreakdown(model, chars = 1, specKey = 'default') {
+export function estimateAudioBreakdown(model, chars = 1, specKey = 'default', opts = {}) {
+  const providerKind = normalizeProviderKind(opts?.providerKind ?? opts?.provider_kind, '*')
   const key = modelKeyFromId(model)
   const count = Math.max(0, Number(chars) || 0)
-  // 1. 优先精确命中该模型的 audio_char / audio_kchar 规则，防止被通配符 '*' 截胡
-  const exactChar = lookupPriceRule('audio', key, 'audio_char', specKey, { includeWildcard: false })
-  if (exactChar) return calculateRuleCharge(exactChar, count)
-  const exactKchar = lookupPriceRule('audio', key, 'audio_kchar', specKey, { includeWildcard: false })
-  if (exactKchar) return calculateRuleCharge(exactKchar, count / 1000)
-  // 2. 命中通配符 '*' 兜底规则（+25% 防倒挂）
-  const wildcardChar = lookupPriceRule('audio', '*', 'audio_char', specKey)
-  if (wildcardChar) return calculateRuleCharge(wildcardChar, count)
-  const wildcardKchar = lookupPriceRule('audio', '*', 'audio_kchar', specKey)
-  if (wildcardKchar) return calculateRuleCharge(wildcardKchar, count / 1000)
-  // 3. 兜底回退
-  const fallbackChar = lookupPriceRule('audio', 'gpt-4o-mini-tts', 'audio_char', specKey)
-  if (fallbackChar) return calculateRuleCharge(fallbackChar, count)
-  const fallbackKchar = lookupPriceRule('audio', 'gpt-4o-mini-tts', 'audio_kchar', specKey)
-  if (fallbackKchar) return calculateRuleCharge(fallbackKchar, count / 1000)
-  const fallback = resolveRuleOrFallback('audio', key, 'audio_char', specKey, 'gpt-4o-mini-tts', 0.00005)
-  return calculateRuleCharge(fallback, count)
+  // 按 4 级优先级（渠道+模型 > 渠道+* > *+模型 > *+*）匹配 audio_char / audio_kchar
+  const matched =
+    lookupAudioRule(key, specKey, { providerKind }) ||
+    lookupAudioRule('gpt-4o-mini-tts', specKey, { providerKind })
+  if (matched) {
+    const qty = matched.metric === 'audio_kchar' ? count / 1000 : count
+    return {
+      provider_kind: providerKind,
+      providerKind,
+      ...calculateRuleCharge(matched, qty),
+    }
+  }
+  const fallback = resolveRuleOrFallback('audio', key, 'audio_char', specKey, 'gpt-4o-mini-tts', 0.00005, {
+    providerKind,
+  })
+  return {
+    provider_kind: providerKind,
+    providerKind,
+    ...calculateRuleCharge(fallback, count),
+  }
 }
 
-export function estimateMusicBreakdown(model = 'flowmusic', count = 1, specKey = 'default') {
+export function estimateMusicBreakdown(model = 'flowmusic', count = 1, specKey = 'default', opts = {}) {
+  const providerKind = normalizeProviderKind(opts?.providerKind ?? opts?.provider_kind, '*')
   const key = modelKeyFromId(model) || 'flowmusic'
-  const rule = resolveRuleOrFallback('audio', key, 'request', specKey, 'flowmusic', 0.2)
-  return calculateRuleCharge(rule, Math.max(1, Number(count) || 1))
+  const rule = resolveRuleOrFallback('audio', key, 'request', specKey, 'flowmusic', 0.2, { providerKind })
+  return {
+    provider_kind: providerKind,
+    providerKind,
+    ...calculateRuleCharge(rule, Math.max(1, Number(count) || 1)),
+  }
 }
 
 // ---------- 双层结算：第 1 层上游实扣提取与按倍率结算 ----------
@@ -921,6 +1017,8 @@ export function resolveUpstreamMarkupRate({
   model = '',
   metric = '',
   specKey = 'default',
+  providerKind = '*',
+  provider_kind = '',
   markupRate = null,
 } = {}) {
   if (markupRate !== null && markupRate !== undefined && Number.isFinite(Number(markupRate)) && Number(markupRate) >= 0) {
@@ -929,25 +1027,24 @@ export function resolveUpstreamMarkupRate({
   const key = modelKeyFromId(model)
   const cap = String(capability || 'text')
   const spec = cap === 'video' ? normalizeVideoSpec(specKey) : String(specKey || 'default')
+  const pk = normalizeProviderKind(providerKind !== '*' ? providerKind : provider_kind || providerKind, '*')
 
   let rule = null
   try {
     if (cap === 'text' || cap === 'vision') {
       const m1 = metric || 'text_out'
       const m2 = m1 === 'text_out' ? 'text_in' : 'text_out'
-      rule = lookupPriceRule(cap, key, m1, spec) || lookupPriceRule(cap, key, m2, spec)
-    } else if (cap === 'image') {
-      rule = lookupPriceRule('image', key, metric || 'image', spec)
-    } else if (cap === 'video') {
-      rule = lookupPriceRule('video', key, metric || 'video_second', spec)
-    } else if (cap === 'audio' && metric === 'request') {
-      rule = lookupPriceRule('audio', key || 'flowmusic', 'request', spec)
-    } else if (cap === 'audio') {
       rule =
-        lookupPriceRule('audio', key, 'audio_char', spec, { includeWildcard: false }) ||
-        lookupPriceRule('audio', key, 'audio_kchar', spec, { includeWildcard: false }) ||
-        lookupPriceRule('audio', '*', 'audio_char', spec) ||
-        lookupPriceRule('audio', '*', 'audio_kchar', spec)
+        lookupPriceRule(cap, key, m1, spec, { providerKind: pk }) ||
+        lookupPriceRule(cap, key, m2, spec, { providerKind: pk })
+    } else if (cap === 'image') {
+      rule = lookupPriceRule('image', key, metric || 'image', spec, { providerKind: pk })
+    } else if (cap === 'video') {
+      rule = lookupPriceRule('video', key, metric || 'video_second', spec, { providerKind: pk })
+    } else if (cap === 'audio' && metric === 'request') {
+      rule = lookupPriceRule('audio', key || 'flowmusic', 'request', spec, { providerKind: pk })
+    } else if (cap === 'audio') {
+      rule = lookupAudioRule(key, spec, { providerKind: pk })
     }
   } catch {
     rule = null
@@ -974,7 +1071,8 @@ export function settleUpstreamActualBreakdown(upstreamCostCredits, opts = {}) {
   if (!Number.isFinite(credits) || credits <= 0) {
     throw new Error('upstreamCostCredits 必须为正数')
   }
-  const markupRate = resolveUpstreamMarkupRate(opts)
+  const providerKind = normalizeProviderKind(opts?.providerKind ?? opts?.provider_kind, '*')
+  const markupRate = resolveUpstreamMarkupRate({ ...opts, providerKind })
   const upstreamMicro = Math.max(1, microFromCredits(credits))
   const charge = calculateRuleCharge(
     {
@@ -987,6 +1085,8 @@ export function settleUpstreamActualBreakdown(upstreamCostCredits, opts = {}) {
   )
   return {
     ...charge,
+    provider_kind: providerKind,
+    providerKind,
     markup_rate: markupRate,
     pricingSource: 'upstream_actual',
   }
@@ -994,20 +1094,20 @@ export function settleUpstreamActualBreakdown(upstreamCostCredits, opts = {}) {
 
 // ---------- 向后兼容的既有导出函数 ----------
 
-export function estimateTextCredits(model, promptTokensEst, maxOutputTokens) {
-  return estimateTextBreakdown(model, promptTokensEst, maxOutputTokens).total_charged
+export function estimateTextCredits(model, promptTokensEst, maxOutputTokens, opts = {}) {
+  return estimateTextBreakdown(model, promptTokensEst, maxOutputTokens, opts).total_charged
 }
 
-export function settleTextCredits(model, usage) {
-  return settleTextBreakdown(model, usage).total_charged
+export function settleTextCredits(model, usage, opts = {}) {
+  return settleTextBreakdown(model, usage, opts).total_charged
 }
 
-export function estimateImageCredits(model, n = 1, specKey = 'default') {
-  return estimateImageBreakdown(model, n, specKey).total_charged
+export function estimateImageCredits(model, n = 1, specKey = 'default', opts = {}) {
+  return estimateImageBreakdown(model, n, specKey, opts).total_charged
 }
 
-export function estimateVideoCredits(model, seconds, res = '480p') {
-  return estimateVideoBreakdown(model, seconds, res).total_charged
+export function estimateVideoCredits(model, seconds, res = '480p', opts = {}) {
+  return estimateVideoBreakdown(model, seconds, res, opts).total_charged
 }
 
 export function creditsToMicro(credits) {
@@ -1050,7 +1150,10 @@ function writeAuditLog(d, { ruleId, operatorUserId, action, before, after, reaso
 
 export function listPriceRules(filters = {}) {
   const all = loadRulesCache()
+  const rawPk = String(filters.providerKind ?? filters.provider_kind ?? '').trim().toLowerCase()
+  const filterPk = rawPk && rawPk !== 'all' ? rawPk : ''
   return all.filter((r) => {
+    if (filterPk && r.provider_kind !== filterPk) return false
     if (filters.capability && r.capability !== filters.capability) return false
     if (filters.model_key && r.model_key !== filters.model_key) return false
     if (filters.metric && r.metric !== filters.metric) return false
@@ -1060,7 +1163,14 @@ export function listPriceRules(filters = {}) {
     }
     if (filters.keyword) {
       const kw = String(filters.keyword).trim().toLowerCase()
-      if (kw && !r.model_key.toLowerCase().includes(kw) && !r.note.toLowerCase().includes(kw)) return false
+      if (
+        kw &&
+        !r.model_key.toLowerCase().includes(kw) &&
+        !r.note.toLowerCase().includes(kw) &&
+        !r.provider_kind.toLowerCase().includes(kw)
+      ) {
+        return false
+      }
     }
     return true
   })
@@ -1074,6 +1184,7 @@ export function getPriceRuleById(id) {
 }
 
 export function createPriceRule(payload, operatorUserId = 'admin', reason = '') {
+  const providerKind = normalizeProviderKind(payload?.providerKind ?? payload?.provider_kind, '*')
   const capability = String(payload?.capability || '').trim()
   const modelKey = String(payload?.model_key || '').trim()
   const metric = String(payload?.metric || '').trim()
@@ -1105,17 +1216,20 @@ export function createPriceRule(payload, operatorUserId = 'admin', reason = '') 
 
   const created = withBillingTxn((d) => {
     const dup = d
-      .prepare('SELECT id FROM price_rules WHERE capability = ? AND model_key = ? AND metric = ? AND spec_key = ?')
-      .get(capability, modelKey, metric, specKey)
-    if (dup) throw validationError('同能力/模型/维度/规格的计费规则已存在', 409)
+      .prepare(
+        'SELECT id FROM price_rules WHERE provider_kind = ? AND capability = ? AND model_key = ? AND metric = ? AND spec_key = ?',
+      )
+      .get(providerKind, capability, modelKey, metric, specKey)
+    if (dup) throw validationError('同渠道/能力/模型/维度/规格的计费规则已存在', 409)
 
     const info = d
       .prepare(
         `INSERT INTO price_rules
-         (capability, model_key, metric, spec_key, upstream_unit_micro, markup_mode, markup_rate, markup_fixed_micro, enabled, note, updated_by, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+         (provider_kind, capability, model_key, metric, spec_key, upstream_unit_micro, markup_mode, markup_rate, markup_fixed_micro, enabled, note, updated_by, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
       )
       .run(
+        providerKind,
         capability,
         modelKey,
         metric,
@@ -1154,6 +1268,9 @@ export function updatePriceRule(id, patch, operatorUserId = 'admin', reason = ''
     if (!existingRow) throw validationError('计费规则不存在', 404)
     const before = normalizeRuleRow(existingRow)
 
+    const rawProviderKind = patch?.providerKind !== undefined ? patch.providerKind : patch?.provider_kind
+    const nextProviderKind =
+      rawProviderKind !== undefined ? normalizeProviderKind(rawProviderKind, '*') : before.provider_kind
     const nextCapability = patch?.capability !== undefined ? String(patch.capability).trim() : before.capability
     const nextModelKey = patch?.model_key !== undefined ? String(patch.model_key).trim() : before.model_key
     const nextMetric = patch?.metric !== undefined ? String(patch.metric).trim() : before.metric
@@ -1183,13 +1300,21 @@ export function updatePriceRule(id, patch, operatorUserId = 'admin', reason = ''
     )
     const nextMarkupFixedMicro = parsedFixed !== null ? parsedFixed : before.markup_fixed_micro
 
+    const dup = d
+      .prepare(
+        'SELECT id FROM price_rules WHERE provider_kind = ? AND capability = ? AND model_key = ? AND metric = ? AND spec_key = ? AND id != ?',
+      )
+      .get(nextProviderKind, nextCapability, nextModelKey, nextMetric, nextSpecKey, numId)
+    if (dup) throw validationError('同渠道/能力/模型/维度/规格的计费规则已存在', 409)
+
     d.prepare(
       `UPDATE price_rules
-       SET capability = ?, model_key = ?, metric = ?, spec_key = ?,
+       SET provider_kind = ?, capability = ?, model_key = ?, metric = ?, spec_key = ?,
            upstream_unit_micro = ?, markup_mode = ?, markup_rate = ?, markup_fixed_micro = ?,
            enabled = ?, note = ?, updated_by = ?, updated_at = datetime('now')
        WHERE id = ?`,
     ).run(
+      nextProviderKind,
       nextCapability,
       nextModelKey,
       nextMetric,
@@ -1269,7 +1394,7 @@ export function deletePriceRule(id, operatorUserId = 'admin', reason = '', opts 
 }
 
 /**
- * 批量调整全站（或指定 capability）启用规则的加价倍率（rate_add 语义）。
+ * 批量调整全站（或指定 capability / providerKind）启用规则的加价倍率（rate_add 语义）。
  * 支持传入 multiplier（1.0 ~ 5.0，如 1.20）或 markupRate（0 ~ 4.0，如 0.20）。
  * 在单事务内更新 price_rules、写入 price_audit_logs 审计日志并立即刷新内存缓存热生效。
  */
@@ -1278,6 +1403,8 @@ export function bulkUpdateMarkupRate({
   markupRate,
   markup_rate,
   capability = '',
+  providerKind = '',
+  provider_kind = '',
   operatorEmail = '',
   operatorUserId = '',
   reason = '',
@@ -1315,15 +1442,29 @@ export function bulkUpdateMarkupRate({
     throw validationError(`不支持的能力类型: ${capFilter}`)
   }
 
+  const rawPk = String(providerKind || provider_kind || '').trim().toLowerCase()
+  const pkFilter = rawPk && rawPk !== 'all' ? rawPk : ''
+
   const operator = String(operatorEmail || operatorUserId || 'admin').trim() || 'admin'
+  const scopeParts = [pkFilter, capFilter].filter(Boolean)
+  const scopeLabel = scopeParts.length ? `（${scopeParts.join(' / ')}）` : '（全站）'
   const auditReason =
-    String(reason || '').trim() ||
-    `批量调整加价倍率至 ${resolvedMultiplier.toFixed(2)}x${capFilter ? `（${capFilter}）` : '（全站）'}`
+    String(reason || '').trim() || `批量调整加价倍率至 ${resolvedMultiplier.toFixed(2)}x${scopeLabel}`
 
   const affected = withBillingTxn((d) => {
-    const targetRows = capFilter
-      ? d.prepare('SELECT * FROM price_rules WHERE enabled = 1 AND capability = ? ORDER BY id ASC').all(capFilter)
-      : d.prepare('SELECT * FROM price_rules WHERE enabled = 1 ORDER BY id ASC').all()
+    const where = ['enabled = 1']
+    const params = []
+    if (capFilter) {
+      where.push('capability = ?')
+      params.push(capFilter)
+    }
+    if (pkFilter) {
+      where.push('provider_kind = ?')
+      params.push(pkFilter)
+    }
+    const targetRows = d
+      .prepare(`SELECT * FROM price_rules WHERE ${where.join(' AND ')} ORDER BY id ASC`)
+      .all(...params)
 
     const upd = d.prepare(
       `UPDATE price_rules
@@ -1369,6 +1510,8 @@ export function bulkUpdateMarkupRate({
     markupRate: resolvedRate,
     markup_rate: resolvedRate,
     capability: capFilter || null,
+    providerKind: pkFilter || null,
+    provider_kind: pkFilter || null,
     ...(warning ? { warning } : {}),
     rules: listPriceRules(),
   }
@@ -1386,7 +1529,7 @@ export function resetToRecommendedPricing({ operatorEmail = '', operatorUserId =
 
   const { updatedCount, createdCount } = withBillingTxn((d) => {
     const findRule = d.prepare(
-      'SELECT * FROM price_rules WHERE capability = ? AND model_key = ? AND metric = ? AND spec_key = ?',
+      'SELECT * FROM price_rules WHERE provider_kind = ? AND capability = ? AND model_key = ? AND metric = ? AND spec_key = ?',
     )
     const updRule = d.prepare(
       `UPDATE price_rules
@@ -1402,8 +1545,8 @@ export function resetToRecommendedPricing({ operatorEmail = '', operatorUserId =
     )
     const insRule = d.prepare(
       `INSERT INTO price_rules
-       (capability, model_key, metric, spec_key, upstream_unit_micro, markup_mode, markup_rate, markup_fixed_micro, enabled, note, updated_by, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, datetime('now'))`,
+       (provider_kind, capability, model_key, metric, spec_key, upstream_unit_micro, markup_mode, markup_rate, markup_fixed_micro, enabled, note, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, datetime('now'))`,
     )
     const upsertLegacy = d.prepare(
       `INSERT INTO price_catalog (model_key, metric, spec_key, credits_per_unit, synced_at)
@@ -1418,6 +1561,7 @@ export function resetToRecommendedPricing({ operatorEmail = '', operatorUserId =
     let created = 0
 
     for (const r of SEED_ROWS) {
+      const pk = normalizeProviderKind(r.provider_kind ?? r.providerKind, '*')
       const cap = r.capability || capabilityForMetric(r.metric)
       const upstreamMicro = microFromCredits(r.credits_per_unit)
       const mode = r.markup_mode || 'rate_add'
@@ -1426,7 +1570,7 @@ export function resetToRecommendedPricing({ operatorEmail = '', operatorUserId =
 
       upsertLegacy.run(r.model_key, r.metric, r.spec_key, r.credits_per_unit)
 
-      const existing = findRule.get(cap, r.model_key, r.metric, r.spec_key)
+      const existing = findRule.get(pk, cap, r.model_key, r.metric, r.spec_key)
       if (existing) {
         const before = normalizeRuleRow(existing)
         updRule.run(upstreamMicro, mode, rate, note, operator, before.id)
@@ -1442,7 +1586,7 @@ export function resetToRecommendedPricing({ operatorEmail = '', operatorUserId =
         touchedIds.add(before.id)
         updated++
       } else {
-        const info = insRule.run(cap, r.model_key, r.metric, r.spec_key, upstreamMicro, mode, rate, note, operator)
+        const info = insRule.run(pk, cap, r.model_key, r.metric, r.spec_key, upstreamMicro, mode, rate, note, operator)
         const newId = Number(info.lastInsertRowid)
         const after = normalizeRuleRow(getById.get(newId))
         writeAuditLog(d, {
@@ -1542,6 +1686,7 @@ export function listPriceAuditLogs({ rule_id, limit = 50, offset = 0 } = {}) {
  * 返回上游成本（upstream_cost）、平台毛利（platform_margin）、用户实付（total_charged）及 micro 整数值。
  */
 export function simulatePrice(input = {}) {
+  const providerKind = normalizeProviderKind(input.providerKind ?? input.provider_kind, '*')
   const capability = String(input.capability || '').trim()
   const modelKey = String(input.model_key || input.model || '').trim()
   const specKey = String(input.spec_key || 'default').trim() || 'default'
@@ -1555,12 +1700,12 @@ export function simulatePrice(input = {}) {
     const completionTokens = Math.max(0, Number(input.completion_tokens) || 0)
     const inRule =
       input.in_rule_override ||
-      lookupPriceRule('text', modelKeyFromId(modelKey) || modelKey, 'text_in', specKey) ||
-      lookupPriceRule('text', modelKey, 'text_in', specKey)
+      lookupPriceRule('text', modelKeyFromId(modelKey) || modelKey, 'text_in', specKey, { providerKind }) ||
+      lookupPriceRule('text', modelKey, 'text_in', specKey, { providerKind })
     const outRule =
       input.out_rule_override ||
-      lookupPriceRule('text', modelKeyFromId(modelKey) || modelKey, 'text_out', specKey) ||
-      lookupPriceRule('text', modelKey, 'text_out', specKey)
+      lookupPriceRule('text', modelKeyFromId(modelKey) || modelKey, 'text_out', specKey, { providerKind }) ||
+      lookupPriceRule('text', modelKey, 'text_out', specKey, { providerKind })
 
     const inCalc = inRule ? calculateRuleCharge(inRule, promptTokens) : calculateRuleCharge({ upstream_unit_micro: 0 }, 0)
     const outCalc = outRule ? calculateRuleCharge(outRule, completionTokens) : calculateRuleCharge({ upstream_unit_micro: 0 }, 0)
@@ -1570,6 +1715,8 @@ export function simulatePrice(input = {}) {
     const totalMicro = upstreamMicro + markupMicro
 
     return {
+      provider_kind: providerKind,
+      providerKind,
       capability: 'text',
       model_key: modelKey,
       spec_key: specKey,
@@ -1599,6 +1746,7 @@ export function simulatePrice(input = {}) {
     const markupFixedMicro =
       parseMicroInput(ov.markup_fixed_micro, ov.markup_fixed ?? ov.markup_fixed_credits, 'markup_fixed_micro') ?? 0
     rule = {
+      provider_kind: normalizeProviderKind(ov.providerKind ?? ov.provider_kind, providerKind),
       upstream_unit_micro: upstreamUnitMicro,
       markup_mode: VALID_MARKUP_MODES.has(ov.markup_mode) ? ov.markup_mode : 'rate_add',
       markup_rate: Math.max(0, Number(ov.markup_rate) || 0),
@@ -1606,13 +1754,16 @@ export function simulatePrice(input = {}) {
     }
   } else {
     rule =
-      lookupPriceRule(cap, modelKey, metric, specKey) ||
-      lookupPriceRule(cap, modelKeyFromId(modelKey), metric, specKey)
-    if (!rule) throw validationError(`未找到匹配的计费规则: ${cap}/${modelKey}/${metric}/${specKey}`, 404)
+      lookupPriceRule(cap, modelKey, metric, specKey, { providerKind }) ||
+      lookupPriceRule(cap, modelKeyFromId(modelKey), metric, specKey, { providerKind })
+    if (!rule) throw validationError(`未找到匹配的计费规则: ${providerKind}/${cap}/${modelKey}/${metric}/${specKey}`, 404)
   }
 
   const calc = calculateRuleCharge(rule, qty)
   return {
+    provider_kind: providerKind,
+    providerKind,
+    matched_provider_kind: rule.provider_kind ?? providerKind,
     capability: cap,
     model_key: modelKey,
     metric,

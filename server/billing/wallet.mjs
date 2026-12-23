@@ -38,6 +38,18 @@ function normalizeClientType(raw) {
   return s === 'desktop' ? 'desktop' : 'web'
 }
 
+/** 从消费记录 metadata 透出或按模型前缀回退推断渠道 providerKind（历史存量默认回退 apimart） */
+export function resolveUsageProviderKind(meta, model = '') {
+  const explicit = String(meta?.providerKind ?? meta?.provider_kind ?? '').trim().toLowerCase()
+  if (explicit && explicit !== '*') return explicit
+  const m = String(model || meta?.model || '').trim().toLowerCase()
+  if (/^doubao-|^ep-/.test(m)) return 'ark'
+  if (/^minimax|speech-0[12]|^abab/.test(m)) return 'minimax'
+  if (/^eleven_|multilingual_v2/.test(m)) return 'elevenlabs'
+  if (/volc[-_]?tts/.test(m)) return 'volc-tts'
+  return explicit || 'apimart'
+}
+
 export function getWalletSummary(userId) {
   const w = walletRow(userId)
   const available = Math.max(0, Number(w.balance_micro) - Number(w.hold_micro))
@@ -313,26 +325,41 @@ export function settleFromHold(userId, holdCreditsVal, actualCredits, usageMeta 
   })
 }
 
-export function listLedger(userId, limit = 50, offset = 0) {
-  const rows = getBillingDb()
-    .prepare(
-      `SELECT id, type, amount_micro, balance_after_micro, ref_type, ref_id, meta_json,
+export function listLedger(userId, limit = 50, offset = 0, opts = {}) {
+  const rawPk = String(opts?.providerKind ?? opts?.provider_kind ?? '').trim().toLowerCase()
+  const filterPk = rawPk && rawPk !== 'all' ? rawPk : ''
+  const d = getBillingDb()
+  const sqlBase = `SELECT id, type, amount_micro, balance_after_micro, ref_type, ref_id, meta_json,
               upstream_cost_micro, platform_markup_micro, total_charge_micro, client_type, trace_id, created_at
-       FROM ledger_entries WHERE user_id = ? ORDER BY id DESC LIMIT ? OFFSET ?`,
-    )
-    .all(userId, limit, offset)
-  return rows.map((r) => ({
-    ...r,
-    amount_credits: creditsFromMicro(r.amount_micro),
-    balance_after_credits: creditsFromMicro(r.balance_after_micro),
-    upstream_cost: Number(r.upstream_cost_micro || 0) / CREDIT_MICRO,
-    platform_margin: Number(r.platform_markup_micro || 0) / CREDIT_MICRO,
-    total_charged: Number(r.total_charge_micro || 0) / CREDIT_MICRO,
-    meta: safeJson(r.meta_json),
-  }))
+       FROM ledger_entries WHERE user_id = ? ORDER BY id DESC`
+  const rows = filterPk
+    ? d.prepare(sqlBase).all(userId)
+    : d.prepare(`${sqlBase} LIMIT ? OFFSET ?`).all(userId, limit, offset)
+
+  const mapped = rows.map((r) => {
+    const meta = safeJson(r.meta_json)
+    const providerKind =
+      r.type === 'usage'
+        ? resolveUsageProviderKind(meta, meta?.model)
+        : String(meta?.providerKind ?? meta?.provider_kind ?? '').trim().toLowerCase()
+    return {
+      ...r,
+      providerKind,
+      provider_kind: providerKind,
+      amount_credits: creditsFromMicro(r.amount_micro),
+      balance_after_credits: creditsFromMicro(r.balance_after_micro),
+      upstream_cost: Number(r.upstream_cost_micro || 0) / CREDIT_MICRO,
+      platform_margin: Number(r.platform_markup_micro || 0) / CREDIT_MICRO,
+      total_charged: Number(r.total_charge_micro || 0) / CREDIT_MICRO,
+      meta,
+    }
+  })
+
+  if (!filterPk) return mapped
+  return mapped.filter((item) => item.providerKind === filterPk).slice(offset, offset + limit)
 }
 
-/** 用户账单明细查询（含成本/毛利/实付，支持按项目/类型/模型/端/状态/时间筛选） */
+/** 用户账单明细查询（含成本/毛利/实付/渠道，支持按渠道/项目/类型/模型/端/状态/时间筛选） */
 export function queryUserBillingDetails(userId, filters = {}) {
   const d = getBillingDb()
   const where = ['user_id = ?']
@@ -374,9 +401,72 @@ export function queryUserBillingDetails(userId, filters = {}) {
     params.push(to)
   }
 
+  const rawProviderKind = String(filters.providerKind || filters.provider_kind || '').trim().toLowerCase()
+  const providerKindFilter = rawProviderKind && rawProviderKind !== 'all' ? rawProviderKind : ''
+
   const whereSql = where.join(' AND ')
   const limit = Math.min(200, Math.max(1, Number(filters.limit) || 50))
   const offset = Math.max(0, Number(filters.offset) || 0)
+
+  const mapRow = (r) => {
+    const meta = safeJson(r.meta_json)
+    const providerKind = resolveUsageProviderKind(meta, r.model)
+    return {
+      id: Number(r.id),
+      providerKind,
+      provider_kind: providerKind,
+      capability: String(r.cap),
+      cap: String(r.cap),
+      model: String(r.model || ''),
+      spec_key: String(r.spec_key || 'default'),
+      qty: Number(r.qty ?? 1),
+      upstream_cost_micro: Number(r.upstream_cost_micro || 0),
+      platform_markup_micro: Number(r.platform_markup_micro || 0),
+      total_charge_micro: Number(r.total_micro || 0),
+      upstream_cost: Number(r.upstream_cost_micro || 0) / CREDIT_MICRO,
+      platform_margin: Number(r.platform_markup_micro || 0) / CREDIT_MICRO,
+      total_charged: Number(r.total_micro || 0) / CREDIT_MICRO,
+      client_type: String(r.client_type || 'web'),
+      project_id: String(r.project_id || ''),
+      status: String(r.status || 'charged'),
+      trace_id: String(r.trace_id || ''),
+      meta,
+      created_at: String(r.created_at),
+    }
+  }
+
+  if (providerKindFilter) {
+    const allRows = d
+      .prepare(
+        `SELECT id, user_id, cap, model, spec_key, qty, total_micro,
+                upstream_cost_micro, platform_markup_micro, client_type, project_id, status, trace_id, meta_json, created_at
+         FROM usage_events
+         WHERE ${whereSql}
+         ORDER BY id DESC`,
+      )
+      .all(...params)
+    const filtered = allRows.map(mapRow).filter((item) => item.providerKind === providerKindFilter)
+    let sumUp = 0
+    let sumMargin = 0
+    let sumTotal = 0
+    for (const item of filtered) {
+      sumUp += item.upstream_cost_micro
+      sumMargin += item.platform_markup_micro
+      sumTotal += item.total_charge_micro
+    }
+    return {
+      items: filtered.slice(offset, offset + limit),
+      summary: {
+        total_count: filtered.length,
+        upstream_cost_micro: sumUp,
+        platform_markup_micro: sumMargin,
+        total_charge_micro: sumTotal,
+        upstream_cost: sumUp / CREDIT_MICRO,
+        platform_margin: sumMargin / CREDIT_MICRO,
+        total_charged: sumTotal / CREDIT_MICRO,
+      },
+    }
+  }
 
   const rows = d
     .prepare(
@@ -399,26 +489,7 @@ export function queryUserBillingDetails(userId, filters = {}) {
     )
     .get(...params)
 
-  const items = rows.map((r) => ({
-    id: Number(r.id),
-    capability: String(r.cap),
-    cap: String(r.cap),
-    model: String(r.model || ''),
-    spec_key: String(r.spec_key || 'default'),
-    qty: Number(r.qty ?? 1),
-    upstream_cost_micro: Number(r.upstream_cost_micro || 0),
-    platform_markup_micro: Number(r.platform_markup_micro || 0),
-    total_charge_micro: Number(r.total_micro || 0),
-    upstream_cost: Number(r.upstream_cost_micro || 0) / CREDIT_MICRO,
-    platform_margin: Number(r.platform_markup_micro || 0) / CREDIT_MICRO,
-    total_charged: Number(r.total_micro || 0) / CREDIT_MICRO,
-    client_type: String(r.client_type || 'web'),
-    project_id: String(r.project_id || ''),
-    status: String(r.status || 'charged'),
-    trace_id: String(r.trace_id || ''),
-    meta: safeJson(r.meta_json),
-    created_at: String(r.created_at),
-  }))
+  const items = rows.map(mapRow)
 
   const sumUp = Number(agg?.upstream_cost_micro || 0)
   const sumMargin = Number(agg?.platform_markup_micro || 0)

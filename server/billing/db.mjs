@@ -18,6 +18,7 @@ function buildPriceRulesTableSql(tableName = 'price_rules', ifNotExists = true) 
   const metricsSql = PRICE_RULES_REQUIRED_METRICS.map((m) => `'${m}'`).join(', ')
   return `CREATE TABLE ${ifNotExists ? 'IF NOT EXISTS ' : ''}${tableName} (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
+  provider_kind TEXT NOT NULL DEFAULT '*',
   capability TEXT NOT NULL CHECK (capability IN ('text', 'image', 'video', 'audio', 'vision')),
   model_key TEXT NOT NULL,
   metric TEXT NOT NULL CHECK (metric IN (${metricsSql})),
@@ -30,7 +31,7 @@ function buildPriceRulesTableSql(tableName = 'price_rules', ifNotExists = true) 
   note TEXT NOT NULL DEFAULT '',
   updated_by TEXT NOT NULL DEFAULT 'system',
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-  UNIQUE(capability, model_key, metric, spec_key)
+  UNIQUE(provider_kind, capability, model_key, metric, spec_key)
 )`
 }
 
@@ -132,7 +133,6 @@ CREATE TABLE IF NOT EXISTS price_audit_logs (
 );
 CREATE INDEX IF NOT EXISTS idx_ledger_user ON ledger_entries(user_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_hash ON user_sessions(token_hash);
-CREATE INDEX IF NOT EXISTS idx_price_rules_lookup ON price_rules(capability, model_key, enabled);
 CREATE INDEX IF NOT EXISTS idx_price_audit_rule ON price_audit_logs(rule_id, id DESC);
 `
 
@@ -147,10 +147,13 @@ function ensureColumn(d, table, col, ddl) {
 }
 
 /**
- * 存量 price_rules 表 CHECK 约束升级迁移（幂等）。
+ * 存量 price_rules 表结构与约束升级迁移（幂等）。
  *
- * SQLite 不支持 ALTER TABLE 修改 CHECK 约束；当老库的 price_rules 建表 SQL
- * 缺少最新 metric 枚举（如 audio_char）时，在单事务内重建表并完整保留原数据与索引。
+ * SQLite 不支持 ALTER TABLE 修改 CHECK 约束或表级 UNIQUE 索引；当老库的 price_rules 缺少：
+ * - 最新 metric 枚举（如 audio_char）
+ * - provider_kind 列
+ * - 包含 provider_kind 的唯一索引 UNIQUE(provider_kind, capability, model_key, metric, spec_key)
+ * 时，在单事务内平滑重建表并完整保留全部存量规则数据与自增序列。
  */
 function migratePriceRulesTable(d) {
   const row = d.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'price_rules'").get()
@@ -161,11 +164,43 @@ function migratePriceRulesTable(d) {
   const hasAllMetrics =
     Boolean(metricCheckMatch) &&
     PRICE_RULES_REQUIRED_METRICS.every((m) => new RegExp(`['"]${m}['"]`).test(metricCheckMatch[1]))
-  if (hasAllMetrics) return
 
   const existingCols = new Set(d.prepare('PRAGMA table_info(price_rules)').all().map((r) => String(r.name)))
+  const hasProviderKindCol = existingCols.has('provider_kind')
+
+  const indexList = d.prepare('PRAGMA index_list(price_rules)').all()
+  let hasProviderKindUnique = false
+  let hasLegacyUniqueWithoutProvider = false
+  for (const idx of indexList) {
+    if (Number(idx.unique) !== 1) continue
+    const idxName = String(idx.name || '').replace(/"/g, '""')
+    const cols = d.prepare(`PRAGMA index_info("${idxName}")`).all().map((c) => String(c.name))
+    const colSet = new Set(cols)
+    if (
+      colSet.has('provider_kind') &&
+      colSet.has('capability') &&
+      colSet.has('model_key') &&
+      colSet.has('metric')
+    ) {
+      hasProviderKindUnique = true
+    } else if (
+      !colSet.has('provider_kind') &&
+      colSet.has('capability') &&
+      colSet.has('model_key') &&
+      colSet.has('metric')
+    ) {
+      hasLegacyUniqueWithoutProvider = true
+    }
+  }
+
+  if (hasAllMetrics && hasProviderKindCol && hasProviderKindUnique && !hasLegacyUniqueWithoutProvider) {
+    d.exec("UPDATE price_rules SET provider_kind = '*' WHERE provider_kind IS NULL OR TRIM(provider_kind) = ''")
+    return
+  }
+
   const targetCols = [
     'id',
+    'provider_kind',
     'capability',
     'model_key',
     'metric',
@@ -180,9 +215,19 @@ function migratePriceRulesTable(d) {
     'updated_at',
   ]
   const copyCols = targetCols.filter((c) => existingCols.has(c))
+  const selectExprs = copyCols.map((c) =>
+    c === 'provider_kind' ? "COALESCE(NULLIF(LOWER(TRIM(provider_kind)), ''), '*')" : c,
+  )
   const existingIndexes = d
-    .prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'price_rules' AND sql IS NOT NULL")
+    .prepare("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'price_rules' AND sql IS NOT NULL")
     .all()
+    .filter((r) => {
+      const name = String(r.name || '')
+      const sql = String(r.sql || '')
+      if (name === 'idx_price_rules_lookup') return false
+      if (/CREATE\s+UNIQUE\s+INDEX/i.test(sql) && !/provider_kind/i.test(sql)) return false
+      return true
+    })
     .map((r) => String(r.sql))
 
   let oldSeq = 0
@@ -198,8 +243,7 @@ function migratePriceRulesTable(d) {
     d.exec('DROP TABLE IF EXISTS price_rules__migrating')
     d.exec(buildPriceRulesTableSql('price_rules__migrating', false))
     if (copyCols.length > 0) {
-      const colList = copyCols.join(', ')
-      d.exec(`INSERT INTO price_rules__migrating (${colList}) SELECT ${colList} FROM price_rules`)
+      d.exec(`INSERT INTO price_rules__migrating (${copyCols.join(', ')}) SELECT ${selectExprs.join(', ')} FROM price_rules`)
     }
     d.exec('DROP TABLE price_rules')
     d.exec('ALTER TABLE price_rules__migrating RENAME TO price_rules')
@@ -216,7 +260,7 @@ function migratePriceRulesTable(d) {
     for (const idxSql of existingIndexes) {
       d.exec(idxSql)
     }
-    d.exec('CREATE INDEX IF NOT EXISTS idx_price_rules_lookup ON price_rules(capability, model_key, enabled)')
+    d.exec('CREATE INDEX IF NOT EXISTS idx_price_rules_lookup ON price_rules(provider_kind, capability, model_key, enabled)')
     d.exec('COMMIT')
   } catch (e) {
     try {
@@ -236,6 +280,7 @@ function migratePriceRulesTable(d) {
  */
 function migrateSchema(d) {
   migratePriceRulesTable(d)
+  d.exec('CREATE INDEX IF NOT EXISTS idx_price_rules_lookup ON price_rules(provider_kind, capability, model_key, enabled)')
   ensureColumn(d, 'users', 'role', "role TEXT NOT NULL DEFAULT 'member'")
   d.exec("UPDATE users SET role = 'member' WHERE role IS NULL OR role NOT IN ('member', 'admin')")
 

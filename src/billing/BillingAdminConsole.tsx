@@ -32,6 +32,8 @@ import {
   BillingUserRole,
   CAPABILITY_LABELS,
   formatCurrencyMicro,
+  getProviderKindBadgeTone,
+  getProviderKindLabel,
   PriceCapability,
 } from './billingTypes';
 import './billing.css';
@@ -566,6 +568,7 @@ export const BillingAdminConsole: React.FC<BillingAdminConsoleProps> = ({
                           <th>时间</th>
                           <th>用户</th>
                           <th>能力 &amp; 模型</th>
+                          <th>渠道</th>
                           <th>用量详情</th>
                           <th className="bp-th-right">上游成本</th>
                           <th className="bp-th-right">平台毛利</th>
@@ -616,6 +619,20 @@ export const BillingAdminConsole: React.FC<BillingAdminConsoleProps> = ({
                                     <span className="bp-cell-sub bp-mono">{row.upstreamModelId}</span>
                                   )}
                                 </div>
+                              </td>
+                              <td>
+                                {row.providerKind ? (
+                                  <span
+                                    className={`bp-provider-badge is-${getProviderKindBadgeTone(row.providerKind)}`}
+                                    title={getProviderKindLabel(row.providerKind)}
+                                  >
+                                    {getProviderKindLabel(row.providerKind, { compact: true })}
+                                  </span>
+                                ) : (
+                                  <span className="bp-provider-empty" title="历史记录未记录渠道">
+                                    —
+                                  </span>
+                                )}
                               </td>
                               <td className="bp-cell-mono bp-cell-nowrap">{row.usageText}</td>
                               <td className="bp-num">

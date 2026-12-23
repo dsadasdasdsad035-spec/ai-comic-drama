@@ -37,10 +37,13 @@ import {
   formatCreditsMicro,
   formatMarkupRate,
   formatMultiplier,
+  getProviderKindBadgeTone,
+  getProviderKindLabel,
   isBelowLossRedline,
   LOSS_REDLINE_WARNING_TEXT,
   METRIC_UNIT_LABELS,
   microToCreditsInput,
+  normalizeProviderKind,
   PriceAuditAction,
   PriceAuditLog,
   PriceAuditSnapshot,
@@ -51,6 +54,7 @@ import {
   PriceSimulateResponse,
   PRICING_MODE_LABELS,
   PricingMode,
+  PROVIDER_KIND_OPTIONS,
 } from './billingTypes';
 import './billing.css';
 
@@ -65,6 +69,7 @@ interface ToastState {
 interface EditorFormState {
   id: string | null;
   capability: PriceCapability;
+  providerKind: string;
   metric: PriceMetric;
   specKey: string;
   upstreamModelId: string;
@@ -115,6 +120,7 @@ function createEmptyForm(): EditorFormState {
   return {
     id: null,
     capability: 'image',
+    providerKind: '*',
     metric: 'image',
     specKey: 'default',
     upstreamModelId: '',
@@ -132,6 +138,7 @@ function formFromRule(rule: PriceRule): EditorFormState {
   return {
     id: rule.id,
     capability: rule.capability,
+    providerKind: normalizeProviderKind(rule.providerKind, '*'),
     metric: rule.metric,
     specKey: rule.specKey || 'default',
     upstreamModelId: rule.upstreamModelId,
@@ -251,6 +258,10 @@ function buildAuditDiffs(before: PriceAuditSnapshot | null, after: PriceAuditSna
     }
   };
 
+  const oldProvider = before?.providerKind ? getProviderKindLabel(before.providerKind) : '-';
+  const newProvider = after?.providerKind ? getProviderKindLabel(after.providerKind) : '-';
+  pushIfChanged('适用渠道', oldProvider, newProvider);
+
   const oldMetric = before?.metric
     ? `${before.metric} (${METRIC_UNIT_LABELS[before.metric] ?? before.metric})`
     : '-';
@@ -303,6 +314,8 @@ export const AdminPricePanel: React.FC<AdminPricePanelProps> = ({ className, emb
   const [forbidden, setForbidden] = useState(false);
 
   const [capTab, setCapTab] = useState<CapabilityTab>('all');
+  const [providerFilter, setProviderFilter] = useState<string>('all');
+  const [customProviderKinds, setCustomProviderKinds] = useState<string[]>([]);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [search, setSearch] = useState('');
 
@@ -312,6 +325,7 @@ export const AdminPricePanel: React.FC<AdminPricePanelProps> = ({ className, emb
 
   // 顶部全局一键倍率调节状态
   const [bulkInput, setBulkInput] = useState('1.20');
+  const [bulkScopeCurrentProvider, setBulkScopeCurrentProvider] = useState(false);
   const [bulkActionKey, setBulkActionKey] = useState<string | null>(null);
   const [confirmModal, setConfirmModal] = useState<ConfirmModalState>(null);
   const [confirmPending, setConfirmPending] = useState(false);
@@ -360,8 +374,31 @@ export const AdminPricePanel: React.FC<AdminPricePanelProps> = ({ className, emb
     setError(null);
     setForbidden(false);
     try {
-      const list = await listAdminPriceRules();
+      const list = await listAdminPriceRules(
+        providerFilter !== 'all' ? { providerKind: providerFilter } : undefined,
+      );
       setRules(list);
+      const presetValues = new Set<string>(PROVIDER_KIND_OPTIONS.map((o) => o.value));
+      const extras = new Set<string>();
+      for (const item of list) {
+        const pk = normalizeProviderKind(item.providerKind, '*');
+        if (!presetValues.has(pk)) {
+          extras.add(pk);
+        }
+      }
+      if (extras.size > 0) {
+        setCustomProviderKinds((prev) => {
+          const merged = new Set(prev);
+          let changed = false;
+          for (const extra of extras) {
+            if (!merged.has(extra)) {
+              merged.add(extra);
+              changed = true;
+            }
+          }
+          return changed ? Array.from(merged) : prev;
+        });
+      }
     } catch (err) {
       if (err instanceof BillingApiError && (err.status === 401 || err.status === 403)) {
         setForbidden(true);
@@ -371,7 +408,7 @@ export const AdminPricePanel: React.FC<AdminPricePanelProps> = ({ className, emb
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [providerFilter]);
 
   useEffect(() => {
     void fetchRules();
@@ -399,15 +436,19 @@ export const AdminPricePanel: React.FC<AdminPricePanelProps> = ({ className, emb
     const q = search.trim().toLowerCase();
     return rules.filter((r) => {
       if (capTab !== 'all' && r.capability !== capTab) return false;
+      const pk = normalizeProviderKind(r.providerKind, '*');
+      if (providerFilter !== 'all' && pk !== providerFilter) return false;
       if (statusFilter === 'enabled' && !r.enabled) return false;
       if (statusFilter === 'disabled' && r.enabled) return false;
       if (q) {
-        const hay = `${r.model} ${r.upstreamModelId} ${r.metric} ${r.specKey} ${r.note}`.toLowerCase();
+        const providerLabel = getProviderKindLabel(pk);
+        const hay =
+          `${r.model} ${r.upstreamModelId} ${pk} ${providerLabel} ${r.metric} ${r.specKey} ${r.note}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [rules, capTab, statusFilter, search]);
+  }, [rules, capTab, providerFilter, statusFilter, search]);
 
   const redlineEnabledCount = useMemo(() => {
     return rules.filter((r) => {
@@ -428,6 +469,17 @@ export const AdminPricePanel: React.FC<AdminPricePanelProps> = ({ className, emb
     return base.includes(form.metric) ? base : [form.metric, ...base];
   }, [form.capability, form.metric]);
 
+  // 确保编辑已有规则时，若 providerKind 不在预设列表中，自动保留兜底选项
+  const editorProviderOptions = useMemo(() => {
+    const current = normalizeProviderKind(form.providerKind, '*');
+    const hasPreset = PROVIDER_KIND_OPTIONS.some((o) => o.value === current);
+    if (hasPreset) return PROVIDER_KIND_OPTIONS;
+    return [
+      ...PROVIDER_KIND_OPTIONS,
+      { value: current, label: `${current}（当前值）`, shortLabel: current },
+    ];
+  }, [form.providerKind]);
+
   const parsedBulkMultiplier = useMemo(() => parseStrictPositiveNumber(bulkInput), [bulkInput]);
   const bulkBelowRedline =
     parsedBulkMultiplier !== null && isBelowLossRedline(parsedBulkMultiplier);
@@ -446,13 +498,21 @@ export const AdminPricePanel: React.FC<AdminPricePanelProps> = ({ className, emb
 
     const roundedMult = Math.round(targetMultiplier * 10000) / 10000;
     const markupPct = Math.round((roundedMult - 1) * 10000) / 100;
+    const scopedProvider =
+      providerFilter !== 'all' && bulkScopeCurrentProvider ? providerFilter : undefined;
+    const scopePrefix = scopedProvider
+      ? `按渠道「${getProviderKindLabel(scopedProvider)}」`
+      : '全局';
     setBulkInput(roundedMult.toFixed(2));
     setBulkActionKey(actionKey);
     try {
       const res = await bulkUpdateAdminPricingMarkup({
         multiplier: roundedMult,
         markupPct,
-        reason: reason || `后台全局一键调整倍率为 ${roundedMult.toFixed(2)}x`,
+        providerKind: scopedProvider,
+        reason: reason
+          ? `${scopePrefix}${reason}`
+          : `后台${scopePrefix}一键调整倍率为 ${roundedMult.toFixed(2)}x`,
       });
       await fetchRules();
       showToast('ok', res.message);
@@ -472,7 +532,7 @@ export const AdminPricePanel: React.FC<AdminPricePanelProps> = ({ className, emb
     void handleApplyBulkMultiplier(
       parsedBulkMultiplier,
       'custom',
-      `后台全局自定义调整倍率为 ${parsedBulkMultiplier.toFixed(2)}x`,
+      `自定义调整倍率为 ${parsedBulkMultiplier.toFixed(2)}x`,
     );
   };
 
@@ -512,6 +572,9 @@ export const AdminPricePanel: React.FC<AdminPricePanelProps> = ({ className, emb
       next.capability = capTab;
       next.metric = DEFAULT_METRIC_BY_CAPABILITY[capTab];
     }
+    if (providerFilter !== 'all') {
+      next.providerKind = providerFilter;
+    }
     setForm(next);
     setFormError(null);
     setSimQuantity(defaultSimQuantityForMetric(next.metric, next.capability));
@@ -541,6 +604,7 @@ export const AdminPricePanel: React.FC<AdminPricePanelProps> = ({ className, emb
 
     const req = {
       capability: form.capability,
+      providerKind: normalizeProviderKind(form.providerKind, '*'),
       upstreamModelId: form.upstreamModelId.trim() || '*',
       metric: form.metric,
       specKey: form.specKey.trim() || 'default',
@@ -575,6 +639,7 @@ export const AdminPricePanel: React.FC<AdminPricePanelProps> = ({ className, emb
   }, [
     editorOpen,
     form.capability,
+    form.providerKind,
     form.metric,
     form.specKey,
     form.upstreamModelId,
@@ -617,6 +682,7 @@ export const AdminPricePanel: React.FC<AdminPricePanelProps> = ({ className, emb
 
     const payload: PriceRulePayload = {
       capability: form.capability,
+      providerKind: normalizeProviderKind(form.providerKind, '*'),
       model,
       upstreamModelId,
       metric: form.metric,
@@ -788,7 +854,7 @@ export const AdminPricePanel: React.FC<AdminPricePanelProps> = ({ className, emb
                       void handleApplyBulkMultiplier(
                         preset.multiplier,
                         key,
-                        `全局一键调整为 ${preset.label}`,
+                        `一键调整为 ${preset.label}`,
                       )
                     }
                   >
@@ -837,6 +903,23 @@ export const AdminPricePanel: React.FC<AdminPricePanelProps> = ({ className, emb
                 {bulkActionKey === 'custom' ? '应用中…' : '应用'}
               </button>
             </form>
+
+            {providerFilter !== 'all' && (
+              <label
+                className="bp-bulk-scope-toggle"
+                title={`勾选后，一键调价仅作用于「${getProviderKindLabel(providerFilter)}」渠道；未勾选时默认作用于全部渠道`}
+              >
+                <input
+                  type="checkbox"
+                  checked={bulkScopeCurrentProvider}
+                  disabled={bulkPending}
+                  onChange={(e) => setBulkScopeCurrentProvider(e.target.checked)}
+                />
+                <span>
+                  仅作用于当前渠道（{getProviderKindLabel(providerFilter, { compact: true })}）
+                </span>
+              </label>
+            )}
           </div>
 
           <div className="bp-bulk-right">
@@ -890,6 +973,25 @@ export const AdminPricePanel: React.FC<AdminPricePanelProps> = ({ className, emb
         </div>
 
         <div className="bp-filters">
+          <select
+            className="bp-select"
+            aria-label="渠道筛选"
+            value={providerFilter}
+            onChange={(e) => setProviderFilter(e.target.value)}
+          >
+            <option value="all">全部渠道</option>
+            {PROVIDER_KIND_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+            {customProviderKinds.map((pk) => (
+              <option key={pk} value={pk}>
+                {pk}
+              </option>
+            ))}
+          </select>
+
           <select
             className="bp-select"
             aria-label="状态筛选"
@@ -949,6 +1051,7 @@ export const AdminPricePanel: React.FC<AdminPricePanelProps> = ({ className, emb
               <thead>
                 <tr>
                   <th>模型名称 &amp; 上游 ID</th>
+                  <th>渠道</th>
                   <th>能力类型</th>
                   <th>加价模式</th>
                   <th className="bp-th-right">上游成本价 (Credits)</th>
@@ -962,6 +1065,7 @@ export const AdminPricePanel: React.FC<AdminPricePanelProps> = ({ className, emb
               <tbody>
                 {filteredRules.map((rule) => {
                   const unit = METRIC_UNIT_LABELS[rule.metric] || '次';
+                  const providerKind = normalizeProviderKind(rule.providerKind, '*');
                   const upstreamFmt = formatCreditsMicro(rule.upstreamUnitMicro);
                   const marginFmt = formatCreditsMicro(rule.marginUnitMicro, { showSign: true });
                   const effectiveMultiplier = computeEffectiveMultiplier(
@@ -1006,6 +1110,14 @@ export const AdminPricePanel: React.FC<AdminPricePanelProps> = ({ className, emb
                             </div>
                           )}
                         </div>
+                      </td>
+                      <td>
+                        <span
+                          className={`bp-provider-badge is-${getProviderKindBadgeTone(providerKind)}`}
+                          title={getProviderKindLabel(providerKind)}
+                        >
+                          {getProviderKindLabel(providerKind, { compact: true })}
+                        </span>
                       </td>
                       <td>
                         <span className="bp-pill bp-pill-cap">
@@ -1172,9 +1284,29 @@ export const AdminPricePanel: React.FC<AdminPricePanelProps> = ({ className, emb
                   )}
                 </div>
 
+                <div className="bp-field bp-field-full">
+                  <label className="bp-label" htmlFor="bp-provider-kind">
+                    适用渠道（providerKind）
+                  </label>
+                  <select
+                    id="bp-provider-kind"
+                    className="bp-select"
+                    value={form.providerKind}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, providerKind: e.target.value }))
+                    }
+                  >
+                    {editorProviderOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
                 <div className="bp-field">
                   <label className="bp-label" htmlFor="bp-upstream-id">
-                    上游 Model ID（apib.ai）
+                    上游 Model ID
                   </label>
                   <input
                     id="bp-upstream-id"

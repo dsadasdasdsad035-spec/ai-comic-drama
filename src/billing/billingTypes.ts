@@ -13,12 +13,42 @@ export type PricingMode = 'fixed_add' | 'rate_add' | 'hybrid';
 
 export type PriceAuditAction = 'create' | 'update' | 'toggle' | 'delete';
 
+export type KnownProviderKind =
+  | '*'
+  | 'apimart'
+  | 'ark'
+  | 'openai'
+  | 'minimax'
+  | 'elevenlabs'
+  | 'volc-tts';
+
+export interface ProviderKindOption {
+  value: KnownProviderKind;
+  /** 完整选项文案（用于下拉选择器与 tooltip） */
+  label: string;
+  /** 紧凑徽标文案（用于表格列与账单标签） */
+  shortLabel: string;
+}
+
+export type ProviderKindBadgeTone =
+  | 'wildcard'
+  | 'apimart'
+  | 'ark'
+  | 'openai'
+  | 'minimax'
+  | 'elevenlabs'
+  | 'volc-tts'
+  | 'custom'
+  | 'empty';
+
 export interface PriceRule {
   id: string;
   capability: PriceCapability;
+  /** 适用渠道标识（默认 '*' 表示全局通用，如 apimart / ark / openai 等） */
+  providerKind?: string;
   /** 用户侧展示名称 */
   model: string;
-  /** 上游 apib.ai Model ID（或 '*' 表示兜底默认规则） */
+  /** 上游 Model ID（或 '*' 表示兜底默认规则） */
   upstreamModelId: string;
   metric: PriceMetric;
   specKey: string;
@@ -41,6 +71,7 @@ export interface PriceRule {
 
 export interface PriceRulePayload {
   capability: PriceCapability;
+  providerKind?: string;
   model: string;
   upstreamModelId: string;
   metric: PriceMetric;
@@ -54,8 +85,11 @@ export interface PriceRulePayload {
   reason?: string;
 }
 
+export type PriceRuleInput = PriceRulePayload;
+
 export interface PriceSimulateRequest {
   capability: PriceCapability;
+  providerKind?: string;
   upstreamModelId?: string;
   metric: PriceMetric;
   specKey?: string;
@@ -86,6 +120,7 @@ export interface PriceSimulateResponse {
 
 export interface PriceAuditSnapshot {
   capability?: PriceCapability;
+  providerKind?: string;
   model?: string;
   upstreamModelId?: string;
   metric?: PriceMetric;
@@ -118,6 +153,8 @@ export interface BulkMarkupRequest {
   multiplier: number;
   /** 可选加价百分比（例如 20 表示 +20%，未传时按 (multiplier - 1) * 100 推导） */
   markupPct?: number;
+  /** 可选：仅针对指定渠道调价（留空或 'all' 表示全部渠道） */
+  providerKind?: string;
   /** 调价原因（选填，写入审计日志） */
   reason?: string;
 }
@@ -179,6 +216,7 @@ export interface BillingLedgerItem {
   id: string;
   createdAt: string;
   capability: PriceCapability;
+  providerKind?: string;
   model: string;
   upstreamModelId?: string;
   projectName?: string;
@@ -218,6 +256,7 @@ export interface AdminUsageQuery {
   keyword?: string;
   userId?: string;
   model?: string;
+  providerKind?: string;
   capability?: PriceCapability | 'all';
   status?: BillingLedgerStatus | 'all';
   from?: string;
@@ -232,6 +271,7 @@ export interface AdminUsageItem {
   userId: string;
   userEmail: string;
   capability: PriceCapability;
+  providerKind?: string;
   model: string;
   upstreamModelId?: string;
   usageText: string;
@@ -358,6 +398,80 @@ export const CNY_PER_CREDIT = 0.7;
 /** 亏损红线倍率：< 1.05x（加价率 < 5%）未覆盖支付手续费 */
 export const LOSS_REDLINE_MULTIPLIER = 1.05;
 export const LOSS_REDLINE_WARNING_TEXT = '低于 1.05x 亏损红线（未覆盖支付手续费）';
+
+export const PROVIDER_KIND_OPTIONS: readonly ProviderKindOption[] = [
+  { value: '*', label: '通用 (*)', shortLabel: '通用 *' },
+  { value: 'apimart', label: 'apib.ai (apimart)', shortLabel: 'apib.ai' },
+  { value: 'ark', label: '火山方舟 (ark)', shortLabel: '火山方舟' },
+  { value: 'openai', label: 'OpenAI 兼容 (openai)', shortLabel: 'OpenAI 兼容' },
+  { value: 'minimax', label: 'MiniMax (minimax)', shortLabel: 'MiniMax' },
+  { value: 'elevenlabs', label: 'ElevenLabs (elevenlabs)', shortLabel: 'ElevenLabs' },
+  { value: 'volc-tts', label: '火山语音 (volc-tts)', shortLabel: '火山语音' },
+] as const;
+
+export const PROVIDER_KIND_LABELS: Record<KnownProviderKind, string> = {
+  '*': '通用 (*)',
+  apimart: 'apib.ai (apimart)',
+  ark: '火山方舟 (ark)',
+  openai: 'OpenAI 兼容 (openai)',
+  minimax: 'MiniMax (minimax)',
+  elevenlabs: 'ElevenLabs (elevenlabs)',
+  'volc-tts': '火山语音 (volc-tts)',
+};
+
+export const PROVIDER_KIND_SHORT_LABELS: Record<KnownProviderKind, string> = {
+  '*': '通用 *',
+  apimart: 'apib.ai',
+  ark: '火山方舟',
+  openai: 'OpenAI 兼容',
+  minimax: 'MiniMax',
+  elevenlabs: 'ElevenLabs',
+  'volc-tts': '火山语音',
+};
+
+const KNOWN_PROVIDER_KIND_SET = new Set<string>(PROVIDER_KIND_OPTIONS.map((o) => o.value));
+
+/** 规范化渠道标识：空值回退为 fallback（定价规则默认 '*'），已知预设统一小写 */
+export function normalizeProviderKind(raw?: string | null, fallback = '*'): string {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return fallback;
+  const lower = trimmed.toLowerCase();
+  return KNOWN_PROVIDER_KIND_SET.has(lower) ? lower : trimmed;
+}
+
+/** 将渠道标识映射为展示文案（未命中预设时直接展示原值） */
+export function getProviderKindLabel(
+  providerKind?: string | null,
+  opts?: { compact?: boolean; emptyLabel?: string },
+): string {
+  const trimmed = (providerKind ?? '').trim();
+  if (!trimmed) return opts?.emptyLabel ?? '—';
+  const lower = trimmed.toLowerCase();
+  if (KNOWN_PROVIDER_KIND_SET.has(lower)) {
+    const key = lower as KnownProviderKind;
+    return opts?.compact ? PROVIDER_KIND_SHORT_LABELS[key] : PROVIDER_KIND_LABELS[key];
+  }
+  return trimmed;
+}
+
+/** 获取渠道语义徽标色系 modifier */
+export function getProviderKindBadgeTone(providerKind?: string | null): ProviderKindBadgeTone {
+  const trimmed = (providerKind ?? '').trim();
+  if (!trimmed) return 'empty';
+  const lower = trimmed.toLowerCase();
+  if (lower === '*') return 'wildcard';
+  if (
+    lower === 'apimart' ||
+    lower === 'ark' ||
+    lower === 'openai' ||
+    lower === 'minimax' ||
+    lower === 'elevenlabs' ||
+    lower === 'volc-tts'
+  ) {
+    return lower;
+  }
+  return 'custom';
+}
 
 export const CAPABILITY_LABELS: Record<PriceCapability, string> = {
   text: '文本',

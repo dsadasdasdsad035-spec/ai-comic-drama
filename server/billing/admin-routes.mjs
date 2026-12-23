@@ -24,7 +24,7 @@ import {
   resetToRecommendedPricing,
 } from './price-catalog.mjs'
 import { getBillingSettings } from './settings.mjs'
-import { queryUserBillingDetails, settlePaymentOrderPaid } from './wallet.mjs'
+import { queryUserBillingDetails, resolveUsageProviderKind, settlePaymentOrderPaid } from './wallet.mjs'
 import { queryPayment, xunhuConfigured } from './xunhupay.mjs'
 
 function json(res, status, body) {
@@ -185,46 +185,26 @@ export function queryAdminUsage(filters = {}) {
     params.push(endDate)
   }
 
+  const rawProviderKind = String(filters.providerKind || filters.provider_kind || '').trim().toLowerCase()
+  const providerKindFilter = rawProviderKind && rawProviderKind !== 'all' ? rawProviderKind : ''
+
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : ''
   const limit = Math.min(200, Math.max(1, Number(filters.limit) || 50))
   const offset = Math.max(0, Number(filters.offset) || 0)
 
-  const rows = d
-    .prepare(
-      `SELECT e.id, e.user_id, u.email, e.cap, e.model, e.spec_key, e.qty, e.total_micro,
-              e.upstream_cost_micro, e.platform_markup_micro, e.client_type, e.project_id,
-              e.status, e.trace_id, e.meta_json, e.created_at
-       FROM usage_events e
-       LEFT JOIN users u ON u.id = e.user_id
-       ${whereSql}
-       ORDER BY e.id DESC
-       LIMIT ? OFFSET ?`,
-    )
-    .all(...params, limit, offset)
-
-  const agg = d
-    .prepare(
-      `SELECT COUNT(*) AS total_count,
-              COALESCE(SUM(CASE WHEN e.status = 'charged' THEN 1 ELSE 0 END), 0) AS charged_count,
-              COALESCE(SUM(CASE WHEN e.status = 'refunded' THEN 1 ELSE 0 END), 0) AS refunded_count,
-              COALESCE(SUM(e.total_micro), 0) AS total_charge_micro,
-              COALESCE(SUM(e.upstream_cost_micro), 0) AS upstream_cost_micro,
-              COALESCE(SUM(e.platform_markup_micro), 0) AS platform_markup_micro
-       FROM usage_events e
-       LEFT JOIN users u ON u.id = e.user_id
-       ${whereSql}`,
-    )
-    .get(...params)
-
-  const items = rows.map((r) => {
+  const mapRow = (r) => {
     const totalMicro = Number(r.total_micro || 0)
     const upstreamMicro = Number(r.upstream_cost_micro || 0)
     const marginMicro = Number(r.platform_markup_micro || 0)
+    const meta = safeJson(r.meta_json)
+    const providerKind = resolveUsageProviderKind(meta, r.model)
     return {
       id: Number(r.id),
       userId: Number(r.user_id),
       user_id: Number(r.user_id),
       email: String(r.email || ''),
+      providerKind,
+      provider_kind: providerKind,
       capability: String(r.cap || ''),
       cap: String(r.cap || ''),
       modelKey: String(r.model || ''),
@@ -248,18 +228,78 @@ export function queryAdminUsage(filters = {}) {
       status: String(r.status || 'charged'),
       traceId: String(r.trace_id || ''),
       trace_id: String(r.trace_id || ''),
-      meta: safeJson(r.meta_json),
+      meta,
       createdAt: String(r.created_at || ''),
       created_at: String(r.created_at || ''),
     }
-  })
+  }
 
-  const totalCount = Number(agg?.total_count || 0)
-  const chargedCount = Number(agg?.charged_count || 0)
-  const refundedCount = Number(agg?.refunded_count || 0)
-  const totalChargeMicro = Number(agg?.total_charge_micro || 0)
-  const upstreamMicro = Number(agg?.upstream_cost_micro || 0)
-  const marginMicro = Number(agg?.platform_markup_micro || 0)
+  let items
+  let totalCount = 0
+  let chargedCount = 0
+  let refundedCount = 0
+  let totalChargeMicro = 0
+  let upstreamMicro = 0
+  let marginMicro = 0
+
+  if (providerKindFilter) {
+    const allRows = d
+      .prepare(
+        `SELECT e.id, e.user_id, u.email, e.cap, e.model, e.spec_key, e.qty, e.total_micro,
+                e.upstream_cost_micro, e.platform_markup_micro, e.client_type, e.project_id,
+                e.status, e.trace_id, e.meta_json, e.created_at
+         FROM usage_events e
+         LEFT JOIN users u ON u.id = e.user_id
+         ${whereSql}
+         ORDER BY e.id DESC`,
+      )
+      .all(...params)
+    const filtered = allRows.map(mapRow).filter((item) => item.providerKind === providerKindFilter)
+    totalCount = filtered.length
+    for (const item of filtered) {
+      if (item.status === 'charged') chargedCount += 1
+      else if (item.status === 'refunded') refundedCount += 1
+      totalChargeMicro += item.total_charge_micro
+      upstreamMicro += item.upstream_cost_micro
+      marginMicro += item.platform_markup_micro
+    }
+    items = filtered.slice(offset, offset + limit)
+  } else {
+    const rows = d
+      .prepare(
+        `SELECT e.id, e.user_id, u.email, e.cap, e.model, e.spec_key, e.qty, e.total_micro,
+                e.upstream_cost_micro, e.platform_markup_micro, e.client_type, e.project_id,
+                e.status, e.trace_id, e.meta_json, e.created_at
+         FROM usage_events e
+         LEFT JOIN users u ON u.id = e.user_id
+         ${whereSql}
+         ORDER BY e.id DESC
+         LIMIT ? OFFSET ?`,
+      )
+      .all(...params, limit, offset)
+
+    const agg = d
+      .prepare(
+        `SELECT COUNT(*) AS total_count,
+                COALESCE(SUM(CASE WHEN e.status = 'charged' THEN 1 ELSE 0 END), 0) AS charged_count,
+                COALESCE(SUM(CASE WHEN e.status = 'refunded' THEN 1 ELSE 0 END), 0) AS refunded_count,
+                COALESCE(SUM(e.total_micro), 0) AS total_charge_micro,
+                COALESCE(SUM(e.upstream_cost_micro), 0) AS upstream_cost_micro,
+                COALESCE(SUM(e.platform_markup_micro), 0) AS platform_markup_micro
+         FROM usage_events e
+         LEFT JOIN users u ON u.id = e.user_id
+         ${whereSql}`,
+      )
+      .get(...params)
+
+    items = rows.map(mapRow)
+    totalCount = Number(agg?.total_count || 0)
+    chargedCount = Number(agg?.charged_count || 0)
+    refundedCount = Number(agg?.refunded_count || 0)
+    totalChargeMicro = Number(agg?.total_charge_micro || 0)
+    upstreamMicro = Number(agg?.upstream_cost_micro || 0)
+    marginMicro = Number(agg?.platform_markup_micro || 0)
+  }
 
   return {
     total: totalCount,
@@ -720,6 +760,7 @@ export async function handleBillingAdminHttp(req, res, url, readJson) {
       const s = requireSession(req)
       const q = new URL(req.url || pathname, 'http://x')
       const out = queryUserBillingDetails(s.userId, {
+        providerKind: q.searchParams.get('providerKind') || q.searchParams.get('provider_kind') || '',
         capability: q.searchParams.get('capability') || q.searchParams.get('cap') || '',
         model: q.searchParams.get('model') || '',
         client_type: q.searchParams.get('client_type') || '',
@@ -747,6 +788,7 @@ export async function handleBillingAdminHttp(req, res, url, readJson) {
         userId: sp.get('userId') || sp.get('user_id') || '',
         email: sp.get('email') || '',
         keyword: sp.get('keyword') || '',
+        providerKind: sp.get('providerKind') || sp.get('provider_kind') || '',
         modelKey: sp.get('modelKey') || sp.get('model_key') || sp.get('model') || '',
         capability: sp.get('capability') || sp.get('type') || sp.get('cap') || '',
         status: sp.get('status') || '',
@@ -815,6 +857,7 @@ export async function handleBillingAdminHttp(req, res, url, readJson) {
         multiplier: body.multiplier,
         markupRate: body.markupRate ?? body.markup_rate,
         capability: body.capability || '',
+        providerKind: body.providerKind ?? body.provider_kind ?? '',
         operatorEmail: String(admin.email || admin.userId || 'admin'),
         reason: body.reason || '',
       })
@@ -861,6 +904,7 @@ export async function handleBillingAdminHttp(req, res, url, readJson) {
     if (pathname === '/api/billing/admin/prices' && req.method === 'GET') {
       const q = new URL(req.url || pathname, 'http://x')
       const rules = listPriceRules({
+        providerKind: q.searchParams.get('providerKind') || q.searchParams.get('provider_kind') || '',
         capability: q.searchParams.get('capability') || '',
         model_key: q.searchParams.get('model_key') || '',
         metric: q.searchParams.get('metric') || '',

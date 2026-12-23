@@ -21,6 +21,8 @@ import {
   computeFinalUnitMicro,
   creditsToMicro,
   DEFAULT_METRIC_BY_CAPABILITY,
+  getProviderKindLabel,
+  normalizeProviderKind,
   PriceAuditAction,
   PriceAuditLog,
   PriceAuditSnapshot,
@@ -199,10 +201,12 @@ function normalizePriceRule(raw: JsonRecord): PriceRule {
     '*',
   );
   const model = asString(raw.model ?? raw.modelName ?? raw.display_name ?? raw.displayName, upstreamModelId);
+  const providerKind = normalizeProviderKind(asString(raw.providerKind ?? raw.provider_kind, ''), '*');
 
   return {
     id: asString(raw.id, ''),
     capability,
+    providerKind,
     model,
     upstreamModelId,
     metric,
@@ -239,6 +243,10 @@ function parseSnapshot(raw: unknown): PriceAuditSnapshot | null {
   const cap = rec.capability != null ? normalizeCapability(rec.capability) : undefined;
   return {
     capability: cap,
+    providerKind:
+      rec.providerKind != null || rec.provider_kind != null
+        ? normalizeProviderKind(asString(rec.providerKind ?? rec.provider_kind, ''), '*')
+        : undefined,
     model: rec.model != null || rec.display_name != null ? asString(rec.model ?? rec.display_name) : undefined,
     upstreamModelId:
       rec.upstreamModelId != null || rec.model_key != null
@@ -302,6 +310,11 @@ function normalizeAuditLog(raw: JsonRecord): PriceAuditLog {
 function serializeRulePayload(payload: Partial<PriceRulePayload>): JsonRecord {
   const body: JsonRecord = {};
   if (payload.capability !== undefined) body.capability = payload.capability;
+  if (payload.providerKind !== undefined) {
+    const normalizedProvider = normalizeProviderKind(payload.providerKind, '*');
+    body.providerKind = normalizedProvider;
+    body.provider_kind = normalizedProvider;
+  }
   if (payload.model !== undefined) {
     body.model = payload.model;
     body.display_name = payload.model;
@@ -341,6 +354,7 @@ function serializeRulePayload(payload: Partial<PriceRulePayload>): JsonRecord {
 
 export interface AdminPriceListQuery {
   capability?: PriceCapability | 'all';
+  providerKind?: string;
   enabled?: 'all' | 'enabled' | 'disabled';
   search?: string;
 }
@@ -349,6 +363,11 @@ export async function listAdminPriceRules(query?: AdminPriceListQuery): Promise<
   const params = new URLSearchParams();
   if (query?.capability && query.capability !== 'all') {
     params.set('capability', query.capability);
+  }
+  const providerKind = query?.providerKind?.trim();
+  if (providerKind && providerKind !== 'all') {
+    params.set('providerKind', providerKind);
+    params.set('provider_kind', providerKind);
   }
   if (query?.enabled === 'enabled') {
     params.set('enabled', '1');
@@ -371,9 +390,13 @@ export async function listAdminPriceRules(query?: AdminPriceListQuery): Promise<
 }
 
 export async function createAdminPriceRule(payload: PriceRulePayload): Promise<PriceRule> {
+  const normalizedPayload: PriceRulePayload = {
+    ...payload,
+    providerKind: normalizeProviderKind(payload.providerKind, '*'),
+  };
   const res = await requestJson<JsonRecord>('/api/billing/admin/prices', {
     method: 'POST',
-    body: JSON.stringify(serializeRulePayload(payload)),
+    body: JSON.stringify(serializeRulePayload(normalizedPayload)),
   });
   const item = (res?.rule ?? res?.item ?? res) as JsonRecord;
   return normalizePriceRule(item);
@@ -432,14 +455,22 @@ export async function simulateAdminPrice(req: PriceSimulateRequest): Promise<Pri
         ? req.outputTokens ?? req.quantity ?? 1
         : req.quantity ?? 1;
 
-  const ruleOverride = {
+  const normalizedProvider = req.providerKind?.trim()
+    ? normalizeProviderKind(req.providerKind, '*')
+    : undefined;
+
+  const ruleOverride: JsonRecord = {
     upstream_unit_micro: Math.round(req.upstreamUnitMicro),
     markup_mode: req.pricingMode,
     markup_rate: req.markupRate,
     markup_fixed_micro: Math.round(req.markupFixedMicro),
   };
+  if (normalizedProvider) {
+    ruleOverride.providerKind = normalizedProvider;
+    ruleOverride.provider_kind = normalizedProvider;
+  }
 
-  const payload = {
+  const payload: JsonRecord = {
     capability: req.capability,
     model_key: req.upstreamModelId,
     metric: req.metric,
@@ -449,6 +480,10 @@ export async function simulateAdminPrice(req: PriceSimulateRequest): Promise<Pri
     completion_tokens: req.outputTokens,
     rule_override: ruleOverride,
   };
+  if (normalizedProvider) {
+    payload.providerKind = normalizedProvider;
+    payload.provider_kind = normalizedProvider;
+  }
 
   let res: JsonRecord;
   try {
@@ -542,6 +577,12 @@ export async function bulkUpdateAdminPricingMarkup(
     markupRate,
     markup_rate: markupRate,
   };
+  const providerKind = req.providerKind?.trim();
+  if (providerKind && providerKind !== 'all') {
+    const normalizedProvider = normalizeProviderKind(providerKind, '*');
+    payload.providerKind = normalizedProvider;
+    payload.provider_kind = normalizedProvider;
+  }
   if (req.reason?.trim()) {
     payload.reason = req.reason.trim();
   }
@@ -577,10 +618,14 @@ export async function bulkUpdateAdminPricingMarkup(
     Math.round((finalMult - 1) * 10000) / 100,
   );
   const finalRate = asNumber(res?.markupRate ?? res?.markup_rate, Math.max(0, finalMult - 1));
+  const scopeLabel =
+    providerKind && providerKind !== 'all'
+      ? `渠道「${getProviderKindLabel(providerKind)}」`
+      : '全局';
   const defaultMsg =
     updatedCount > 0
-      ? `全局倍率已调整为 ${finalMult.toFixed(2)}x（+${finalPct}%），共更新 ${updatedCount} 条规则，免重启热生效`
-      : `全局倍率已调整为 ${finalMult.toFixed(2)}x（+${finalPct}%），免重启热生效`;
+      ? `${scopeLabel}倍率已调整为 ${finalMult.toFixed(2)}x（+${finalPct}%），共更新 ${updatedCount} 条规则，免重启热生效`
+      : `${scopeLabel}倍率已调整为 ${finalMult.toFixed(2)}x（+${finalPct}%），免重启热生效`;
 
   return {
     ok: asBool(res?.ok, true),
@@ -592,6 +637,8 @@ export async function bulkUpdateAdminPricingMarkup(
     rules,
   };
 }
+
+export const bulkUpdateMarkup = bulkUpdateAdminPricingMarkup;
 
 export async function resetRecommendedAdminPricing(
   req?: ResetRecommendedRequest,
@@ -746,10 +793,16 @@ function normalizeLedgerItem(raw: JsonRecord): BillingLedgerItem {
           : `${qty}${specKey && specKey !== 'default' ? ` (${specKey})` : ''}`
       : '-';
 
+  const rawProvider = asString(
+    raw.providerKind ?? raw.provider_kind ?? raw.provider,
+    '',
+  ).trim();
+
   return {
     id: asString(raw.id),
     createdAt: asString(raw.createdAt ?? raw.created_at),
     capability,
+    providerKind: rawProvider || undefined,
     model: asString(raw.model ?? raw.model_key, '-'),
     upstreamModelId: raw.upstreamModelId ? asString(raw.upstreamModelId) : undefined,
     projectName:
@@ -891,12 +944,18 @@ function normalizeAdminUsageItem(raw: JsonRecord): AdminUsageItem {
     totalChargeMicro - upstreamCostMicro,
   );
 
+  const rawProvider = asString(
+    raw.providerKind ?? raw.provider_kind ?? raw.provider,
+    '',
+  ).trim();
+
   return {
     id: asString(raw.id, ''),
     createdAt: asString(raw.createdAt ?? raw.created_at, ''),
     userId: asString(raw.userId ?? raw.user_id, ''),
     userEmail: asString(raw.userEmail ?? raw.user_email ?? raw.email, '-'),
     capability,
+    providerKind: rawProvider || undefined,
     model: asString(raw.model ?? raw.modelName ?? raw.model_name ?? raw.model_key ?? raw.modelKey, '-'),
     upstreamModelId:
       raw.upstreamModelId || raw.upstream_model_id
@@ -927,6 +986,11 @@ export async function listAdminUsage(query?: AdminUsageQuery): Promise<AdminUsag
   if (query?.keyword?.trim()) params.set('keyword', query.keyword.trim());
   if (query?.userId?.trim()) params.set('userId', query.userId.trim());
   if (query?.model?.trim()) params.set('model', query.model.trim());
+  const providerKind = query?.providerKind?.trim();
+  if (providerKind && providerKind !== 'all') {
+    params.set('providerKind', providerKind);
+    params.set('provider_kind', providerKind);
+  }
   if (query?.capability && query.capability !== 'all') params.set('capability', query.capability);
   if (query?.status && query.status !== 'all') params.set('status', query.status);
   if (query?.from?.trim()) params.set('from', query.from.trim());

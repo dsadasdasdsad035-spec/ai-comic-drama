@@ -2032,3 +2032,105 @@
 .bp-audit-diff-label {
   color: var(--muted);
 }
+
+/* ==========================================================================
+   多渠道维度：统一渠道语义徽标 & 按渠道调价作用域开关
+   100% 复用 ChatGPT Dark / Light 语义 CSS Token，零硬编码色值
+   ========================================================================== */
+
+.bp-provider-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.bp-provider-badge.is-wildcard {
+  background: var(--bg-2);
+  border-color: var(--line-2);
+  color: var(--muted);
+}
+
+.bp-provider-badge.is-apimart {
+  background: var(--accent-dim);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.bp-provider-badge.is-ark {
+  background: var(--warn-dim);
+  border-color: var(--badge-prop-line);
+  color: var(--warn);
+}
+
+.bp-provider-badge.is-openai {
+  background: var(--ok-dim);
+  border-color: var(--badge-image-line);
+  color: var(--ok);
+}
+
+.bp-provider-badge.is-minimax,
+.bp-provider-badge.is-elevenlabs,
+.bp-provider-badge.is-volc-tts {
+  background: var(--panel-2);
+  border-color: var(--line-2);
+  color: var(--text);
+}
+
+.bp-provider-badge.is-custom {
+  background: var(--bg-2);
+  border-color: var(--line-2);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+}
+
+.bp-provider-empty {
+  display: inline-block;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  user-select: none;
+}
+
+.bp-bulk-scope-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+  transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.bp-bulk-scope-toggle:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.bp-bulk-scope-toggle input {
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bp-bulk-scope-toggle {
+    transition: none;
+  }
+}

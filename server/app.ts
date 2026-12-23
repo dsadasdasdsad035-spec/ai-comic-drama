@@ -4305,23 +4305,21 @@ export function createAppHandler({ root }: { root: string }) {
               res.end(JSON.stringify({ ok: false, message: '视觉模型渠道没有 API Key' }))
               return
             }
-            let vlmBill: ReturnType<typeof guardApimartText> | null = null
-            if (provider.kind === 'apimart') {
-              vlmBill = guardApimartText({
-                provider,
-                req,
-                model: entry.model,
-                body: {
-                  messages: body?.messages || [],
-                  maxTokens: Number(body?.max_tokens) || 1800,
-                  projectId: body?.projectId || body?.project || '',
-                },
-              })
-              if (vlmBill?.error) {
-                res.statusCode = vlmBill.error.status || 402
-                res.end(JSON.stringify({ ok: false, ...vlmBill.error }))
-                return
-              }
+            let vlmBill: ReturnType<typeof guardApimartText> | null = guardApimartText({
+              provider,
+              providerKind: provider.kind || '*',
+              req,
+              model: entry.model,
+              body: {
+                messages: body?.messages || [],
+                maxTokens: Number(body?.max_tokens) || 1800,
+                projectId: body?.projectId || body?.project || '',
+              },
+            })
+            if (vlmBill?.error) {
+              res.statusCode = vlmBill.error.status || 402
+              res.end(JSON.stringify({ ok: false, ...vlmBill.error }))
+              return
             }
             const base = String(provider.baseUrl || '').replace(/\/+$/, '')
             // apimart 必须走它自己的 fetch（代理 + IPv4）
@@ -7570,23 +7568,21 @@ export function createAppHandler({ root }: { root: string }) {
               res.end(JSON.stringify({ ok: false, kind: 'no-key', message: `渠道「${provider.label || provider.kind}」没有 API Key` }))
               return
             }
-            let apimartVisionBill: ReturnType<typeof guardApimartText> | null = null
-            if (provider.kind === 'apimart') {
-              apimartVisionBill = guardApimartText({
-                provider,
-                req,
-                model: entry.model,
-                body: {
-                  prompt,
-                  maxTokens: Number(body.maxTokens) || 1800,
-                  projectId: body.projectId || body.project || '',
-                },
-              })
-              if (apimartVisionBill?.error) {
-                res.statusCode = apimartVisionBill.error.status || 402
-                res.end(JSON.stringify({ ok: false, ...apimartVisionBill.error }))
-                return
-              }
+            let apimartVisionBill: ReturnType<typeof guardApimartText> | null = guardApimartText({
+              provider,
+              providerKind: provider.kind || '*',
+              req,
+              model: entry.model,
+              body: {
+                prompt,
+                maxTokens: Number(body.maxTokens) || 1800,
+                projectId: body.projectId || body.project || '',
+              },
+            })
+            if (apimartVisionBill?.error) {
+              res.statusCode = apimartVisionBill.error.status || 402
+              res.end(JSON.stringify({ ok: false, ...apimartVisionBill.error }))
+              return
             }
             const base = String(provider.baseUrl || 'https://ark.cn-beijing.volces.com/api/v3').replace(/\/+$/, '')
             const messages: { role: string; content: unknown }[] = []
@@ -7816,13 +7812,11 @@ export function createAppHandler({ root }: { root: string }) {
             if (kind === 'elevenlabs') {
               throw new Error('ElevenLabs 渠道不支持文本生成，请换文本模型')
             }
-            if (kind === 'apimart') {
-              apimartBillingCtx = guardApimartText({ provider, req, model, body })
-              if (apimartBillingCtx?.error) {
-                res.statusCode = apimartBillingCtx.error.status || 402
-                res.end(JSON.stringify({ ok: false, ...apimartBillingCtx.error }))
-                return
-              }
+            apimartBillingCtx = guardApimartText({ provider, providerKind: kind || '*', req, model, body })
+            if (apimartBillingCtx?.error) {
+              res.statusCode = apimartBillingCtx.error.status || 402
+              res.end(JSON.stringify({ ok: false, ...apimartBillingCtx.error }))
+              return
             }
             if (toolMode && kind === 'apimart') {
               assertChatToolsObjectParameters(tools, { providerId: provider?.id, providerKind: kind })
@@ -8207,8 +8201,10 @@ export function createAppHandler({ root }: { root: string }) {
             try {
               if (apimartBillingCtx) {
                 finalizeApimartText(apimartBillingCtx, j?.usage, { response: j, headers: r.headers })
+                apimartBillingCtx = null
               }
             } catch (billErr: any) {
+              apimartBillingCtx = null
               res.statusCode = 402
               res.end(JSON.stringify({ ok: false, kind: 'billing', message: billErr?.message || String(billErr) }))
               return
@@ -8496,19 +8492,17 @@ export function createAppHandler({ root }: { root: string }) {
               const doFetch = provider.kind === 'apimart' ? getApimartFetch() : fetch
 
               for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-                let scultaBill: ReturnType<typeof guardApimartText> | null = null
-                if (provider.kind === 'apimart') {
-                  scultaBill = guardApimartText({
-                    provider,
-                    req,
-                    model: entry.model,
-                    body: { messages: convo, projectId: projectName },
-                  })
-                  if (scultaBill?.error) {
-                    res.statusCode = scultaBill.error.status || 402
-                    res.end(JSON.stringify({ ok: false, ...scultaBill.error }))
-                    return
-                  }
+                let scultaBill: ReturnType<typeof guardApimartText> | null = guardApimartText({
+                  provider,
+                  providerKind: provider.kind || '*',
+                  req,
+                  model: entry.model,
+                  body: { messages: convo, projectId: projectName },
+                })
+                if (scultaBill?.error) {
+                  res.statusCode = scultaBill.error.status || 402
+                  res.end(JSON.stringify({ ok: false, ...scultaBill.error }))
+                  return
                 }
                 let r: Response
                 let raw = ''
@@ -8842,18 +8836,16 @@ export function createAppHandler({ root }: { root: string }) {
             if (!entry || !provider) throw new Error('没有可用的文本模型')
             const key = providerKey(provider)
             if (!key) throw new Error('文本模型缺少 API Key')
-            let stockBill: ReturnType<typeof guardApimartText> | null = null
-            if (provider.kind === 'apimart') {
-              stockBill = guardApimartText({
-                provider,
-                req,
-                model: entry.model,
-                body: { prompt: String(text), maxTokens: 64 },
-              })
-              // 未登录或余额不足时抛错，由 translateQuery 优雅降级为不翻译直接搜原词，不阻塞图库搜索
-              if (stockBill?.error) {
-                throw new Error(stockBill.error.message || stockBill.error.code || 'billing_blocked')
-              }
+            let stockBill: ReturnType<typeof guardApimartText> | null = guardApimartText({
+              provider,
+              providerKind: provider.kind || '*',
+              req,
+              model: entry.model,
+              body: { prompt: String(text), maxTokens: 64 },
+            })
+            // 未登录或余额不足时抛错，由 translateQuery 优雅降级为不翻译直接搜原词，不阻塞图库搜索
+            if (stockBill?.error) {
+              throw new Error(stockBill.error.message || stockBill.error.code || 'billing_blocked')
             }
             const base = String(provider.baseUrl || 'https://ark.cn-beijing.volces.com/api/v3').replace(/\/+$/, '')
             const doFetch = provider.kind === 'apimart' ? getApimartFetch() : fetch
@@ -9869,17 +9861,15 @@ export function createAppHandler({ root }: { root: string }) {
               return
             }
             const model = entry.model
-            if (provider.kind === 'apimart') {
-              const guardVision = (billingGuard as any).guardApimartVision
-              apimartAnalyzeBill =
-                typeof guardVision === 'function'
-                  ? guardVision({ provider, req, model, body })
-                  : guardApimartText({ provider, req, model, body })
-              if (apimartAnalyzeBill?.error) {
-                res.statusCode = apimartAnalyzeBill.error.status
-                res.end(JSON.stringify({ ok: false, ...apimartAnalyzeBill.error }))
-                return
-              }
+            const guardVision = (billingGuard as any).guardApimartVision
+            apimartAnalyzeBill =
+              typeof guardVision === 'function'
+                ? guardVision({ provider, providerKind: provider.kind || '*', req, model, body })
+                : guardApimartText({ provider, providerKind: provider.kind || '*', req, model, body })
+            if (apimartAnalyzeBill?.error) {
+              res.statusCode = apimartAnalyzeBill.error.status
+              res.end(JSON.stringify({ ok: false, ...apimartAnalyzeBill.error }))
+              return
             }
             const apiKey = providerKey(provider)
             if (!apiKey) {
@@ -9997,7 +9987,7 @@ export function createAppHandler({ root }: { root: string }) {
             }
 
             if (lines.length > 0) {
-              // 按 (provider, model) 聚合每一句实际走 APIMart 的文本，防止顶层非 APIMart + 单句覆盖 APIMart 绕过计费
+              // 按 (provider, model) 聚合每一句实际走平台托管渠道的文本，覆盖 apimart / minimax / elevenlabs / volc-tts 等全部托管渠道
               const grouped = new Map<string, { provider: any; model: string; texts: string[]; chars: number }>()
               for (let i = 0; i < lines.length; i++) {
                 const t = String(lines[i]?.text || '').trim()
@@ -10009,9 +9999,9 @@ export function createAppHandler({ root }: { root: string }) {
                 }
                 const lineModelKey = String(lines[i]?.modelKey || voiceKey || '').trim()
                 const linePick = pickModel('audio', lineModelKey)
-                if (linePick.provider?.kind === 'apimart') {
+                if (linePick.provider) {
                   const lineModel = linePick.entry?.model || 'gpt-4o-mini-tts'
-                  const gKey = `${linePick.provider.id || 'apimart'}::${lineModel}`
+                  const gKey = `${linePick.provider.id || linePick.provider.kind || 'audio'}::${lineModel}`
                   const cur = grouped.get(gKey) || { provider: linePick.provider, model: lineModel, texts: [], chars: 0 }
                   cur.texts.push(t)
                   cur.chars += t.length
@@ -10021,6 +10011,7 @@ export function createAppHandler({ root }: { root: string }) {
               for (const group of grouped.values()) {
                 const bill = billingGuard.guardApimartAudio({
                   provider: group.provider,
+                  providerKind: group.provider?.kind || '*',
                   req,
                   model: group.model,
                   chars: group.chars,
@@ -10037,10 +10028,11 @@ export function createAppHandler({ root }: { root: string }) {
               }
             } else {
               const voicePick = pickModel('audio', voiceKey)
-              if (voicePick.provider?.kind === 'apimart') {
+              if (voicePick.provider) {
                 const voiceModel = voicePick.entry?.model || 'gpt-4o-mini-tts'
                 const bill = billingGuard.guardApimartAudio({
                   provider: voicePick.provider,
+                  providerKind: voicePick.provider?.kind || '*',
                   req,
                   model: voiceModel,
                   chars: text.length,
@@ -10191,9 +10183,10 @@ export function createAppHandler({ root }: { root: string }) {
             const timelineTexts = cues.map((c: any) => String(c?.text || '').trim()).filter(Boolean)
             const timelineChars = Math.max(1, timelineTexts.reduce((sum: number, s: string) => sum + s.length, 0))
             let apimartTimelineBill: any = null
-            if (provPick.provider?.kind === 'apimart') {
+            if (provPick.provider) {
               apimartTimelineBill = billingGuard.guardApimartAudio({
                 provider: provPick.provider,
+                providerKind: provPick.provider.kind || '*',
                 req,
                 model: provPick.entry?.model || 'gpt-4o-mini-tts',
                 chars: timelineChars,
@@ -10446,6 +10439,7 @@ export function createAppHandler({ root }: { root: string }) {
             const sampleProject = String(body.project || '').trim()
             let apimartMusicBill = billingGuard.guardApimartMusic({
               provider,
+              providerKind: provider?.kind || '*',
               req,
               model: model || 'flowmusic',
               count: 1,
@@ -11163,10 +11157,12 @@ export function createAppHandler({ root }: { root: string }) {
                       : 'first'
               const apimartVidBill = guardApimartVideo({
                 provider,
+                providerKind: provider?.kind || 'apimart',
                 req,
                 model,
                 seconds,
                 res: String(resolution || '480p').includes('720') ? '720p' : '480p',
+                projectId: String(body.project || body.projectName || '').trim(),
               })
               if (apimartVidBill?.error) {
                 res.statusCode = apimartVidBill.error.status || 402
@@ -11377,8 +11373,23 @@ export function createAppHandler({ root }: { root: string }) {
             }
 
             const mode = videoRefMode ? 'video' : refMode ? 'ref' : 'first'
+            const arkVidBill = guardApimartVideo({
+              provider,
+              providerKind: provider?.kind || 'ark',
+              req,
+              model,
+              seconds,
+              res: String(resolution || '480p').includes('720') ? '720p' : '480p',
+              projectId: String(body.project || body.projectName || '').trim(),
+            })
+            if (arkVidBill?.error) {
+              res.statusCode = arkVidBill.error.status || 402
+              res.end(JSON.stringify({ ok: false, ...arkVidBill.error }))
+              return
+            }
             // dryRun：只回显将要提交的请求体，不真的出片（调试 / 验证用）
             if (body.dryRun) {
+              releaseApimartHold(arkVidBill || undefined)
               res.end(
                 JSON.stringify({
                   ok: true,
@@ -11423,7 +11434,11 @@ export function createAppHandler({ root }: { root: string }) {
                   taskId,
                   prompt: finalPrompt,
                 })
+                if (arkVidBill && !arkVidBill.skipBilling) {
+                  finalizeApimartVideo(arkVidBill, { taskData: done })
+                }
               } catch (e) {
+                releaseApimartHold(arkVidBill || undefined, 'video_failed')
                 const raw = String((e as Error)?.message || e)
                 // 方舟的 Key 会过期/被删，但设置页里仍显示「已配置」。
                 // 直接把上游原话抛给用户，他看不出该怎么处理，所以补一句可操作的出路。
@@ -11613,7 +11628,14 @@ export function createAppHandler({ root }: { root: string }) {
               return
             }
 
-            const apimartImgBill = guardApimartImage({ provider: imgProvider, req, model, n })
+            const apimartImgBill = guardApimartImage({
+              provider: imgProvider,
+              providerKind: imgProvider?.kind || 'apimart',
+              req,
+              model,
+              n,
+              projectId: mediaProject,
+            })
             if (apimartImgBill?.error) {
               res.statusCode = apimartImgBill.error.status || 402
               res.end(JSON.stringify({ ok: false, ...apimartImgBill.error }))
@@ -11816,114 +11838,158 @@ export function createAppHandler({ root }: { root: string }) {
             }
           }
 
-          const settled = await Promise.allSettled(
-            Array.from({ length: n }, () => callArk(payload)),
-          )
-          if (routeAbort.signal.aborted) {
-            if (!res.writableEnded) {
-              res.statusCode = 499
-              res.end(JSON.stringify({ ok: false, message: '请求已取消', kind: 'aborted' }))
-            }
+          let otherImgBill: ReturnType<typeof guardApimartImage> | null = guardApimartImage({
+            provider: imgProvider,
+            providerKind: kind || '*',
+            req,
+            model,
+            n,
+            projectId: mediaProject,
+          })
+          if (otherImgBill?.error) {
+            res.statusCode = otherImgBill.error.status || 402
+            res.end(JSON.stringify({ ok: false, ...otherImgBill.error }))
             return
           }
-          const fulfilled = settled.filter(
-            (s): s is PromiseFulfilledResult<any> => s.status === 'fulfilled',
-          )
-          const timedOut = settled.filter(
-            (s) => s.status === 'rejected' && (s.reason as Error & { kind?: string })?.kind === 'timeout',
-          ).length
-          const failed = settled.length - fulfilled.length - timedOut
 
-          if (fulfilled.length === 0) {
-            const first = settled.find((s) => s.status === 'rejected') as
-              | PromiseRejectedResult
-              | undefined
-            const e = first?.reason as (Error & { kind?: string; status?: number }) | undefined
-            res.statusCode = timedOut > 0 ? 504 : e?.status || 500
+          try {
+            const settled = await Promise.allSettled(
+              Array.from({ length: n }, () => callArk(payload)),
+            )
+            if (routeAbort.signal.aborted) {
+              releaseApimartHold(otherImgBill || undefined, 'client_aborted')
+              otherImgBill = null
+              if (!res.writableEnded) {
+                res.statusCode = 499
+                res.end(JSON.stringify({ ok: false, message: '请求已取消', kind: 'aborted' }))
+              }
+              return
+            }
+            const fulfilled = settled.filter(
+              (s): s is PromiseFulfilledResult<any> => s.status === 'fulfilled',
+            )
+            const timedOut = settled.filter(
+              (s) => s.status === 'rejected' && (s.reason as Error & { kind?: string })?.kind === 'timeout',
+            ).length
+            const failed = settled.length - fulfilled.length - timedOut
+
+            if (fulfilled.length === 0) {
+              releaseApimartHold(otherImgBill || undefined, 'image_failed')
+              otherImgBill = null
+              const first = settled.find((s) => s.status === 'rejected') as
+                | PromiseRejectedResult
+                | undefined
+              const e = first?.reason as (Error & { kind?: string; status?: number }) | undefined
+              res.statusCode = timedOut > 0 ? 504 : e?.status || 500
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  message: timedOut > 0 ? '生成超时，可重试' : e?.message || '生成失败，可重试',
+                  kind: timedOut > 0 ? 'timeout' : e?.kind ?? 'api',
+                  timedOut,
+                }),
+              )
+              return
+            }
+
+            const items: any[] = fulfilled
+              .flatMap((s) => s.value?.data ?? [])
+              .filter((it: any) => it?.url || it?.b64_json)
+            if (items.length === 0) {
+              releaseApimartHold(otherImgBill || undefined, 'image_empty')
+              otherImgBill = null
+              res.statusCode = 502
+              res.end(JSON.stringify({ ok: false, message: '接口未返回图片', kind: 'api' }))
+              return
+            }
+
+            fs.mkdirSync(outDir, { recursive: true })
+            const urls: string[] = []
+
+            let downloadFailed = 0
+            for (const item of items) {
+              let ext = 'png'
+              let bytes: Buffer
+              if (item.url) {
+                const lt = linkedTimeout(routeAbort.signal, SEEDREAM_DOWNLOAD_TIMEOUT_MS)
+                try {
+                  const ir = await fetch(item.url, { signal: lt.signal })
+                  if (!ir.ok) throw new Error(`下载生成的图片失败 HTTP ${ir.status}`)
+                  const ct = ir.headers.get('content-type') || ''
+                  ext =
+                    ct.includes('jpeg') || ct.includes('jpg') ? 'jpg' : ct.includes('webp') ? 'webp' : 'png'
+                  bytes = Buffer.from(await ir.arrayBuffer())
+                } catch {
+                  downloadFailed++
+                  continue
+                } finally {
+                  lt.dispose()
+                }
+              } else {
+                bytes = Buffer.from(item.b64_json, 'base64')
+              }
+              if (mediaProject) {
+                // 角色三视图 / 场景道具设定图：跟随项目目录
+                const saved = saveProjectImage(
+                  root,
+                  mediaProject,
+                  bytes,
+                  ext,
+                  cap === 'view' ? 'char' : 'design',
+                )
+                urls.push(saved.url)
+              } else {
+                const name = `shot-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${ext}`
+                fs.writeFileSync(path.join(outDir, name), bytes)
+                urls.push(`/generated/${name}`)
+              }
+            }
+
+            if (urls.length === 0) {
+              releaseApimartHold(otherImgBill || undefined, 'image_download_failed')
+              otherImgBill = null
+              res.statusCode = 502
+              res.end(JSON.stringify({ ok: false, message: '候选图片下载失败，请重试', kind: 'download' }))
+              return
+            }
+            try {
+              if (otherImgBill && !otherImgBill.skipBilling) {
+                finalizeApimartImage(otherImgBill, {
+                  produced: Math.max(1, urls.length),
+                  taskDatas: fulfilled.map((s) => s.value),
+                })
+                otherImgBill = null
+              }
+            } catch (billErr: any) {
+              otherImgBill = null
+              res.statusCode = 402
+              res.end(JSON.stringify({ ok: false, kind: 'billing', message: billErr?.message || String(billErr) }))
+              return
+            }
+            const warnings = [
+              timedOut ? `${timedOut} 个候选超时` : '',
+              failed ? `${failed} 个候选失败` : '',
+              downloadFailed ? `${downloadFailed} 张候选下载失败` : '',
+            ].filter(Boolean)
             res.end(
               JSON.stringify({
-                ok: false,
-                message: timedOut > 0 ? '生成超时，可重试' : e?.message || '生成失败，可重试',
-                kind: timedOut > 0 ? 'timeout' : e?.kind ?? 'api',
-                timedOut,
+                ok: true,
+                urls,
+                url: urls[0],
+                size,
+                model,
+                provider: imgProvider?.label || kind,
+                ...(warnings.length ? { warning: warnings.join('，') + '，已使用成功结果', timedOut, failed } : {}),
+                elapsed: Date.now() - t0,
               }),
             )
-            return
-          }
-
-          const items: any[] = fulfilled
-            .flatMap((s) => s.value?.data ?? [])
-            .filter((it: any) => it?.url || it?.b64_json)
-          if (items.length === 0) {
-            res.statusCode = 502
-            res.end(JSON.stringify({ ok: false, message: '接口未返回图片', kind: 'api' }))
-            return
-          }
-
-          fs.mkdirSync(outDir, { recursive: true })
-          const urls: string[] = []
-
-          let downloadFailed = 0
-          for (const item of items) {
-            let ext = 'png'
-            let bytes: Buffer
-            if (item.url) {
-              const lt = linkedTimeout(routeAbort.signal, SEEDREAM_DOWNLOAD_TIMEOUT_MS)
-              try {
-                const ir = await fetch(item.url, { signal: lt.signal })
-                if (!ir.ok) throw new Error(`下载生成的图片失败 HTTP ${ir.status}`)
-                const ct = ir.headers.get('content-type') || ''
-                ext =
-                  ct.includes('jpeg') || ct.includes('jpg') ? 'jpg' : ct.includes('webp') ? 'webp' : 'png'
-                bytes = Buffer.from(await ir.arrayBuffer())
-              } catch {
-                downloadFailed++
-                continue
-              } finally {
-                lt.dispose()
-              }
-            } else {
-              bytes = Buffer.from(item.b64_json, 'base64')
+          } catch (otherImgErr) {
+            if (otherImgBill) {
+              releaseApimartHold(otherImgBill, 'image_exception')
+              otherImgBill = null
             }
-            if (mediaProject) {
-              // 角色三视图 / 场景道具设定图：跟随项目目录
-              const saved = saveProjectImage(
-                root,
-                mediaProject,
-                bytes,
-                ext,
-                cap === 'view' ? 'char' : 'design',
-              )
-              urls.push(saved.url)
-            } else {
-              const name = `shot-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${ext}`
-              fs.writeFileSync(path.join(outDir, name), bytes)
-              urls.push(`/generated/${name}`)
-            }
+            throw otherImgErr
           }
-
-          if (urls.length === 0) {
-            res.statusCode = 502
-            res.end(JSON.stringify({ ok: false, message: '候选图片下载失败，请重试', kind: 'download' }))
-            return
-          }
-          const warnings = [
-            timedOut ? `${timedOut} 个候选超时` : '',
-            failed ? `${failed} 个候选失败` : '',
-            downloadFailed ? `${downloadFailed} 张候选下载失败` : '',
-          ].filter(Boolean)
-          res.end(
-            JSON.stringify({
-              ok: true,
-              urls,
-              url: urls[0],
-              size,
-              model,
-              provider: imgProvider?.label || kind,
-              ...(warnings.length ? { warning: warnings.join('，') + '，已使用成功结果', timedOut, failed } : {}),
-              elapsed: Date.now() - t0,
-            }),
-          )
         } catch (e) {
           if (res.writableEnded || res.destroyed) return
           const err = e as Error & { kind?: string; status?: number }

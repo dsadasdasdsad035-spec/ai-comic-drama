@@ -286,7 +286,8 @@ export async function handleBillingHttp(req, res, url, readJson, appRoot) {
       const q = new URL(req.url || '', 'http://x')
       const limit = Math.min(100, Math.max(1, Number(q.searchParams.get('limit')) || 50))
       const offset = Math.max(0, Number(q.searchParams.get('offset')) || 0)
-      json(res, 200, { ok: true, entries: listLedger(s.userId, limit, offset) })
+      const providerKind = q.searchParams.get('providerKind') || q.searchParams.get('provider_kind') || ''
+      json(res, 200, { ok: true, entries: listLedger(s.userId, limit, offset, { providerKind }) })
       return true
     }
 
