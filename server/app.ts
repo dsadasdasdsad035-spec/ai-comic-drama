@@ -286,6 +286,8 @@ import {
 // @ts-ignore 宿主导块 .mjs
 import { compileScultaModel, extractScultaCodeBlock, getScultaSpecText, getScultaStatus } from './sculta.mjs'
 // @ts-ignore 宿主导块 .mjs
+import { createDepthCaptureJob, deleteDepthCaptureJob, getDepthCaptureConfig, getDepthCaptureJob, listDepthCaptureJobs, parseMultipartFormData } from './depth-capture.mjs'
+// @ts-ignore 宿主导块 .mjs
 import { ingestShot3dReference } from './shot3d-ingest.mjs'
 import {
   ensureAgentJob,
@@ -8377,6 +8379,124 @@ export function createAppHandler({ root }: { root: string }) {
           } catch (e: any) {
             res.statusCode = 400
             res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+
+        // ---- 素材深度捕捉（Gradio Video Depth Anything） ----
+        if (url.startsWith('/api/depth-capture/')) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          const tail = url.slice('/api/depth-capture/'.length).replace(/\/+$/, '')
+          const sp = new URL(req.url || '', 'http://x').searchParams
+          try {
+            if (tail === 'config') {
+              if (req.method !== 'GET') {
+                res.statusCode = 405
+                res.end(JSON.stringify({ ok: false, message: '只支持 GET' }))
+                return
+              }
+              const probeRaw = sp.get('probe')
+              const probe = probeRaw === '1' || probeRaw === 'true'
+              const gradioUrl = sp.get('gradioUrl') || ''
+              const config = await getDepthCaptureConfig({ probe, gradioUrl })
+              res.end(JSON.stringify({ ok: true, ...config }))
+              return
+            }
+
+            if (tail === 'jobs') {
+              if (req.method === 'GET') {
+                const projectId = sp.get('projectId') || ''
+                const jobs = listDepthCaptureJobs(root, { projectId })
+                res.end(JSON.stringify({ ok: true, jobs }))
+                return
+              }
+              if (req.method === 'POST') {
+                const contentType = String(req.headers['content-type'] || '')
+                let payload: Record<string, any> = {}
+                if (contentType.toLowerCase().includes('multipart/form-data')) {
+                  const rawBuf = await readBody(req, 210 * 1024 * 1024)
+                  const { fields, files } = parseMultipartFormData(rawBuf, contentType)
+                  let parsedParams: Record<string, any> = {}
+                  if (fields.params) {
+                    try {
+                      const p = JSON.parse(fields.params)
+                      if (p && typeof p === 'object') parsedParams = p
+                    } catch {
+                      throw new Error('params 字段不是合法 JSON')
+                    }
+                  }
+                  const pickedFile =
+                    files.find((f: any) => f.fieldName === 'video' || f.fieldName === 'file') || files[0]
+                  payload = {
+                    ...parsedParams,
+                    ...fields,
+                    params: parsedParams,
+                    ...(pickedFile
+                      ? {
+                          videoBuffer: pickedFile.buffer,
+                          fileName: fields.fileName || fields.filename || pickedFile.fileName,
+                          mimeType: pickedFile.mimeType,
+                        }
+                      : {}),
+                  }
+                } else {
+                  payload = (await readJson(req, 280 * 1024 * 1024)) || {}
+                }
+                const job = await createDepthCaptureJob(root, payload)
+                res.statusCode = 201
+                res.end(JSON.stringify({ ok: true, job }))
+                return
+              }
+              res.statusCode = 405
+              res.end(JSON.stringify({ ok: false, message: '只支持 GET / POST' }))
+              return
+            }
+
+            if (tail.startsWith('jobs/')) {
+              const rawId = tail.slice('jobs/'.length)
+              if (!rawId || rawId.includes('/')) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: '未知的深度捕捉接口' }))
+                return
+              }
+              const jobId = decodeURIComponent(rawId)
+              if (req.method === 'GET') {
+                const job = getDepthCaptureJob(root, jobId)
+                if (!job) {
+                  res.statusCode = 404
+                  res.end(JSON.stringify({ ok: false, message: '作业不存在' }))
+                  return
+                }
+                res.end(JSON.stringify({ ok: true, job }))
+                return
+              }
+              if (req.method === 'DELETE') {
+                const deleteFiles = sp.get('deleteFiles') === '1' || sp.get('deleteFiles') === 'true'
+                const removed = deleteDepthCaptureJob(root, jobId, { deleteFiles })
+                if (!removed) {
+                  res.statusCode = 404
+                  res.end(JSON.stringify({ ok: false, message: '作业不存在' }))
+                  return
+                }
+                res.end(JSON.stringify({ ok: true, deleted: true, id: jobId, job: removed }))
+                return
+              }
+              res.statusCode = 405
+              res.end(JSON.stringify({ ok: false, message: '只支持 GET / DELETE' }))
+              return
+            }
+
+            res.statusCode = 404
+            res.end(JSON.stringify({ ok: false, message: '未知的深度捕捉接口' }))
+          } catch (e: any) {
+            res.statusCode = Number(e?.status) || 400
+            res.end(
+              JSON.stringify({
+                ok: false,
+                message: e?.message || String(e),
+                ...(e?.code ? { code: e.code } : {}),
+              }),
+            )
           }
           return
         }

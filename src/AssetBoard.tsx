@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Layers } from 'lucide-react'
 import {
   generateImage,
   getProject,
@@ -47,6 +48,7 @@ import { MATERIAL_TAB_CHARACTER_KEY } from './shell/route'
 import PromptLensTab from './promptLens/PromptLensTab'
 import HotspotTab from './hotspot/HotspotTab'
 import VoiceLibraryTab from './voices/VoiceLibraryTab'
+import DepthCapturePanel, { type DepthCaptureProjectVideo } from './assets/DepthCapturePanel'
 
 const LazyMaterial3dStudio = lazy(() => import('./material3d/Material3dStudio'))
 
@@ -58,6 +60,7 @@ type MaterialTab =
   | 'prompt-lens'
   | 'hotspot'
   | 'voices'
+  | 'depth'
 
 function readInitialMaterialTab(): MaterialTab {
   try {
@@ -625,6 +628,38 @@ export default function AssetBoard({
       ).length,
     [project?.assets],
   )
+  const projectVideos = useMemo<DepthCaptureProjectVideo[]>(() => {
+    const seen = new Set<string>()
+    const list: DepthCaptureProjectVideo[] = []
+    for (let i = 0; i < (project?.assets || []).length; i += 1) {
+      const a = project!.assets![i]
+      const url = String(a.url || '').trim()
+      if (!url || seen.has(url)) continue
+      if (assetMediaType(String(a.kind) as AssetKind, url) !== 'video') continue
+      seen.add(url)
+      list.push({
+        id: `asset-${i}-${url}`,
+        title: a.title?.trim() || url.split('/').pop() || '项目视频',
+        url,
+        source: 'asset',
+        note: a.note,
+      })
+    }
+    for (const s of project?.shots || []) {
+      const url = String(s.clip || '').trim()
+      if (!url || seen.has(url)) continue
+      seen.add(url)
+      const shotLabel = s.no ? `镜头 ${s.no}` : `镜头 ${s.id}`
+      const brief = s.desc?.trim() ? ` · ${s.desc.trim().slice(0, 18)}` : ''
+      list.push({
+        id: `shot-${s.id}`,
+        title: `${shotLabel}${brief}`,
+        url,
+        source: 'shot',
+      })
+    }
+    return list
+  }, [project?.assets, project?.shots])
   const [studio3dCount, setStudio3dCount] = useState(0)
   /**
    * 提示词案例：条数来自案例 Tab 的回报（全局库，不随项目变）。
@@ -639,7 +674,7 @@ export default function AssetBoard({
   const shown = useMemo(
     () =>
       tab === 'video' || tab === 'character' || tab === 'studio3d' ||
-      tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices'
+      tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'depth'
         ? []
         : designs.filter((d) => d.kind === tab),
     [designs, tab],
@@ -649,7 +684,7 @@ export default function AssetBoard({
     designListMatch,
     BOARD_LIST_PAGE_SIZE,
     tab === 'character' || tab === 'video' || tab === 'studio3d' ||
-    tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' ? 'scene' : tab,
+    tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'depth' ? 'scene' : tab,
   )
   const sceneCount = designs.filter((d) => d.kind === 'scene').length
   const propCount = designs.filter((d) => d.kind === 'prop').length
@@ -683,13 +718,17 @@ export default function AssetBoard({
                 ? projectName
                   ? `场景三维 ${studio3dCount} 个`
                   : '场景三维 · 先选择项目'
+              : tab === 'depth'
+                ? projectVideos.length > 0
+                  ? `深度捕捉 · ${projectVideos.length} 条项目视频可选`
+                  : '深度捕捉 · 输入 MP4 生成深度动作视频'
               : projectName
                 ? `场景 ${sceneCount} · 道具 ${propCount} · 项目级设定`
                 : '先选择项目'}
           </span>
         }
         settings={
-          lexiconOpen || tab === 'video' || tab === 'studio3d' || tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' ? null : tab === 'character' ? (
+          lexiconOpen || tab === 'video' || tab === 'studio3d' || tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'depth' ? null : tab === 'character' ? (
             <>
               <StageModelSelect
                 stage={'character' as Stage}
@@ -752,7 +791,7 @@ export default function AssetBoard({
                 </button>
               ) : null}
             </>
-          ) : tab === 'video' ? (
+          ) : tab === 'depth' ? null : tab === 'video' ? (
             <button
               type="button"
               className="btn primary"
@@ -886,6 +925,19 @@ export default function AssetBoard({
         >
           音色库
         </button>
+        <button
+          type="button"
+          className={!lexiconOpen && tab === 'depth' ? 'on' : ''}
+          data-depth-capture-tab
+          onClick={() => {
+            setLexiconOpen(false)
+            setTab('depth')
+          }}
+          title="深度捕捉：基于 Depth Anything V2 / Gradio，输入 MP4 生成深度动作视频"
+        >
+          <Layers size={14} aria-hidden="true" />
+          深度捕捉
+        </button>
         <span className="asset-tabs-hint">
           {lexiconOpen
             ? '镜头语言：运镜参照与白模 · 浏览器编排请用「场景三维」Tab；成片 MP4 用创意 Blender 三维专家'
@@ -901,6 +953,8 @@ export default function AssetBoard({
                 ? '热点发现：基于 MediaCrawler 抓取多平台热门视频与文案'
               : tab === 'voices'
                 ? '音色库：项目固定音色样本，供角色卡与画布音频生成共用'
+              : tab === 'depth'
+                ? '深度捕捉：上传 MP4 或选用项目视频，生成深度动作视频并双屏对比'
               : `${withImage} 张有图 · ${designs.filter((d) => onCanvasDesignIds.has(d.id)).length} 张已在画布`}
         </span>
       </div>
@@ -942,6 +996,12 @@ export default function AssetBoard({
         <HotspotTab projectName={projectName} toast={toast} />
       ) : tab === 'voices' ? (
         <VoiceLibraryTab projectName={projectName} toast={toast} />
+      ) : tab === 'depth' ? (
+        <DepthCapturePanel
+          projectName={projectName}
+          projectVideos={projectVideos}
+          toast={toast}
+        />
       ) : tab === 'studio3d' ? (
         <Suspense fallback={<div className="char-empty-board">正在加载三维引擎…</div>}>
           <LazyMaterial3dStudio
