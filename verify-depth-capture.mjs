@@ -23,6 +23,7 @@ import {
   LOCAL_DEPTH_GRADIO_URL,
   DepthCaptureError,
   _resetDepthCaptureCacheForTest,
+  buildGradioInferenceParams,
   extractGradioVideoOutputs,
   formatGradioSseError,
   getDepthCaptureConfig,
@@ -58,7 +59,7 @@ function logStep(name) {
             label: 'max process length',
             parameter_name: 'max_len',
             parameter_has_default: true,
-            parameter_default: 500,
+            parameter_default: 0,
             type: { type: 'number' },
             python_type: { type: 'float' },
             component: 'Slider',
@@ -67,7 +68,7 @@ function logStep(name) {
             label: 'target FPS',
             parameter_name: 'target_fps',
             parameter_has_default: true,
-            parameter_default: 15,
+            parameter_default: -1,
             type: { type: 'number' },
             python_type: { type: 'float' },
             component: 'Slider',
@@ -108,10 +109,22 @@ function logStep(name) {
   assert.equal(parsed.returns.length, 2)
   assert.equal(parsed.returns[1].label, 'Generated Depth Video')
 
-  // 默认参数与 camelCase 兼容
+  // 默认参数（max_len=0 不截断、target_fps=-1 跟随原帧率）与 camelCase 兼容
   assert.deepEqual(normalizeDepthParams({}), {
-    max_len: 500,
-    target_fps: 15,
+    max_len: 0,
+    target_fps: -1,
+    max_res: 1280,
+    grayscale: false,
+  })
+  assert.deepEqual(normalizeDepthParams({ max_len: 0, target_fps: -1 }), {
+    max_len: 0,
+    target_fps: -1,
+    max_res: 1280,
+    grayscale: false,
+  })
+  assert.deepEqual(normalizeDepthParams({ maxLen: '-1', targetFps: 0 }), {
+    max_len: -1,
+    target_fps: 0,
     max_res: 1280,
     grayscale: false,
   })
@@ -119,10 +132,22 @@ function logStep(name) {
     normalizeDepthParams({ maxLen: '300', targetFps: -1, maxRes: 720, grayscale: 'true' }),
     { max_len: 300, target_fps: -1, max_res: 720, grayscale: true },
   )
-  assert.throws(() => normalizeDepthParams({ max_len: 2000 }), DepthCaptureError)
-  assert.throws(() => normalizeDepthParams({ target_fps: 60 }), DepthCaptureError)
+  assert.throws(() => normalizeDepthParams({ max_len: -2 }), DepthCaptureError)
+  assert.throws(() => normalizeDepthParams({ max_len: 200000 }), DepthCaptureError)
+  assert.throws(() => normalizeDepthParams({ target_fps: -2 }), DepthCaptureError)
+  assert.throws(() => normalizeDepthParams({ target_fps: 200 }), DepthCaptureError)
   assert.throws(() => normalizeDepthParams({ max_res: 240 }), DepthCaptureError)
   assert.throws(() => normalizeDepthParams({ grayscale: 'maybe' }), DepthCaptureError)
+
+  // 本地 Gradio 原样透传 max_len=0 / target_fps=-1；远程 HF Space 映射为 -1 兼容不截断
+  assert.deepEqual(
+    buildGradioInferenceParams(LOCAL_DEPTH_GRADIO_URL, normalizeDepthParams({})),
+    { max_len: 0, target_fps: -1, max_res: 1280, grayscale: false },
+  )
+  assert.deepEqual(
+    buildGradioInferenceParams(DEFAULT_DEPTH_GRADIO_URL, normalizeDepthParams({})),
+    { max_len: -1, target_fps: -1, max_res: 1280, grayscale: false },
+  )
 
   // 文件 URL 解析（绝对 URL、相对 /gradio_api/file=、仅 path）
   const base = 'https://example.hf.space'
@@ -205,8 +230,8 @@ const mockGradio = http.createServer(async (req, res) => {
           '/infer_video_depth': {
             parameters: [
               { label: 'Input Video', parameter_name: 'input_video', component: 'Video', type: { title: 'VideoData' } },
-              { label: 'max process length', parameter_name: 'max_len', parameter_has_default: true, parameter_default: 500, component: 'Slider', type: { type: 'number' } },
-              { label: 'target FPS', parameter_name: 'target_fps', parameter_has_default: true, parameter_default: 15, component: 'Slider', type: { type: 'number' } },
+              { label: 'max process length', parameter_name: 'max_len', parameter_has_default: true, parameter_default: 0, component: 'Slider', type: { type: 'number' } },
+              { label: 'target FPS', parameter_name: 'target_fps', parameter_has_default: true, parameter_default: -1, component: 'Slider', type: { type: 'number' } },
               { label: 'max side resolution', parameter_name: 'max_res', parameter_has_default: true, parameter_default: 1280, component: 'Slider', type: { type: 'number' } },
               { label: 'grayscale', parameter_name: 'grayscale', parameter_has_default: true, parameter_default: false, component: 'Checkbox', type: { type: 'boolean' } },
             ],
@@ -339,9 +364,12 @@ try {
     assert.equal(r1.status, 200)
     const d1 = await r1.json()
     assert.equal(d1.ok, true)
-    assert.equal(d1.gradioUrl, DEFAULT_DEPTH_GRADIO_URL)
+    assert.equal(d1.defaultGradioUrl, DEFAULT_DEPTH_GRADIO_URL)
+    assert.equal(d1.gradioUrl, d1.localOnline ? LOCAL_DEPTH_GRADIO_URL : DEFAULT_DEPTH_GRADIO_URL)
     assert.equal(d1.endpoint, '/infer_video_depth')
-    assert.deepEqual(d1.defaults, { max_len: 500, target_fps: 15, max_res: 1280, grayscale: false })
+    assert.deepEqual(d1.defaults, { max_len: 0, target_fps: -1, max_res: 1280, grayscale: false })
+    assert.ok(d1.limits.max_len.min <= 0, 'limits.max_len.min 应允许 0 或 -1')
+    assert.ok(d1.limits.target_fps.min <= -1, 'limits.target_fps.min 应允许 -1')
 
     const r2 = await fetch(
       `${appBase}/api/depth-capture/config?probe=1&gradioUrl=${encodeURIComponent(mockGradioUrl)}`,
@@ -520,6 +548,9 @@ try {
     job3 = await pollJob(appBase, created.job.id)
     assert.equal(job3.status, 'failed')
     assert.ok(String(job3.error || '').includes('ZeroGPU quota exceeded for test'))
+    // 缺省参数发往本地 Gradio 时应原样透传 max_len=0 与 target_fps=-1，不被钳制回旧默认值
+    assert.deepEqual(job3.params, { max_len: 0, target_fps: -1, max_res: 1280, grayscale: false })
+    assert.deepEqual(mockState.lastCallPayload.data.slice(1), [0, -1, 1280, false])
 
     // 额外校验 event: log + event: error (data: null) 透出真实错误，而非笼统 null
     mockState.nextEventMode = 'error_null_with_log'

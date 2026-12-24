@@ -29,8 +29,8 @@ export const LOCAL_DEPTH_GRADIO_URL = 'http://127.0.0.1:7869'
 export const DEPTH_GRADIO_ENDPOINT = '/infer_video_depth'
 
 export const DEPTH_PARAM_LIMITS = {
-  max_len: { min: -1, max: 1000, default: 500 },
-  target_fps: { min: -1, max: 30, default: 15 },
+  max_len: { min: -1, max: 100000, default: 0 },
+  target_fps: { min: -1, max: 120, default: -1 },
   max_res: { min: 480, max: 1920, default: 1280 },
   grayscale: { default: false },
 }
@@ -919,8 +919,33 @@ async function uploadToGradio(gradioUrl, filePath, fileName, mimeType, hfToken, 
   return remotePath
 }
 
+/**
+ * 组装发送给目标 Gradio 的最终推理参数：
+ * - 本地 Gradio（loopback）：原样透传 max_len=0 与 target_fps=-1，不被钳制回旧默认值；
+ * - 远程 HF Space：兼容官方 Video-Depth-Anything 约定（-1 表示不限制帧数/跟随原帧率，正数落在远端 Slider 范围）。
+ */
+export function buildGradioInferenceParams(gradioUrl, params) {
+  if (isLoopbackUrl(gradioUrl)) {
+    return {
+      max_len: params.max_len,
+      target_fps: params.target_fps,
+      max_res: params.max_res,
+      grayscale: params.grayscale,
+    }
+  }
+  const remoteMaxLen = params.max_len <= 0 ? -1 : Math.min(1000, params.max_len)
+  const remoteTargetFps = params.target_fps <= 0 ? -1 : Math.min(30, params.target_fps)
+  return {
+    max_len: remoteMaxLen,
+    target_fps: remoteTargetFps,
+    max_res: params.max_res,
+    grayscale: params.grayscale,
+  }
+}
+
 async function startGradioInference(gradioUrl, remotePath, fileName, mimeType, params, hfToken, fetchFn, signal) {
   const callUrl = `${gradioUrl}/gradio_api/call${DEPTH_GRADIO_ENDPOINT}`
+  const effectiveParams = buildGradioInferenceParams(gradioUrl, params)
   // 严格对齐真实 Space `/gradio_api/info` 的 5 个入参顺序：
   // [input_video (VideoData), max_len, target_fps, max_res, grayscale]
   const payload = {
@@ -934,10 +959,10 @@ async function startGradioInference(gradioUrl, remotePath, fileName, mimeType, p
         },
         subtitles: null,
       },
-      params.max_len,
-      params.target_fps,
-      params.max_res,
-      params.grayscale,
+      effectiveParams.max_len,
+      effectiveParams.target_fps,
+      effectiveParams.max_res,
+      effectiveParams.grayscale,
     ],
   }
 

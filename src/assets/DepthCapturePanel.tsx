@@ -254,8 +254,8 @@ function normalizeJob(raw: Record<string, unknown>): DepthCaptureJob {
             ? raw.size
             : undefined,
     gradioUrl: String(raw.gradioUrl || raw.gradio_url || params.gradioUrl || '').trim() || undefined,
-    maxLen: typeof maxLenVal === 'number' ? maxLenVal : Number.isFinite(Number(maxLenVal)) && maxLenVal !== '' && maxLenVal !== undefined ? Number(maxLenVal) : undefined,
-    targetFps: typeof targetFpsVal === 'number' ? targetFpsVal : Number.isFinite(Number(targetFpsVal)) && targetFpsVal !== '' && targetFpsVal !== undefined ? Number(targetFpsVal) : undefined,
+    maxLen: typeof maxLenVal === 'number' ? maxLenVal : maxLenVal !== '' && maxLenVal !== undefined && maxLenVal !== null && Number.isFinite(Number(maxLenVal)) ? Number(maxLenVal) : undefined,
+    targetFps: typeof targetFpsVal === 'number' ? targetFpsVal : targetFpsVal !== '' && targetFpsVal !== undefined && targetFpsVal !== null && Number.isFinite(Number(targetFpsVal)) ? Number(targetFpsVal) : undefined,
     grayscale: typeof grayscaleVal === 'boolean' ? grayscaleVal : grayscaleVal === 'true' ? true : grayscaleVal === 'false' ? false : undefined,
   }
 }
@@ -367,7 +367,7 @@ export default function DepthCapturePanel({
   const [configLoading, setConfigLoading] = useState(true)
   const [configOpen, setConfigOpen] = useState(false)
   const [gradioUrlInput, setGradioUrlInput] = useState('')
-  const [maxLen, setMaxLen] = useState(128)
+  const [maxLen, setMaxLen] = useState(0)
   const [targetFps, setTargetFps] = useState(-1)
   const [grayscale, setGrayscale] = useState(false)
 
@@ -608,7 +608,8 @@ export default function DepthCapturePanel({
       return
     }
 
-    const safeMaxLen = Math.max(-1, Math.min(1000, Math.round(Number(maxLen) || 128)))
+    const rawMaxLen = Number(maxLen)
+    const safeMaxLen = Number.isFinite(rawMaxLen) ? Math.max(0, Math.min(1000, Math.round(rawMaxLen))) : 0
     const rawFps = Number(targetFps)
     const safeTargetFps = Number.isFinite(rawFps) ? Math.max(-1, Math.min(30, rawFps)) : -1
     const cleanTitle =
@@ -858,18 +859,23 @@ export default function DepthCapturePanel({
             <label className="dc-field">
               <span className="dc-field-label">
                 最大帧数 (maxLen)
-                <span className="dc-field-hint">默认 128</span>
+                <span className="dc-field-hint">0 = 不限制，完整保持原视频时长</span>
               </span>
               <input
                 type="number"
-                min={-1}
+                min={0}
                 max={1000}
                 step={16}
                 className="dc-input dc-mono"
                 value={maxLen}
                 onChange={(e) => {
-                  const n = Number(e.target.value)
-                  setMaxLen(Number.isFinite(n) ? Math.max(-1, Math.min(1000, Math.round(n))) : 128)
+                  const raw = e.target.value.trim()
+                  if (raw === '') {
+                    setMaxLen(0)
+                    return
+                  }
+                  const n = Number(raw)
+                  setMaxLen(Number.isFinite(n) ? Math.max(0, Math.min(1000, Math.round(n))) : 0)
                 }}
               />
             </label>
@@ -945,7 +951,7 @@ export default function DepthCapturePanel({
                 MP4 视频输入
               </h2>
               <span className="dc-card-meta dc-mono">
-                {maxLen} 帧 · {targetFps === -1 ? '原帧率' : `${targetFps}fps`} ·{' '}
+                {maxLen <= 0 ? '不限帧数' : `${maxLen} 帧`} · {targetFps === -1 ? '原帧率' : `${targetFps}fps`} ·{' '}
                 {grayscale ? '灰度' : '伪彩'}
               </span>
             </div>
@@ -1202,7 +1208,9 @@ export default function DepthCapturePanel({
                         <div className="dc-history-meta dc-mono">
                           <span>{formatCreatedAt(job.createdAt)}</span>
                           <span>耗时 {formatDurationMs(elapsed)}</span>
-                          {job.maxLen != null ? <span>{job.maxLen} 帧</span> : null}
+                          {job.maxLen != null ? (
+                            <span>{job.maxLen <= 0 ? '不限帧数' : `${job.maxLen} 帧`}</span>
+                          ) : null}
                         </div>
                       </div>
                       <button
@@ -1252,7 +1260,11 @@ export default function DepthCapturePanel({
                   <div className="dc-stage-params dc-mono">
                     <span>创建 {formatCreatedAt(selectedJob.createdAt)}</span>
                     <span>耗时 {formatDurationMs(computeJobElapsedMs(selectedJob, nowMs))}</span>
-                    {selectedJob.maxLen != null ? <span>maxLen {selectedJob.maxLen}</span> : null}
+                    {selectedJob.maxLen != null ? (
+                      <span>
+                        maxLen {selectedJob.maxLen <= 0 ? '0（不限）' : selectedJob.maxLen}
+                      </span>
+                    ) : null}
                     {selectedJob.targetFps != null ? (
                       <span>
                         FPS {selectedJob.targetFps === -1 ? '原帧率' : selectedJob.targetFps}

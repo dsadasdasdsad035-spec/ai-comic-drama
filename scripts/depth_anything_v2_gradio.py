@@ -135,9 +135,10 @@ def _find_binary(name: str) -> str:
     raise RuntimeError(f"未找到可执行文件 {name}，请先安装 ffmpeg")
 
 
-def _parse_fps(rate_str: str | None) -> float:
+def _parse_fps_fraction(rate_str: str | None) -> tuple[float, str]:
+    """Parse ffprobe frame rate string (e.g. '30000/1001' or '30') into (float_fps, exact_expr)."""
     if not rate_str:
-        return 0.0
+        return 0.0, ""
     s = str(rate_str).strip()
     if "/" in s:
         num_s, den_s = s.split("/", 1)
@@ -145,15 +146,53 @@ def _parse_fps(rate_str: str | None) -> float:
             num = float(num_s)
             den = float(den_s)
             if den > 0 and num > 0:
-                return num / den
+                val = num / den
+                if num.is_integer() and den.is_integer():
+                    return val, f"{int(num)}/{int(den)}"
+                return val, f"{val:.6f}"
         except ValueError:
-            return 0.0
-        return 0.0
+            return 0.0, ""
+        return 0.0, ""
     try:
         v = float(s)
-        return v if v > 0 else 0.0
+        if v > 0:
+            return v, (str(int(v)) if v.is_integer() else f"{v:.6f}")
+        return 0.0, ""
     except ValueError:
-        return 0.0
+        return 0.0, ""
+
+
+def _parse_fps(rate_str: str | None) -> float:
+    return _parse_fps_fraction(rate_str)[0]
+
+
+def _pick_source_fps(st: dict[str, Any], duration: float) -> tuple[float, str]:
+    """Select exact source frame rate from ffprobe stream metadata without artificial clamping."""
+    avg_val, avg_expr = _parse_fps_fraction(st.get("avg_frame_rate"))
+    r_val, r_expr = _parse_fps_fraction(st.get("r_frame_rate"))
+
+    # Prefer avg_frame_rate when sane (accurate total_frames / duration even for VFR);
+    # ignore bogus container timebases like 90000/1 or 1000/1.
+    if 0.0 < avg_val <= 240.0 and avg_expr:
+        return avg_val, avg_expr
+    if 0.0 < r_val <= 240.0 and r_expr:
+        return r_val, r_expr
+
+    # Fallback: compute from nb_frames / duration if available
+    try:
+        nb_frames = int(st.get("nb_frames") or 0)
+    except (TypeError, ValueError):
+        nb_frames = 0
+    if nb_frames > 0 and duration > 0:
+        calc = nb_frames / duration
+        if 0.0 < calc <= 240.0:
+            return calc, f"{calc:.6f}"
+
+    if avg_val > 0 and avg_expr:
+        return avg_val, avg_expr
+    if r_val > 0 and r_expr:
+        return r_val, r_expr
+    return 30.0, "30/1"
 
 
 def probe_video(video_path: str) -> dict[str, Any]:
@@ -190,7 +229,6 @@ def probe_video(video_path: str) -> dict[str, Any]:
     if width <= 0 or height <= 0:
         raise RuntimeError(f"输入视频分辨率无效: {width}x{height}")
 
-    fps = _parse_fps(st.get("avg_frame_rate")) or _parse_fps(st.get("r_frame_rate")) or 15.0
     duration = 0.0
     for cand in (st.get("duration"), (info.get("format") or {}).get("duration")):
         try:
@@ -201,10 +239,13 @@ def probe_video(video_path: str) -> dict[str, Any]:
         except (TypeError, ValueError):
             pass
 
+    fps, fps_expr = _pick_source_fps(st, duration)
+
     return {
         "width": width,
         "height": height,
         "fps": fps,
+        "fps_expr": fps_expr,
         "duration": duration,
     }
 
@@ -419,16 +460,23 @@ def _extract_rgb_frames(video_path: str, width: int, height: int) -> list[np.nda
     return frames
 
 
+def _format_fps_arg(fps: float | str) -> str:
+    if isinstance(fps, str) and fps.strip():
+        return fps.strip()
+    return f"{float(fps):.6f}"
+
+
 def _preprocess_video(
     input_path: str,
     preprocessed_path: str,
     out_w: int,
     out_h: int,
-    out_fps: float,
+    out_fps: float | str,
     max_len: int,
 ) -> None:
     ffmpeg = _find_binary("ffmpeg")
-    vf = f"fps={out_fps:.6f},scale={out_w}:{out_h}:flags=bicubic"
+    fps_arg = _format_fps_arg(out_fps)
+    vf = f"fps={fps_arg},scale={out_w}:{out_h}:flags=bicubic"
     cmd = [
         ffmpeg,
         "-y",
@@ -468,9 +516,10 @@ def _encode_rgb_frames_to_mp4(
     output_path: str,
     width: int,
     height: int,
-    fps: float,
+    fps: float | str,
 ) -> None:
     ffmpeg = _find_binary("ffmpeg")
+    fps_arg = _format_fps_arg(fps)
     cmd = [
         ffmpeg,
         "-y",
@@ -483,9 +532,11 @@ def _encode_rgb_frames_to_mp4(
         "-s",
         f"{width}x{height}",
         "-r",
-        f"{fps:.6f}",
+        fps_arg,
         "-i",
         "pipe:0",
+        "-r",
+        fps_arg,
         "-an",
         "-c:v",
         "libx264",
@@ -530,8 +581,8 @@ def create_app(estimator: DepthEstimator, colormap_name: str = DEFAULT_COLORMAP)
 
     def infer_video_depth(
         input_video: Any,
-        max_len: int | float = 500,
-        target_fps: int | float = 15,
+        max_len: int | float = 0,
+        target_fps: int | float = -1,
         max_res: int | float = 1280,
         grayscale: bool = False,
     ) -> tuple[str, str]:
@@ -541,8 +592,8 @@ def create_app(estimator: DepthEstimator, colormap_name: str = DEFAULT_COLORMAP)
             raise gr.Error("输入视频无效或文件不存在")
 
         try:
-            max_len_int = int(round(float(max_len))) if max_len is not None else 500
-            target_fps_val = float(target_fps) if target_fps is not None else 15.0
+            max_len_int = int(round(float(max_len))) if max_len is not None else 0
+            target_fps_val = float(target_fps) if target_fps is not None else -1.0
             max_res_int = int(round(float(max_res))) if max_res is not None else 1280
             grayscale_flag = bool(grayscale)
         except (TypeError, ValueError) as exc:
@@ -551,11 +602,19 @@ def create_app(estimator: DepthEstimator, colormap_name: str = DEFAULT_COLORMAP)
         try:
             meta = probe_video(video_path)
             src_w, src_h, src_fps = meta["width"], meta["height"], meta["fps"]
+            src_fps_expr = meta.get("fps_expr") or f"{src_fps:.6f}"
             if target_fps_val <= 0:
-                out_fps = src_fps
+                out_fps = float(src_fps)
+                out_fps_expr = src_fps_expr
+            elif src_fps > 0 and target_fps_val >= src_fps:
+                out_fps = float(src_fps)
+                out_fps_expr = src_fps_expr
             else:
-                out_fps = min(target_fps_val, src_fps) if src_fps > 0 else target_fps_val
-            out_fps = max(1.0, min(60.0, float(out_fps)))
+                out_fps = float(target_fps_val)
+                out_fps_expr = f"{out_fps:.6f}"
+            if not np.isfinite(out_fps) or out_fps <= 0:
+                out_fps = 30.0
+                out_fps_expr = "30/1"
             out_w, out_h = compute_output_dims(src_w, src_h, max_res_int)
 
             job_dir = OUTPUT_ROOT / f"job_{int(time.time())}_{uuid.uuid4().hex[:8]}"
@@ -568,7 +627,7 @@ def create_app(estimator: DepthEstimator, colormap_name: str = DEFAULT_COLORMAP)
                 preprocessed_path=preprocessed_path,
                 out_w=out_w,
                 out_h=out_h,
-                out_fps=out_fps,
+                out_fps=out_fps_expr,
                 max_len=max_len_int,
             )
 
@@ -600,13 +659,13 @@ def create_app(estimator: DepthEstimator, colormap_name: str = DEFAULT_COLORMAP)
                     depth_u8 = _upscale_depth_to_uint8(depth_fp16, enc_w, enc_h, global_min, global_max)
                     yield _depth_u8_to_rgb(depth_u8, grayscale_flag, lut)
 
-            _encode_rgb_frames_to_mp4(render_rgb_frames(), depth_path, enc_w, enc_h, out_fps)
+            _encode_rgb_frames_to_mp4(render_rgb_frames(), depth_path, enc_w, enc_h, out_fps_expr)
             _prune_old_outputs()
 
             elapsed = time.perf_counter() - t0
             print(
-                f"[depth-gradio] 完成推理: {len(frames)} 帧 {enc_w}x{enc_h}@{out_fps:.2f}fps "
-                f"grayscale={grayscale_flag} cmap={cmap} device={estimator.device} 耗时={elapsed:.2f}s",
+                f"[depth-gradio] 完成推理: {len(frames)} 帧 {enc_w}x{enc_h}@{out_fps:.3f}fps ({out_fps_expr}) "
+                f"max_len={max_len_int} grayscale={grayscale_flag} cmap={cmap} device={estimator.device} 耗时={elapsed:.2f}s",
                 flush=True,
             )
             return preprocessed_path, depth_path
@@ -629,15 +688,15 @@ def create_app(estimator: DepthEstimator, colormap_name: str = DEFAULT_COLORMAP)
             max_len = gr.Slider(
                 label="max process length",
                 minimum=-1,
-                maximum=1000,
-                value=500,
+                maximum=100000,
+                value=0,
                 step=1,
             )
             target_fps = gr.Slider(
                 label="target FPS",
                 minimum=-1,
-                maximum=30,
-                value=15,
+                maximum=120,
+                value=-1,
                 step=1,
             )
             max_res = gr.Slider(
