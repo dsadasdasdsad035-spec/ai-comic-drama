@@ -29,6 +29,9 @@ import {
   DEFAULT_ACADEMY_COURSE,
   DEFAULT_ACADEMY_COURSE_ID,
   ensureAcademySeeded,
+  normalizeCaseList,
+  normalizeMediaList,
+  normalizeSectionKey,
   upgradeLegacyDefaultChapters,
 } from './server/academy.mjs'
 import { createStaticHandler } from './server/static-serve.mjs'
@@ -72,6 +75,16 @@ const EXPECTED_CHAPTER_SUBHEADINGS = {
     '## 7.2 场景布局与人物站位',
     '## 7.3 导演台机位取景与参考生图 / 生视频',
   ],
+}
+
+const EXPECTED_CHAPTER_SECTION_KEYS = {
+  'ch-01-visual-consistency': ['1.1', '1.2', '1.3', '1.4'],
+  'ch-02-dialogue-audio': ['2.1', '2.2', '2.3'],
+  'ch-03-video-pipeline': ['3.1', '3.2', '3.3', '3.4'],
+  'ch-04-director-camera': ['4.1', '4.2', '4.3', '4.4'],
+  'ch-05-scriptwriting': ['5.1', '5.2', '5.3'],
+  'ch-06-depth-motion-ref': ['6.1', '6.2', '6.3'],
+  'ch-07-scene-3d-director': ['7.1', '7.2', '7.3'],
 }
 
 function extractH2Headings(markdown) {
@@ -657,26 +670,41 @@ async function main() {
       assert.equal(updatedCourse.title, '高级漫剧商业化实战营（修订版）')
       assert.equal(updatedCourse.rewardCredits, 1)
 
-      // 新增章节（带完整 JSON 字段）
+      // 新增章节（带完整 JSON 字段，含 sectionKey / section_key 透传校验）
       const createChRes = await fetch(`${appSrv.base}/api/academy/courses/${createdCourse.id}/chapters`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', cookie: adminCookie },
         body: JSON.stringify({
           title: '第 1 节：爆款封面与首帧钩子',
           summary: '打造高点击率漫剧封面与开篇首帧',
-          contentMd: '## 实操要点\n1. 高对比度构图\n2. 冲突前置',
+          contentMd: '## 1.1 实操要点\n1. 高对比度构图\n2. 冲突前置',
           prompts: [{ id: 'p1', title: '封面提示词', prompt: '电影级国漫海报构图，强对比光影' }],
-          showcaseMedia: [{ id: 'm1', type: 'image', title: '封面样图', url: '/generated/demo.png' }],
+          showcaseMedia: [
+            { id: 'm1', sectionKey: '1.1', type: 'image', title: '封面样图', url: '/generated/demo.png', caption: '构图示意' },
+            { id: 'm2', section_key: '1.2', type: 'audio', title: '开场音色', url: '/voices/demo.mp3', caption: '音色示意' },
+          ],
           positiveExamples: [{ title: '好封面', prompt: '焦点明确', highlights: ['主体突出'] }],
           negativeExamples: [{ title: '差封面', prompt: '元素杂乱', pitfalls: ['看不清主角'] }],
           cases: [
             {
               id: 'c1',
+              sectionKey: '1.1',
               title: '百万播放封面案例',
+              description: '封面构图实战',
               videoUrl: '/videos/demo.mp4',
               prompt: '雨夜悬疑首帧',
               refImages: ['/generated/ref1.png'],
               refAudioUrl: '/voices/ref1.mp3',
+            },
+            {
+              id: 'c2',
+              section_key: '1.2',
+              title: '开场对白案例',
+              description: 'snake_case section_key 透传校验',
+              videoUrl: '/videos/demo2.mp4',
+              prompt: '开场钩子台词',
+              refImages: ['/generated/ref2.png'],
+              refAudioUrl: '/voices/ref2.mp3',
             },
           ],
         }),
@@ -687,11 +715,15 @@ async function main() {
       assert.equal(createdCh.prompts.length, 1)
       assert.equal(createdCh.promptText, '电影级国漫海报构图，强对比光影')
       assert.equal(createdCh.showcaseMedia[0].url, '/generated/demo.png')
+      assert.equal(createdCh.showcaseMedia[0].sectionKey, '1.1')
+      assert.equal(createdCh.showcaseMedia[1].sectionKey, '1.2')
       assert.equal(createdCh.goodExample.title, '好封面')
       assert.equal(createdCh.badExample.title, '差封面')
       assert.equal(createdCh.cases[0].videoUrl, '/videos/demo.mp4')
+      assert.equal(createdCh.cases[0].sectionKey, '1.1')
+      assert.equal(createdCh.cases[1].sectionKey, '1.2')
 
-      // 修改章节（经 /api/academy/courses/:cid/chapters/:chid）
+      // 修改章节（经 /api/academy/courses/:cid/chapters/:chid）：不传 media/cases 时保留原有 sectionKey，传新值时同样保留
       const updateChRes = await fetch(
         `${appSrv.base}/api/academy/courses/${createdCourse.id}/chapters/${createdCh.id}`,
         {
@@ -707,6 +739,25 @@ async function main() {
       const updatedCh = (await updateChRes.json()).chapter
       assert.equal(updatedCh.title, '第 1 节：爆款封面与首帧钩子（更新）')
       assert.equal(updatedCh.promptText, '更新后的标准提示词')
+      assert.equal(updatedCh.showcaseMedia[0].sectionKey, '1.1', '更新章节未改 media 时必须保留原有 sectionKey')
+      assert.equal(updatedCh.cases[1].sectionKey, '1.2', '更新章节未改 cases 时必须保留原有 sectionKey')
+
+      // 显式更新 showcaseMedia 与 cases 中的 sectionKey 并验证持久化落库
+      const updateSectionKeyRes = await fetch(
+        `${appSrv.base}/api/academy/courses/${createdCourse.id}/chapters/${createdCh.id}`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', cookie: adminCookie },
+          body: JSON.stringify({
+            showcaseMedia: [{ id: 'm1-u', sectionKey: '1.3', type: 'image', title: '更新图', url: '/generated/demo2.png' }],
+            cases: [{ id: 'c1-u', sectionKey: '1.3', title: '更新案例', description: 'desc', videoUrl: '/videos/demo3.mp4', prompt: 'p', refImages: ['/generated/r.png'], refAudioUrl: '/voices/r.mp3' }],
+          }),
+        },
+      )
+      assert.equal(updateSectionKeyRes.status, 200)
+      const updatedSkCh = (await updateSectionKeyRes.json()).chapter
+      assert.equal(updatedSkCh.showcaseMedia[0].sectionKey, '1.3')
+      assert.equal(updatedSkCh.cases[0].sectionKey, '1.3')
 
       // 经 /api/admin/academy/chapters 再增删一节验证兼容路由
       const adminChRes = await fetch(`${appSrv.base}/api/admin/academy/chapters`, {
@@ -939,20 +990,92 @@ async function main() {
 
       const requiredFiles = [
         '/academy-media/ch1-assets-consistency.png',
+        '/academy-media/ch1-2-scene-assets.png',
+        '/academy-media/ch1-3-prop-assets.png',
         '/academy-media/ch2-voice-timeline.png',
         '/academy-media/ch2-pos.mp3',
         '/academy-media/ch2-neg.mp3',
+        '/academy-media/ch2-3-audio-analysis.png',
+        '/academy-media/ch3-1-storyboard-hub.png',
         '/academy-media/ch3-video-gen.png',
         '/academy-media/ch4-camera-lens.png',
+        '/academy-media/ch4-2-video-breakdown.png',
+        '/academy-media/ch4-3-video-edit.png',
+        '/academy-media/ch5-1-creative-studio.png',
         '/academy-media/ch5-script-bots.png',
+        '/academy-media/ch5-3-project-overview.png',
+        '/academy-media/ch6-1-video-import.png',
         '/academy-media/ch6-depth-capture.png',
         '/academy-media/ch6-origin.mp4',
         '/academy-media/ch6-depth.mp4',
+        '/academy-media/ch7-1-studio3d-assets.png',
         '/academy-media/ch7-studio3d.png',
+        '/academy-media/ch7-3-studio3d-camera.png',
       ]
       for (const reqUrl of requiredFiles) {
         assert.ok(referencedUrls.has(reqUrl), `必须有章节引用核心媒体文件：${reqUrl}`)
       }
+    })
+
+    // 9.5 全部 24 个二级小节（1.1–7.3）sectionKey 在 showcase_media 与 cases 中 100% 覆盖 & 规范化函数校验
+    await test('全部 24 个二级小节（1.1–7.3）在 showcase_media 与 cases 中 24/24 全覆盖且字段完整', async () => {
+      // 纯函数规范化透传 sectionKey / section_key
+      assert.equal(normalizeSectionKey({ sectionKey: ' 1.1 ' }), '1.1')
+      assert.equal(normalizeSectionKey({ section_key: '2.3' }), '2.3')
+      const normMedia = normalizeMediaList([
+        { id: 'nm-1', section_key: '3.2', type: 'video', url: '/academy-media/ch6-origin.mp4', title: '测试视频', caption: '说明' },
+      ])
+      assert.equal(normMedia[0].sectionKey, '3.2')
+      assert.equal('section_key' in normMedia[0], false)
+      const normCases = normalizeCaseList([
+        { id: 'nc-1', section_key: '4.4', title: '测试案例', summary: '简介', video_url: '/academy-media/ch6-origin.mp4', prompt: '词', ref_images: ['/academy-media/ch4-camera-lens.png'], ref_audio_url: '/academy-media/ch2-pos.mp3' },
+      ])
+      assert.equal(normCases[0].sectionKey, '4.4')
+      assert.equal(normCases[0].description, '简介')
+      assert.equal('section_key' in normCases[0], false)
+
+      const allCoveredMediaKeys = new Set()
+      const allCoveredCaseKeys = new Set()
+      let totalExpectedKeys = 0
+
+      for (const ch of defaultChapters) {
+        const expectedKeys = EXPECTED_CHAPTER_SECTION_KEYS[ch.id]
+        assert.ok(Array.isArray(expectedKeys) && expectedKeys.length >= 3, `${ch.id} 必须配置预期 sectionKey`)
+        totalExpectedKeys += expectedKeys.length
+
+        const chMediaKeys = new Set()
+        for (const m of ch.showcaseMedia) {
+          assert.ok(typeof m.sectionKey === 'string' && m.sectionKey.trim(), `${ch.id} showcaseMedia 项 ${m.id} 缺少 sectionKey`)
+          assert.ok(['image', 'audio', 'video'].includes(m.type), `${ch.id} showcaseMedia 项 ${m.id} type 合法`)
+          assert.ok(String(m.title || '').trim().length > 0, `${ch.id} showcaseMedia 项 ${m.id} 必须有 title`)
+          assert.ok(String(m.caption || '').trim().length > 0, `${ch.id} showcaseMedia 项 ${m.id} 必须有 caption`)
+          assert.ok(expectedKeys.includes(m.sectionKey), `${ch.id} showcaseMedia sectionKey ${m.sectionKey} 应属于本章`)
+          chMediaKeys.add(m.sectionKey)
+          allCoveredMediaKeys.add(m.sectionKey)
+        }
+
+        const chCaseKeys = new Set()
+        for (const c of ch.cases) {
+          assert.ok(typeof c.sectionKey === 'string' && c.sectionKey.trim(), `${ch.id} cases 项 ${c.id} 缺少 sectionKey`)
+          assert.ok(String(c.title || '').trim().length > 0, `${ch.id} cases 项 ${c.id} 必须有 title`)
+          assert.ok(String(c.description || '').trim().length > 0, `${ch.id} cases 项 ${c.id} 必须有 description`)
+          assert.ok(String(c.prompt || '').trim().length > 0, `${ch.id} cases 项 ${c.id} 必须有 prompt`)
+          assert.ok(String(c.videoUrl || '').startsWith('/academy-media/'), `${ch.id} cases 项 ${c.id} 必须有有效 videoUrl`)
+          assert.ok(Array.isArray(c.refImages) && c.refImages.length >= 1, `${ch.id} cases 项 ${c.id} 必须有 refImages`)
+          assert.ok(expectedKeys.includes(c.sectionKey), `${ch.id} cases sectionKey ${c.sectionKey} 应属于本章`)
+          chCaseKeys.add(c.sectionKey)
+          allCoveredCaseKeys.add(c.sectionKey)
+        }
+
+        for (const sk of expectedKeys) {
+          assert.ok(chMediaKeys.has(sk), `${ch.id} 缺少小节 ${sk} 的 showcase_media`)
+          assert.ok(chCaseKeys.has(sk), `${ch.id} 缺少小节 ${sk} 的实战案例 cases`)
+        }
+      }
+
+      assert.equal(totalExpectedKeys, 24, '7 章合计必须精确包含 24 个二级小节')
+      assert.equal(allCoveredMediaKeys.size, 24, 'showcase_media 必须 24/24 全覆盖')
+      assert.equal(allCoveredCaseKeys.size, 24, 'cases 必须 24/24 全覆盖')
     })
 
     // 10. 存量 v2 默认章节（已含 ## <n>.1 但媒体为空占位）幂等升级 + 管理员手改媒体受保护
@@ -1035,12 +1158,224 @@ async function main() {
       const ch6Media = JSON.parse(ch6Row.showcase_media_json)
       assert.ok(ch6Media.some((m) => m.url === '/academy-media/ch6-origin.mp4'))
       assert.ok(ch6Media.some((m) => m.url === '/academy-media/ch6-depth.mp4'))
-      assert.equal(JSON.parse(ch6Row.cases_json)[0].videoUrl, '/academy-media/ch6-depth.mp4')
+      const ch6Cases = JSON.parse(ch6Row.cases_json)
+      assert.ok(ch6Cases.some((c) => c.sectionKey === '6.1' && c.videoUrl === '/academy-media/ch6-origin.mp4'))
+      assert.ok(ch6Cases.some((c) => c.sectionKey === '6.2' && c.videoUrl === '/academy-media/ch6-depth.mp4'))
+      assert.ok(ch6Cases.some((c) => c.sectionKey === '6.3' && c.videoUrl === '/academy-media/ch6-depth.mp4'))
 
       // 二次升级严格幂等
       const second = upgradeLegacyDefaultChapters(v2Db)
       assert.equal(second.upgradedCount, 0)
       assert.deepEqual(second.upgradedIds, [])
+    })
+
+    // 10.5 存量 v3（有真实 /academy-media/* 但无 sectionKey 的上一版）幂等升级 + 管理员手改保护
+    await test('存量 v3 无 sectionKey 默认章节可幂等升级补齐 24 个 sectionKey，管理员手改内容严格受保护', async () => {
+      const v3DbPath = path.join(tmpDir, 'v3-no-section-key', 'billing.sqlite')
+      const v3Db = openBillingDbFile(v3DbPath)
+      const tsOld = '2026-12-20T00:00:00.000Z'
+      const tsAutoUpgraded = '2026-12-24T12:00:00.000Z'
+      const tsAdmin = '2026-12-25T09:00:00.000Z'
+
+      v3Db
+        .prepare(
+          `INSERT INTO academy_courses
+           (id, title, subtitle, description, cover_url, reward_credits, duration_days, sort_order, published, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 1, 30, 1, 1, ?, ?)`,
+        )
+        .run(
+          DEFAULT_ACADEMY_COURSE.id,
+          DEFAULT_ACADEMY_COURSE.title,
+          DEFAULT_ACADEMY_COURSE.subtitle,
+          DEFAULT_ACADEMY_COURSE.description,
+          DEFAULT_ACADEMY_COURSE.cover_url,
+          tsOld,
+          tsAutoUpgraded,
+        )
+
+      const v3SeedMedia = {
+        'ch-01-visual-consistency': [
+          { id: 'm-01-1', type: 'image', title: '素材库角色与三视图一致性管理界面', url: '/academy-media/ch1-assets-consistency.png', caption: 'c1' },
+          { id: 'm-01-2', type: 'audio', title: '角色绑定音色参考样本（稳定干声示范）', url: '/academy-media/ch2-pos.mp3', caption: 'c2' },
+        ],
+        'ch-02-dialogue-audio': [
+          { id: 'm-02-0', type: 'image', title: '项目音色库与角色音色绑定管理界面', url: '/academy-media/ch2-voice-timeline.png', caption: 'c' },
+          { id: 'm-02-1', type: 'audio', title: '正例示范：同一角色稳定音色连续台词', url: '/academy-media/ch2-pos.mp3', caption: 'c' },
+          { id: 'm-02-2', type: 'audio', title: '反例对比：未绑音色导致的声线拼接漂移', url: '/academy-media/ch2-neg.mp3', caption: 'c' },
+        ],
+        'ch-03-video-pipeline': [
+          { id: 'm-03-1', type: 'image', title: '分镜画布四槽位出片与多模态参考控制面板', url: '/academy-media/ch3-video-gen.png', caption: 'c' },
+          { id: 'm-03-2', type: 'video', title: '多模态参考出片动态示范（雨夜廊道跟拍）', url: '/academy-media/ch6-origin.mp4', caption: 'c' },
+        ],
+        'ch-04-director-camera': [
+          { id: 'm-04-1', type: 'image', title: '提示词透视（Prompt Lens）运镜与景别样例画廊', url: '/academy-media/ch4-camera-lens.png', caption: 'c' },
+          { id: 'm-04-2', type: 'video', title: '推轨与纵深廊道运镜动态示范', url: '/academy-media/ch6-origin.mp4', caption: 'c' },
+        ],
+        'ch-05-scriptwriting': [
+          { id: 'm-05-1', type: 'image', title: '剧本拆解与多智能体（Bot 协作）编排工作台', url: '/academy-media/ch5-script-bots.png', caption: 'c' },
+        ],
+        'ch-06-depth-motion-ref': [
+          { id: 'm-06-0', type: 'image', title: '素材库「深度捕捉」Depth Anything V2 双屏对比面板', url: '/academy-media/ch6-depth-capture.png', caption: 'c' },
+          { id: 'm-06-1', type: 'video', title: '步骤 1：动态动作参考原视频（3.5 秒）', url: '/academy-media/ch6-origin.mp4', caption: 'c' },
+          { id: 'm-06-2', type: 'video', title: '步骤 2：Depth Anything V2 真实推理生成的深度动作参考视频', url: '/academy-media/ch6-depth.mp4', caption: 'c' },
+        ],
+        'ch-07-scene-3d-director': [
+          { id: 'm-07-1', type: 'image', title: '场景三维（Studio3D）导演舞台：GLB 模型布局与机位编排', url: '/academy-media/ch7-studio3d.png', caption: 'c' },
+          { id: 'm-07-2', type: 'video', title: '基于空间纵深层次驱动的多机位透视参考示范', url: '/academy-media/ch6-depth.mp4', caption: 'c' },
+        ],
+      }
+
+      const v3SeedCases = {
+        'ch-01-visual-consistency': [{
+          id: 'case-01-1',
+          title: '实战案例：雨夜侦探事务所三镜连贯出片',
+          videoUrl: '/academy-media/ch1-assets-consistency.png',
+          prompt: '参考图1角色四视图、图2侦探事务所全景图、图3古铜怀表三视图，中近景推进，银灰短发女侦探站在红木桌旁抬手打开掌心古铜怀表，左侧百叶窗冷蓝雨夜光映在风衣肩头，神情笃定低声说出线索，电影质感',
+          refImages: ['/academy-media/ch1-assets-consistency.png'],
+          refAudioUrl: '/academy-media/ch2-pos.mp3',
+        }],
+        'ch-02-dialogue-audio': [{
+          id: 'case-02-1',
+          title: '实战案例：侦探与助手雨夜交锋双镜对白',
+          videoUrl: '/academy-media/ch2-voice-timeline.png',
+          prompt: '镜1（5秒，绑定女侦探音色）：中近景，女侦探推开档案夹平静说道：“线索指向码头三号仓。”；镜2（5秒，绑定男助手音色）：反打近景，男助手挠头苦笑回道：“我就知道今晚又睡不成了。”',
+          refImages: ['/academy-media/ch2-voice-timeline.png'],
+          refAudioUrl: '/academy-media/ch2-pos.mp3',
+        }],
+        'ch-03-video-pipeline': [{
+          id: 'case-03-1',
+          title: '实战案例：从文生图定妆到多模态成片的完整流水线',
+          videoUrl: '/academy-media/ch6-origin.mp4',
+          prompt: '参考图1角色设定与图2雨夜霓虹街景，中景跟拍，银灰短发女侦探撑伞缓步穿行，停步侧眸低语“游戏开始了”，镜头缓推至近景，霓虹倒影随水波晃动，电影级光影',
+          refImages: ['/academy-media/ch3-video-gen.png'],
+          refAudioUrl: '/academy-media/ch2-pos.mp3',
+        }],
+        'ch-04-director-camera': [{
+          id: 'case-04-1',
+          title: '实战案例：雨夜拔剑 3 镜导演级组合（全景 → 环绕 → 匹配转场）',
+          videoUrl: '/academy-media/ch6-origin.mp4',
+          prompt: '低角度中景 90 度缓慢环绕，青衣剑客立于雨夜屋脊，长剑微震震散剑身雨水，慢动作水滴悬浮反射远处灯火，随后镜头推进至剑锋反光处切入室内烛火，电影宽银幕构图',
+          refImages: ['/academy-media/ch4-camera-lens.png'],
+          refAudioUrl: '/academy-media/ch2-pos.mp3',
+        }],
+        'ch-05-scriptwriting': [{
+          id: 'case-05-1',
+          title: '实战案例：《仙尊的试用期》第 1 集从剧本到分镜落地',
+          videoUrl: '/academy-media/ch5-script-bots.png',
+          prompt: '中景，仙尊面无表情单指点向封口机，机器瞬间发出佛光嗡鸣自动封好二十杯奶茶，旁边店长目瞪口呆手中的扫把掉在地上，喜剧夸张光效与清脆音效卡点',
+          refImages: ['/academy-media/ch5-script-bots.png'],
+          refAudioUrl: '/academy-media/ch2-pos.mp3',
+        }],
+        'ch-06-depth-motion-ref': [{
+          id: 'case-06-1',
+          title: '实战案例：抖音武术原片 → DKT 下载 → 深度捕捉 → 漫剧主角高燃出片',
+          videoUrl: '/academy-media/ch6-depth.mp4',
+          prompt: '严格复刻参考深度视频的拔剑转身与收势节奏，主体为图1青衣剑客，场景为图2薄雾晨光竹林，竹叶随剑气飘落，镜头平稳跟随，服饰发丝与人物面容严格忠于图1',
+          refImages: ['/academy-media/ch6-depth-capture.png'],
+          refAudioUrl: '/academy-media/ch2-pos.mp3',
+        }],
+        'ch-07-scene-3d-director': [{
+          id: 'case-07-1',
+          title: '实战案例：3D 室内审讯室搭建 → 3 机位站位图 → 连贯谈判成片',
+          videoUrl: '/academy-media/ch7-studio3d.png',
+          prompt: '严格遵循图1三维过肩机位布局与透视，替换为图2银灰短发女侦探与图3嫌疑人，顶部单一暖白吊灯在桌面投下清晰光圈，背景铁门与单面镜位置严格一致，镜头缓慢推进，映画级暗调悬疑质感',
+          refImages: ['/academy-media/ch7-studio3d.png'],
+          refAudioUrl: '/academy-media/ch2-pos.mp3',
+        }],
+      }
+
+      const insertV3 = v3Db.prepare(
+        `INSERT INTO academy_chapters
+         (id, course_id, sort_order, title, summary, content_md, prompt_text, prompts_json,
+          media_json, showcase_media_json, good_example_json, bad_example_json,
+          positive_examples_json, negative_examples_json, cases_json, published, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      )
+
+      // 第 3 章：管理员在 v3 基础上仅改写了一条案例 prompt -> 必须严格受保护
+      const adminEditedCh3Cases = JSON.stringify([
+        {
+          ...v3SeedCases['ch-03-video-pipeline'][0],
+          prompt: '管理员自定义改写后的多模态提示词，绝不能被升级脚本覆盖',
+        },
+      ])
+      // 第 6 章：管理员在 v3 基础上新增了一条自定义媒体 -> 必须严格受保护
+      const adminEditedCh6Media = JSON.stringify([
+        ...v3SeedMedia['ch-06-depth-motion-ref'],
+        { id: 'admin-extra', type: 'image', title: '团队自定义动捕规范图', url: '/academy-media/ch6-depth-capture.png' },
+      ])
+
+      for (const ch of DEFAULT_ACADEMY_CHAPTERS) {
+        const mediaJson = ch.id === 'ch-06-depth-motion-ref' ? adminEditedCh6Media : JSON.stringify(v3SeedMedia[ch.id])
+        const casesJson = ch.id === 'ch-03-video-pipeline' ? adminEditedCh3Cases : JSON.stringify(v3SeedCases[ch.id])
+        const posArr = ch.positive_examples || []
+        const negArr = ch.negative_examples || []
+        const rowUpdatedAt =
+          ch.id === 'ch-03-video-pipeline' || ch.id === 'ch-06-depth-motion-ref' ? tsAdmin : tsAutoUpgraded
+        insertV3.run(
+          ch.id,
+          ch.course_id,
+          ch.sort_order,
+          ch.title,
+          ch.summary,
+          ch.content_md,
+          ch.prompt_text,
+          mediaJson,
+          mediaJson,
+          JSON.stringify(posArr[0] || {}),
+          JSON.stringify(negArr[0] || {}),
+          JSON.stringify(posArr),
+          JSON.stringify(negArr),
+          casesJson,
+          tsOld,
+          rowUpdatedAt,
+        )
+      }
+
+      // 首次升级：未人工修改的 5 章（1, 2, 4, 5, 7）自动升级补齐全部 sectionKey；管理员手改的 3, 6 严格保留
+      const firstV3 = upgradeLegacyDefaultChapters(v3Db)
+      assert.equal(firstV3.upgradedCount, 5, '未手改的 5 个 v3 默认章节应自动升级补齐 sectionKey')
+      assert.deepEqual(
+        [...firstV3.upgradedIds].sort(),
+        [
+          'ch-01-visual-consistency',
+          'ch-02-dialogue-audio',
+          'ch-04-director-camera',
+          'ch-05-scriptwriting',
+          'ch-07-scene-3d-director',
+        ],
+      )
+
+      for (const upId of firstV3.upgradedIds) {
+        const row = v3Db
+          .prepare('SELECT showcase_media_json, cases_json FROM academy_chapters WHERE id = ?')
+          .get(upId)
+        const sm = JSON.parse(row.showcase_media_json)
+        const cs = JSON.parse(row.cases_json)
+        const smKeys = new Set(sm.map((x) => x.sectionKey).filter(Boolean))
+        const csKeys = new Set(cs.map((x) => x.sectionKey).filter(Boolean))
+        for (const sk of EXPECTED_CHAPTER_SECTION_KEYS[upId]) {
+          assert.ok(smKeys.has(sk), `v3 升级后 ${upId} showcase_media 必须覆盖 ${sk}`)
+          assert.ok(csKeys.has(sk), `v3 升级后 ${upId} cases 必须覆盖 ${sk}`)
+        }
+      }
+
+      // 保护断言：第 3 章案例 prompt 与第 6 章新增媒体 100% 保持原样
+      const ch3After = v3Db.prepare('SELECT cases_json, updated_at FROM academy_chapters WHERE id = ?').get('ch-03-video-pipeline')
+      assert.equal(ch3After.cases_json, adminEditedCh3Cases, '管理员在 v3 改写案例 prompt 的第 3 章不得被覆盖')
+      assert.equal(ch3After.updated_at, tsAdmin)
+
+      const ch6After = v3Db.prepare('SELECT showcase_media_json, updated_at FROM academy_chapters WHERE id = ?').get('ch-06-depth-motion-ref')
+      assert.equal(ch6After.showcase_media_json, adminEditedCh6Media, '管理员在 v3 新增自定义媒体的第 6 章不得被覆盖')
+      assert.equal(ch6After.updated_at, tsAdmin)
+
+      // 二次升级严格幂等（0 条更新）
+      const snapBefore = v3Db.prepare('SELECT id, showcase_media_json, cases_json, updated_at FROM academy_chapters ORDER BY sort_order').all()
+      const secondV3 = upgradeLegacyDefaultChapters(v3Db)
+      assert.equal(secondV3.upgradedCount, 0, 'v3 升级后二次调用必须严格幂等（0 条更新）')
+      assert.deepEqual(secondV3.upgradedIds, [])
+      const snapAfter = v3Db.prepare('SELECT id, showcase_media_json, cases_json, updated_at FROM academy_chapters ORDER BY sort_order').all()
+      assert.deepEqual(snapAfter, snapBefore)
     })
 
     // 11. 静态资源服务验证：/academy-media/* 正确返回 PNG/MP4/MP3、缓存头与 HTTP 206 Range 拖动播放

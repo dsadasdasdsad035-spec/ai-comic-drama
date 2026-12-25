@@ -137,6 +137,11 @@ function normalizeMediaType(v: unknown, url = ''): AcademyMediaType {
   return inferMediaTypeFromUrl(url)
 }
 
+function normalizeSectionKey(v: unknown): string | undefined {
+  const s = asString(v, '').trim()
+  return s || undefined
+}
+
 function normalizeMediaList(raw: unknown): AcademyMediaItem[] {
   const parsed = parseMaybeJson<unknown>(raw, [])
   const arr = Array.isArray(parsed)
@@ -164,6 +169,7 @@ function normalizeMediaList(raw: unknown): AcademyMediaItem[] {
       title: asString(rec.title ?? rec.name ?? rec.label, '') || undefined,
       caption: asString(rec.caption ?? rec.description ?? rec.desc, '') || undefined,
       poster: asString(rec.poster ?? rec.coverUrl ?? rec.cover_url, '') || undefined,
+      sectionKey: normalizeSectionKey(rec.sectionKey ?? rec.section_key),
     })
   }
   return result
@@ -247,9 +253,19 @@ function normalizeShowcaseCases(raw: unknown): AcademyShowcaseCase[] {
     const rec = asRecord(parsed[i])
     const title = asString(rec.title ?? rec.name, '').trim() || `实战案例 ${i + 1}`
     const description = asString(rec.description ?? rec.desc ?? rec.summary, '').trim()
-    const videoUrl = asString(rec.videoUrl ?? rec.video_url ?? rec.video, '').trim()
+    const videoUrl = asString(
+      rec.videoUrl ??
+        rec.video_url ??
+        rec.video ??
+        rec.mediaUrl ??
+        rec.media_url ??
+        rec.imageUrl ??
+        rec.image_url,
+      '',
+    ).trim()
     const prompt = asString(rec.prompt ?? rec.promptText ?? rec.prompt_text, '').trim()
     const refAudioUrl = asString(rec.refAudioUrl ?? rec.ref_audio_url ?? rec.audioUrl ?? rec.audio_url ?? rec.audio, '').trim()
+    const sectionKey = normalizeSectionKey(rec.sectionKey ?? rec.section_key)
 
     const rawRefImages = rec.refImages ?? rec.ref_images ?? rec.referenceImages ?? rec.reference_images ?? rec.images
     const refImages: string[] = Array.isArray(rawRefImages)
@@ -273,6 +289,7 @@ function normalizeShowcaseCases(raw: unknown): AcademyShowcaseCase[] {
       prompt: prompt || undefined,
       refImages,
       refAudioUrl: refAudioUrl || undefined,
+      sectionKey,
     })
   }
   return cases
@@ -355,7 +372,17 @@ function normalizeChapter(raw: unknown, courseIdFallback: string, completedIdSet
     contentMd: asString(rec.contentMd ?? rec.content_md ?? rec.content ?? rec.body, ''),
     promptText: asString(rec.promptText ?? rec.prompt_text ?? rec.prompt, ''),
     isFree: asBool(rec.isFree ?? rec.is_free, true),
-    media: normalizeMediaList(rec.media ?? rec.mediaItems ?? rec.media_items ?? rec.media_json ?? rec.mediaJson),
+    media: normalizeMediaList(
+      rec.media ??
+        rec.showcase_media ??
+        rec.showcaseMedia ??
+        rec.showcase_media_json ??
+        rec.showcaseMediaJson ??
+        rec.mediaItems ??
+        rec.media_items ??
+        rec.media_json ??
+        rec.mediaJson,
+    ),
     goodExample: normalizeExampleBlock(rec.goodExample ?? rec.good_example ?? rec.good_example_json ?? rec.goodExampleJson),
     badExample: normalizeExampleBlock(rec.badExample ?? rec.bad_example ?? rec.bad_example_json ?? rec.badExampleJson),
     cases: normalizeShowcaseCases(rec.cases ?? rec.showcaseCases ?? rec.showcase_cases ?? rec.cases_json ?? rec.casesJson),

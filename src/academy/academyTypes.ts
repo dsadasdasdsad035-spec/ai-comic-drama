@@ -12,6 +12,8 @@ export interface AcademyMediaItem {
   title?: string
   caption?: string
   poster?: string
+  /** 可选：绑定所属二级小节号（如 "1.1"、"2.3"），命中后内嵌渲染于该小节下方 */
+  sectionKey?: string
 }
 
 export interface AcademyExampleBlock {
@@ -32,6 +34,8 @@ export interface AcademyShowcaseCase {
   prompt?: string
   refImages: string[]
   refAudioUrl?: string
+  /** 可选：绑定所属二级小节号（如 "1.1"、"2.3"），命中后内嵌渲染于该小节下方 */
+  sectionKey?: string
 }
 
 export type AcademyEnrollmentStatus = 'not_enrolled' | 'active' | 'completed' | 'expired'

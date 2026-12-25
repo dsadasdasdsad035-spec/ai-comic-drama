@@ -1034,11 +1034,20 @@
   word-break: break-word;
 }
 
+.ac-md-flow {
+  display: flex;
+  flex-direction: column;
+}
+
 .ac-md-lead {
   padding-bottom: 16px;
   margin-bottom: 16px;
   border-bottom: 1px solid var(--line);
   color: var(--text);
+}
+
+.ac-md-body {
+  min-width: 0;
 }
 
 .ac-md-sections {
@@ -1125,7 +1134,8 @@
   color: var(--text);
 }
 
-.ac-md-section > h2:first-child {
+.ac-md-section > h2:first-child,
+.ac-md-body > h2:first-child {
   margin-top: 0;
   margin-bottom: 10px;
 }
@@ -1152,12 +1162,14 @@
 .ac-markdown > h4:first-child,
 .ac-markdown > p:first-child,
 .ac-md-lead > :first-child,
+.ac-md-body > :first-child,
 .ac-md-section > :first-child {
   margin-top: 0;
 }
 
 .ac-markdown > :last-child,
 .ac-md-lead > :last-child,
+.ac-md-body > :last-child,
 .ac-md-section > :last-child {
   margin-bottom: 0;
 }
@@ -1316,6 +1328,107 @@
   background: var(--panel);
   color: var(--text);
   font-weight: 600;
+}
+
+/* 二级小节专属内嵌媒体与实战案例（杂志级嵌套容器，零硬编码色值） */
+.ac-sub-embeds {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ac-sub-embed-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ac-sub-embed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ac-sub-embed-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-2);
+}
+
+.ac-sub-media-grid {
+  gap: 12px;
+}
+
+.ac-sub-media-grid.is-single .ac-media-preview-btn {
+  aspect-ratio: 16 / 9;
+  max-height: 360px;
+}
+
+.ac-sub-cases-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ac-case-card.is-embedded {
+  padding: 13px 14px;
+  gap: 11px;
+  border-radius: var(--r-lg);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-left: 2.5px solid var(--accent-line);
+  transition:
+    border-color var(--dur-fast) var(--ease),
+    background-color var(--dur-fast) var(--ease);
+}
+
+.ac-case-card.is-embedded:hover {
+  border-color: var(--line-2);
+  border-left-color: var(--accent);
+}
+
+.ac-case-card.is-embedded .ac-case-title {
+  font-size: var(--fs-md);
+  line-height: 1.45;
+}
+
+.ac-case-card.is-embedded .ac-example-desc {
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+.ac-case-card.is-embedded .ac-case-grid {
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.ac-case-card.is-embedded .ac-case-assets {
+  gap: 10px;
+}
+
+.ac-case-card.is-embedded .ac-ref-thumb {
+  width: 56px;
+  height: 56px;
+  flex: 0 0 56px;
+}
+
+.ac-case-card.is-embedded .ac-case-audio-box {
+  background: var(--panel);
+}
+
+.ac-case-card.is-embedded .ac-prompt-code {
+  padding: 11px 13px;
+  font-size: 12px;
+  line-height: 1.55;
 }
 
 /* 区块 3：IDE 级可复制 Prompt 代码块 */
@@ -2313,7 +2426,8 @@
     padding: 18px 16px 36px;
   }
 
-  .ac-case-grid {
+  .ac-case-grid,
+  .ac-case-card.is-embedded .ac-case-grid {
     grid-template-columns: 1fr;
   }
 }
@@ -2330,6 +2444,16 @@
 
   .ac-md-section {
     padding: 12px 12px 12px 15px;
+  }
+
+  .ac-sub-embeds {
+    margin-top: 12px;
+    padding-top: 12px;
+    gap: 12px;
+  }
+
+  .ac-case-card.is-embedded {
+    padding: 11px 12px;
   }
 }
 
@@ -2353,7 +2477,8 @@
   .ac-lightbox-close,
   .ac-toc-pill,
   .ac-md-section,
-  .ac-md-section::before {
+  .ac-md-section::before,
+  .ac-case-card.is-embedded {
     transition: none;
   }
 }

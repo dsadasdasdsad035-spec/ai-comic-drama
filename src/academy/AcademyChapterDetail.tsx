@@ -128,6 +128,8 @@ interface ChapterSubsection {
   index: number
   /** 去除行内 Markdown 标记后的纯文本标题 */
   plainTitle: string
+  /** 从二级小节标题提取的编号键（如 "1.1"、"2.3"），用于匹配专属媒体与案例 */
+  sectionKey: string | null
   /** 导航胶囊序号（优先提取标题自带编号，如 1.1；否则补两位序号） */
   badge: string
   /** 导航胶囊简洁标签 */
@@ -171,6 +173,11 @@ function stripInlineMarkdown(raw: string): string {
     .replace(/(^|\s)_([^_]+)_(?=\s|$)/g, '$1$2')
     .replace(/\s+/g, ' ')
     .trim()
+}
+
+function extractSubsectionKey(plainTitle: string): string | null {
+  const matched = plainTitle.trim().match(/^(\d+(?:\.\d+)+)\b/)
+  return matched ? matched[1] : null
 }
 
 function splitSubsectionBadge(
@@ -271,6 +278,7 @@ function parseChapterContent(chapterId: string, contentMd: string): ParsedChapte
   const usedIds = new Set<string>()
   const sections: ChapterSubsection[] = rawSections.map((sec, idx) => {
     const plainTitle = stripInlineMarkdown(sec.headingText) || `小节 ${idx + 1}`
+    const sectionKey = extractSubsectionKey(plainTitle)
     const { badge, shortLabel } = splitSubsectionBadge(plainTitle, idx)
     const id = buildSubsectionId(chapterId, plainTitle, idx, usedIds)
     const bodyText = sec.bodyLines.join('\n').trim()
@@ -279,6 +287,7 @@ function parseChapterContent(chapterId: string, contentMd: string): ParsedChapte
       id,
       index: idx,
       plainTitle,
+      sectionKey,
       badge,
       shortLabel,
       markdown,
@@ -680,11 +689,18 @@ const ExampleCard: React.FC<ExampleCardProps> = ({ kind, block, onZoomImage, onC
 interface CaseCardProps {
   item: AcademyShowcaseCase
   index: number
+  embedded?: boolean
   onZoomImage: (img: LightboxImage) => void
   onCopied: () => void
 }
 
-const CaseCard: React.FC<CaseCardProps> = ({ item, index, onZoomImage, onCopied }) => {
+const CaseCard: React.FC<CaseCardProps> = ({
+  item,
+  index,
+  embedded = false,
+  onZoomImage,
+  onCopied,
+}) => {
   const [promptExpanded, setPromptExpanded] = useState(false)
   const promptTooLong = (item.prompt?.length ?? 0) > 220
   const primaryMediaUrl = item.videoUrl?.trim() || ''
@@ -706,7 +722,7 @@ const CaseCard: React.FC<CaseCardProps> = ({ item, index, onZoomImage, onCopied 
   const validRefImages = item.refImages.map((u) => u.trim()).filter(Boolean)
 
   return (
-    <article className="ac-case-card">
+    <article className={`ac-case-card ${embedded ? 'is-embedded' : ''}`}>
       <div className="ac-case-head">
         <h4 className="ac-case-title">
           <span className="ac-section-index">{formatSectionNo(index + 1)}</span>
@@ -847,6 +863,55 @@ export const AcademyChapterDetail: React.FC<AcademyChapterDetailProps> = ({
     [chapter.media],
   )
 
+  /**
+   * 按二级小节 sectionKey 分组本章专属媒体与实战案例：
+   * - 命中某小节的条目内嵌到对应 `.ac-md-section` 下方；
+   * - 未绑定 sectionKey 或未命中本章任何小节的条目，归入底部展示，保证向后兼容且零重复。
+   */
+  const { mediaBySectionId, unmatchedMedia, casesBySectionId, unmatchedCases } = useMemo(() => {
+    const keyToSectionId = new Map<string, string>()
+    for (const sec of parsedContent.sections) {
+      if (sec.sectionKey && !keyToSectionId.has(sec.sectionKey)) {
+        keyToSectionId.set(sec.sectionKey, sec.id)
+      }
+    }
+
+    const mediaMap = new Map<string, AcademyMediaItem[]>()
+    const restMedia: AcademyMediaItem[] = []
+    for (const item of validMedia) {
+      const key = item.sectionKey?.trim()
+      const targetId = key ? keyToSectionId.get(key) : undefined
+      if (targetId) {
+        const list = mediaMap.get(targetId)
+        if (list) list.push(item)
+        else mediaMap.set(targetId, [item])
+      } else {
+        restMedia.push(item)
+      }
+    }
+
+    const casesMap = new Map<string, AcademyShowcaseCase[]>()
+    const restCases: AcademyShowcaseCase[] = []
+    for (const item of chapter.cases) {
+      const key = item.sectionKey?.trim()
+      const targetId = key ? keyToSectionId.get(key) : undefined
+      if (targetId) {
+        const list = casesMap.get(targetId)
+        if (list) list.push(item)
+        else casesMap.set(targetId, [item])
+      } else {
+        restCases.push(item)
+      }
+    }
+
+    return {
+      mediaBySectionId: mediaMap,
+      unmatchedMedia: restMedia,
+      casesBySectionId: casesMap,
+      unmatchedCases: restCases,
+    }
+  }, [parsedContent.sections, validMedia, chapter.cases])
+
   const clearHighlightTimers = useCallback(() => {
     if (highlightTimerRef.current !== null) {
       window.clearTimeout(highlightTimerRef.current)
@@ -918,16 +983,19 @@ export const AcademyChapterDetail: React.FC<AcademyChapterDetailProps> = ({
         ? '上次学习期已结束，请先重新免费报名'
         : undefined
 
-  // 动态连续递增区块编号：当空成品区 / 正反例等可选区块被隐藏时，可见区块编号依然严格连续（01 / 02 / 03 ...）
-  const showMediaSection = validMedia.length > 0 || isAdmin
+  // 动态连续递增区块编号：当整章底部成品区 / 正反例 / 实战案例区被隐藏（含全部条目已内嵌至小节）时，可见区块编号严格连续（01 / 02 / 03 ...）
+  const allMediaEmbedded = validMedia.length > 0 && unmatchedMedia.length === 0
+  const allCasesEmbedded = chapter.cases.length > 0 && unmatchedCases.length === 0
+  const showMediaSection = unmatchedMedia.length > 0 || (validMedia.length === 0 && isAdmin)
   const showCompareSection = Boolean(chapter.goodExample || chapter.badExample || isAdmin)
+  const showCasesSection = !allCasesEmbedded
 
   let sectionSeq = 0
   const introNo = formatSectionNo(++sectionSeq)
   const promptNo = formatSectionNo(++sectionSeq)
   const mediaNo = showMediaSection ? formatSectionNo(++sectionSeq) : ''
   const compareNo = showCompareSection ? formatSectionNo(++sectionSeq) : ''
-  const casesNo = formatSectionNo(++sectionSeq)
+  const casesNo = showCasesSection ? formatSectionNo(++sectionSeq) : ''
 
   return (
     <div className="ac-detail" data-academy-chapter-detail={chapter.id}>
@@ -1071,48 +1139,113 @@ export const AcademyChapterDetail: React.FC<AcademyChapterDetailProps> = ({
               </nav>
             )}
 
-            <div className="ac-markdown">
-              {parsedContent.sections.length > 0 ? (
-                <>
-                  {parsedContent.leadMarkdown && (
-                    <div className="ac-md-lead">
-                      <ReactMarkdown
-                        remarkPlugins={MARKDOWN_REMARK_PLUGINS}
-                        components={MARKDOWN_COMPONENTS}
-                      >
-                        {parsedContent.leadMarkdown}
-                      </ReactMarkdown>
-                    </div>
-                  )}
-                  <div className="ac-md-sections">
-                    {parsedContent.sections.map((sec) => (
+            {parsedContent.sections.length > 0 ? (
+              <div className="ac-md-flow">
+                {parsedContent.leadMarkdown && (
+                  <div className="ac-md-lead ac-markdown">
+                    <ReactMarkdown
+                      remarkPlugins={MARKDOWN_REMARK_PLUGINS}
+                      components={MARKDOWN_COMPONENTS}
+                    >
+                      {parsedContent.leadMarkdown}
+                    </ReactMarkdown>
+                  </div>
+                )}
+                <div className="ac-md-sections">
+                  {parsedContent.sections.map((sec) => {
+                    const secMedia = mediaBySectionId.get(sec.id) ?? []
+                    const secCases = casesBySectionId.get(sec.id) ?? []
+                    const hasEmbeds = secMedia.length > 0 || secCases.length > 0
+
+                    return (
                       <div
                         key={sec.id}
                         id={sec.id}
                         data-academy-subsection={sec.id}
+                        data-academy-section-key={sec.sectionKey ?? undefined}
                         className={`ac-md-section ${
                           highlightedSectionId === sec.id ? 'is-highlighted' : ''
                         }`}
                       >
-                        <ReactMarkdown
-                          remarkPlugins={MARKDOWN_REMARK_PLUGINS}
-                          components={MARKDOWN_COMPONENTS}
-                        >
-                          {sec.markdown}
-                        </ReactMarkdown>
+                        <div className="ac-md-body ac-markdown">
+                          <ReactMarkdown
+                            remarkPlugins={MARKDOWN_REMARK_PLUGINS}
+                            components={MARKDOWN_COMPONENTS}
+                          >
+                            {sec.markdown}
+                          </ReactMarkdown>
+                        </div>
+
+                        {hasEmbeds && (
+                          <div
+                            className="ac-sub-embeds"
+                            data-academy-subsection-embeds={sec.sectionKey ?? sec.id}
+                          >
+                            {secMedia.length > 0 && (
+                              <div className="ac-sub-embed-group" data-academy-subsection-media>
+                                <div className="ac-sub-embed-head">
+                                  <span className="ac-sub-embed-title">
+                                    <Sparkles size={13} aria-hidden className="ac-icon-accent" />
+                                    <span>本节素材演示</span>
+                                  </span>
+                                  <span className="ac-pill ac-mono">{secMedia.length} 项</span>
+                                </div>
+                                <div
+                                  className={`ac-media-grid ac-sub-media-grid ${
+                                    secMedia.length === 1 ? 'is-single' : ''
+                                  }`}
+                                >
+                                  {secMedia.map((item, idx) => (
+                                    <MediaItemView
+                                      key={item.id || `${item.url}-${idx}`}
+                                      item={item}
+                                      onZoomImage={handleOpenLightbox}
+                                    />
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                            {secCases.length > 0 && (
+                              <div className="ac-sub-embed-group" data-academy-subsection-cases>
+                                <div className="ac-sub-embed-head">
+                                  <span className="ac-sub-embed-title">
+                                    <Clapperboard size={13} aria-hidden className="ac-icon-accent" />
+                                    <span>本节实战案例</span>
+                                  </span>
+                                  <span className="ac-pill ac-mono">{secCases.length} 个案例</span>
+                                </div>
+                                <div className="ac-sub-cases-list">
+                                  {secCases.map((item, idx) => (
+                                    <CaseCard
+                                      key={item.id || `${sec.id}-case-${idx}`}
+                                      item={item}
+                                      index={idx}
+                                      embedded
+                                      onZoomImage={handleOpenLightbox}
+                                      onCopied={handleCopied}
+                                    />
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
-                    ))}
-                  </div>
-                </>
-              ) : (
+                    )
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div className="ac-markdown">
                 <ReactMarkdown
                   remarkPlugins={MARKDOWN_REMARK_PLUGINS}
                   components={MARKDOWN_COMPONENTS}
                 >
                   {chapter.contentMd}
                 </ReactMarkdown>
-              )}
-            </div>
+              </div>
+            )}
           </>
         ) : (
           <div className="ac-empty-box">
@@ -1145,7 +1278,7 @@ export const AcademyChapterDetail: React.FC<AcademyChapterDetailProps> = ({
         )}
       </section>
 
-      {/* 区块 4：成品展示区（图 / 音 / 视频） */}
+      {/* 区块 4：成品展示区（图 / 音 / 视频，仅展示未内嵌至具体小节的条目） */}
       {showMediaSection && (
         <section className="ac-block" aria-label="生成成品展示区">
           <div className="ac-block-head">
@@ -1154,15 +1287,15 @@ export const AcademyChapterDetail: React.FC<AcademyChapterDetailProps> = ({
               <Sparkles size={15} aria-hidden className="ac-icon-muted" />
               <span>成品展示</span>
             </h3>
-            {validMedia.length > 0 && (
-              <span className="ac-pill ac-mono">{validMedia.length} 项</span>
+            {unmatchedMedia.length > 0 && (
+              <span className="ac-pill ac-mono">{unmatchedMedia.length} 项</span>
             )}
           </div>
-          {validMedia.length > 0 ? (
-            <div className={`ac-media-grid ${validMedia.length === 1 ? 'is-single' : ''}`}>
-              {validMedia.map((item, idx) => (
+          {unmatchedMedia.length > 0 ? (
+            <div className={`ac-media-grid ${unmatchedMedia.length === 1 ? 'is-single' : ''}`}>
+              {unmatchedMedia.map((item, idx) => (
                 <MediaItemView
-                  key={`${item.url}-${idx}`}
+                  key={item.id || `${item.url}-${idx}`}
                   item={item}
                   onZoomImage={handleOpenLightbox}
                 />
@@ -1202,41 +1335,43 @@ export const AcademyChapterDetail: React.FC<AcademyChapterDetailProps> = ({
         </section>
       )}
 
-      {/* 区块 6：底部实战案例画廊 */}
-      <section className="ac-block" aria-label="实战案例参考">
-        <div className="ac-block-head">
-          <h3 className="ac-block-title">
-            <span className="ac-section-index">{casesNo}</span>
-            <Clapperboard size={15} aria-hidden className="ac-icon-muted" />
-            <span>实战案例参考</span>
-          </h3>
-          {chapter.cases.length > 0 && (
-            <span className="ac-pill ac-mono">{chapter.cases.length} 个案例</span>
+      {/* 区块 6：底部实战案例画廊（仅展示未内嵌至具体小节的案例；全部已内嵌时自动隐藏） */}
+      {showCasesSection && (
+        <section className="ac-block" aria-label="实战案例参考">
+          <div className="ac-block-head">
+            <h3 className="ac-block-title">
+              <span className="ac-section-index">{casesNo}</span>
+              <Clapperboard size={15} aria-hidden className="ac-icon-muted" />
+              <span>实战案例参考</span>
+            </h3>
+            {unmatchedCases.length > 0 && (
+              <span className="ac-pill ac-mono">{unmatchedCases.length} 个案例</span>
+            )}
+          </div>
+          {unmatchedCases.length > 0 ? (
+            <div className="ac-cases-list">
+              {unmatchedCases.map((item, idx) => (
+                <CaseCard
+                  key={item.id || `case-${idx}`}
+                  item={item}
+                  index={idx}
+                  onZoomImage={handleOpenLightbox}
+                  onCopied={handleCopied}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="ac-empty-box">
+              <Clapperboard size={18} aria-hidden />
+              <span>
+                {isAdmin
+                  ? '暂未配置实战案例，管理员可点击「编辑本节」添加视频、提示词、参考图与音频案例。'
+                  : '本章节实战案例持续补充中，欢迎先结合上方提示词前往画布动手创作。'}
+              </span>
+            </div>
           )}
-        </div>
-        {chapter.cases.length > 0 ? (
-          <div className="ac-cases-list">
-            {chapter.cases.map((item, idx) => (
-              <CaseCard
-                key={item.id || `case-${idx}`}
-                item={item}
-                index={idx}
-                onZoomImage={handleOpenLightbox}
-                onCopied={handleCopied}
-              />
-            ))}
-          </div>
-        ) : (
-          <div className="ac-empty-box">
-            <Clapperboard size={18} aria-hidden />
-            <span>
-              {isAdmin
-                ? '暂未配置实战案例，管理员可点击「编辑本节」添加视频、提示词、参考图与音频案例。'
-                : '本章节实战案例持续补充中，欢迎先结合上方提示词前往画布动手创作。'}
-            </span>
-          </div>
-        )}
-      </section>
+        </section>
+      )}
 
       {/* 上下章翻页栏 */}
       <nav className="ac-pager" aria-label="章节翻页">

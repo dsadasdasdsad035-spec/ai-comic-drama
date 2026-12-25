@@ -87,18 +87,44 @@ export const DEFAULT_ACADEMY_CHAPTERS = [
     ],
     showcase_media: [
       {
-        id: 'm-01-1',
+        id: 'm-01-1-1',
+        sectionKey: '1.1',
         type: 'image',
-        title: '素材库角色与三视图一致性管理界面',
+        title: '1.1 角色一致性：素材库角色与三视图模型配置',
         url: '/academy-media/ch1-assets-consistency.png',
-        caption: '在素材库配置拆角色模型与三视图模型，锁定外貌锚点（lookEn）实现跨镜头一致',
+        caption: '配置拆角色模型与三视图模型，锁定外貌锚点（lookEn）实现跨镜头锁脸锁装',
       },
       {
-        id: 'm-01-2',
+        id: 'm-01-2-1',
+        sectionKey: '1.2',
+        type: 'image',
+        title: '1.2 场景一致性：素材库空镜全局图与设定图管理',
+        url: '/academy-media/ch1-2-scene-assets.png',
+        caption: '先建无人物场景空镜全局图，锁定门窗方位、家具拓扑与主光源色温',
+      },
+      {
+        id: 'm-01-3-1',
+        sectionKey: '1.3',
+        type: 'image',
+        title: '1.3 道具一致性：素材库纯净道具卡与三视图设定',
+        url: '/academy-media/ch1-3-prop-assets.png',
+        caption: '道具设定图不带手和人物，纯白棚拍无阴影布光防止跨镜变形与参考污染',
+      },
+      {
+        id: 'm-01-4-1',
+        sectionKey: '1.4',
         type: 'audio',
-        title: '角色绑定音色参考样本（稳定干声示范）',
+        title: '1.4 角色音色一致性：固定干声母本示范（2–30 秒）',
         url: '/academy-media/ch2-pos.mp3',
-        caption: '干净单人干声样本，连线音频槽位保证跨镜音色不漂移',
+        caption: '干净单人干声样本，连线音频槽位保证跨集跨镜声线稳定不跳戏',
+      },
+      {
+        id: 'm-01-4-2',
+        sectionKey: '1.4',
+        type: 'image',
+        title: '1.4 角色音色一致性：项目音色库绑定与复用界面',
+        url: '/academy-media/ch2-voice-timeline.png',
+        caption: '在项目音色库沉淀并绑定角色专属音色，为对手戏拉开音高与语速区分度',
       },
     ],
     positive_examples: [
@@ -133,14 +159,51 @@ export const DEFAULT_ACADEMY_CHAPTERS = [
     cases: [
       {
         id: 'case-01-1',
-        title: '实战案例：雨夜侦探事务所三镜连贯出片',
-        description: '同一组角色四视图 + 场景全景图 + 怀表三视图 + 角色干声样本，连续生成远景入场、中景查案、特写开表 3 个镜头。',
+        sectionKey: '1.1',
+        title: '1.1 实战案例：女侦探角色四视图定妆与跨镜锁脸锁装',
+        description: '先生成白底棚拍平光四视图并固化 5 个外貌服装锚点词，再连线至连续 3 个出片镜的图片槽位，验证侧脸与背影零漂移。',
         videoUrl: '/academy-media/ch1-assets-consistency.png',
         prompt:
-          '参考图1角色四视图、图2侦探事务所全景图、图3古铜怀表三视图，中近景推进，银灰短发女侦探站在红木桌旁抬手打开掌心古铜怀表，左侧百叶窗冷蓝雨夜光映在风衣肩头，神情笃定低声说出线索，电影质感',
+          '二次元新国风电影质感，角色四视图设定图（正面、左侧面、右侧面、背面），22岁女侦探，银灰齐肩短发、琥珀色眼眸、左耳银色耳扣、深青修身立领风衣配暗金盘扣，柔和棚拍平光，浅灰无缝背景，全身比例统一',
         refImages: ['/academy-media/ch1-assets-consistency.png'],
         refAudioUrl: '/academy-media/ch2-pos.mp3',
-        tips: '出片前务必确认所有参考图清晰无裁剪错误，且音色样本时长在 2–30 秒之间。',
+        tips: '切忌用强逆光或大仰角剧照当角色母本，标准平光四视图是跨镜锁脸最稳的母本。',
+      },
+      {
+        id: 'case-01-2',
+        sectionKey: '1.2',
+        title: '1.2 实战案例：雨夜侦探事务所无人物全局图与同景反打',
+        description: '以 1 张无人物室内全局图锁定左侧百叶窗、中央红木桌与右侧书架方位，拍摄中景与反打特写时仅切换机位朝向词。',
+        videoUrl: '/academy-media/ch1-2-scene-assets.png',
+        prompt:
+          '参考图1侦探事务所无人物全局图与图2女侦探四视图，中景镜头面向左侧百叶窗，雨夜冷蓝霓虹光洒在角色右肩，中央红木桌暖黄台灯照亮卷宗，右侧书架处于浅景深虚化区，房间拓扑与陈设严格保持一致',
+        refImages: ['/academy-media/ch1-2-scene-assets.png', '/academy-media/ch1-assets-consistency.png'],
+        refAudioUrl: '/academy-media/ch2-pos.mp3',
+        tips: '场景设定图务必保持空镜无人物，日夜变体只需在原全局图基础上重绘天光与氛围灯。',
+      },
+      {
+        id: 'case-01-3',
+        sectionKey: '1.3',
+        title: '1.3 实战案例：古铜机械怀表三视图建卡与特写开表防变形',
+        description: '为剧情关键信物单独建立纯白棚拍三视图，在特写镜头中附带「掌心大小」尺寸参照与明确手指交互动作，避免穿模与忽大忽小。',
+        videoUrl: '/academy-media/ch1-3-prop-assets.png',
+        prompt:
+          '参考图1古铜怀表三视图、图2女侦探四视图与图3事务所全局图，近景特写，女侦探右手握住掌心大小的古铜机械怀表，右手拇指按开表盖露出蓝宝石指针，金属拉丝与云纹雕刻细节清晰，冷暖双色光影自洽',
+        refImages: ['/academy-media/ch1-3-prop-assets.png', '/academy-media/ch1-assets-consistency.png'],
+        refAudioUrl: '/academy-media/ch2-pos.mp3',
+        tips: '道具卡画面不要出现人手或人物，生成交互镜头时用明确手部动词（如「右手拇指按开表盖」）降低多指概率。',
+      },
+      {
+        id: 'case-01-4',
+        sectionKey: '1.4',
+        title: '1.4 实战案例：角色干声母本绑定与跨集声线一致性校验',
+        description: '为女侦探与助手分别沉淀 5 秒无 BGM 干声母本并拉开音高与语速区分度，连续出片 3 镜验证音色零漂移。',
+        videoUrl: '/academy-media/ch2-pos.mp3',
+        prompt:
+          '参考图1女侦探四视图并绑定角色固定音色槽位，中近景，她合上古铜怀表平静开口：“表针停在十一点零七分，凶手还在楼里。” 中低音冷静女声，语速沉稳，微弱雨声环境音，跨镜声线高度统一',
+        refImages: ['/academy-media/ch2-voice-timeline.png', '/academy-media/ch1-assets-consistency.png'],
+        refAudioUrl: '/academy-media/ch2-pos.mp3',
+        tips: '参考音频严格控制在 2–30 秒、单人无混响干声；对手戏角色刻意拉开音色与语速差异更易分辨。',
       },
     ],
   },
@@ -192,25 +255,52 @@ export const DEFAULT_ACADEMY_CHAPTERS = [
     ],
     showcase_media: [
       {
-        id: 'm-02-0',
+        id: 'm-02-1-1',
+        sectionKey: '2.1',
         type: 'image',
-        title: '项目音色库与角色音色绑定管理界面',
-        url: '/academy-media/ch2-voice-timeline.png',
-        caption: '统一管理项目固定音色样本，支持 TTS 生成、干声上传与时间进度试听',
+        title: '2.1 台词风格与角色对齐：创意工作室口语化对白打磨',
+        url: '/academy-media/ch5-1-creative-studio.png',
+        caption: '按角色语言画像（句长、口癖、情绪）去书面腔，把说明书台词改成真人脱口而出的短句',
       },
       {
-        id: 'm-02-1',
+        id: 'm-02-1-2',
+        sectionKey: '2.1',
         type: 'audio',
-        title: '正例示范：同一角色稳定音色连续台词',
+        title: '2.1 台词风格示范：冷静短句与副语言停顿效果',
         url: '/academy-media/ch2-pos.mp3',
-        caption: '固定单一角色干声母本，跨镜语速、停顿与声线高度统一',
+        caption: '显性化语气与语速指令，让表演神态与声调腔调高度统一',
       },
       {
-        id: 'm-02-2',
+        id: 'm-02-2-1',
+        sectionKey: '2.2',
+        type: 'image',
+        title: '2.2 音色批量一致性：项目音色库固定样本管理界面',
+        url: '/academy-media/ch2-voice-timeline.png',
+        caption: '一角一音色母本，支持 TTS 生成、干声上传与全剧批量复用',
+      },
+      {
+        id: 'm-02-2-2',
+        sectionKey: '2.2',
         type: 'audio',
-        title: '反例对比：未绑音色导致的声线拼接漂移',
+        title: '2.2 正例示范：同一角色稳定音色连续台词',
+        url: '/academy-media/ch2-pos.mp3',
+        caption: '坚持单镜单说话人绑定固定干声母本，跨镜声线高度统一',
+      },
+      {
+        id: 'm-02-2-3',
+        sectionKey: '2.2',
+        type: 'audio',
+        title: '2.2 反例对比：未绑音色导致的声线拼接漂移',
         url: '/academy-media/ch2-neg.mp3',
         caption: '相邻镜头音色突变、声调与语速割裂，观众瞬间出戏',
+      },
+      {
+        id: 'm-02-3-1',
+        sectionKey: '2.3',
+        type: 'image',
+        title: '2.3 字幕时间轴与口型同步：音频波形与节拍分析面板',
+        url: '/academy-media/ch2-3-audio-analysis.png',
+        caption: '通过波形能量分布核对人声落点与停顿气口，精准校对单屏 16 字内字幕时间轴',
       },
     ],
     positive_examples: [
@@ -245,14 +335,39 @@ export const DEFAULT_ACADEMY_CHAPTERS = [
     cases: [
       {
         id: 'case-02-1',
-        title: '实战案例：侦探与助手雨夜交锋双镜对白',
-        description: '展示如何把一段 42 字双人对话拆成两镜（5 秒 + 5 秒），分别绑定女侦探与男助手音色，实现零串音与精准字幕对齐。',
+        sectionKey: '2.1',
+        title: '2.1 实战案例：推理台词去书面腔与副语言指令改写',
+        description: '把生硬的书面台词「我认为此事非常可疑」拆解为带角色口癖与压低声线副语言的自然短句，规避生僻多音字。',
+        videoUrl: '/academy-media/ch2-pos.mp3',
+        prompt:
+          '中近景，银灰短发女侦探微抬眼皮斜视桌面档案，压低声线带一丝冷峻嘲讽清晰说出中文台词：“这事儿不对劲——门锁明明是从里面反锁的。” 语速放缓，破折号处自然微顿，室内微弱雨声，人声清晰饱满',
+        refImages: ['/academy-media/ch5-1-creative-studio.png'],
+        refAudioUrl: '/academy-media/ch2-pos.mp3',
+        tips: '把说话人语气、情绪与语速直接写进提示词，口型神态和声调才能一次贴合。',
+      },
+      {
+        id: 'case-02-2',
+        sectionKey: '2.2',
+        title: '2.2 实战案例：侦探与助手雨夜交锋正反打双镜分轨绑音',
+        description: '遵守单镜单说话人铁律，把双人对话拆为镜 1（女侦探 5 秒）与镜 2（男助手 5 秒），分别绑定各自固定干声母本，彻底消灭串声。',
         videoUrl: '/academy-media/ch2-voice-timeline.png',
         prompt:
-          '镜1（5秒，绑定女侦探音色）：中近景，女侦探推开档案夹平静说道：“线索指向码头三号仓。”；镜2（5秒，绑定男助手音色）：反打近景，男助手挠头苦笑回道：“我就知道今晚又睡不成了。”',
+          '镜1（5秒，绑定女侦探音色）：中近景，女侦探推开档案夹平静说道：“线索指向码头三号仓。”；镜2（5秒，绑定男助手音色）：反打近景，男助手挠头苦笑回道：“我就知道今晚又睡不成了。” 环境雨声克制不抢人声',
         refImages: ['/academy-media/ch2-voice-timeline.png'],
         refAudioUrl: '/academy-media/ch2-pos.mp3',
-        tips: '成片导出时配合平台字幕轨校验起止毫秒，确保每条字幕单屏不超过 16 字。',
+        tips: 'Seedance 2.5 单次请求只接收一条 audio_url，多人交替台词务必拆镜各自绑定音色。',
+      },
+      {
+        id: 'case-02-3',
+        sectionKey: '2.3',
+        title: '2.3 实战案例：5 秒 18 字黄金配比与音频波形字幕对齐',
+        description: '将 18 字台词精准配入 5 秒镜头（前后各留 0.5 秒呼吸起收幅），利用音频波形能量落点完成单屏不超过 16 字的字幕校对。',
+        videoUrl: '/academy-media/ch2-3-audio-analysis.png',
+        prompt:
+          '中近景，女侦探微微颔首，自然口型清晰说出中文台词：“别急着否认，你的袖口，还沾着港口的盐霜。” 标点停顿分明，5 秒完整收尾不截断尾音，同期人声干净突出',
+        refImages: ['/academy-media/ch2-3-audio-analysis.png', '/academy-media/ch3-video-gen.png'],
+        refAudioUrl: '/academy-media/ch2-pos.mp3',
+        tips: '超过 40 字的长台词务必拆成 2 镜并插入反打反应镜，单屏字幕按语义气口分行且不超过 16 字。',
       },
     ],
   },
@@ -309,18 +424,44 @@ export const DEFAULT_ACADEMY_CHAPTERS = [
     ],
     showcase_media: [
       {
-        id: 'm-03-1',
+        id: 'm-03-1-1',
+        sectionKey: '3.1',
         type: 'image',
-        title: '分镜画布四槽位出片与多模态参考控制面板',
-        url: '/academy-media/ch3-video-gen.png',
-        caption: '画布单镜 Inspector 集成图片/视频/音频/提示词四槽位与底部时间线，一键驱动图生视频与多模态出片',
+        title: '3.1 文生图定调首帧：分集工作台缺首帧定位与定妆入口',
+        url: '/academy-media/ch3-1-storyboard-hub.png',
+        caption: '先在分集工作台识别缺首帧镜头，低成本文生图抽卡锁死画风、光影与运动留白空间',
       },
       {
-        id: 'm-03-2',
+        id: 'm-03-2-1',
+        sectionKey: '3.2',
         type: 'video',
-        title: '多模态参考出片动态示范（雨夜廊道跟拍）',
+        title: '3.2 文生视频示范：四要素公式驱动单镜连贯动态',
         url: '/academy-media/ch6-origin.mp4',
-        caption: '单镜聚焦连贯动作与纵深光影变化，确保起止动作流畅稳定',
+        caption: '用「主体+可视动作+环境光影+镜头语言」生成流畅无融化的环境空镜与氛围动态',
+      },
+      {
+        id: 'm-03-3-1',
+        sectionKey: '3.3',
+        type: 'image',
+        title: '3.3 图生视频（I2V）：画布出片镜首尾帧与微动参数控制',
+        url: '/academy-media/ch3-video-gen.png',
+        caption: '首尾帧模式严格搭配 adaptive 自适应比例，提示词 80% 篇幅聚焦动态与运镜变化',
+      },
+      {
+        id: 'm-03-4-1',
+        sectionKey: '3.4',
+        type: 'image',
+        title: '3.4 多模态参考：画布四槽位（图/视频/音/提示词）协同面板',
+        url: '/academy-media/ch3-video-gen.png',
+        caption: '一次接入角色场景参考图、2–30 秒动作视频与角色干声，自动声明 reference 模式',
+      },
+      {
+        id: 'm-03-4-2',
+        sectionKey: '3.4',
+        type: 'video',
+        title: '3.4 多模态参考成品动态示范（雨夜廊道跟拍）',
+        url: '/academy-media/ch6-origin.mp4',
+        caption: '参考图锁外观、参考视频控轨迹、参考音频锁音色，稳定输出连续剧集主力成片',
       },
     ],
     positive_examples: [
@@ -355,14 +496,51 @@ export const DEFAULT_ACADEMY_CHAPTERS = [
     cases: [
       {
         id: 'case-03-1',
-        title: '实战案例：从文生图定妆到多模态成片的完整流水线',
-        description: '展示同一镜头如何先用文生图定构图，再升级为多模态参考生成带原生人声与环境雨声的 6 秒电影成片。',
+        sectionKey: '3.1',
+        title: '3.1 实战案例：文生图四要素定调雨夜首帧并预留迈步空间',
+        description: '先用文生图抽卡确定新国风赛博画风与雨夜冷暖布光，特意在人物视线右侧留出 1/3 运动空间，为后续图生视频打好构图基础。',
+        videoUrl: '/academy-media/ch3-1-storyboard-hub.png',
+        prompt:
+          '新国风电影写实摄影，35mm 镜头中景构图，银灰短发女侦探立于雨夜积水巷口左侧三分线处，撑透明雨伞微侧身望向右侧留白方向，深青风衣泛湿润微光，远处暖黄霓虹招牌散景虚化，无冲突画风词，8K 关键帧',
+        refImages: ['/academy-media/ch3-1-storyboard-hub.png', '/academy-media/ch1-2-scene-assets.png'],
+        refAudioUrl: '/academy-media/ch2-pos.mp3',
+        tips: '图片抽卡成本远低于视频，务必先用文生图敲定画风和构图留白，再进入视频阶段。',
+      },
+      {
+        id: 'case-03-2',
+        sectionKey: '3.2',
+        title: '3.2 实战案例：文生视频四要素公式生成 6 秒雨夜空镜与走位',
+        description: '使用「主体与状态 + 可视化起止动作 + 环境光影 + 镜头语言」四要素结构，单镜只做 1 个连续事件，避免画面融化。',
         videoUrl: '/academy-media/ch6-origin.mp4',
         prompt:
-          '参考图1角色设定与图2雨夜霓虹街景，中景跟拍，银灰短发女侦探撑伞缓步穿行，停步侧眸低语“游戏开始了”，镜头缓推至近景，霓虹倒影随水波晃动，电影级光影',
+          '空镜转中景平推，雨夜湿漉漉的青石板老街灯笼轻晃，积水洼倒映青红霓虹光斑，细密雨丝斜落并激起一圈圈涟漪，一辆复古电车缓缓驶过远处街口后渐隐于雨雾中，镜头平稳缓慢向前推进，24fps 电影质感',
+        refImages: ['/academy-media/ch3-video-gen.png'],
+        refAudioUrl: '/academy-media/ch2-pos.mp3',
+        tips: '文生视频最适合空镜、天气延时与概念探索；把心理词全换成可视觉化的具体动词。',
+      },
+      {
+        id: 'case-03-3',
+        sectionKey: '3.3',
+        title: '3.3 实战案例：定稿首帧 adaptive 比例图生视频（细腻微动）',
+        description: '锁死已定稿关键帧构图，将输出比例设为 adaptive 跟随首帧画幅，提示词专注描述微风拂发、咖啡热气升腾与镜头极缓推近。',
+        videoUrl: '/academy-media/ch3-video-gen.png',
+        prompt:
+          '保持首帧构图与人物服装完全不变，镜头极缓慢向前推进，女侦探轻眨双眼后微微勾起嘴角，桌面热茶升起袅袅白雾，窗外雨夜车流光斑缓慢掠过，微风轻拂发梢，画面稳定无抖动',
+        refImages: ['/academy-media/ch3-video-gen.png', '/academy-media/ch3-1-storyboard-hub.png'],
+        refAudioUrl: '/academy-media/ch2-pos.mp3',
+        tips: '带首帧/尾帧时必须使用 adaptive 比例，且不要与参考图连线同时提交（二者互斥）。',
+      },
+      {
+        id: 'case-03-4',
+        sectionKey: '3.4',
+        title: '3.4 实战案例：四槽位多模态参考（图+视频+音+文）协同出片',
+        description: '同时在画布四槽位连线角色四视图、雨夜场景图、3.5 秒动作参考视频与角色干声样本，一键生成声画同步的连续剧情主力镜。',
+        videoUrl: '/academy-media/ch6-origin.mp4',
+        prompt:
+          '外观与场景严格遵循图1角色四视图与图2雨夜街头全局图，动作节奏与运镜速度参考视频，中景跟拍后缓慢推近，银灰短发女侦探停步侧眸低语：“游戏开始了。” 原生人声清晰突出，霓虹倒影随水波晃动',
         refImages: ['/academy-media/ch3-video-gen.png', '/academy-media/ch1-assets-consistency.png'],
         refAudioUrl: '/academy-media/ch2-pos.mp3',
-        tips: '先在画布跑通静帧与提示词，确认四槽位无误后再提交视频生成，效率最高。',
+        tips: '提交前自检：参考视频 2–30 秒、参考音频 2–30 秒、单镜时长 4–12 秒，且提示词写清各参考源分工。',
       },
     ],
   },
@@ -420,18 +598,44 @@ export const DEFAULT_ACADEMY_CHAPTERS = [
     ],
     showcase_media: [
       {
-        id: 'm-04-1',
+        id: 'm-04-1-1',
+        sectionKey: '4.1',
         type: 'image',
-        title: '提示词透视（Prompt Lens）运镜与景别样例画廊',
+        title: '4.1 景别体系：提示词透视样例画廊（全景/中景/特写模板）',
         url: '/academy-media/ch4-camera-lens.png',
-        caption: '内置动作运镜、商业环绕与国风航拍等导演级运镜词模板，支持一键复制与参考视频拆解',
+        caption: '对比动作追逐、微距特写与国风航拍等不同景别模板，建立清晰景别落差防止跳轴',
       },
       {
-        id: 'm-04-2',
+        id: 'm-04-2-1',
+        sectionKey: '4.2',
+        type: 'image',
+        title: '4.2 镜头运动：提示词透视参考视频运镜拆解面板',
+        url: '/academy-media/ch4-2-video-breakdown.png',
+        caption: '导入参考片一键拆解推拉摇移跟与环绕运镜节奏，确保每镜只守住 1 种主运镜方向',
+      },
+      {
+        id: 'm-04-2-2',
+        sectionKey: '4.2',
         type: 'video',
-        title: '推轨与纵深廊道运镜动态示范',
+        title: '4.2 镜头运动动态示范：单主运镜纵深推轨视差',
         url: '/academy-media/ch6-origin.mp4',
-        caption: '展示单一主运镜方向配合前景纵深立柱形成的空间视差张力',
+        caption: '展示单一稳定推轨/跟拍路线配合前景立柱产生的电影空间纵深张力',
+      },
+      {
+        id: 'm-04-3-1',
+        sectionKey: '4.3',
+        type: 'image',
+        title: '4.3 经典导演转场：视频剪辑入出点裁切与卡点拼接面板',
+        url: '/academy-media/ch4-3-video-edit.png',
+        caption: '精确设置镜尾入出点与倍速曲线，无缝衔接前景遮挡 Wipe、甩镜与匹配剪辑',
+      },
+      {
+        id: 'm-04-4-1',
+        sectionKey: '4.4',
+        type: 'video',
+        title: '4.4 动作与特效融合：预备-发力-缓冲骨架与克制视觉特效示范',
+        url: '/academy-media/ch6-origin.mp4',
+        caption: '先立清晰物理动作三段式骨架，再点缀 1–2 种主导电影粒子与逆光勾边',
       },
     ],
     positive_examples: [
@@ -466,14 +670,51 @@ export const DEFAULT_ACADEMY_CHAPTERS = [
     cases: [
       {
         id: 'case-04-1',
-        title: '实战案例：雨夜拔剑 3 镜导演级组合（全景 → 环绕 → 匹配转场）',
-        description: '演示如何通过远景立氛围、环绕升格放大高潮、匹配剪辑转入下一场戏，构成完整导演段落。',
+        sectionKey: '4.1',
+        title: '4.1 实战案例：全景建立 → 中近景对峙 → 瞳孔大特写三段景别组接',
+        description: '利用明确景别阶梯（WS → MCU → ECU）替代平庸中景硬切，先交代雨夜屋脊空间，再拉近情绪交锋并落点眼部微表情。',
+        videoUrl: '/academy-media/ch4-camera-lens.png',
+        prompt:
+          '镜1大远景俯拍雨夜青瓦屋脊确立双人对峙站位；镜2中近景展现青衣剑客按剑蓄势与衣袂风动；镜3眼部大特写捕捉听见异响瞬间瞳孔骤缩与雨水滑落睫毛，景别阶梯分明无跳帧',
+        refImages: ['/academy-media/ch4-camera-lens.png'],
+        refAudioUrl: '/academy-media/ch2-pos.mp3',
+        tips: '相邻两镜尽量跨越至少一个景别梯度，特写留给关键线索与情绪爆点。',
+      },
+      {
+        id: 'case-04-2',
+        sectionKey: '4.2',
+        title: '4.2 实战案例：参考片运镜拆解 + 低角度 90° 单主环绕运镜',
+        description: '先在提示词透视中拆解标杆动作片的摄影机路线，再在分镜中严格限定「低角度 90° 缓慢环绕」单一主运镜，彻底消除果冻抽搐感。',
         videoUrl: '/academy-media/ch6-origin.mp4',
         prompt:
-          '低角度中景 90 度缓慢环绕，青衣剑客立于雨夜屋脊，长剑微震震散剑身雨水，慢动作水滴悬浮反射远处灯火，随后镜头推进至剑锋反光处切入室内烛火，电影宽银幕构图',
+          '低角度仰拍，摄影机以主角为圆心匀速执行 90 度缓慢环绕运镜，青衣剑客稳立雨夜屋脊中心，前景飞檐形成强烈视差掠过，镜头路线唯一平滑无多余推拉晃动，电影宽银幕构图',
+        refImages: ['/academy-media/ch4-2-video-breakdown.png', '/academy-media/ch4-camera-lens.png'],
+        refAudioUrl: '/academy-media/ch2-pos.mp3',
+        tips: '每镜只保留 1 种主运镜方向与明确速度（缓慢/匀速/急停），切忌堆叠冲突运镜词。',
+      },
+      {
+        id: 'case-04-3',
+        sectionKey: '4.3',
+        title: '4.3 实战案例：前景遮挡 Wipe 与甩镜 Whip Pan 双镜无缝转场',
+        description: '结合视频剪辑入出点精确截取镜尾高动态模糊帧，分别演示列车前景遮挡黑场切场与右甩接左甩急停转场。',
+        videoUrl: '/academy-media/ch4-3-video-edit.png',
+        prompt:
+          '中景固定起幅，角色猛然抬头望向右侧，随后摄影机极速向右高速横甩产生强烈水平动态模糊，镜尾顺势借前景立柱瞬间全黑遮挡切入霓虹夜市并稳稳急停定格，转场干脆利落',
+        refImages: ['/academy-media/ch4-3-video-edit.png', '/academy-media/ch4-camera-lens.png'],
+        refAudioUrl: '/academy-media/ch2-pos.mp3',
+        tips: '在提示词透视「视频剪辑」里把入出点裁在动态模糊峰值处，两镜拼接丝滑如院线大片。',
+      },
+      {
+        id: 'case-04-4',
+        sectionKey: '4.4',
+        title: '4.4 实战案例：雨夜拔剑 6 秒升格水滴、剑锋残影与重拍卡点',
+        description: '用「屈膝蓄力 → 踏水腾空 → 挥剑斩落」立住动作骨架，再克制叠加升格水珠与冷蓝剑锋残影，留足 6–8 秒配合音乐重拍。',
+        videoUrl: '/academy-media/ch6-origin.mp4',
+        prompt:
+          '低角度跟拍，青年剑客屈膝蓄力后踏碎积水腾空跃起，长剑出鞘瞬间划出冷冽青蓝弧光残影，慢动作升格展现悬浮水滴反射远处灯火，戏剧性逆光勾边突出角色坚毅神情，绝无全屏光污染',
         refImages: ['/academy-media/ch4-camera-lens.png', '/academy-media/ch3-video-gen.png'],
         refAudioUrl: '/academy-media/ch2-pos.mp3',
-        tips: '剪辑时让动作峰值落在音乐重拍上，转场观感会直接翻倍。',
+        tips: '单镜只突出 1–2 个主导物理特效，确保主角表情与肢体动作始终是画面视觉中心。',
       },
     ],
   },
@@ -525,11 +766,36 @@ export const DEFAULT_ACADEMY_CHAPTERS = [
     ],
     showcase_media: [
       {
-        id: 'm-05-1',
+        id: 'm-05-1-1',
+        sectionKey: '5.1',
         type: 'image',
-        title: '剧本拆解与多智能体（Bot 协作）编排工作台',
+        title: '5.1 创意结构与强钩子：创意工作室对话孵化黄金 3 秒开局',
+        url: '/academy-media/ch5-1-creative-studio.png',
+        caption: '在创意会话中快速打磨一句话故事核与反差人设，把主角直接扔进荒诞或危机现场',
+      },
+      {
+        id: 'm-05-2-1',
+        sectionKey: '5.2',
+        type: 'image',
+        title: '5.2 流畅搞笑台词：Bot 协作多智能体去 AI 味台词润色',
         url: '/academy-media/ch5-script-bots.png',
-        caption: '通过全能专家、美工、产品经理与多 Bot 群聊协同完成剧本头脑风暴、分集拆解与台词润色',
+        caption: '调用全能专家与自定义编剧 Bot，按三拍喜剧法与预期违背把书面初稿改写成鲜活短句',
+      },
+      {
+        id: 'm-05-2-2',
+        sectionKey: '5.2',
+        type: 'audio',
+        title: '5.2 搞笑台词口语节奏示范（18 字内短句试听）',
+        url: '/academy-media/ch2-pos.mp3',
+        caption: '出声通读检验停顿与包袱落点，确保每句台词自然顺口且贴合 5 秒镜头配音',
+      },
+      {
+        id: 'm-05-3-1',
+        sectionKey: '5.3',
+        type: 'image',
+        title: '5.3 情节完善与分集节拍：项目概览集数、镜数与总时长管控',
+        url: '/academy-media/ch5-3-project-overview.png',
+        caption: '按 60–90 秒四段式节奏管控全集镜数与时长，一键核对缺首帧镜头并落入画布',
       },
     ],
     positive_examples: [
@@ -564,14 +830,39 @@ export const DEFAULT_ACADEMY_CHAPTERS = [
     cases: [
       {
         id: 'case-05-1',
-        title: '实战案例：《仙尊的试用期》第 1 集从剧本到分镜落地',
-        description: '完整呈现 8 镜 55 秒剧本如何把文字包袱转化为镜头语言、表情表演与节奏音效，并无缝导入平台分镜画布。',
+        sectionKey: '5.1',
+        title: '5.1 实战案例：《仙尊的试用期》黄金 3 秒视觉反差钩子开局',
+        description: '摒弃「很久很久以前」旁白铺垫，用 30 字一句话故事核立住「满级仙尊 × 奶茶店试用期」错位反差，第 1 镜 3 秒内抓牢完播。',
+        videoUrl: '/academy-media/ch5-1-creative-studio.png',
+        prompt:
+          '【镜1·5s】特写起幅：白衣仙尊双目微闭周身金光万丈、双手结印悬空，史诗配乐骤起——镜头快速拉远，原来他正用意念同时摇十二杯芋泥波波，店长探头怒喊：“新来的，少放冰，别超灵力指标！”',
+        refImages: ['/academy-media/ch5-1-creative-studio.png'],
+        refAudioUrl: '/academy-media/ch2-pos.mp3',
+        tips: '动笔前先用一句话验证「谁 + 迫切目标 + 荒诞阻碍 + 立刻代价」，核心立不住绝不进分镜。',
+      },
+      {
+        id: 'case-05-2',
+        sectionKey: '5.2',
+        title: '5.2 实战案例：三拍喜剧法与预期违背神吐槽台词润色',
+        description: '利用全能专家与多 Bot 协作把 45 字书面说教改写成 3 拍节奏短句，每句严控 18 字以内并由表情动作替旁白说话。',
         videoUrl: '/academy-media/ch5-script-bots.png',
         prompt:
-          '中景，仙尊面无表情单指点向封口机，机器瞬间发出佛光嗡鸣自动封好二十杯奶茶，旁边店长目瞪口呆手中的扫把掉在地上，喜剧夸张光效与清脆音效卡点',
+          '中景，仙尊面无表情单指轻点封口机，机器瞬间发出佛光嗡鸣自动封好二十杯奶茶；店长瞪大眼睛手中扫把啪嗒落地，急促吐槽：“不是，这合理吗？我电费刚交完啊！” 喜剧夸张光效与清脆音效卡点',
         refImages: ['/academy-media/ch5-script-bots.png'],
         refAudioUrl: '/academy-media/ch2-pos.mp3',
-        tips: '在平台创意会话生成剧本后，可直接用分镜提交把每镜台词与画面一键落入画布。',
+        tips: '写完台词一定大声念一遍，凡是像作文或说明书的句子立刻砍掉连接词重写。',
+      },
+      {
+        id: 'case-05-3',
+        sectionKey: '5.3',
+        title: '5.3 实战案例：60 秒四段式爆款单集拆解为 8 镜可拍分镜表',
+        description: '按「0–5s 钩子 → 5–25s 误会升级 → 25–50s 奇招破局 → 50–65s 回调尾钩」拆出 8 镜时长与台词表，在项目概览追踪进度并提交画布。',
+        videoUrl: '/academy-media/ch5-3-project-overview.png',
+        prompt:
+          '按【镜号｜时长(4-8s)｜景别与画面动作｜逐字台词(10-20字)｜音效/笑点备注】输出 8 镜 60 秒完整单集分镜表，结尾第 8 镜回调开篇「灵力指标」伏笔并在最后 2 秒抛出暗访宗门长老推门进店的新悬念',
+        refImages: ['/academy-media/ch5-3-project-overview.png', '/academy-media/ch3-1-storyboard-hub.png'],
+        refAudioUrl: '/academy-media/ch2-pos.mp3',
+        tips: '在创意会话确认四段式节奏表后，通过分镜提交把镜号、时长和逐字台词一次性落入画布。',
       },
     ],
   },
@@ -625,25 +916,52 @@ export const DEFAULT_ACADEMY_CHAPTERS = [
     ],
     showcase_media: [
       {
-        id: 'm-06-0',
+        id: 'm-06-1-1',
+        sectionKey: '6.1',
         type: 'image',
-        title: '素材库「深度捕捉」Depth Anything V2 双屏对比面板',
-        url: '/academy-media/ch6-depth-capture.png',
-        caption: '本地 Gradio 实时连通，支持上传 MP4 生成深度视频并同步播放双屏逐帧对比',
+        title: '6.1 参考视频采集：素材库视频导入与 DKT / yt-dlp 下载入口',
+        url: '/academy-media/ch6-1-video-import.png',
+        caption: '粘贴抖音/线上链接一键下载或本地上传 2–30 秒一镜到底动作原片进入视频库',
       },
       {
-        id: 'm-06-1',
+        id: 'm-06-1-2',
+        sectionKey: '6.1',
         type: 'video',
-        title: '步骤 1：动态动作参考原视频（3.5 秒）',
+        title: '6.1 选片示范：符合 2–30 秒单主体标准的动作参考原视频',
         url: '/academy-media/ch6-origin.mp4',
-        caption: '挑选镜头稳定、纵深层次清晰、单主体动作连贯的原视频素材',
+        caption: '镜头稳定、无频繁跳切、主体轮廓清晰，为高质量深度捕捉打下基础',
       },
       {
-        id: 'm-06-2',
+        id: 'm-06-2-1',
+        sectionKey: '6.2',
+        type: 'image',
+        title: '6.2 深度捕捉：Depth Anything V2 双屏逐帧对比面板',
+        url: '/academy-media/ch6-depth-capture.png',
+        caption: '本地 Gradio 实时连通，支持上传 MP4 一键推理并同步播放原片与深度视频对比',
+      },
+      {
+        id: 'm-06-2-2',
+        sectionKey: '6.2',
         type: 'video',
-        title: '步骤 2：Depth Anything V2 真实推理生成的深度动作参考视频',
+        title: '6.2 深度捕捉产物：Depth Anything V2 纯净深度动作视频',
         url: '/academy-media/ch6-depth.mp4',
-        caption: '彻底剥离原片衣貌纹理干扰，只保留纯净三维空间层次与肢体运动轨迹',
+        caption: '彻底剥离原片真人脸、现实服装与背景纹理，只保留三维空间层次与肢体轨迹',
+      },
+      {
+        id: 'm-06-3-1',
+        sectionKey: '6.3',
+        type: 'video',
+        title: '6.3 深度视频反哺生成：保留动作骨架驱动原创角色动态',
+        url: '/academy-media/ch6-depth.mp4',
+        caption: '将深度视频连线画布视频槽位，自动声明 reference 模式并结合角色四视图渲染成片',
+      },
+      {
+        id: 'm-06-3-2',
+        sectionKey: '6.3',
+        type: 'image',
+        title: '6.3 深度反哺连线：画布四槽位视频+图片+音频协同出片界面',
+        url: '/academy-media/ch3-video-gen.png',
+        caption: '视频槽位放深度动作参考、图片槽位连角色与场景图、提示词明确去除灰白深度质感',
       },
     ],
     positive_examples: [
@@ -678,14 +996,39 @@ export const DEFAULT_ACADEMY_CHAPTERS = [
     cases: [
       {
         id: 'case-06-1',
-        title: '实战案例：抖音武术原片 → DKT 下载 → 深度捕捉 → 漫剧主角高燃出片',
-        description: '全流程拆解：下载 6 秒回旋收剑原片 → 素材库一键深度捕捉 → 连线角色四视图与古风竹林图 → 生成电影级动作镜头。',
+        sectionKey: '6.1',
+        title: '6.1 实战案例：抖音动作原片 DKT / yt-dlp 一键采集与 3 红线选片',
+        description: '演示如何在素材库「视频」Tab 通过链接解析或本地上传动作原片，按 2–30 秒、一镜到底、无前景遮挡 3 条红线筛选优质参考源。',
+        videoUrl: '/academy-media/ch6-origin.mp4',
+        prompt:
+          '从素材库导入 5 秒一镜到底单人武术收剑原视频（机位平稳、主体完整居中、无混剪跳切），校验时长在 2–30 秒区间内准备进入深度捕捉阶段',
+        refImages: ['/academy-media/ch6-1-video-import.png'],
+        refAudioUrl: '/academy-media/ch2-pos.mp3',
+        tips: '下载抖音外链若偶遇网络 SNI 干扰，可切换热点或直接上传本地录制原片走同一流水线。',
+      },
+      {
+        id: 'case-06-2',
+        sectionKey: '6.2',
+        title: '6.2 实战案例：原片裁切 5 秒核心段跑 Depth Anything V2 双屏质检',
+        description: '将入库原片裁出最精彩的 5 秒动作段送入素材库「深度捕捉」，通过双屏同步播放核对主体剪影边缘锐度与前后景深层次。',
         videoUrl: '/academy-media/ch6-depth.mp4',
         prompt:
-          '严格复刻参考深度视频的拔剑转身与收势节奏，主体为图1青衣剑客，场景为图2薄雾晨光竹林，竹叶随剑气飘落，镜头平稳跟随，服饰发丝与人物面容严格忠于图1',
+          '使用 Depth Anything V2 对 5 秒核心动作原片执行逐帧深度估计，双屏同步检查主角转身肢体轮廓清晰无闪烁，彻底剥离原片人物长相与杂乱现实背景',
+        refImages: ['/academy-media/ch6-depth-capture.png'],
+        refAudioUrl: '/academy-media/ch2-pos.mp3',
+        tips: '原片超过 12 秒时先截取核心 5–8 秒动作段再跑深度捕捉，推理更快且单镜动作精度最高。',
+      },
+      {
+        id: 'case-06-3',
+        sectionKey: '6.3',
+        title: '6.3 实战案例：深度动作视频 + 角色四视图 + 竹林图反哺高燃出片',
+        description: '画布视频槽位连线深度视频（自动注入 omni_reference_task_type: reference），图片槽位连角色与竹林图，提示词声明彻底去除灰白深度感并补足衣摆物理动态。',
+        videoUrl: '/academy-media/ch6-depth.mp4',
+        prompt:
+          '严格复刻参考深度视频的拔剑转身与收势轨迹、节奏和运镜，将主体完全替换为图1青衣剑客并置于图2薄雾晨光竹林中，彻底去除灰白深度图质感，渲染为真实布料物理动态与竹叶随剑气飘落的电影光影',
         refImages: ['/academy-media/ch6-depth-capture.png', '/academy-media/ch1-assets-consistency.png'],
         refAudioUrl: '/academy-media/ch2-pos.mp3',
-        tips: '下载抖音外链若遇网络 SNI 干扰，可切换稳定网络或直接上传本地动作参考视频走同一套深度捕捉流程。',
+        tips: '反哺提示词必写「去除灰白深度图质感」及「长发/衣摆随动作自然飘动」，防止把深度灰模画进成片。',
       },
     ],
   },
@@ -732,18 +1075,36 @@ export const DEFAULT_ACADEMY_CHAPTERS = [
     ],
     showcase_media: [
       {
-        id: 'm-07-1',
+        id: 'm-07-1-1',
+        sectionKey: '7.1',
         type: 'image',
-        title: '场景三维（Studio3D）导演舞台：GLB 模型布局与机位编排',
-        url: '/academy-media/ch7-studio3d.png',
-        caption: '在浏览器内导入 Sculta/Blender GLB 道具与立板，通过 Gizmo 编排空间站位并一键视口截图导作分镜参考',
+        title: '7.1 自建 3D 素材：场景三维 Sculta / 人形 / 家具 GLB 素材库',
+        url: '/academy-media/ch7-1-studio3d-assets.png',
+        caption: '支持 Sculta AI 生成、Blender 导出 GLB/GLTF 与内置 113 件家具/人形快速搭建轻量化片场',
       },
       {
-        id: 'm-07-2',
+        id: 'm-07-2-1',
+        sectionKey: '7.2',
+        type: 'image',
+        title: '7.2 场景布局与人物站位：场景三维对象编排与空间拓扑视图',
+        url: '/academy-media/ch7-studio3d.png',
+        caption: '用 Gizmo 固定墙体、家具与角色占位人偶的身高差和视线 180° 轴线，整场戏零穿帮',
+      },
+      {
+        id: 'm-07-3-1',
+        sectionKey: '7.3',
+        type: 'image',
+        title: '7.3 导演台机位取景：场景三维分镜视角（方位/俯角/距离）与视口截图',
+        url: '/academy-media/ch7-3-studio3d-camera.png',
+        caption: '精确调节相机方位角、俯仰角、距离与环境主光，一键导出 24mm/50mm/85mm 机位参考图',
+      },
+      {
+        id: 'm-07-3-2',
+        sectionKey: '7.3',
         type: 'video',
-        title: '基于空间纵深层次驱动的多机位透视参考示范',
+        title: '7.3 参考生视频示范：锁定空间纵深层次驱动多机位零越轴成片',
         url: '/academy-media/ch6-depth.mp4',
-        caption: '锁定前后景空间拓扑与透视层次，确保正反打零越轴',
+        caption: '将 3D 机位图连线角色四视图与音色槽位，输出透视与空间完全自洽的多机位剧情视频',
       },
     ],
     positive_examples: [
@@ -778,14 +1139,39 @@ export const DEFAULT_ACADEMY_CHAPTERS = [
     cases: [
       {
         id: 'case-07-1',
-        title: '实战案例：3D 室内审讯室搭建 → 3 机位站位图 → 连贯谈判成片',
-        description: '演示如何在场景三维里用 3 分钟摆出审讯桌、吊灯与双人站位，导出全景 + 双过肩机位参考图并驱动生成电影级对话段落。',
+        sectionKey: '7.1',
+        title: '7.1 实战案例：Sculta / Blender 导出轻量化 GLB 道具并统一 1.7m 人高比例',
+        description: '通过 Sculta 快速生成红木审讯桌白模并在 Blender 校准坐标原点与 1.7m 人高基准，导出轻量化 GLB 拖入场景三维素材库。',
+        videoUrl: '/academy-media/ch7-1-studio3d-assets.png',
+        prompt:
+          '轻量化导演台 3D 资产规范：以 1.7m 站姿人偶为比例基准校准红木桌、书架与吊灯尺寸，导出干净网格 GLB 模型并存入场景三维素材库作为全季数字片场模板',
+        refImages: ['/academy-media/ch7-1-studio3d-assets.png'],
+        refAudioUrl: '/academy-media/ch2-pos.mp3',
+        tips: '导演台 3D 资产重在精准透视与比例，无需追求百万面复杂贴图，轻量化更利于流畅调机位。',
+      },
+      {
+        id: 'case-07-2',
+        sectionKey: '7.2',
+        title: '7.2 实战案例：侦探事务所空间拓扑锁定与双人 180° 轴线站位编排',
+        description: '在场景三维「编排」中固定门窗、桌椅与双人占位人偶距离和朝向，所有建立镜与过肩机位均置于视线轴线同侧，根治正反打越轴。',
         videoUrl: '/academy-media/ch7-studio3d.png',
         prompt:
-          '严格遵循图1三维过肩机位布局与透视，替换为图2银灰短发女侦探与图3嫌疑人，顶部单一暖白吊灯在桌面投下清晰光圈，背景铁门与单面镜位置严格一致，镜头缓慢推进，映画级暗调悬疑质感',
-        refImages: ['/academy-media/ch7-studio3d.png'],
+          '严格遵循图1场景三维编排视图的室内家具拓扑与双人站位朝向，左侧站姿占位人为图2女侦探，右侧坐姿占位人为图3嫌疑人，门窗与书架位置全程锁死，180度对话轴线清晰自洽',
+        refImages: ['/academy-media/ch7-studio3d.png', '/academy-media/ch7-1-studio3d-assets.png'],
         refAudioUrl: '/academy-media/ch2-pos.mp3',
-        tips: '把常用主场景（事务所、教室、客厅）保存为场景三维模板，整季漫剧都能反复调机位出片。',
+        tips: '整场对话无论切多少个机位，全部从同一个 3D 场景取景，彻底告别「上镜门在左、下镜门跑右」。',
+      },
+      {
+        id: 'case-07-3',
+        sectionKey: '7.3',
+        title: '7.3 实战案例：导演台 24mm/50mm/85mm 多机位取景驱动零越轴审讯成片',
+        description: '在场景三维「分镜」调节方位/俯角/距离一次导出全景 + 双过肩 3 张机位图，连线角色四视图明确空间映射并去除白模塑料感，稳定生图/生视频。',
+        videoUrl: '/academy-media/ch7-3-studio3d-camera.png',
+        prompt:
+          '严格依据图1三维过肩机位参考图的透视与前景遮挡比例，将占位模型替换为图2银灰短发女侦探与图3嫌疑人，完全去除白模低模塑料感，渲染为顶部暖白吊灯与左侧冷蓝逆光交织的电影级暗调悬疑画面，镜头缓推',
+        refImages: ['/academy-media/ch7-3-studio3d-camera.png', '/academy-media/ch7-studio3d.png'],
+        refAudioUrl: '/academy-media/ch2-pos.mp3',
+        tips: '提示词务必写清「左/右占位人分别对应哪张角色图」以及「完全去除白模塑料感」，材质和人物才不会错位。',
       },
     ],
   },
@@ -882,14 +1268,164 @@ function normalizeObjectInput(raw, fallback = {}) {
   return fallback
 }
 
+function inferMediaTypeFromUrl(url, fallback = 'image') {
+  const clean = String(url || '').split('#')[0].split('?')[0].trim().toLowerCase()
+  if (/\.(mp4|webm|mov|m4v|ogv)$/.test(clean)) return 'video'
+  if (/\.(mp3|wav|m4a|aac|ogg|opus|flac)$/.test(clean)) return 'audio'
+  if (/\.(png|jpe?g|webp|gif|avif|bmp|svg)$/.test(clean)) return 'image'
+  return fallback
+}
+
+function normalizeMediaTypeValue(rawType, url = '') {
+  const s = String(rawType || '').trim().toLowerCase()
+  if (s === 'image' || s === 'img' || s === 'photo') return 'image'
+  if (s === 'audio' || s === 'voice' || s === 'sound') return 'audio'
+  if (s === 'video' || s === 'clip' || s === 'movie') return 'video'
+  return inferMediaTypeFromUrl(url, 'image')
+}
+
+export function normalizeSectionKey(raw) {
+  if (raw === null || raw === undefined) return ''
+  if (typeof raw === 'object' && !Array.isArray(raw)) {
+    const val = firstDefined(raw.sectionKey, raw.section_key)
+    return val === null || val === undefined ? '' : String(val).trim()
+  }
+  return String(raw).trim()
+}
+
+export function normalizeMediaList(raw, fallback = []) {
+  if (raw === undefined) return fallback
+  const parsed = typeof raw === 'string' ? safeJsonParse(raw, null) : raw
+  let arr = []
+  if (Array.isArray(parsed)) {
+    arr = parsed
+  } else if (parsed && typeof parsed === 'object') {
+    arr = Array.isArray(parsed.items) ? parsed.items : [parsed]
+  } else if (typeof raw === 'string' && raw.trim()) {
+    arr = [raw.trim()]
+  } else {
+    return fallback
+  }
+
+  const out = []
+  for (const item of arr) {
+    if (typeof item === 'string') {
+      const url = item.trim()
+      if (!url) continue
+      out.push({ type: inferMediaTypeFromUrl(url), url })
+      continue
+    }
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const {
+      section_key: _legacySectionKey,
+      media_url: _legacyMediaUrl,
+      mediaType: _legacyMediaType,
+      media_type: _legacyMediaTypeSnake,
+      cover_url: _legacyCoverUrl,
+      ...rest
+    } = item
+    const url = String(firstDefined(item.url, item.src, item.mediaUrl, item.media_url, '') ?? '').trim()
+    const title = String(firstDefined(item.title, item.name, item.label, '') ?? '').trim()
+    const caption = String(firstDefined(item.caption, item.description, item.desc, '') ?? '').trim()
+    const poster = String(firstDefined(item.poster, item.coverUrl, item.cover_url, '') ?? '').trim()
+    const id = item.id !== undefined && item.id !== null ? String(item.id).trim() : ''
+    const sectionKey = normalizeSectionKey(item)
+    if (!url && !title && !id) continue
+    const type = normalizeMediaTypeValue(
+      firstDefined(item.type, item.kind, item.mediaType, item.media_type),
+      url,
+    )
+    const normalized = {
+      ...rest,
+      ...(id ? { id } : {}),
+      ...(sectionKey ? { sectionKey } : {}),
+      type,
+      url,
+      ...(title ? { title } : {}),
+      ...(caption ? { caption } : {}),
+      ...(poster ? { poster } : {}),
+    }
+    if (!sectionKey) delete normalized.sectionKey
+    out.push(normalized)
+  }
+  return out
+}
+
+export function normalizeCaseList(raw, fallback = []) {
+  if (raw === undefined) return fallback
+  const arr = normalizeArrayInput(raw, null)
+  if (!Array.isArray(arr)) return fallback
+
+  const out = []
+  for (let i = 0; i < arr.length; i++) {
+    const item = arr[i]
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const {
+      section_key: _legacySectionKey,
+      video_url: _legacyVideoUrl,
+      ref_images: _legacyRefImages,
+      reference_images: _legacyReferenceImages,
+      ref_audio_url: _legacyRefAudioUrl,
+      audio_url: _legacyAudioUrl,
+      prompt_text: _legacyPromptText,
+      ...rest
+    } = item
+    const id = item.id !== undefined && item.id !== null ? String(item.id).trim() : ''
+    const sectionKey = normalizeSectionKey(item)
+    const title = String(firstDefined(item.title, item.name, '') ?? '').trim()
+    const description = String(firstDefined(item.description, item.desc, item.summary, '') ?? '').trim()
+    const videoUrl = String(firstDefined(item.videoUrl, item.video_url, item.video, '') ?? '').trim()
+    const prompt = String(firstDefined(item.prompt, item.promptText, item.prompt_text, '') ?? '').trim()
+    const refAudioUrl = String(
+      firstDefined(item.refAudioUrl, item.ref_audio_url, item.audioUrl, item.audio_url, item.audio, '') ?? '',
+    ).trim()
+    const rawRefs = firstDefined(
+      item.refImages,
+      item.ref_images,
+      item.referenceImages,
+      item.reference_images,
+      item.images,
+    )
+    const refImages = Array.isArray(rawRefs)
+      ? rawRefs
+          .map((img) => {
+            if (typeof img === 'string') return img.trim()
+            if (img && typeof img === 'object') return String(firstDefined(img.url, img.src, '') ?? '').trim()
+            return ''
+          })
+          .filter(Boolean)
+      : typeof rawRefs === 'string' && rawRefs.trim()
+        ? [rawRefs.trim()]
+        : []
+    const tips = item.tips !== undefined && item.tips !== null ? String(item.tips).trim() : ''
+
+    if (!title && !videoUrl && !prompt && refImages.length === 0 && !refAudioUrl && !id) continue
+    const normalized = {
+      ...rest,
+      ...(id ? { id } : {}),
+      ...(sectionKey ? { sectionKey } : {}),
+      ...(title ? { title } : {}),
+      ...(description ? { description } : {}),
+      ...(videoUrl !== '' || item.videoUrl !== undefined || item.video_url !== undefined ? { videoUrl } : {}),
+      ...(prompt ? { prompt } : {}),
+      refImages,
+      ...(refAudioUrl !== '' || item.refAudioUrl !== undefined || item.ref_audio_url !== undefined ? { refAudioUrl } : {}),
+      ...(tips ? { tips } : {}),
+    }
+    if (!sectionKey) delete normalized.sectionKey
+    out.push(normalized)
+  }
+  return out
+}
+
 function normalizeChapterWriteFields(body = {}, existing = null) {
   const existingPrompts = existing ? safeJsonParse(existing.prompts_json, []) : []
-  const existingMedia = existing ? safeJsonParse(existing.showcase_media_json || existing.media_json, []) : []
+  const existingMedia = existing ? normalizeMediaList(safeJsonParse(existing.showcase_media_json || existing.media_json, []), []) : []
   const existingPos = existing ? safeJsonParse(existing.positive_examples_json, []) : []
   const existingNeg = existing ? safeJsonParse(existing.negative_examples_json, []) : []
   const existingGood = existing ? safeJsonParse(existing.good_example_json, existingPos[0] || {}) : {}
   const existingBad = existing ? safeJsonParse(existing.bad_example_json, existingNeg[0] || {}) : {}
-  const existingCases = existing ? safeJsonParse(existing.cases_json, []) : []
+  const existingCases = existing ? normalizeCaseList(safeJsonParse(existing.cases_json, []), []) : []
 
   const rawPromptText = firstDefined(body.promptText, body.prompt_text)
   const rawPrompts = firstDefined(body.prompts, body.promptsJson, body.prompts_json)
@@ -920,7 +1456,7 @@ function normalizeChapterWriteFields(body = {}, existing = null) {
     body.mediaJson,
     body.media_json,
   )
-  const media = rawMedia !== undefined ? normalizeArrayInput(rawMedia, []) : existingMedia
+  const media = rawMedia !== undefined ? normalizeMediaList(rawMedia, []) : existingMedia
 
   const rawPos = firstDefined(
     body.positiveExamples,
@@ -953,7 +1489,7 @@ function normalizeChapterWriteFields(body = {}, existing = null) {
   }
 
   const rawCases = firstDefined(body.cases, body.casesJson, body.cases_json)
-  const cases = rawCases !== undefined ? normalizeArrayInput(rawCases, []) : existingCases
+  const cases = rawCases !== undefined ? normalizeCaseList(rawCases, []) : existingCases
 
   return {
     title:
@@ -1255,9 +1791,137 @@ function hasNonEmptyMediaUrlInRow(row) {
   return false
 }
 
+/** 上一版（v3，有真实 /academy-media/* 媒体但尚无 sectionKey）默认媒体与案例指纹，用于精准识别未人工修改的存量默认章节 */
+const LEGACY_V3_DEFAULT_MEDIA = {
+  'ch-01-visual-consistency': [
+    { title: '素材库角色与三视图一致性管理界面', url: '/academy-media/ch1-assets-consistency.png' },
+    { title: '角色绑定音色参考样本（稳定干声示范）', url: '/academy-media/ch2-pos.mp3' },
+  ],
+  'ch-02-dialogue-audio': [
+    { title: '项目音色库与角色音色绑定管理界面', url: '/academy-media/ch2-voice-timeline.png' },
+    { title: '正例示范：同一角色稳定音色连续台词', url: '/academy-media/ch2-pos.mp3' },
+    { title: '反例对比：未绑音色导致的声线拼接漂移', url: '/academy-media/ch2-neg.mp3' },
+  ],
+  'ch-03-video-pipeline': [
+    { title: '分镜画布四槽位出片与多模态参考控制面板', url: '/academy-media/ch3-video-gen.png' },
+    { title: '多模态参考出片动态示范（雨夜廊道跟拍）', url: '/academy-media/ch6-origin.mp4' },
+  ],
+  'ch-04-director-camera': [
+    { title: '提示词透视（Prompt Lens）运镜与景别样例画廊', url: '/academy-media/ch4-camera-lens.png' },
+    { title: '推轨与纵深廊道运镜动态示范', url: '/academy-media/ch6-origin.mp4' },
+  ],
+  'ch-05-scriptwriting': [
+    { title: '剧本拆解与多智能体（Bot 协作）编排工作台', url: '/academy-media/ch5-script-bots.png' },
+  ],
+  'ch-06-depth-motion-ref': [
+    { title: '素材库「深度捕捉」Depth Anything V2 双屏对比面板', url: '/academy-media/ch6-depth-capture.png' },
+    { title: '步骤 1：动态动作参考原视频（3.5 秒）', url: '/academy-media/ch6-origin.mp4' },
+    { title: '步骤 2：Depth Anything V2 真实推理生成的深度动作参考视频', url: '/academy-media/ch6-depth.mp4' },
+  ],
+  'ch-07-scene-3d-director': [
+    { title: '场景三维（Studio3D）导演舞台：GLB 模型布局与机位编排', url: '/academy-media/ch7-studio3d.png' },
+    { title: '基于空间纵深层次驱动的多机位透视参考示范', url: '/academy-media/ch6-depth.mp4' },
+  ],
+}
+
+const LEGACY_V3_DEFAULT_CASES = {
+  'ch-01-visual-consistency': [
+    {
+      title: '实战案例：雨夜侦探事务所三镜连贯出片',
+      videoUrl: '/academy-media/ch1-assets-consistency.png',
+      prompt:
+        '参考图1角色四视图、图2侦探事务所全景图、图3古铜怀表三视图，中近景推进，银灰短发女侦探站在红木桌旁抬手打开掌心古铜怀表，左侧百叶窗冷蓝雨夜光映在风衣肩头，神情笃定低声说出线索，电影质感',
+    },
+  ],
+  'ch-02-dialogue-audio': [
+    {
+      title: '实战案例：侦探与助手雨夜交锋双镜对白',
+      videoUrl: '/academy-media/ch2-voice-timeline.png',
+      prompt:
+        '镜1（5秒，绑定女侦探音色）：中近景，女侦探推开档案夹平静说道：“线索指向码头三号仓。”；镜2（5秒，绑定男助手音色）：反打近景，男助手挠头苦笑回道：“我就知道今晚又睡不成了。”',
+    },
+  ],
+  'ch-03-video-pipeline': [
+    {
+      title: '实战案例：从文生图定妆到多模态成片的完整流水线',
+      videoUrl: '/academy-media/ch6-origin.mp4',
+      prompt:
+        '参考图1角色设定与图2雨夜霓虹街景，中景跟拍，银灰短发女侦探撑伞缓步穿行，停步侧眸低语“游戏开始了”，镜头缓推至近景，霓虹倒影随水波晃动，电影级光影',
+    },
+  ],
+  'ch-04-director-camera': [
+    {
+      title: '实战案例：雨夜拔剑 3 镜导演级组合（全景 → 环绕 → 匹配转场）',
+      videoUrl: '/academy-media/ch6-origin.mp4',
+      prompt:
+        '低角度中景 90 度缓慢环绕，青衣剑客立于雨夜屋脊，长剑微震震散剑身雨水，慢动作水滴悬浮反射远处灯火，随后镜头推进至剑锋反光处切入室内烛火，电影宽银幕构图',
+    },
+  ],
+  'ch-05-scriptwriting': [
+    {
+      title: '实战案例：《仙尊的试用期》第 1 集从剧本到分镜落地',
+      videoUrl: '/academy-media/ch5-script-bots.png',
+      prompt:
+        '中景，仙尊面无表情单指点向封口机，机器瞬间发出佛光嗡鸣自动封好二十杯奶茶，旁边店长目瞪口呆手中的扫把掉在地上，喜剧夸张光效与清脆音效卡点',
+    },
+  ],
+  'ch-06-depth-motion-ref': [
+    {
+      title: '实战案例：抖音武术原片 → DKT 下载 → 深度捕捉 → 漫剧主角高燃出片',
+      videoUrl: '/academy-media/ch6-depth.mp4',
+      prompt:
+        '严格复刻参考深度视频的拔剑转身与收势节奏，主体为图1青衣剑客，场景为图2薄雾晨光竹林，竹叶随剑气飘落，镜头平稳跟随，服饰发丝与人物面容严格忠于图1',
+    },
+  ],
+  'ch-07-scene-3d-director': [
+    {
+      title: '实战案例：3D 室内审讯室搭建 → 3 机位站位图 → 连贯谈判成片',
+      videoUrl: '/academy-media/ch7-studio3d.png',
+      prompt:
+        '严格遵循图1三维过肩机位布局与透视，替换为图2银灰短发女侦探与图3嫌疑人，顶部单一暖白吊灯在桌面投下清晰光圈，背景铁门与单面镜位置严格一致，镜头缓慢推进，映画级暗调悬疑质感',
+    },
+  ],
+}
+
+function extractChapterExpectedSectionKeys(defaultChapter) {
+  const keys = []
+  const seen = new Set()
+  for (const m of defaultChapter.showcase_media || []) {
+    const k = normalizeSectionKey(m)
+    if (k && !seen.has(k)) {
+      seen.add(k)
+      keys.push(k)
+    }
+  }
+  return keys
+}
+
+function hasCompleteSectionKeyCoverage(row, defaultChapter) {
+  const expectedKeys = extractChapterExpectedSectionKeys(defaultChapter)
+  if (expectedKeys.length === 0) return true
+
+  const mediaList = normalizeMediaList(safeJsonParse(row?.showcase_media_json || row?.media_json, []), [])
+  const mediaKeys = new Set()
+  for (const m of mediaList) {
+    const k = normalizeSectionKey(m)
+    const u = String(m?.url || '').trim()
+    if (k && u) mediaKeys.add(k)
+  }
+
+  const caseList = normalizeCaseList(safeJsonParse(row?.cases_json, []), [])
+  const caseKeys = new Set()
+  for (const c of caseList) {
+    const k = normalizeSectionKey(c)
+    if (k) caseKeys.add(k)
+  }
+
+  return expectedKeys.every((k) => mediaKeys.has(k) && caseKeys.has(k))
+}
+
 function hasAdminEditedMediaBlocks(row, defaultChapter) {
   const knownMediaTitles = new Set([
     ...(LEGACY_PLACEHOLDER_MEDIA_TITLES[defaultChapter.id] || []),
+    ...(LEGACY_V3_DEFAULT_MEDIA[defaultChapter.id] || []).map((m) => String(m.title || '').trim()).filter(Boolean),
     ...(defaultChapter.showcase_media || []).map((m) => String(m?.title || '').trim()).filter(Boolean),
   ])
   const mediaList = normalizeArrayInput(safeJsonParse(row?.showcase_media_json || row?.media_json, []), [])
@@ -1276,7 +1940,20 @@ function hasAdminEditedMediaBlocks(row, defaultChapter) {
   const goodTitle = String(goodObj?.title || '').trim()
   if (goodTitle && defaultPosTitle && goodTitle !== defaultPosTitle) return true
 
-  const defaultCaseTitles = new Set((defaultChapter.cases || []).map((c) => String(c?.title || '').trim()).filter(Boolean))
+  const defaultNegTitle = String(defaultChapter.negative_examples?.[0]?.title || '').trim()
+  const negList = normalizeArrayInput(safeJsonParse(row?.negative_examples_json, []), [])
+  for (const n of negList) {
+    const t = String(n?.title || '').trim()
+    if (t && defaultNegTitle && t !== defaultNegTitle) return true
+  }
+  const badObj = safeJsonParse(row?.bad_example_json, {})
+  const badTitle = String(badObj?.title || '').trim()
+  if (badTitle && defaultNegTitle && badTitle !== defaultNegTitle) return true
+
+  const defaultCaseTitles = new Set([
+    ...(LEGACY_V3_DEFAULT_CASES[defaultChapter.id] || []).map((c) => String(c.title || '').trim()).filter(Boolean),
+    ...(defaultChapter.cases || []).map((c) => String(c?.title || '').trim()).filter(Boolean),
+  ])
   const caseList = normalizeArrayInput(safeJsonParse(row?.cases_json, []), [])
   for (const c of caseList) {
     const t = String(c?.title || '').trim()
@@ -1286,9 +1963,71 @@ function hasAdminEditedMediaBlocks(row, defaultChapter) {
   return false
 }
 
+function isUneditedV3DefaultMediaChapter(row, defaultChapter, needsContentUpgrade) {
+  // 1) 正文必须是未人工修改的默认正文（旧版待升级或与最新默认一致）
+  if (!needsContentUpgrade) {
+    const currentMd = normalizeMarkdownText(row?.content_md)
+    const latestMd = normalizeMarkdownText(defaultChapter.content_md)
+    if (currentMd !== latestMd) return false
+  }
+
+  // 2) 正反例标题与默认一致，且未改为非 /academy-media/ 自定义地址
+  if (hasAdminEditedMediaBlocks(row, defaultChapter)) return false
+  const examples = [
+    safeJsonParse(row?.good_example_json, {}),
+    safeJsonParse(row?.bad_example_json, {}),
+    ...normalizeArrayInput(safeJsonParse(row?.positive_examples_json, []), []),
+    ...normalizeArrayInput(safeJsonParse(row?.negative_examples_json, []), []),
+  ]
+  for (const ex of examples) {
+    if (!ex || typeof ex !== 'object') continue
+    const u = String(
+      ex.mediaUrl || ex.media_url || ex.imageUrl || ex.image_url || ex.videoUrl || ex.video_url || ex.audioUrl || ex.audio_url || ex.url || '',
+    ).trim()
+    if (u && !u.startsWith('/academy-media/')) return false
+  }
+
+  // 3) showcase_media 必须全部无 sectionKey 且精确匹配 v3 默认列表（标题 + URL）
+  const expectedV3Media = LEGACY_V3_DEFAULT_MEDIA[defaultChapter.id] || []
+  const mediaList = normalizeArrayInput(safeJsonParse(row?.showcase_media_json || row?.media_json, []), [])
+  if (mediaList.length === 0 || mediaList.length !== expectedV3Media.length) return false
+  for (let i = 0; i < mediaList.length; i++) {
+    const m = mediaList[i]
+    const exp = expectedV3Media[i]
+    if (!m || typeof m !== 'object') return false
+    if (normalizeSectionKey(m)) return false
+    const t = String(m.title || '').trim()
+    const u = String(m.url || m.src || '').trim()
+    if (t !== exp.title || u !== exp.url) return false
+  }
+
+  // 4) cases 必须全部无 sectionKey 且精确匹配 v3 默认列表（标题 + videoUrl + prompt）
+  const expectedV3Cases = LEGACY_V3_DEFAULT_CASES[defaultChapter.id] || []
+  const caseList = normalizeArrayInput(safeJsonParse(row?.cases_json, []), [])
+  if (caseList.length === 0 || caseList.length !== expectedV3Cases.length) return false
+  for (let i = 0; i < caseList.length; i++) {
+    const c = caseList[i]
+    const exp = expectedV3Cases[i]
+    if (!c || typeof c !== 'object') return false
+    if (normalizeSectionKey(c)) return false
+    const t = String(c.title || '').trim()
+    const v = String(c.videoUrl || c.video_url || c.video || '').trim()
+    const p = String(c.prompt || c.promptText || c.prompt_text || '').trim()
+    if (t !== exp.title || v !== exp.videoUrl) return false
+    if (p && p !== exp.prompt) return false
+  }
+
+  return true
+}
+
 function isUneditedPlaceholderMediaChapter(row, defaultChapter, needsContentUpgrade) {
-  // 已有任何真实媒体 URL（含已完成升级的 /academy-media/* 或管理员手填的外链/生成图）-> 跳过，绝不覆盖
-  if (hasNonEmptyMediaUrlInRow(row)) return false
+  // 已完整覆盖全部期望 sectionKey（已是最新版本或管理员维护的分节版）-> 严格幂等跳过
+  if (hasCompleteSectionKeyCoverage(row, defaultChapter)) return false
+
+  // 已有非空媒体 URL 时：仅当精确命中未人工修改的上一版（v3 无 sectionKey 默认章节）才自动升级
+  if (hasNonEmptyMediaUrlInRow(row)) {
+    return isUneditedV3DefaultMediaChapter(row, defaultChapter, needsContentUpgrade)
+  }
 
   // 若确认正文为旧版默认正文，则媒体空占位可随正文一并升级
   if (needsContentUpgrade) return !hasAdminEditedMediaBlocks(row, defaultChapter)
@@ -1669,12 +2408,12 @@ function enrichExampleForDisplay(ex) {
 
 function formatChapter(row, completedMap = null) {
   const prompts = safeJsonParse(row.prompts_json, [])
-  const showcaseMedia = safeJsonParse(row.showcase_media_json || row.media_json, [])
+  const showcaseMedia = normalizeMediaList(safeJsonParse(row.showcase_media_json || row.media_json, []), [])
   const positiveExamples = safeJsonParse(row.positive_examples_json, []).map(enrichExampleForDisplay)
   const negativeExamples = safeJsonParse(row.negative_examples_json, []).map(enrichExampleForDisplay)
   const goodExample = enrichExampleForDisplay(safeJsonParse(row.good_example_json, positiveExamples[0] || {}))
   const badExample = enrichExampleForDisplay(safeJsonParse(row.bad_example_json, negativeExamples[0] || {}))
-  const cases = safeJsonParse(row.cases_json, [])
+  const cases = normalizeCaseList(safeJsonParse(row.cases_json, []), [])
   const completedAt = completedMap ? completedMap.get(String(row.id)) || null : null
   return {
     id: String(row.id),
