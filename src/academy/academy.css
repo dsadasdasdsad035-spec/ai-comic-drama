@@ -967,6 +967,14 @@
   flex-shrink: 0;
 }
 
+.ac-share-btn.is-copied,
+.ac-share-btn.is-copied:hover:not(:disabled) {
+  background: var(--ok-dim);
+  border-color: var(--ok);
+  color: var(--ok);
+  font-weight: 600;
+}
+
 .ac-completed-badge {
   display: inline-flex;
   align-items: center;
@@ -1190,6 +1198,85 @@
 .ac-md-body > h2:first-child {
   margin-top: 0;
   margin-bottom: 10px;
+}
+
+/* 二级小节标题行与轻量直达链接复制按钮（平时低存在感、悬停/聚焦清晰可见） */
+.ac-md-h2-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+
+.ac-md-h2-row h2 {
+  margin: 0;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.ac-section-link-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 5px;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 0.32;
+  transition:
+    opacity var(--dur-fast) var(--ease),
+    background-color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.ac-md-section:hover .ac-section-link-btn,
+.ac-md-section.is-highlighted .ac-section-link-btn {
+  opacity: 0.85;
+  color: var(--text-2);
+}
+
+.ac-section-link-btn:hover {
+  opacity: 1;
+  background: var(--panel-2);
+  border-color: var(--line-2);
+  color: var(--accent);
+}
+
+.ac-section-link-btn:focus-visible {
+  opacity: 1;
+  outline: none;
+  background: var(--panel-2);
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+.ac-section-link-btn.is-copied,
+.ac-section-link-btn.is-copied:hover {
+  opacity: 1;
+  padding: 0 7px;
+  background: var(--ok-dim);
+  border-color: transparent;
+  color: var(--ok);
+  font-weight: 600;
+}
+
+@media (hover: none) {
+  .ac-section-link-btn {
+    opacity: 0.72;
+  }
 }
 
 .ac-markdown h3 {
@@ -3158,6 +3245,7 @@
   .ac-md-file-card,
   .ac-md-code-block,
   .ac-copy-btn,
+  .ac-section-link-btn,
   .ac-ref-thumb img,
   .ac-ref-thumb-zoom,
   .ac-lightbox-close,

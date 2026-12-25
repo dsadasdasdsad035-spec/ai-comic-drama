@@ -15,7 +15,9 @@ import {
   Film,
   Image as ImageIcon,
   ImageOff,
+  Link2,
   Music,
+  Share2,
   Sparkles,
   Terminal,
   Trash2,
@@ -30,7 +32,12 @@ import type {
   AcademyMediaType,
   AcademyShowcaseCase,
 } from './academyTypes'
-import { formatSectionNo, parseChapterContent, resolveMediaType } from './academyMarkdown'
+import {
+  formatSectionNo,
+  parseChapterContent,
+  resolveMediaType,
+  type ChapterSubsection,
+} from './academyMarkdown'
 import {
   AcademyLightbox,
   AcademyMarkdown,
@@ -38,6 +45,7 @@ import {
   copyTextToClipboard,
   type LightboxImage,
 } from './AcademyRichMarkdown'
+import { copyAcademyShareUrl, getSubsectionShareKey } from './academyShareLink'
 
 export interface SectionJumpRequest {
   chapterId: string
@@ -46,6 +54,7 @@ export interface SectionJumpRequest {
 }
 
 export interface AcademyChapterDetailProps {
+  courseId: string
   chapter: AcademyChapter
   chapterIndex: number
   totalChapters: number
@@ -53,7 +62,9 @@ export interface AcademyChapterDetailProps {
   isLoggedIn: boolean
   isAdmin: boolean
   completing: boolean
-  /** 左侧目录点击小节后触发的定位与高亮请求 */
+  /** 当前左侧目录或地址栏定位的小节 DOM id，用于章节顶部「分享链接」携带 section 参数 */
+  activeSectionId?: string | null
+  /** 左侧目录点击小节或直达链接触发的定位与高亮请求 */
   sectionJumpRequest?: SectionJumpRequest | null
   /** 触发 400 creation_required 时在头部打卡栏下方平滑展开柔和引导条 */
   creationGateMessage?: string | null
@@ -64,6 +75,8 @@ export interface AcademyChapterDetailProps {
   onNextChapter?: () => void
   onEditChapter?: (chapter: AcademyChapter) => void
   onDeleteChapter?: (chapter: AcademyChapter) => void
+  /** 点击二级小节「复制小节链接」后顺手同步当前小节态与地址栏 section 参数 */
+  onSyncSection?: (chapterId: string, sectionId: string, sectionKey: string) => void
   onNotify?: (type: 'ok' | 'danger', message: string) => void
 }
 
@@ -523,7 +536,201 @@ const CaseCard: React.FC<CaseCardProps> = ({
   )
 }
 
+interface SectionLinkCopyButtonProps {
+  courseId: string
+  chapterId: string
+  sectionId: string
+  sectionShareKey: string
+  sectionTitle: string
+  onSyncSection?: (chapterId: string, sectionId: string, sectionKey: string) => void
+  onNotify?: (type: 'ok' | 'danger', message: string) => void
+}
+
+const SectionLinkCopyButton: React.FC<SectionLinkCopyButtonProps> = ({
+  courseId,
+  chapterId,
+  sectionId,
+  sectionShareKey,
+  sectionTitle,
+  onSyncSection,
+  onNotify,
+}) => {
+  const [copied, setCopied] = useState(false)
+  const timerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    setCopied(false)
+  }, [courseId, chapterId, sectionShareKey])
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current)
+      }
+    }
+  }, [])
+
+  const handleCopySectionLink = useCallback(async () => {
+    onSyncSection?.(chapterId, sectionId, sectionShareKey)
+    const { ok } = await copyAcademyShareUrl({
+      course: courseId,
+      chapter: chapterId,
+      section: sectionShareKey,
+    })
+    if (ok) {
+      setCopied(true)
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current)
+      }
+      timerRef.current = window.setTimeout(() => {
+        setCopied(false)
+        timerRef.current = null
+      }, 1500)
+    } else {
+      onNotify?.('danger', '复制小节链接失败，请手动复制地址栏链接')
+    }
+  }, [courseId, chapterId, sectionId, sectionShareKey, onSyncSection, onNotify])
+
+  return (
+    <button
+      type="button"
+      className={`ac-section-link-btn ${copied ? 'is-copied' : ''}`}
+      data-academy-copy-section-link={sectionShareKey}
+      onClick={() => void handleCopySectionLink()}
+      title={copied ? '小节链接已复制' : `复制「${sectionTitle}」直达链接`}
+      aria-label={copied ? '小节链接已复制' : `复制「${sectionTitle}」直达链接`}
+    >
+      {copied ? <Check size={12} aria-hidden /> : <Link2 size={13} aria-hidden />}
+      {copied && <span>已复制</span>}
+    </button>
+  )
+}
+
+interface ChapterSubsectionItemProps {
+  courseId: string
+  chapterId: string
+  section: ChapterSubsection
+  sectionShareKey: string
+  isHighlighted: boolean
+  isSingleSourceMarkdown: boolean
+  media: AcademyMediaItem[]
+  cases: AcademyShowcaseCase[]
+  onZoomImage: (img: LightboxImage) => void
+  onCopiedCode: (lang: string) => void
+  onCopiedPrompt: () => void
+  onSyncSection?: (chapterId: string, sectionId: string, sectionKey: string) => void
+  onNotify?: (type: 'ok' | 'danger', message: string) => void
+}
+
+const ChapterSubsectionItem: React.FC<ChapterSubsectionItemProps> = React.memo(
+  ({
+    courseId,
+    chapterId,
+    section,
+    sectionShareKey,
+    isHighlighted,
+    isSingleSourceMarkdown,
+    media,
+    cases,
+    onZoomImage,
+    onCopiedCode,
+    onCopiedPrompt,
+    onSyncSection,
+    onNotify,
+  }) => {
+    const hasEmbeds = !isSingleSourceMarkdown && (media.length > 0 || cases.length > 0)
+    const h2Action = useMemo(
+      () => (
+        <SectionLinkCopyButton
+          courseId={courseId}
+          chapterId={chapterId}
+          sectionId={section.id}
+          sectionShareKey={sectionShareKey}
+          sectionTitle={section.title}
+          onSyncSection={onSyncSection}
+          onNotify={onNotify}
+        />
+      ),
+      [courseId, chapterId, section.id, sectionShareKey, section.title, onSyncSection, onNotify],
+    )
+
+    return (
+      <div
+        id={section.id}
+        data-academy-subsection={section.id}
+        data-academy-section-key={section.sectionKey ?? undefined}
+        className={`ac-md-section ${isHighlighted ? 'is-highlighted' : ''}`}
+      >
+        <AcademyMarkdown
+          className="ac-md-body"
+          content={section.markdown}
+          onZoomImage={onZoomImage}
+          onCopiedCode={onCopiedCode}
+          h2Action={h2Action}
+        />
+
+        {hasEmbeds && (
+          <div
+            className="ac-sub-embeds"
+            data-academy-subsection-embeds={section.sectionKey ?? section.id}
+          >
+            {media.length > 0 && (
+              <div className="ac-sub-embed-group" data-academy-subsection-media>
+                <div className="ac-sub-embed-head">
+                  <span className="ac-sub-embed-title">
+                    <Sparkles size={13} aria-hidden className="ac-icon-accent" />
+                    <span>本节素材演示</span>
+                  </span>
+                  <span className="ac-pill ac-mono">{media.length} 项</span>
+                </div>
+                <div
+                  className={`ac-media-grid ac-sub-media-grid ${
+                    media.length === 1 ? 'is-single' : ''
+                  }`}
+                >
+                  {media.map((item, idx) => (
+                    <MediaItemView
+                      key={item.id || `${item.url}-${idx}`}
+                      item={item}
+                      onZoomImage={onZoomImage}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {cases.length > 0 && (
+              <div className="ac-sub-embed-group" data-academy-subsection-cases>
+                <div className="ac-sub-embed-head">
+                  <span className="ac-sub-embed-title">
+                    <Clapperboard size={13} aria-hidden className="ac-icon-accent" />
+                    <span>本节实战案例</span>
+                  </span>
+                  <span className="ac-pill ac-mono">{cases.length} 个案例</span>
+                </div>
+                <div className="ac-sub-cases-list">
+                  {cases.map((item, idx) => (
+                    <CaseCard
+                      key={item.id || `${section.id}-case-${idx}`}
+                      item={item}
+                      index={idx}
+                      embedded
+                      onZoomImage={onZoomImage}
+                      onCopied={onCopiedPrompt}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    )
+  },
+)
+
 export const AcademyChapterDetail: React.FC<AcademyChapterDetailProps> = ({
+  courseId,
   chapter,
   chapterIndex,
   totalChapters,
@@ -531,6 +738,7 @@ export const AcademyChapterDetail: React.FC<AcademyChapterDetailProps> = ({
   isLoggedIn,
   isAdmin,
   completing,
+  activeSectionId,
   sectionJumpRequest,
   creationGateMessage,
   onDismissCreationGate,
@@ -540,13 +748,16 @@ export const AcademyChapterDetail: React.FC<AcademyChapterDetailProps> = ({
   onNextChapter,
   onEditChapter,
   onDeleteChapter,
+  onSyncSection,
   onNotify,
 }) => {
   const [lightbox, setLightbox] = useState<LightboxImage | null>(null)
   const [highlightedSectionId, setHighlightedSectionId] = useState<string | null>(null)
+  const [chapterShareCopied, setChapterShareCopied] = useState(false)
   const highlightTimerRef = useRef<number | null>(null)
   const highlightFrameRef = useRef<number | null>(null)
   const jumpFrameRef = useRef<number | null>(null)
+  const chapterShareTimerRef = useRef<number | null>(null)
 
   const parsedContent = useMemo(
     () => parseChapterContent(chapter.id, chapter.contentMd),
@@ -650,10 +861,24 @@ export const AcademyChapterDetail: React.FC<AcademyChapterDetailProps> = ({
     }
   }, [])
 
-  // 切换章节时关闭灯箱
+  // 切换章节时关闭灯箱并复位分享复制状态
   useEffect(() => {
     setLightbox(null)
+    setChapterShareCopied(false)
+    if (chapterShareTimerRef.current !== null) {
+      window.clearTimeout(chapterShareTimerRef.current)
+      chapterShareTimerRef.current = null
+    }
   }, [chapter.id])
+
+  useEffect(() => {
+    return () => {
+      if (chapterShareTimerRef.current !== null) {
+        window.clearTimeout(chapterShareTimerRef.current)
+        chapterShareTimerRef.current = null
+      }
+    }
+  }, [])
 
   // 响应左侧目录小节点击：等待本章渲染完成后平滑滚动并触发 1.8s 语义高亮
   useEffect(() => {
@@ -711,6 +936,34 @@ export const AcademyChapterDetail: React.FC<AcademyChapterDetailProps> = ({
     setLightbox(null)
   }, [])
 
+  const currentShareSectionKey = useMemo(() => {
+    const targetId = highlightedSectionId || activeSectionId
+    if (!targetId) return undefined
+    const matched = parsedContent.sections.find((sec) => sec.id === targetId)
+    if (!matched) return undefined
+    return getSubsectionShareKey(matched, parsedContent.sections)
+  }, [highlightedSectionId, activeSectionId, parsedContent.sections])
+
+  const handleShareChapterLink = useCallback(async () => {
+    const { ok } = await copyAcademyShareUrl({
+      course: courseId,
+      chapter: chapter.id,
+      section: currentShareSectionKey,
+    })
+    if (ok) {
+      setChapterShareCopied(true)
+      if (chapterShareTimerRef.current !== null) {
+        window.clearTimeout(chapterShareTimerRef.current)
+      }
+      chapterShareTimerRef.current = window.setTimeout(() => {
+        setChapterShareCopied(false)
+        chapterShareTimerRef.current = null
+      }, 1500)
+    } else {
+      onNotify?.('danger', '复制分享链接失败，请手动复制地址栏链接')
+    }
+  }, [courseId, chapter.id, currentShareSectionKey, onNotify])
+
   const canCheckIn = isLoggedIn && (enrollmentStatus === 'active' || enrollmentStatus === 'completed')
 
   const checkInDisabledReason = !isLoggedIn
@@ -761,6 +1014,26 @@ export const AcademyChapterDetail: React.FC<AcademyChapterDetailProps> = ({
           </div>
 
           <div className="ac-chapter-header-actions">
+            <button
+              type="button"
+              className={`ac-btn ac-share-btn ${chapterShareCopied ? 'is-copied' : ''}`}
+              data-academy-share-chapter-btn
+              onClick={() => void handleShareChapterLink()}
+              title={
+                currentShareSectionKey
+                  ? '复制当前小节直达分享链接'
+                  : '复制当前章节直达分享链接'
+              }
+              aria-label={chapterShareCopied ? '链接已复制' : '复制分享链接'}
+            >
+              {chapterShareCopied ? (
+                <Check size={14} aria-hidden />
+              ) : (
+                <Share2 size={14} aria-hidden />
+              )}
+              <span>{chapterShareCopied ? '链接已复制' : '分享链接'}</span>
+            </button>
+
             {chapter.completed ? (
               <span className="ac-completed-badge" role="status" aria-label="本节已完成">
                 <Check size={14} aria-hidden />
@@ -872,86 +1145,24 @@ export const AcademyChapterDetail: React.FC<AcademyChapterDetailProps> = ({
                 />
               )}
               <div className="ac-md-sections">
-                {parsedContent.sections.map((sec) => {
-                  const secMedia = mediaBySectionId.get(sec.id) ?? []
-                  const secCases = casesBySectionId.get(sec.id) ?? []
-                  const hasEmbeds = !isSingleSourceMarkdown && (secMedia.length > 0 || secCases.length > 0)
-
-                  return (
-                    <div
-                      key={sec.id}
-                      id={sec.id}
-                      data-academy-subsection={sec.id}
-                      data-academy-section-key={sec.sectionKey ?? undefined}
-                      className={`ac-md-section ${
-                        highlightedSectionId === sec.id ? 'is-highlighted' : ''
-                      }`}
-                    >
-                      <AcademyMarkdown
-                        className="ac-md-body"
-                        content={sec.markdown}
-                        onZoomImage={handleOpenLightbox}
-                        onCopiedCode={handleCopiedCode}
-                      />
-
-                      {hasEmbeds && (
-                        <div
-                          className="ac-sub-embeds"
-                          data-academy-subsection-embeds={sec.sectionKey ?? sec.id}
-                        >
-                          {secMedia.length > 0 && (
-                            <div className="ac-sub-embed-group" data-academy-subsection-media>
-                              <div className="ac-sub-embed-head">
-                                <span className="ac-sub-embed-title">
-                                  <Sparkles size={13} aria-hidden className="ac-icon-accent" />
-                                  <span>本节素材演示</span>
-                                </span>
-                                <span className="ac-pill ac-mono">{secMedia.length} 项</span>
-                              </div>
-                              <div
-                                className={`ac-media-grid ac-sub-media-grid ${
-                                  secMedia.length === 1 ? 'is-single' : ''
-                                }`}
-                              >
-                                {secMedia.map((item, idx) => (
-                                  <MediaItemView
-                                    key={item.id || `${item.url}-${idx}`}
-                                    item={item}
-                                    onZoomImage={handleOpenLightbox}
-                                  />
-                                ))}
-                              </div>
-                            </div>
-                          )}
-
-                          {secCases.length > 0 && (
-                            <div className="ac-sub-embed-group" data-academy-subsection-cases>
-                              <div className="ac-sub-embed-head">
-                                <span className="ac-sub-embed-title">
-                                  <Clapperboard size={13} aria-hidden className="ac-icon-accent" />
-                                  <span>本节实战案例</span>
-                                </span>
-                                <span className="ac-pill ac-mono">{secCases.length} 个案例</span>
-                              </div>
-                              <div className="ac-sub-cases-list">
-                                {secCases.map((item, idx) => (
-                                  <CaseCard
-                                    key={item.id || `${sec.id}-case-${idx}`}
-                                    item={item}
-                                    index={idx}
-                                    embedded
-                                    onZoomImage={handleOpenLightbox}
-                                    onCopied={handleCopied}
-                                  />
-                                ))}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
+                {parsedContent.sections.map((sec) => (
+                  <ChapterSubsectionItem
+                    key={sec.id}
+                    courseId={courseId}
+                    chapterId={chapter.id}
+                    section={sec}
+                    sectionShareKey={getSubsectionShareKey(sec, parsedContent.sections)}
+                    isHighlighted={highlightedSectionId === sec.id}
+                    isSingleSourceMarkdown={isSingleSourceMarkdown}
+                    media={mediaBySectionId.get(sec.id) ?? []}
+                    cases={casesBySectionId.get(sec.id) ?? []}
+                    onZoomImage={handleOpenLightbox}
+                    onCopiedCode={handleCopiedCode}
+                    onCopiedPrompt={handleCopied}
+                    onSyncSection={onSyncSection}
+                    onNotify={onNotify}
+                  />
+                ))}
               </div>
             </div>
           ) : (

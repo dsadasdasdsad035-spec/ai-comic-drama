@@ -34,36 +34,9 @@ import {
   ZoomIn,
 } from 'lucide-react'
 import type { AcademyMediaType } from './academyTypes'
+import { copyTextToClipboard } from './academyShareLink'
 
-export async function copyTextToClipboard(text: string): Promise<boolean> {
-  if (!text) return false
-  try {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      await navigator.clipboard.writeText(text)
-      return true
-    }
-  } catch {
-    /* 降级到 execCommand */
-  }
-  try {
-    const textarea = document.createElement('textarea')
-    textarea.value = text
-    textarea.setAttribute('readonly', '')
-    textarea.style.position = 'fixed'
-    textarea.style.top = '-9999px'
-    textarea.style.left = '-9999px'
-    textarea.style.opacity = '0'
-    document.body.appendChild(textarea)
-    textarea.focus()
-    textarea.select()
-    textarea.setSelectionRange(0, text.length)
-    const ok = document.execCommand('copy')
-    document.body.removeChild(textarea)
-    return ok
-  } catch {
-    return false
-  }
-}
+export { copyTextToClipboard }
 
 export interface LightboxImage {
   url: string
@@ -226,6 +199,11 @@ interface HastNodeLike {
   type?: string
   tagName?: string
   value?: string
+  position?: {
+    start?: {
+      line?: number
+    }
+  }
   properties?: {
     className?: string | string[]
   }
@@ -579,6 +557,8 @@ export interface AcademyMarkdownProps {
   content: string
   onZoomImage?: (img: LightboxImage) => void
   onCopiedCode?: (lang: string) => void
+  /** 可选：紧跟在首行二级标题（h2）旁的轻量操作区（如「复制小节链接」按钮） */
+  h2Action?: React.ReactNode
   className?: string
 }
 
@@ -586,10 +566,26 @@ export const AcademyMarkdown: React.FC<AcademyMarkdownProps> = ({
   content,
   onZoomImage,
   onCopiedCode,
+  h2Action,
   className,
 }) => {
   const components = useMemo<Components>(
     () => ({
+      h2: ({ node, children, ...props }) => {
+        const hastNode = node as unknown as HastNodeLike | undefined
+        const startLine = hastNode?.position?.start?.line
+        const shouldAttachAction =
+          Boolean(h2Action) && (startLine === undefined || startLine === 1)
+        if (!shouldAttachAction) {
+          return <h2 {...props}>{children}</h2>
+        }
+        return (
+          <div className="ac-md-h2-row">
+            <h2 {...props}>{children}</h2>
+            {h2Action}
+          </div>
+        )
+      },
       p: ({ node, children, ...props }) => {
         if (paragraphHasBlockMedia(node as unknown as HastNodeLike)) {
           return <div className="ac-md-media-block">{children}</div>
@@ -642,7 +638,7 @@ export const AcademyMarkdown: React.FC<AcademyMarkdownProps> = ({
         )
       },
     }),
-    [onZoomImage, onCopiedCode],
+    [onZoomImage, onCopiedCode, h2Action],
   )
 
   return (

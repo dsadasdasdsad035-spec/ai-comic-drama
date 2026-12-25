@@ -41,6 +41,14 @@ import type {
   AdminCoursePayload,
 } from './academyTypes'
 import { extractChapterSubsections, type AcademySubsectionSummary } from './academyMarkdown'
+import {
+  findSubsectionByParam,
+  getSubsectionShareKey,
+  isAcademyHash,
+  parseAcademyHash,
+  replaceAcademyHash,
+  type AcademyShareParams,
+} from './academyShareLink'
 import { AcademyChapterDetail, type SectionJumpRequest } from './AcademyChapterDetail'
 import {
   AcademyConfirmDialog,
@@ -138,8 +146,18 @@ export default function AcademyPage({
   const [toast, setToast] = useState<ToastState | null>(null)
   const toastTimerRef = useRef<number | null>(null)
   const jumpNonceRef = useRef(0)
+  const loadSeqRef = useRef(0)
+  const coursesRef = useRef<AcademyCourseSummary[]>([])
+  const courseDetailRef = useRef<AcademyCourseDetail | null>(null)
+  const selectedCourseIdRef = useRef<string>('')
+  const selectedChapterIdRef = useRef<string>('')
   const mainScrollRef = useRef<HTMLDivElement>(null)
   const switcherRef = useRef<HTMLDivElement>(null)
+
+  coursesRef.current = courses
+  courseDetailRef.current = courseDetail
+  selectedCourseIdRef.current = selectedCourseId
+  selectedChapterIdRef.current = selectedChapterId
 
   const showToast = useCallback((type: 'ok' | 'danger', message: string) => {
     setToast({ type, message })
@@ -188,8 +206,105 @@ export default function AcademyPage({
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [rewardModal.open])
 
+  interface LoadDetailOptions {
+    preferredChapterId?: string
+    targetSection?: string | null
+    resetSection?: boolean
+    syncHash?: boolean
+    seq?: number
+  }
+
+  const applyCourseDetailState = useCallback(
+    (detail: AcademyCourseDetail, options: Omit<LoadDetailOptions, 'seq'> = {}) => {
+      const { preferredChapterId, targetSection, resetSection = false, syncHash = false } = options
+      setCourseDetail(detail)
+      setCourses((prev) =>
+        prev.map((c) =>
+          c.id === detail.id
+            ? {
+                ...c,
+                title: detail.title,
+                description: detail.description,
+                rewardCredits: detail.rewardCredits,
+                durationDays: detail.durationDays,
+                chapterCount: detail.chapterCount,
+                completedCount: detail.completedCount,
+                enrollment: detail.enrollment,
+              }
+            : c,
+        ),
+      )
+
+      const fallbackChapterId = selectedChapterIdRef.current
+      const wantChapterId = preferredChapterId ?? fallbackChapterId
+      const resolvedChapter =
+        (wantChapterId ? detail.chapters.find((ch) => ch.id === wantChapterId) : undefined) ??
+        detail.chapters[0] ??
+        null
+      const nextChapterId = resolvedChapter?.id ?? ''
+
+      setSelectedChapterId(nextChapterId)
+      if (nextChapterId) {
+        setExpandedChapters((prev) => (prev[nextChapterId] ? prev : { ...prev, [nextChapterId]: true }))
+      }
+
+      if (resolvedChapter && targetSection) {
+        const subsections = extractChapterSubsections(resolvedChapter.id, resolvedChapter.contentMd)
+        const matchedSub = findSubsectionByParam(subsections, targetSection)
+        if (matchedSub) {
+          setActiveSectionId(matchedSub.id)
+          jumpNonceRef.current += 1
+          setSectionJumpRequest({
+            chapterId: resolvedChapter.id,
+            sectionId: matchedSub.id,
+            nonce: jumpNonceRef.current,
+          })
+          if (syncHash) {
+            replaceAcademyHash({
+              course: detail.id,
+              chapter: resolvedChapter.id,
+              section: getSubsectionShareKey(matchedSub, subsections),
+            })
+          }
+          return
+        }
+        setActiveSectionId(null)
+        setSectionJumpRequest(null)
+        if (syncHash) {
+          replaceAcademyHash({
+            course: detail.id,
+            chapter: resolvedChapter.id,
+          })
+        }
+        return
+      }
+
+      if (resetSection) {
+        setActiveSectionId(null)
+        setSectionJumpRequest(null)
+      }
+
+      if (syncHash) {
+        replaceAcademyHash({
+          course: detail.id,
+          chapter: nextChapterId || undefined,
+        })
+      }
+    },
+    [],
+  )
+
   const loadCourseDetail = useCallback(
-    async (courseId: string, preferredChapterId?: string) => {
+    async (
+      courseId: string,
+      preferredChapterIdOrOptions?: string | LoadDetailOptions,
+    ) => {
+      const options: LoadDetailOptions =
+        typeof preferredChapterIdOrOptions === 'string'
+          ? { preferredChapterId: preferredChapterIdOrOptions }
+          : preferredChapterIdOrOptions ?? {}
+
+      const seq = options.seq ?? ++loadSeqRef.current
       if (!courseId) {
         setCourseDetail(null)
         setSelectedChapterId('')
@@ -199,69 +314,243 @@ export default function AcademyPage({
       setPageError(null)
       try {
         const detail = await getAcademyCourseDetail(courseId)
-        setCourseDetail(detail)
-        setCourses((prev) =>
-          prev.map((c) =>
-            c.id === detail.id
-              ? {
-                  ...c,
-                  title: detail.title,
-                  description: detail.description,
-                  rewardCredits: detail.rewardCredits,
-                  durationDays: detail.durationDays,
-                  chapterCount: detail.chapterCount,
-                  completedCount: detail.completedCount,
-                  enrollment: detail.enrollment,
-                }
-              : c,
-          ),
-        )
-        setSelectedChapterId((prevSelected) => {
-          const want = preferredChapterId ?? prevSelected
-          if (want && detail.chapters.some((ch) => ch.id === want)) return want
-          return detail.chapters[0]?.id ?? ''
-        })
+        if (seq !== loadSeqRef.current) return
+        applyCourseDetailState(detail, options)
       } catch (err) {
+        if (seq !== loadSeqRef.current) return
         const msg = err instanceof Error ? err.message : '加载课程详情失败'
         setPageError(msg)
       } finally {
-        setLoadingDetail(false)
+        if (seq === loadSeqRef.current) {
+          setLoadingDetail(false)
+        }
       }
     },
-    [],
+    [applyCourseDetailState],
   )
 
   const loadCourses = useCallback(
-    async (preferredCourseId?: string, preferredChapterId?: string) => {
+    async (
+      preferredCourseId?: string,
+      preferredChapterId?: string,
+      targetSection?: string,
+      syncHash = false,
+    ) => {
+      const seq = ++loadSeqRef.current
       setLoadingCourses(true)
       setPageError(null)
       try {
         const list = await listAcademyCourses()
+        if (seq !== loadSeqRef.current) return
         setCourses(list)
-        const nextCourseId =
-          (preferredCourseId && list.some((c) => c.id === preferredCourseId) && preferredCourseId) ||
-          list[0]?.id ||
-          ''
-        setSelectedCourseId(nextCourseId)
-        if (nextCourseId) {
-          await loadCourseDetail(nextCourseId, preferredChapterId)
-        } else {
+
+        const matchedCourse = preferredCourseId
+          ? list.find((c) => c.id === preferredCourseId)
+          : undefined
+        let nextCourseId = matchedCourse?.id || list[0]?.id || ''
+
+        if (!nextCourseId) {
+          setSelectedCourseId('')
           setCourseDetail(null)
           setSelectedChapterId('')
+          return
         }
+
+        // 若分享链接只带 chapter（未带 course）且存在多门课程，先查首门课，未命中则顺次检索其余课程
+        if (!matchedCourse && preferredChapterId && list.length > 1) {
+          setLoadingDetail(true)
+          try {
+            let resolvedDetail = await getAcademyCourseDetail(nextCourseId)
+            if (seq !== loadSeqRef.current) return
+
+            if (!resolvedDetail.chapters.some((ch) => ch.id === preferredChapterId)) {
+              for (const candidate of list) {
+                if (candidate.id === nextCourseId) continue
+                try {
+                  const candidateDetail = await getAcademyCourseDetail(candidate.id)
+                  if (seq !== loadSeqRef.current) return
+                  if (candidateDetail.chapters.some((ch) => ch.id === preferredChapterId)) {
+                    nextCourseId = candidate.id
+                    resolvedDetail = candidateDetail
+                    break
+                  }
+                } catch {
+                  /* 单个课程探测失败不影响其余课程回退 */
+                }
+              }
+            }
+
+            setSelectedCourseId(nextCourseId)
+            applyCourseDetailState(resolvedDetail, {
+              preferredChapterId,
+              targetSection,
+              resetSection: !targetSection,
+              syncHash,
+            })
+          } finally {
+            if (seq === loadSeqRef.current) {
+              setLoadingDetail(false)
+            }
+          }
+          return
+        }
+
+        setSelectedCourseId(nextCourseId)
+        await loadCourseDetail(nextCourseId, {
+          preferredChapterId,
+          targetSection,
+          resetSection: !targetSection,
+          syncHash,
+          seq,
+        })
       } catch (err) {
+        if (seq !== loadSeqRef.current) return
         const msg = err instanceof Error ? err.message : '加载学院课程列表失败'
         setPageError(msg)
       } finally {
-        setLoadingCourses(false)
+        if (seq === loadSeqRef.current) {
+          setLoadingCourses(false)
+        }
       }
     },
-    [loadCourseDetail],
+    [applyCourseDetailState, loadCourseDetail],
   )
 
   useEffect(() => {
-    void loadCourses()
+    const initial =
+      typeof window !== 'undefined' ? parseAcademyHash(window.location.hash) : {}
+    void loadCourses(initial.course, initial.chapter, initial.section, false)
   }, [loadCourses])
+
+  const applyHashNavigation = useCallback(
+    async (params: AcademyShareParams) => {
+      if (!params.course && !params.chapter && !params.section) return
+
+      const currentCourses = coursesRef.current
+      if (currentCourses.length === 0) {
+        await loadCourses(params.course, params.chapter, params.section, false)
+        return
+      }
+
+      const matchedCourse = params.course
+        ? currentCourses.find((c) => c.id === params.course)
+        : undefined
+      if (matchedCourse && matchedCourse.id !== selectedCourseIdRef.current) {
+        setCourseMenuOpen(false)
+        setSelectedCourseId(matchedCourse.id)
+        setSelectedChapterId('')
+        setExpandedChapters({})
+        setActiveSectionId(null)
+        setSectionJumpRequest(null)
+        setCreationGate(null)
+        await loadCourseDetail(matchedCourse.id, {
+          preferredChapterId: params.chapter,
+          targetSection: params.section,
+          resetSection: !params.section,
+          syncHash: false,
+        })
+        return
+      }
+
+      const detail = courseDetailRef.current
+      if (!detail) {
+        await loadCourseDetail(matchedCourse?.id || selectedCourseIdRef.current || currentCourses[0].id, {
+          preferredChapterId: params.chapter,
+          targetSection: params.section,
+          resetSection: !params.section,
+          syncHash: false,
+        })
+        return
+      }
+
+      const matchedChapter = params.chapter
+        ? detail.chapters.find((ch) => ch.id === params.chapter)
+        : undefined
+
+      // 未带 course 但 chapter 不在当前课程中时，在多门课程里定位目标章节
+      if (params.chapter && !matchedChapter && !params.course && currentCourses.length > 1) {
+        const seq = ++loadSeqRef.current
+        setLoadingDetail(true)
+        try {
+          for (const candidate of currentCourses) {
+            if (candidate.id === detail.id) continue
+            try {
+              const candidateDetail = await getAcademyCourseDetail(candidate.id)
+              if (seq !== loadSeqRef.current) return
+              if (candidateDetail.chapters.some((ch) => ch.id === params.chapter)) {
+                setSelectedCourseId(candidate.id)
+                setExpandedChapters({})
+                setCreationGate(null)
+                applyCourseDetailState(candidateDetail, {
+                  preferredChapterId: params.chapter,
+                  targetSection: params.section,
+                  resetSection: !params.section,
+                  syncHash: false,
+                })
+                return
+              }
+            } catch {
+              /* 忽略单门课程探测失败 */
+            }
+          }
+        } finally {
+          if (seq === loadSeqRef.current) {
+            setLoadingDetail(false)
+          }
+        }
+        return
+      }
+
+      const currentChapterId = selectedChapterIdRef.current
+      const targetChapter =
+        matchedChapter ??
+        detail.chapters.find((ch) => ch.id === currentChapterId) ??
+        detail.chapters[0] ??
+        null
+      if (!targetChapter) return
+
+      const chapterChanged = targetChapter.id !== currentChapterId
+      setSelectedChapterId(targetChapter.id)
+      setExpandedChapters((prev) =>
+        prev[targetChapter.id] ? prev : { ...prev, [targetChapter.id]: true },
+      )
+      setCreationGate(null)
+
+      if (params.section) {
+        const subsections = extractChapterSubsections(targetChapter.id, targetChapter.contentMd)
+        const matchedSub = findSubsectionByParam(subsections, params.section)
+        if (matchedSub) {
+          setActiveSectionId(matchedSub.id)
+          jumpNonceRef.current += 1
+          setSectionJumpRequest({
+            chapterId: targetChapter.id,
+            sectionId: matchedSub.id,
+            nonce: jumpNonceRef.current,
+          })
+          return
+        }
+      }
+
+      setActiveSectionId(null)
+      setSectionJumpRequest(null)
+      if (chapterChanged && mainScrollRef.current) {
+        mainScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' })
+      }
+    },
+    [applyCourseDetailState, loadCourseDetail, loadCourses],
+  )
+
+  // 监听地址栏 hash 变更：在已打开学院页时粘贴/跳转新的直达链接立即定位
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onHashChange = () => {
+      if (!isAcademyHash(window.location.hash)) return
+      const params = parseAcademyHash(window.location.hash)
+      void applyHashNavigation(params)
+    }
+    window.addEventListener('hashchange', onHashChange)
+    return () => window.removeEventListener('hashchange', onHashChange)
+  }, [applyHashNavigation])
 
   const handleSelectCourse = useCallback(
     (courseId: string) => {
@@ -273,7 +562,8 @@ export default function AcademyPage({
       setActiveSectionId(null)
       setSectionJumpRequest(null)
       setCreationGate(null)
-      void loadCourseDetail(courseId)
+      replaceAcademyHash({ course: courseId })
+      void loadCourseDetail(courseId, { resetSection: true, syncHash: true })
     },
     [selectedCourseId, loadCourseDetail],
   )
@@ -284,6 +574,10 @@ export default function AcademyPage({
     setActiveSectionId(null)
     setSectionJumpRequest(null)
     setCreationGate(null)
+    replaceAcademyHash({
+      course: courseDetailRef.current?.id || selectedCourseIdRef.current || undefined,
+      chapter: chapterId,
+    })
     if (mainScrollRef.current) {
       mainScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' })
     }
@@ -295,19 +589,6 @@ export default function AcademyPage({
       ...prev,
       [chapterId]: !prev[chapterId],
     }))
-  }, [])
-
-  const handleSelectSubsection = useCallback((chapterId: string, sectionId: string) => {
-    setExpandedChapters((prev) => ({ ...prev, [chapterId]: true }))
-    setActiveSectionId(sectionId)
-    setCreationGate(null)
-    jumpNonceRef.current += 1
-    setSectionJumpRequest({
-      chapterId,
-      sectionId,
-      nonce: jumpNonceRef.current,
-    })
-    setSelectedChapterId((prev) => (prev === chapterId ? prev : chapterId))
   }, [])
 
   const chapters = courseDetail?.chapters ?? []
@@ -325,6 +606,46 @@ export default function AcademyPage({
     }
     return map
   }, [chapters])
+
+  const handleSelectSubsection = useCallback(
+    (chapterId: string, sectionId: string) => {
+      setExpandedChapters((prev) => ({ ...prev, [chapterId]: true }))
+      setActiveSectionId(sectionId)
+      setCreationGate(null)
+      jumpNonceRef.current += 1
+      setSectionJumpRequest({
+        chapterId,
+        sectionId,
+        nonce: jumpNonceRef.current,
+      })
+      setSelectedChapterId((prev) => (prev === chapterId ? prev : chapterId))
+
+      const subsections = subsectionsByChapterId.get(chapterId) ?? []
+      const targetSub = subsections.find((sub) => sub.id === sectionId)
+      const sectionKey = targetSub
+        ? getSubsectionShareKey(targetSub, subsections)
+        : sectionId
+      replaceAcademyHash({
+        course: courseDetailRef.current?.id || selectedCourseIdRef.current || undefined,
+        chapter: chapterId,
+        section: sectionKey,
+      })
+    },
+    [subsectionsByChapterId],
+  )
+
+  const handleSyncSectionFromCopy = useCallback(
+    (chapterId: string, sectionId: string, sectionKey: string) => {
+      setExpandedChapters((prev) => (prev[chapterId] ? prev : { ...prev, [chapterId]: true }))
+      setActiveSectionId(sectionId)
+      replaceAcademyHash({
+        course: courseDetailRef.current?.id || selectedCourseIdRef.current || undefined,
+        chapter: chapterId,
+        section: sectionKey,
+      })
+    },
+    [],
+  )
 
   const enrollment = courseDetail?.enrollment ?? null
   const enrollmentStatus: AcademyEnrollmentStatus = enrollment?.status ?? 'not_enrolled'
@@ -898,6 +1219,7 @@ export default function AcademyPage({
               <div className="ac-full-state">正在加载章节内容…</div>
             ) : currentChapter ? (
               <AcademyChapterDetail
+                courseId={courseDetail.id}
                 chapter={currentChapter}
                 chapterIndex={currentChapterIndex >= 0 ? currentChapterIndex : 0}
                 totalChapters={totalChapters}
@@ -905,6 +1227,7 @@ export default function AcademyPage({
                 isLoggedIn={isLoggedIn}
                 isAdmin={isAdmin}
                 completing={completingChapterId === currentChapter.id}
+                activeSectionId={activeSectionId}
                 sectionJumpRequest={sectionJumpRequest}
                 creationGateMessage={
                   creationGate && creationGate.chapterId === currentChapter.id
@@ -941,6 +1264,7 @@ export default function AcademyPage({
                         })
                     : undefined
                 }
+                onSyncSection={handleSyncSectionFromCopy}
                 onNotify={showToast}
               />
             ) : (
