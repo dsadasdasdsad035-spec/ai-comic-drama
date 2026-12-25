@@ -11,6 +11,8 @@
  * 5. 模拟超过 30 天未完成：访问详情与打卡均自动事务性退订（expired）并清空章节进度，允许免费重新报名且保留终身领奖标记
  * 6. 管理员 CRUD 与权限隔离：普通会员调所有增删改接口（/api/academy/* 与 /api/admin/academy/*）强返 403 admin_required，
  *    管理员增删改课程/章节全部 200/201 并真实落库
+ * 7. 7 大章节 Markdown 二级小标题完整校验（24 个标准 ## <n>.<m> 小节），以及存量旧版默认章节自动幂等升级、
+ *    管理员手工编辑过的章节绝不被覆盖
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -22,7 +24,63 @@ import { pathToFileURL } from 'node:url'
 import { openBillingDbFile, getBillingDb } from './server/billing/db.mjs'
 import { registerUser } from './server/billing/auth.mjs'
 import { creditWallet, getWalletSummary, holdCredits, releaseHold, settleFromHold } from './server/billing/wallet.mjs'
-import { DEFAULT_ACADEMY_COURSE_ID } from './server/academy.mjs'
+import {
+  DEFAULT_ACADEMY_CHAPTERS,
+  DEFAULT_ACADEMY_COURSE,
+  DEFAULT_ACADEMY_COURSE_ID,
+  ensureAcademySeeded,
+  upgradeLegacyDefaultChapters,
+} from './server/academy.mjs'
+import { createStaticHandler } from './server/static-serve.mjs'
+
+const EXPECTED_CHAPTER_SUBHEADINGS = {
+  'ch-01-visual-consistency': [
+    '## 1.1 角色一致性（四视图与锚点）',
+    '## 1.2 场景一致性（场景图 / 全局图 / 全景图）',
+    '## 1.3 道具一致性（道具三视图）',
+    '## 1.4 角色音色一致性',
+  ],
+  'ch-02-dialogue-audio': [
+    '## 2.1 台词风格与角色对齐',
+    '## 2.2 角色音色批量配音一致性',
+    '## 2.3 字幕时间轴与口型同步',
+  ],
+  'ch-03-video-pipeline': [
+    '## 3.1 文生图（定调首帧）',
+    '## 3.2 文生视频',
+    '## 3.3 图生视频（首尾帧锁定）',
+    '## 3.4 多模态参考（图 / 音 / 视频协同）',
+  ],
+  'ch-04-director-camera': [
+    '## 4.1 景别体系',
+    '## 4.2 镜头运动（推拉摇移跟）',
+    '## 4.3 经典导演转场技法',
+    '## 4.4 动作与特效融合',
+  ],
+  'ch-05-scriptwriting': [
+    '## 5.1 创意结构与强钩子',
+    '## 5.2 流畅搞笑台词写法',
+    '## 5.3 情节完善与分集节拍',
+  ],
+  'ch-06-depth-motion-ref': [
+    '## 6.1 线上 / 抖音参考视频采集（DKT / yt-dlp）',
+    '## 6.2 深度捕捉（Depth Anything V2 保留动作）',
+    '## 6.3 深度动作视频反哺生成',
+  ],
+  'ch-07-scene-3d-director': [
+    '## 7.1 自建 3D 素材（Sculta / Blender）',
+    '## 7.2 场景布局与人物站位',
+    '## 7.3 导演台机位取景与参考生图 / 生视频',
+  ],
+}
+
+function extractH2Headings(markdown) {
+  return String(markdown || '')
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => /^##\s+/.test(line))
+}
 
 let passed = 0
 async function test(name, fn) {
@@ -171,6 +229,15 @@ async function main() {
         assert.ok(ch.goodExample && ch.goodExample.title, `第 ${i + 1} 章 goodExample 不得为空`)
         assert.ok(ch.badExample && ch.badExample.title, `第 ${i + 1} 章 badExample 不得为空`)
         assert.ok(Array.isArray(ch.cases) && ch.cases.length >= 1 && ch.cases[0].prompt, `第 ${i + 1} 章 cases_json 不得为空`)
+
+        const expectedH2 = EXPECTED_CHAPTER_SUBHEADINGS[ch.id]
+        assert.ok(Array.isArray(expectedH2) && expectedH2.length >= 3, `第 ${i + 1} 章应配置二级小标题断言`)
+        const actualH2 = extractH2Headings(ch.contentMd)
+        assert.deepEqual(
+          actualH2,
+          expectedH2,
+          `第 ${i + 1} 章（${ch.id}）二级小标题应与细拆规范精确一致`,
+        )
       }
     })
 
@@ -676,6 +743,369 @@ async function main() {
       // 确认删除后 404
       const afterDel = await fetch(`${appSrv.base}/api/academy/courses/${createdCourse.id}`)
       assert.equal(afterDel.status, 404)
+    })
+
+    // 8. 存量旧版默认章节自动幂等升级 & 人工编辑过的不被覆盖
+    await test('存量旧版默认章节自动幂等升级，管理员手工编辑过的章节绝不被覆盖', async () => {
+      const legacyDbPath = path.join(tmpDir, 'legacy', 'billing.sqlite')
+      const legacyDb = openBillingDbFile(legacyDbPath)
+      const oldTs = '2026-10-01T00:00:00.000Z'
+      const editedTs = '2026-11-15T08:30:00.000Z'
+
+      legacyDb
+        .prepare(
+          `INSERT INTO academy_courses
+           (id, title, subtitle, description, cover_url, reward_credits, duration_days, sort_order, published, created_at, updated_at)
+           VALUES (?, ?, ?, ?, '', 1, 30, 1, 1, ?, ?)`,
+        )
+        .run(
+          DEFAULT_ACADEMY_COURSE.id,
+          DEFAULT_ACADEMY_COURSE.title,
+          DEFAULT_ACADEMY_COURSE.subtitle,
+          DEFAULT_ACADEMY_COURSE.description,
+          oldTs,
+          oldTs,
+        )
+
+      const legacyCh1Exact = `## 核心目标
+在正式进入分镜出片前，先用**标准设定图 + 固定音色样本**把全剧最容易漂移的 4 个维度锁死：角色、场景、道具、音色。
+
+## 1. 角色一致性与角色四视图
+- **必做资产**：为每位核心角色先生成一张白底/浅灰底的**角色四视图（正面、左侧面、右侧面、背面）**，固定发型、五官特征、瞳色、服装纹理与配色锚点。
+- **命名锚点**：在提示词中使用稳定的服装与外貌关键词（如「银灰齐肩短发、左耳银色耳扣、深青立领风衣配暗金盘扣」），不要在不同镜头临时改称呼。
+- **画布连线**：在分镜画布将角色节点直接连线到对应出片镜的图片槽位，让模型持续读取同一视觉锚点。
+
+## 2. 场景一致性、全局图与全景图
+- **先全局后分镜**：先出 1 张高信息量的**场景全局图 / 360° 全景设定图**，明确主光源方向、建筑结构、门窗方位与主色调。
+- **同景多角度**：拍摄特写或反打镜头时，同时连线「场景全局图 + 角色四视图」，并在提示词声明当前机位朝向（如「背靠落地窗，窗外霓虹冷光洒在右肩」）。
+
+## 3. 道具一致性与道具三视图
+- 对反复出现的关键道具（佩剑、手机、信物、载具）单独生成**道具三视图（正视、侧视、俯视/细节）**，材质与尺寸在提示词中保持一致描述。
+
+## 4. 角色音色一致性绑定
+- 在角色资产中绑定一段 **2–30 秒清晰无背景噪音的音色参考音频**，并在全剧保持同一角色对应同一音色文件，确保跨集跨镜声线统一。`
+
+      const legacyCh2Feature = `## 核心目标
+旧版默认正文摘要。
+
+## 1. 镜头时长与台词字数黄金配比
+- 5 秒镜头建议 12-20 字。`
+
+      const manualEditedCh3 = `## 管理员自定义：团队内部视频工作流规范
+- 这是运营管理员在后台手动改写的第 3 章教程，必须完整保留，不得被自动升级覆盖。`
+
+      const legacyCh4Feature = `## 核心目标
+把图变成影视镜头。
+
+## 1. 景别阶梯与情绪对应
+- 远景、中景、特写。`
+
+      const manualAppendedCh5 = `## 核心目标
+技术决定下限，剧本决定爆款上限。
+
+## 1. 剧情创意：黄金 3 秒强钩子公式
+- 反常识开局。
+
+## 管理员补充：2026 爆款拆解案例
+- 人工补充的独家讲义，不得覆盖。`
+
+      const manualSameTsCh6 = `## 运营自定义动捕操作手册
+- 即使时间戳未变化，非旧版默认内容也绝不可被覆盖。`
+
+      const legacyCh7Feature = `## 核心目标
+用 3D 导演台解决越轴。
+
+## 1. 自建与导入 3D 场景与道具素材
+- 拖入 GLB 模型。`
+
+      const insertLegacy = legacyDb.prepare(
+        `INSERT INTO academy_chapters
+         (id, course_id, sort_order, title, summary, content_md, prompt_text, prompts_json,
+          media_json, showcase_media_json, good_example_json, bad_example_json,
+          positive_examples_json, negative_examples_json, cases_json, published, created_at, updated_at)
+         VALUES (?, ?, ?, ?, '旧版摘要', ?, '旧版提示词', '[]', '[]', '[]', '{}', '{}', '[]', '[]', '[]', 1, ?, ?)`,
+      )
+
+      // 第 1 章：旧版原文精确匹配（即便 updated_at 曾被同步脚本碰过，内容原封不动仍应升级）
+      insertLegacy.run('ch-01-visual-consistency', DEFAULT_ACADEMY_COURSE_ID, 1, '第 1 章', legacyCh1Exact, oldTs, editedTs)
+      // 第 2 章：旧版骨架特征且未编辑（created_at === updated_at）-> 应升级
+      insertLegacy.run('ch-02-dialogue-audio', DEFAULT_ACADEMY_COURSE_ID, 2, '第 2 章', legacyCh2Feature, oldTs, oldTs)
+      // 第 3 章：管理员后台手工完全改写 -> 不得覆盖
+      insertLegacy.run('ch-03-video-pipeline', DEFAULT_ACADEMY_COURSE_ID, 3, '第 3 章', manualEditedCh3, oldTs, editedTs)
+      // 第 4 章：旧版骨架特征且未编辑 -> 应升级
+      insertLegacy.run('ch-04-director-camera', DEFAULT_ACADEMY_COURSE_ID, 4, '第 4 章', legacyCh4Feature, oldTs, oldTs)
+      // 第 5 章：管理员在旧版正文基础上人工追加并保存（updated_at !== created_at）-> 不得覆盖
+      insertLegacy.run('ch-05-scriptwriting', DEFAULT_ACADEMY_COURSE_ID, 5, '第 5 章', manualAppendedCh5, oldTs, editedTs)
+      // 第 6 章：同时间戳但正文已改为非旧版自定义内容 -> 不得覆盖
+      insertLegacy.run('ch-06-depth-motion-ref', DEFAULT_ACADEMY_COURSE_ID, 6, '第 6 章', manualSameTsCh6, oldTs, oldTs)
+      // 第 7 章：旧版骨架特征且未编辑 -> 应升级
+      insertLegacy.run('ch-07-scene-3d-director', DEFAULT_ACADEMY_COURSE_ID, 7, '第 7 章', legacyCh7Feature, oldTs, oldTs)
+
+      // 模拟老库启动时首次走 seed / 初始化逻辑
+      const seededOrUpgraded = ensureAcademySeeded(legacyDb)
+      assert.equal(seededOrUpgraded, true, '存量旧版默认章节应触发自动升级')
+
+      const getRow = (id) =>
+        legacyDb.prepare('SELECT id, content_md, created_at, updated_at FROM academy_chapters WHERE id = ?').get(id)
+
+      // 应自动升级的 4 章：1, 2, 4, 7（同时升级正文二级小标题与真实 /academy-media/* 媒体路径）
+      for (const upgradedId of [
+        'ch-01-visual-consistency',
+        'ch-02-dialogue-audio',
+        'ch-04-director-camera',
+        'ch-07-scene-3d-director',
+      ]) {
+        const row = legacyDb
+          .prepare('SELECT id, content_md, showcase_media_json, good_example_json, bad_example_json, cases_json FROM academy_chapters WHERE id = ?')
+          .get(upgradedId)
+        assert.deepEqual(
+          extractH2Headings(row.content_md),
+          EXPECTED_CHAPTER_SUBHEADINGS[upgradedId],
+          `存量旧版章节 ${upgradedId} 应自动升级为带标准 ## 二级小标题的新版正文`,
+        )
+        const sm = JSON.parse(row.showcase_media_json)
+        assert.ok(Array.isArray(sm) && sm.length >= 1 && sm.every((m) => String(m.url || '').startsWith('/academy-media/')),
+          `存量旧版章节 ${upgradedId} 升级后应包含真实 /academy-media/* 展示媒体`)
+        const goodEx = JSON.parse(row.good_example_json)
+        const badEx = JSON.parse(row.bad_example_json)
+        assert.ok(String(goodEx.mediaUrl || '').startsWith('/academy-media/'), `存量旧版章节 ${upgradedId} 正例应含真实媒体路径`)
+        assert.ok(String(badEx.mediaUrl || '').startsWith('/academy-media/'), `存量旧版章节 ${upgradedId} 反例应含真实媒体路径`)
+        const cs = JSON.parse(row.cases_json)
+        assert.ok(Array.isArray(cs) && cs.length >= 1 && String(cs[0].videoUrl || '').startsWith('/academy-media/'),
+          `存量旧版章节 ${upgradedId} 案例应含真实媒体路径`)
+      }
+
+      // 管理员手工编辑过的 3 章：3, 5, 6 必须 100% 保持原样
+      assert.equal(getRow('ch-03-video-pipeline').content_md, manualEditedCh3, '第 3 章管理员自定义正文不得被覆盖')
+      assert.equal(getRow('ch-03-video-pipeline').updated_at, editedTs)
+      assert.equal(getRow('ch-05-scriptwriting').content_md, manualAppendedCh5, '第 5 章管理员追加内容不得被覆盖')
+      assert.equal(getRow('ch-05-scriptwriting').updated_at, editedTs)
+      assert.equal(getRow('ch-06-depth-motion-ref').content_md, manualSameTsCh6, '第 6 章非旧版自定义内容不得被覆盖')
+      assert.equal(getRow('ch-06-depth-motion-ref').updated_at, oldTs)
+
+      // 幂等验证：再次运行 upgradeLegacyDefaultChapters 与 ensureAcademySeeded 均 0 变更
+      const snapshotBefore = legacyDb.prepare('SELECT id, content_md, updated_at FROM academy_chapters ORDER BY sort_order').all()
+      const secondUpgrade = upgradeLegacyDefaultChapters(legacyDb)
+      assert.equal(secondUpgrade.upgradedCount, 0, '二次升级必须严格幂等（0 条更新）')
+      assert.deepEqual(secondUpgrade.upgradedIds, [])
+      assert.equal(ensureAcademySeeded(legacyDb), false)
+      const snapshotAfter = legacyDb.prepare('SELECT id, content_md, updated_at FROM academy_chapters ORDER BY sort_order').all()
+      assert.deepEqual(snapshotAfter, snapshotBefore, '幂等重复调用不得改动任何正文或时间戳')
+    })
+
+    // 9. 7 大章节真实 /academy-media/* 路径全量存在性 & 无空占位项断言
+    await test('7 大章节均填入真实 /academy-media/* 路径、无空占位项且磁盘文件全部真实存在', async () => {
+      const publicDir = path.resolve(process.cwd(), 'public')
+      const referencedUrls = new Set()
+
+      const assertValidAcademyUrl = (url, label) => {
+        const s = String(url || '').trim()
+        assert.ok(s.startsWith('/academy-media/'), `${label} 必须为 /academy-media/* 路径，实际：${JSON.stringify(url)}`)
+        const absFile = path.join(publicDir, s.replace(/^\/+/, ''))
+        assert.ok(fs.existsSync(absFile), `${label} 对应磁盘文件不存在：${absFile}`)
+        const st = fs.statSync(absFile)
+        assert.ok(st.isFile() && st.size > 0, `${label} 对应磁盘文件必须非空：${absFile}`)
+        referencedUrls.add(s)
+      }
+
+      for (const ch of defaultChapters) {
+        assert.ok(Array.isArray(ch.showcaseMedia) && ch.showcaseMedia.length >= 1, `${ch.id} showcaseMedia 不得为空`)
+        for (const [idx, m] of ch.showcaseMedia.entries()) {
+          assertValidAcademyUrl(m.url, `${ch.id}.showcaseMedia[${idx}].url`)
+        }
+
+        assert.ok(Array.isArray(ch.positiveExamples) && ch.positiveExamples.length >= 1, `${ch.id} positiveExamples 不得为空`)
+        for (const [idx, ex] of ch.positiveExamples.entries()) {
+          assertValidAcademyUrl(ex.mediaUrl, `${ch.id}.positiveExamples[${idx}].mediaUrl`)
+        }
+        assertValidAcademyUrl(ch.goodExample?.mediaUrl, `${ch.id}.goodExample.mediaUrl`)
+
+        assert.ok(Array.isArray(ch.negativeExamples) && ch.negativeExamples.length >= 1, `${ch.id} negativeExamples 不得为空`)
+        for (const [idx, ex] of ch.negativeExamples.entries()) {
+          assertValidAcademyUrl(ex.mediaUrl, `${ch.id}.negativeExamples[${idx}].mediaUrl`)
+        }
+        assertValidAcademyUrl(ch.badExample?.mediaUrl, `${ch.id}.badExample.mediaUrl`)
+
+        assert.ok(Array.isArray(ch.cases) && ch.cases.length >= 1, `${ch.id} cases 不得为空`)
+        for (const [idx, c] of ch.cases.entries()) {
+          assertValidAcademyUrl(c.videoUrl, `${ch.id}.cases[${idx}].videoUrl`)
+          assert.ok(Array.isArray(c.refImages) && c.refImages.length >= 1, `${ch.id}.cases[${idx}].refImages 不得为空`)
+          for (const [rIdx, imgUrl] of c.refImages.entries()) {
+            assertValidAcademyUrl(imgUrl, `${ch.id}.cases[${idx}].refImages[${rIdx}]`)
+          }
+          assertValidAcademyUrl(c.refAudioUrl, `${ch.id}.cases[${idx}].refAudioUrl`)
+        }
+      }
+
+      const requiredFiles = [
+        '/academy-media/ch1-assets-consistency.png',
+        '/academy-media/ch2-voice-timeline.png',
+        '/academy-media/ch2-pos.mp3',
+        '/academy-media/ch2-neg.mp3',
+        '/academy-media/ch3-video-gen.png',
+        '/academy-media/ch4-camera-lens.png',
+        '/academy-media/ch5-script-bots.png',
+        '/academy-media/ch6-depth-capture.png',
+        '/academy-media/ch6-origin.mp4',
+        '/academy-media/ch6-depth.mp4',
+        '/academy-media/ch7-studio3d.png',
+      ]
+      for (const reqUrl of requiredFiles) {
+        assert.ok(referencedUrls.has(reqUrl), `必须有章节引用核心媒体文件：${reqUrl}`)
+      }
+    })
+
+    // 10. 存量 v2 默认章节（已含 ## <n>.1 但媒体为空占位）幂等升级 + 管理员手改媒体受保护
+    await test('存量 v2 空媒体占位默认章节可幂等升级为真实 /academy-media/*，管理员手改媒体绝不被覆盖', async () => {
+      const v2DbPath = path.join(tmpDir, 'v2-placeholder', 'billing.sqlite')
+      const v2Db = openBillingDbFile(v2DbPath)
+      const tsOld = '2026-12-01T00:00:00.000Z'
+      const tsAdmin = '2026-12-10T10:00:00.000Z'
+
+      v2Db
+        .prepare(
+          `INSERT INTO academy_courses
+           (id, title, subtitle, description, cover_url, reward_credits, duration_days, sort_order, published, created_at, updated_at)
+           VALUES (?, ?, ?, ?, '', 1, 30, 1, 1, ?, ?)`,
+        )
+        .run(
+          DEFAULT_ACADEMY_COURSE.id,
+          DEFAULT_ACADEMY_COURSE.title,
+          DEFAULT_ACADEMY_COURSE.subtitle,
+          DEFAULT_ACADEMY_COURSE.description,
+          tsOld,
+          tsOld,
+        )
+
+      const insertV2 = v2Db.prepare(
+        `INSERT INTO academy_chapters
+         (id, course_id, sort_order, title, summary, content_md, prompt_text, prompts_json,
+          media_json, showcase_media_json, good_example_json, bad_example_json,
+          positive_examples_json, negative_examples_json, cases_json, published, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      )
+
+      const customAdminMedia = JSON.stringify([{ id: 'custom-1', type: 'image', title: '管理员自定义示范图', url: '/generated/admin-custom.png' }])
+      const customAdminGood = JSON.stringify({ title: '管理员自定义正例', mediaType: 'image', mediaUrl: '' })
+
+      for (const ch of DEFAULT_ACADEMY_CHAPTERS) {
+        if (ch.id === 'ch-02-dialogue-audio') {
+          // 管理员已上传自定义媒体 URL -> 必须严格保留
+          insertV2.run(
+            ch.id, ch.course_id, ch.sort_order, ch.title, ch.summary, ch.content_md, ch.prompt_text,
+            customAdminMedia, customAdminMedia, '{}', '{}', '[]', '[]', '[]', tsOld, tsAdmin,
+          )
+        } else if (ch.id === 'ch-05-scriptwriting') {
+          // 管理员改写了正例标题（即使未填 URL）-> 必须严格保留
+          insertV2.run(
+            ch.id, ch.course_id, ch.sort_order, ch.title, ch.summary, ch.content_md, ch.prompt_text,
+            '[]', '[]', customAdminGood, '{}', `[${customAdminGood}]`, '[]', '[]', tsOld, tsAdmin,
+          )
+        } else {
+          // 典型 v2 默认空占位行（含空 url: '' / mediaUrl: '' / videoUrl: ''）
+          const placeholderMedia = JSON.stringify([{ id: 'ph-1', type: 'image', title: ch.showcase_media[0].title, url: '' }])
+          const placeholderGood = JSON.stringify({ title: ch.positive_examples[0].title, mediaType: 'image', mediaUrl: '' })
+          const placeholderBad = JSON.stringify({ title: ch.negative_examples[0].title, mediaType: 'image', mediaUrl: '' })
+          const placeholderCases = JSON.stringify([{ id: 'ph-c', title: ch.cases[0].title, videoUrl: '', refImages: [], refAudioUrl: '' }])
+          insertV2.run(
+            ch.id, ch.course_id, ch.sort_order, ch.title, ch.summary, ch.content_md, ch.prompt_text,
+            placeholderMedia, placeholderMedia, placeholderGood, placeholderBad,
+            `[${placeholderGood}]`, `[${placeholderBad}]`, placeholderCases, tsOld, tsOld,
+          )
+        }
+      }
+
+      const first = upgradeLegacyDefaultChapters(v2Db)
+      assert.equal(first.upgradedCount, 5, '5 个未编辑空占位默认章节应被自动回填媒体')
+      assert.ok(!first.upgradedIds.includes('ch-02-dialogue-audio'), '管理员手改媒体 URL 的第 2 章不得被覆盖')
+      assert.ok(!first.upgradedIds.includes('ch-05-scriptwriting'), '管理员手改正例标题的第 5 章不得被覆盖')
+
+      const courseAfter = v2Db.prepare('SELECT cover_url FROM academy_courses WHERE id = ?').get(DEFAULT_ACADEMY_COURSE_ID)
+      assert.equal(courseAfter.cover_url, DEFAULT_ACADEMY_COURSE.cover_url, '空课程封面应幂等补齐')
+
+      const ch2Row = v2Db.prepare('SELECT showcase_media_json, updated_at FROM academy_chapters WHERE id = ?').get('ch-02-dialogue-audio')
+      assert.equal(ch2Row.showcase_media_json, customAdminMedia)
+      assert.equal(ch2Row.updated_at, tsAdmin)
+
+      const ch5Row = v2Db.prepare('SELECT good_example_json, updated_at FROM academy_chapters WHERE id = ?').get('ch-05-scriptwriting')
+      assert.equal(ch5Row.good_example_json, customAdminGood)
+      assert.equal(ch5Row.updated_at, tsAdmin)
+
+      const ch6Row = v2Db.prepare('SELECT showcase_media_json, cases_json FROM academy_chapters WHERE id = ?').get('ch-06-depth-motion-ref')
+      const ch6Media = JSON.parse(ch6Row.showcase_media_json)
+      assert.ok(ch6Media.some((m) => m.url === '/academy-media/ch6-origin.mp4'))
+      assert.ok(ch6Media.some((m) => m.url === '/academy-media/ch6-depth.mp4'))
+      assert.equal(JSON.parse(ch6Row.cases_json)[0].videoUrl, '/academy-media/ch6-depth.mp4')
+
+      // 二次升级严格幂等
+      const second = upgradeLegacyDefaultChapters(v2Db)
+      assert.equal(second.upgradedCount, 0)
+      assert.deepEqual(second.upgradedIds, [])
+    })
+
+    // 11. 静态资源服务验证：/academy-media/* 正确返回 PNG/MP4/MP3、缓存头与 HTTP 206 Range 拖动播放
+    await test('static-serve 正确托管 /academy-media/*（PNG/MP4/MP3、Cache-Control、Range 206 与 404 防回退）', async () => {
+      const emptyDist = path.join(tmpDir, 'empty-dist')
+      fs.mkdirSync(emptyDist, { recursive: true })
+      fs.writeFileSync(path.join(emptyDist, 'index.html'), '<!doctype html><html><body>SPA</body></html>')
+
+      // 模拟 server/index.mjs 仅传 publicDirs: ['presets']，验证 academy-media 仍始终正确兜底提供
+      const staticHandler = createStaticHandler({
+        distDir: emptyDist,
+        staticRoot: path.resolve(process.cwd(), 'public'),
+        publicDirs: ['presets'],
+      })
+      const staticSrv = await listenServer((req, res) => {
+        void staticHandler(req, res)
+      })
+      try {
+        // PNG
+        const pngRes = await fetch(`${staticSrv.base}/academy-media/ch1-assets-consistency.png`)
+        assert.equal(pngRes.status, 200)
+        assert.equal(pngRes.headers.get('content-type'), 'image/png')
+        assert.ok((pngRes.headers.get('cache-control') || '').includes('max-age='))
+        assert.equal(pngRes.headers.get('accept-ranges'), 'bytes')
+        const pngBuf = Buffer.from(await pngRes.arrayBuffer())
+        assert.equal(
+          pngBuf.length,
+          fs.statSync(path.resolve(process.cwd(), 'public/academy-media/ch1-assets-consistency.png')).size,
+        )
+
+        // MP4 full + 206 Range
+        const mp4Size = fs.statSync(path.resolve(process.cwd(), 'public/academy-media/ch6-depth.mp4')).size
+        const mp4RangeRes = await fetch(`${staticSrv.base}/academy-media/ch6-depth.mp4`, {
+          headers: { Range: 'bytes=0-1023' },
+        })
+        assert.equal(mp4RangeRes.status, 206)
+        assert.equal(mp4RangeRes.headers.get('content-type'), 'video/mp4')
+        assert.equal(mp4RangeRes.headers.get('content-range'), `bytes 0-1023/${mp4Size}`)
+        assert.equal((await mp4RangeRes.arrayBuffer()).byteLength, 1024)
+
+        // MP3 206 Range + suffix Range
+        const mp3Size = fs.statSync(path.resolve(process.cwd(), 'public/academy-media/ch2-pos.mp3')).size
+        const mp3RangeRes = await fetch(`${staticSrv.base}/academy-media/ch2-pos.mp3`, {
+          headers: { Range: 'bytes=0-511' },
+        })
+        assert.equal(mp3RangeRes.status, 206)
+        assert.equal(mp3RangeRes.headers.get('content-type'), 'audio/mpeg')
+        assert.equal(mp3RangeRes.headers.get('content-range'), `bytes 0-511/${mp3Size}`)
+        assert.equal((await mp3RangeRes.arrayBuffer()).byteLength, 512)
+
+        const mp3SuffixRes = await fetch(`${staticSrv.base}/academy-media/ch2-pos.mp3`, {
+          headers: { Range: 'bytes=-256' },
+        })
+        assert.equal(mp3SuffixRes.status, 206)
+        assert.equal(mp3SuffixRes.headers.get('content-range'), `bytes ${mp3Size - 256}-${mp3Size - 1}/${mp3Size}`)
+        assert.equal((await mp3SuffixRes.arrayBuffer()).byteLength, 256)
+
+        // 缺失文件返回 404，不得回退 SPA HTML
+        const missRes = await fetch(`${staticSrv.base}/academy-media/nonexistent.mp4`)
+        assert.equal(missRes.status, 404)
+        const missNoExt = await fetch(`${staticSrv.base}/academy-media/nonexistent`)
+        assert.equal(missNoExt.status, 404)
+      } finally {
+        await closeServer(staticSrv.server)
+      }
     })
 
     console.log(`\nALL PASSED (${passed} checks)`)

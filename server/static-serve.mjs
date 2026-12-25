@@ -106,6 +106,10 @@ export const MIN_COMPRESS_BYTES = 1024
 export const DEFAULT_LRU_MAX_ENTRIES = 64
 export const DEFAULT_LRU_MAX_BYTES = 64 * 1024 * 1024
 
+/** 默认兜底从 public/ 提供的只读子目录（无论调用方传入什么 publicDirs，academy-media 均始终允许兜底直出） */
+export const DEFAULT_PUBLIC_DIRS = ['presets', 'academy-media']
+const ALWAYS_PUBLIC_DIRS = ['academy-media']
+
 /** 默认兜底从 public/ 提供的根级只读静态文件（vite copyPublicDir:false 时 dist/ 下可能没有） */
 export const DEFAULT_PUBLIC_FILES = [
   'favicon.ico',
@@ -218,7 +222,7 @@ function insideDir(dir, file) {
 }
 
 function shouldSkipSpaFallback(urlPath, rel) {
-  if (urlPath.startsWith('/assets/')) return true
+  if (urlPath.startsWith('/assets/') || urlPath.startsWith('/academy-media/')) return true
   const ext = path.extname(rel).toLowerCase()
   return Boolean(ext && NO_SPA_FALLBACK_EXTS.has(ext))
 }
@@ -333,11 +337,25 @@ function sendUncompressedFile(req, res, file, stat, mime, cacheControl, etag, is
 
   const range = String(req.headers?.range || '')
   const m = range.match(/bytes=(\d*)-(\d*)/)
-  if (m) {
+  if (m && (m[1] || m[2])) {
     const size = stat.size
-    const start = m[1] ? Number(m[1]) : 0
-    const end = m[2] ? Math.min(Number(m[2]), size - 1) : size - 1
-    if (size === 0 || start >= size || start > end) {
+    let start
+    let end
+    if (!m[1] && m[2]) {
+      const suffixLen = Number(m[2])
+      if (!Number.isFinite(suffixLen) || suffixLen <= 0) {
+        res.statusCode = 416
+        res.setHeader('Content-Range', `bytes */${size}`)
+        res.end()
+        return
+      }
+      start = Math.max(0, size - suffixLen)
+      end = size - 1
+    } else {
+      start = Number(m[1])
+      end = m[2] ? Math.min(Number(m[2]), size - 1) : size - 1
+    }
+    if (size === 0 || !Number.isFinite(start) || !Number.isFinite(end) || start >= size || start > end) {
       res.statusCode = 416
       res.setHeader('Content-Range', `bytes */${size}`)
       res.end()
@@ -368,7 +386,7 @@ function sendUncompressedFile(req, res, file, stat, mime, cacheControl, etag, is
 export function createStaticHandler({
   distDir,
   staticRoot,
-  publicDirs = ['presets'],
+  publicDirs = DEFAULT_PUBLIC_DIRS,
   publicFiles = DEFAULT_PUBLIC_FILES,
   lruMaxEntries = DEFAULT_LRU_MAX_ENTRIES,
   lruMaxBytes = DEFAULT_LRU_MAX_BYTES,
@@ -376,7 +394,7 @@ export function createStaticHandler({
 }) {
   const resolvedDist = path.resolve(distDir)
   const resolvedStaticRoot = staticRoot ? path.resolve(staticRoot) : ''
-  const publicDirSet = new Set(publicDirs)
+  const publicDirSet = new Set([...ALWAYS_PUBLIC_DIRS, ...(Array.isArray(publicDirs) ? publicDirs : DEFAULT_PUBLIC_DIRS)])
   const publicFileSet = new Set(publicFiles)
   const cache = new CompressedLruCache({ maxEntries: lruMaxEntries, maxBytes: lruMaxBytes })
 
