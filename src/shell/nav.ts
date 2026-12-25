@@ -104,7 +104,7 @@ export const BILLING_ADMIN_NAV_ITEM: GlobalNavItem = {
 export function isDesktopClient(): boolean {
   if (typeof window === 'undefined') return false
   const w = window as unknown as Record<string, unknown>
-  if (w.electron || w.desktop || w.__ELECTRON__) return true
+  if (w.electron || w.electronAPI || w.desktop || w.__ELECTRON__) return true
   return typeof navigator !== 'undefined' && /electron/i.test(navigator.userAgent || '')
 }
 

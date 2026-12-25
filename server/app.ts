@@ -216,6 +216,7 @@ import { getApimartFetch, getExternalFetch } from './apimart-network.mjs'
 import { ensureBillingInit, handleBillingHttp, initBilling } from './billing/http.mjs'
 // @ts-ignore 学院模块 .mjs
 import { ensureAcademySeeded, handleAcademyHttp } from './academy.mjs'
+import { handleDownloadsHttp } from './downloads.mjs'
 import {
   extractSessionToken,
   getSessionFromRequest,
@@ -3788,6 +3789,10 @@ export function createAppHandler({ root }: { root: string }) {
           url.startsWith('/api/admin/academy/')
         ) {
           if (await handleAcademyHttp(req, res, url, readJson, root)) return
+        }
+
+        if (url === '/api/downloads/manifest' || url === '/downloads' || url.startsWith('/downloads/')) {
+          if (await handleDownloadsHttp(req, res, url, root)) return
         }
 
         if (url === '/api/health') {

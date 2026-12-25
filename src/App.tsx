@@ -32,6 +32,7 @@ import ProjectMenu from './project/ProjectMenu'
 import PromptDialog from './PromptDialog'
 import AppShell from './shell/AppShell'
 import ProjectHub from './shell/ProjectHub'
+import DownloadAppModal, { DownloadClientButton } from './shell/DownloadAppModal'
 import { EPISODE_VIEWS, type ViewId } from './shell/nav'
 import {
   ROUTE_EVENT,
@@ -619,6 +620,7 @@ function Shell() {
   const isAdmin = session.isAdmin
   const [academyRewardTick, setAcademyRewardTick] = useState(0)
   const [billingDrawerOpen, setBillingDrawerOpen] = useState(false)
+  const [downloadModalOpen, setDownloadModalOpen] = useState(false)
   const [insufficientModal, setInsufficientModal] = useState<{
     open: boolean
     availableBalance: number
@@ -4801,6 +4803,7 @@ function Shell() {
             onOpenAcademy={() => navigate(academyHash())}
             isAdmin={isAdmin}
             onOpenBillingAdmin={() => navigate(billingAdminHash())}
+            onOpenDownload={() => setDownloadModalOpen(true)}
           />
         </div>
       ) : gated.kind === 'academy' ? (
@@ -4837,6 +4840,7 @@ function Shell() {
                 onRecharge={() => navigate(accountHash())}
                 onOpenLedger={() => setBillingDrawerOpen(true)}
               />
+              <DownloadClientButton onClick={() => setDownloadModalOpen(true)} />
               <ThemeToggle />
             </div>
           </header>
@@ -4901,6 +4905,7 @@ function Shell() {
               <Suspense fallback={null}>
                 <LazyTaskCenter />
               </Suspense>
+              <DownloadClientButton onClick={() => setDownloadModalOpen(true)} />
               <ThemeToggle />
             </div>
           </header>
@@ -4948,6 +4953,7 @@ function Shell() {
                 onRecharge={() => navigate(accountHash())}
                 onOpenLedger={() => setBillingDrawerOpen(true)}
               />
+              <DownloadClientButton onClick={() => setDownloadModalOpen(true)} />
               <ThemeToggle />
             </div>
           </header>
@@ -4986,6 +4992,7 @@ function Shell() {
                 onRecharge={() => navigate(accountHash())}
                 onOpenLedger={() => setBillingDrawerOpen(true)}
               />
+              <DownloadClientButton onClick={() => setDownloadModalOpen(true)} />
               <ThemeToggle />
             </div>
           </header>
@@ -5100,6 +5107,7 @@ function Shell() {
               onRecharge={() => navigate(accountHash())}
               onOpenLedger={() => setBillingDrawerOpen(true)}
             />
+            <DownloadClientButton onClick={() => setDownloadModalOpen(true)} />
             <Suspense fallback={null}>
               <LazyTaskCenter />
             </Suspense>
@@ -5868,6 +5876,11 @@ function Shell() {
               await retryFn()
             }
           }}
+        />
+
+        <DownloadAppModal
+          open={downloadModalOpen}
+          onClose={() => setDownloadModalOpen(false)}
         />
     </CanvasCtx.Provider>
   )

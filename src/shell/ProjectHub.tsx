@@ -4,6 +4,7 @@ import type { ProjectSummary } from '../api'
 import ProjectMenu from '../project/ProjectMenu'
 import NewProjectDialog from '../project/NewProjectDialog'
 import { ProjectCard } from './ProjectCard'
+import { DownloadClientButton } from './DownloadAppModal'
 import type { ViewId } from './nav'
 import brandMark from '../assets/brand/icon-mark.png'
 
@@ -27,6 +28,8 @@ export type ProjectHubProps = {
   isAdmin?: boolean
   /** 打开管理员计费与账单后台 */
   onOpenBillingAdmin?: () => void
+  /** 打开多端下载弹窗（macOS / Windows / Web） */
+  onOpenDownload?: () => void
 }
 
 /**
@@ -48,6 +51,7 @@ export default function ProjectHub({
   onOpenAcademy,
   isAdmin = false,
   onOpenBillingAdmin,
+  onOpenDownload,
 }: ProjectHubProps) {
   const [query, setQuery] = useState('')
   const [creating, setCreating] = useState(false)
@@ -133,6 +137,7 @@ export default function ProjectHub({
             <span>计费与账单</span>
           </button>
         )}
+        {onOpenDownload && <DownloadClientButton variant="hub" onClick={onOpenDownload} />}
         {/*
          * 账号入口。账号是跨项目身份，所以它在大厅而不是项目侧栏；
          * 会话未知时禁用而不是显示「登录」——否则已登录用户每次冷启动
