@@ -5,6 +5,15 @@
 
 export type AcademyMediaType = 'image' | 'audio' | 'video'
 
+export type AcademyUploadedMediaKind = 'image' | 'audio' | 'video' | 'file'
+
+export interface AcademyUploadedMedia {
+  url: string
+  name: string
+  kind: AcademyUploadedMediaKind
+  size: number
+}
+
 export interface AcademyMediaItem {
   id?: string
   type: AcademyMediaType
@@ -121,15 +130,8 @@ export interface AdminCoursePayload {
   published: boolean
 }
 
+/** 极简章节写操作契约：仅传标题与 Markdown 正文 */
 export interface AdminChapterPayload {
-  courseId: string
-  sortOrder: number
   title: string
-  summary: string
-  contentMd: string
-  promptText: string
-  media: AcademyMediaItem[]
-  goodExample: AcademyExampleBlock | null
-  badExample: AcademyExampleBlock | null
-  cases: AcademyShowcaseCase[]
+  content_md: string
 }

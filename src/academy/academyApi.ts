@@ -17,11 +17,14 @@ import type {
   AcademyMediaItem,
   AcademyMediaType,
   AcademyShowcaseCase,
+  AcademyUploadedMedia,
+  AcademyUploadedMediaKind,
   AdminChapterPayload,
   AdminCoursePayload,
   CompleteChapterResult,
   EnrollCourseResult,
 } from './academyTypes'
+import { inferUploadedKindFromFile } from './academyMarkdown'
 
 type JsonRecord = Record<string, unknown>
 
@@ -634,27 +637,88 @@ function buildCourseBody(payload: AdminCoursePayload): string {
 
 function buildChapterBody(payload: AdminChapterPayload): string {
   return JSON.stringify({
-    courseId: payload.courseId,
-    course_id: payload.courseId,
-    sortOrder: payload.sortOrder,
-    sort_order: payload.sortOrder,
     title: payload.title.trim(),
-    summary: payload.summary.trim(),
-    contentMd: payload.contentMd,
-    content_md: payload.contentMd,
-    promptText: payload.promptText,
-    prompt_text: payload.promptText,
-    media: payload.media,
-    media_json: payload.media,
-    goodExample: payload.goodExample,
-    good_example: payload.goodExample,
-    good_example_json: payload.goodExample,
-    badExample: payload.badExample,
-    bad_example: payload.badExample,
-    bad_example_json: payload.badExample,
-    cases: payload.cases,
-    cases_json: payload.cases,
+    content_md: payload.content_md,
   })
+}
+
+function normalizeUploadedKind(raw: unknown, file: File): AcademyUploadedMediaKind {
+  const s = asString(raw, '').trim().toLowerCase()
+  if (s === 'image' || s === 'audio' || s === 'video' || s === 'file') {
+    return s
+  }
+  return inferUploadedKindFromFile(file)
+}
+
+/**
+ * 管理员富媒体上传接口：以 multipart/form-data（字段名 file）上传图片 / 音频 / 视频 / 通用附件。
+ */
+export async function uploadAcademyMediaApi(file: File): Promise<AcademyUploadedMedia> {
+  const endpoints = ['/api/academy/admin/upload', '/api/admin/academy/upload']
+  let lastErr: unknown = null
+
+  for (let i = 0; i < endpoints.length; i++) {
+    const formData = new FormData()
+    formData.append('file', file)
+
+    const res = await fetch(endpoints[i], {
+      method: 'POST',
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+      body: formData,
+    })
+
+    const text = await res.text()
+    let data: unknown = null
+    if (text) {
+      try {
+        data = JSON.parse(text)
+      } catch {
+        data = { message: text }
+      }
+    }
+
+    if (!res.ok) {
+      const rec = asRecord(data)
+      const msg =
+        (typeof rec.message === 'string' && rec.message) ||
+        (typeof rec.error === 'string' && rec.error) ||
+        `上传失败 (${res.status})`
+      const code =
+        (typeof rec.code === 'string' && rec.code) ||
+        (typeof rec.errorCode === 'string' && rec.errorCode) ||
+        (typeof rec.error_code === 'string' && rec.error_code) ||
+        `HTTP_${res.status}`
+      const err = new AcademyApiError(msg, res.status, code, rec)
+      lastErr = err
+      if (res.status === 404 && i < endpoints.length - 1) {
+        continue
+      }
+      throw err
+    }
+
+    const rec = asRecord(data)
+    const payload =
+      Object.keys(asRecord(rec.file)).length > 0
+        ? asRecord(rec.file)
+        : Object.keys(asRecord(rec.data)).length > 0
+          ? asRecord(rec.data)
+          : rec
+
+    const url = asString(payload.url ?? payload.path ?? payload.src, '').trim()
+    if (!url) {
+      throw new AcademyApiError('上传成功但未返回有效文件地址', 500, 'INVALID_UPLOAD_RESPONSE', rec)
+    }
+
+    return {
+      url,
+      name: asString(payload.name ?? payload.filename ?? payload.originalName, '').trim() || file.name,
+      kind: normalizeUploadedKind(payload.kind ?? payload.type, file),
+      size: asNumber(payload.size, file.size),
+    }
+  }
+
+  throw lastErr instanceof Error ? lastErr : new AcademyApiError('上传失败', 500, 'UPLOAD_FAILED')
 }
 
 export async function createAdminCourse(payload: AdminCoursePayload): Promise<AcademyCourseSummary> {
@@ -687,13 +751,14 @@ export async function deleteAdminCourse(courseId: string): Promise<void> {
   )
 }
 
-export async function createAdminChapter(payload: AdminChapterPayload): Promise<AcademyChapter> {
-  const encCourse = encodeURIComponent(payload.courseId)
+export async function createAdminChapter(
+  courseId: string,
+  payload: AdminChapterPayload,
+): Promise<AcademyChapter> {
+  const encCourse = encodeURIComponent(courseId)
   const raw = await requestWithFallback<unknown>(
     [
-      '/api/admin/academy/chapters',
       `/api/admin/academy/courses/${encCourse}/chapters`,
-      '/api/academy/admin/chapters',
       `/api/academy/admin/courses/${encCourse}/chapters`,
     ],
     { method: 'POST', body: buildChapterBody(payload) },
@@ -701,15 +766,16 @@ export async function createAdminChapter(payload: AdminChapterPayload): Promise<
   const rec = asRecord(raw)
   return normalizeChapter(
     Object.keys(asRecord(rec.chapter)).length > 0 ? rec.chapter : rec,
-    payload.courseId,
+    courseId,
   )
 }
 
 export async function updateAdminChapter(
+  courseId: string,
   chapterId: string,
   payload: AdminChapterPayload,
 ): Promise<AcademyChapter> {
-  const encCourse = encodeURIComponent(payload.courseId)
+  const encCourse = encodeURIComponent(courseId)
   const encChapter = encodeURIComponent(chapterId)
   const raw = await requestWithFallback<unknown>(
     [
@@ -723,7 +789,7 @@ export async function updateAdminChapter(
   const rec = asRecord(raw)
   return normalizeChapter(
     Object.keys(asRecord(rec.chapter)).length > 0 ? rec.chapter : rec,
-    payload.courseId,
+    courseId,
   )
 }
 

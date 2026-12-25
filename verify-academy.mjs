@@ -28,10 +28,16 @@ import {
   DEFAULT_ACADEMY_CHAPTERS,
   DEFAULT_ACADEMY_COURSE,
   DEFAULT_ACADEMY_COURSE_ID,
+  LEGACY_DEFAULT_CHAPTER_SUMMARIES,
+  LEGACY_DEFAULT_CHAPTER_TITLES,
+  LEGACY_V2_TO_V5_CHAPTER_CONTENT_MD,
+  LEGACY_V5_DEFAULT_SNAPSHOTS,
+  MAX_ACADEMY_UPLOAD_BYTES,
   ensureAcademySeeded,
   normalizeCaseList,
   normalizeMediaList,
   normalizeSectionKey,
+  resolveAcademyUploadsDir,
   upgradeLegacyDefaultChapters,
 } from './server/academy.mjs'
 import { createStaticHandler } from './server/static-serve.mjs'
@@ -88,11 +94,44 @@ const EXPECTED_CHAPTER_SECTION_KEYS = {
 }
 
 function extractH2Headings(markdown) {
-  return String(markdown || '')
-    .replace(/\r\n/g, '\n')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => /^##\s+/.test(line))
+  const lines = String(markdown || '').replace(/\r\n/g, '\n').split('\n')
+  const out = []
+  let inFence = false
+  for (const raw of lines) {
+    const line = raw.trim()
+    if (/^(`{3,}|~{3,})/.test(line)) {
+      inFence = !inFence
+      continue
+    }
+    if (!inFence && /^##\s+/.test(line)) out.push(line)
+  }
+  return out
+}
+
+function extractNumberedH2Headings(markdown) {
+  return extractH2Headings(markdown).filter((line) => /^##\s+\d+\.\d+\b/.test(line))
+}
+
+function extractRichMediaFromMarkdown(markdown) {
+  const md = String(markdown || '')
+  const images = [...md.matchAll(/!\[([^\]]+)\]\(([^)\s]+)\)/g)].map((m) => ({ title: m[1], url: m[2] }))
+  const audios = [...md.matchAll(/\[audio:([^\]]+)\]\(([^)\s]+)\)/g)].map((m) => ({ title: m[1], url: m[2] }))
+  const videos = [...md.matchAll(/\[video:([^\]]+)\]\(([^)\s]+)\)/g)].map((m) => ({ title: m[1], url: m[2] }))
+  return { images, audios, videos }
+}
+
+function assertClearedLegacyDbRow(row, label) {
+  assert.equal(String(row.prompt_text || ''), '', `${label} prompt_text 必须置空`)
+  assert.deepEqual(JSON.parse(row.prompts_json || '[]'), [], `${label} prompts_json 必须为空数组`)
+  assert.deepEqual(JSON.parse(row.showcase_media_json || '[]'), [], `${label} showcase_media_json 必须为空数组`)
+  assert.deepEqual(JSON.parse(row.media_json || '[]'), [], `${label} media_json 必须为空数组`)
+  assert.deepEqual(JSON.parse(row.cases_json || '[]'), [], `${label} cases_json 必须为空数组`)
+  assert.deepEqual(JSON.parse(row.positive_examples_json || '[]'), [], `${label} positive_examples_json 必须为空数组`)
+  assert.deepEqual(JSON.parse(row.negative_examples_json || '[]'), [], `${label} negative_examples_json 必须为空数组`)
+  const g = JSON.parse(row.good_example_json || 'null')
+  const b = JSON.parse(row.bad_example_json || 'null')
+  assert.ok(g === null || (typeof g === 'object' && Object.keys(g).length === 0), `${label} good_example_json 必须为空/null`)
+  assert.ok(b === null || (typeof b === 'object' && Object.keys(b).length === 0), `${label} bad_example_json 必须为空/null`)
 }
 
 let passed = 0
@@ -219,38 +258,63 @@ async function main() {
       assert.equal(detailJson.chapters.length, 7)
       defaultChapters = detailJson.chapters
 
-      const expectedKeywords = [
-        '视觉与一致性',
-        '台词、字幕与音频一致性',
-        '视频生成全链路',
-        '导演转场与分镜运镜',
-        '剧本创作',
-        '深度动作参考视频',
-        '场景三维与导演台',
+      const expectedConciseChapters = [
+        { title: '1. 视觉一致性', summary: '角色四视图、场景全景、道具三视图与音色统一' },
+        { title: '2. 配音与字幕', summary: '角色音色绑定、批量配音与字幕口型同步' },
+        { title: '3. 视频生成', summary: '文生图、文生视频、首尾帧图生视频与多模态参考' },
+        { title: '4. 运镜与转场', summary: '景别、推拉摇移运镜、导演转场与特效融合' },
+        { title: '5. 剧本创作', summary: '强钩子大纲、搞笑台词与分集分镜拆解' },
+        { title: '6. 深度动作参考', summary: '参考视频采集、Depth Anything V2 深度捕捉与动作复现' },
+        { title: '7. 三维导演台', summary: 'Sculta 3D 素材、场景站位布局与机位参考生成' },
       ]
       for (let i = 0; i < 7; i++) {
         const ch = defaultChapters[i]
+        const defCh = DEFAULT_ACADEMY_CHAPTERS[i]
         assert.equal(ch.sortOrder, i + 1)
-        assert.ok(ch.title.includes(expectedKeywords[i]), `第 ${i + 1} 章标题应含「${expectedKeywords[i]}」`)
-        assert.ok(ch.summary.length >= 15, `第 ${i + 1} 章应有清晰简介`)
-        assert.ok(ch.contentMd.length >= 100, `第 ${i + 1} 章应有丰富中文教程正文`)
-        assert.ok(ch.promptText.length >= 20, `第 ${i + 1} 章应有标准可复制提示词`)
-        assert.ok(Array.isArray(ch.prompts) && ch.prompts.length >= 1, `第 ${i + 1} 章 prompts_json 不得为空`)
-        assert.ok(Array.isArray(ch.showcaseMedia) && ch.showcaseMedia.length >= 1, `第 ${i + 1} 章 showcase_media_json 不得为空`)
-        assert.ok(Array.isArray(ch.positiveExamples) && ch.positiveExamples.length >= 1, `第 ${i + 1} 章 positive_examples_json 不得为空`)
-        assert.ok(Array.isArray(ch.negativeExamples) && ch.negativeExamples.length >= 1, `第 ${i + 1} 章 negative_examples_json 不得为空`)
-        assert.ok(ch.goodExample && ch.goodExample.title, `第 ${i + 1} 章 goodExample 不得为空`)
-        assert.ok(ch.badExample && ch.badExample.title, `第 ${i + 1} 章 badExample 不得为空`)
-        assert.ok(Array.isArray(ch.cases) && ch.cases.length >= 1 && ch.cases[0].prompt, `第 ${i + 1} 章 cases_json 不得为空`)
+        assert.equal(ch.title, expectedConciseChapters[i].title, `第 ${i + 1} 章标题应为精简标题`)
+        assert.equal(ch.summary, expectedConciseChapters[i].summary, `第 ${i + 1} 章描述应为精简一句话描述`)
+        assert.ok(ch.contentMd.length >= 1000, `第 ${i + 1} 章单源 Markdown 正文应完整丰富`)
+
+        // 单源 Markdown 化：默认章节旧独立 JSON 字段与 prompt_text 全部置空，避免阅读页重复渲染两遍
+        assert.equal(defCh.prompt_text, '', `DEFAULT_ACADEMY_CHAPTERS[${i}].prompt_text 应置空`)
+        assert.deepEqual(defCh.prompts, [], `DEFAULT_ACADEMY_CHAPTERS[${i}].prompts 应为空数组`)
+        assert.deepEqual(defCh.prompt_templates, [], `DEFAULT_ACADEMY_CHAPTERS[${i}].prompt_templates 应为空数组`)
+        assert.deepEqual(defCh.showcase_media, [], `DEFAULT_ACADEMY_CHAPTERS[${i}].showcase_media 应为空数组`)
+        assert.deepEqual(defCh.cases, [], `DEFAULT_ACADEMY_CHAPTERS[${i}].cases 应为空数组`)
+        assert.equal(defCh.positive_example, null, `DEFAULT_ACADEMY_CHAPTERS[${i}].positive_example 应为 null`)
+        assert.equal(defCh.negative_example, null, `DEFAULT_ACADEMY_CHAPTERS[${i}].negative_example 应为 null`)
+
+        assert.equal(ch.promptText, '', `第 ${i + 1} 章 API promptText 应为空字符串`)
+        assert.deepEqual(ch.prompts, [], `第 ${i + 1} 章 API prompts 应为空数组`)
+        assert.deepEqual(ch.promptTemplates, [], `第 ${i + 1} 章 API promptTemplates 应为空数组`)
+        assert.deepEqual(ch.prompt_templates, [], `第 ${i + 1} 章 API prompt_templates 应为空数组`)
+        assert.deepEqual(ch.showcaseMedia, [], `第 ${i + 1} 章 API showcaseMedia 应为空数组`)
+        assert.deepEqual(ch.showcase_media, [], `第 ${i + 1} 章 API showcase_media 应为空数组`)
+        assert.deepEqual(ch.cases, [], `第 ${i + 1} 章 API cases 应为空数组`)
+        assert.equal(ch.positiveExample, null, `第 ${i + 1} 章 API positiveExample 应为 null`)
+        assert.equal(ch.positive_example, null, `第 ${i + 1} 章 API positive_example 应为 null`)
+        assert.equal(ch.goodExample, null, `第 ${i + 1} 章 API goodExample 应为 null`)
+        assert.equal(ch.negativeExample, null, `第 ${i + 1} 章 API negativeExample 应为 null`)
+        assert.equal(ch.negative_example, null, `第 ${i + 1} 章 API negative_example 应为 null`)
+        assert.equal(ch.badExample, null, `第 ${i + 1} 章 API badExample 应为 null`)
+        assert.deepEqual(ch.positiveExamples, [], `第 ${i + 1} 章 API positiveExamples 应为空数组`)
+        assert.deepEqual(ch.negativeExamples, [], `第 ${i + 1} 章 API negativeExamples 应为空数组`)
 
         const expectedH2 = EXPECTED_CHAPTER_SUBHEADINGS[ch.id]
         assert.ok(Array.isArray(expectedH2) && expectedH2.length >= 3, `第 ${i + 1} 章应配置二级小标题断言`)
-        const actualH2 = extractH2Headings(ch.contentMd)
+        const actualNumberedH2 = extractNumberedH2Headings(ch.contentMd)
         assert.deepEqual(
-          actualH2,
+          actualNumberedH2,
           expectedH2,
-          `第 ${i + 1} 章（${ch.id}）二级小标题应与细拆规范精确一致`,
+          `第 ${i + 1} 章（${ch.id}）标准 ## <n>.<m> 二级小标题应与细拆规范精确一致`,
         )
+
+        const allH2 = extractH2Headings(ch.contentMd)
+        assert.ok(allH2.includes('## 标准提示词示范'), `第 ${i + 1} 章应包含「## 标准提示词示范」`)
+        assert.ok(allH2.includes('## 正例 vs 反例对比'), `第 ${i + 1} 章应包含「## 正例 vs 反例对比」`)
+        assert.ok(/```text\n[\s\S]+?\n```/.test(ch.contentMd), `第 ${i + 1} 章应包含标准提示词代码块`)
+        assert.ok(/^###\s+正例：/m.test(ch.contentMd), `第 ${i + 1} 章应包含正例小节`)
+        assert.ok(/^###\s+反例：/m.test(ch.contentMd), `第 ${i + 1} 章应包含反例小节`)
       }
     })
 
@@ -607,6 +671,10 @@ async function main() {
         ['POST', '/api/admin/academy/chapters', { courseId: DEFAULT_ACADEMY_COURSE_ID, title: '非法章2' }],
         ['PUT', `/api/admin/academy/chapters/${defaultChapters[0].id}`, { title: '非法改章2' }],
         ['DELETE', `/api/admin/academy/chapters/${defaultChapters[0].id}`, null],
+        ['PUT', `/api/academy/admin/chapters/${defaultChapters[0].id}`, { title: '非法改章3', content_md: 'bad' }],
+        ['DELETE', `/api/academy/admin/chapters/${defaultChapters[0].id}`, null],
+        ['POST', '/api/academy/admin/upload', { fileName: 'unauth.png', dataBase64: 'iVBORw0KGgo=' }],
+        ['POST', '/api/admin/academy/upload', { fileName: 'unauth2.png', dataBase64: 'iVBORw0KGgo=' }],
       ]
 
       for (const [method, ep, body] of adminEndpoints) {
@@ -796,6 +864,310 @@ async function main() {
       assert.equal(afterDel.status, 404)
     })
 
+    // 7.2 简化章节编辑接口兼容：仅传 { title, content_md / contentMd / content } 保留原 summary/prompts/showcase_media/cases
+    await test('简化章节编辑接口：PUT /api/academy/admin/chapters/:id 仅传 { title, content_md / contentMd / content } 完整保留其他字段', async () => {
+      const cRes = await fetch(`${appSrv.base}/api/academy/courses`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: adminCookie },
+        body: JSON.stringify({ title: '极简编辑兼容测试课' }),
+      })
+      assert.equal(cRes.status, 201)
+      const tmpCourse = (await cRes.json()).course
+
+      const chRes = await fetch(`${appSrv.base}/api/academy/courses/${tmpCourse.id}/chapters`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: adminCookie },
+        body: JSON.stringify({
+          title: '原始标题',
+          summary: '原始一句话描述，极简编辑时绝不可清空',
+          content_md: '## 1.1 原始正文\n内容 A',
+          prompts: [{ id: 'p-keep', title: '保留提示词', prompt: '保留的 prompt 内容' }],
+          showcaseMedia: [
+            { id: 'm-keep', sectionKey: '1.1', type: 'image', title: '保留样图', url: '/academy-media/ch1-assets-consistency.png', caption: '保留说明' },
+          ],
+          positiveExamples: [{ title: '保留正例', prompt: 'p+', highlights: ['亮点1'] }],
+          negativeExamples: [{ title: '保留反例', prompt: 'p-', pitfalls: ['坑1'] }],
+          cases: [
+            {
+              id: 'c-keep',
+              sectionKey: '1.1',
+              title: '保留实战案例',
+              description: '保留案例描述',
+              videoUrl: '/academy-media/ch6-origin.mp4',
+              prompt: '保留案例提示词',
+              refImages: ['/academy-media/ch1-assets-consistency.png'],
+              refAudioUrl: '/academy-media/ch2-pos.mp3',
+            },
+          ],
+        }),
+      })
+      assert.equal(chRes.status, 201)
+      const origCh = (await chRes.json()).chapter
+
+      // 1) PUT /api/academy/admin/chapters/:id 仅传 { title, content_md }
+      const r1 = await fetch(`${appSrv.base}/api/academy/admin/chapters/${origCh.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', cookie: adminCookie },
+        body: JSON.stringify({
+          title: '极简更新标题 v1',
+          content_md: '## 1.1 更新后正文 v1\n支持直接插入多模态链接',
+        }),
+      })
+      assert.equal(r1.status, 200)
+      const ch1 = (await r1.json()).chapter
+      assert.equal(ch1.title, '极简更新标题 v1')
+      assert.equal(ch1.contentMd, '## 1.1 更新后正文 v1\n支持直接插入多模态链接')
+      assert.equal(ch1.summary, '原始一句话描述，极简编辑时绝不可清空')
+      assert.equal(ch1.prompts.length, 1)
+      assert.equal(ch1.prompts[0].id, 'p-keep')
+      assert.equal(ch1.showcaseMedia.length, 1)
+      assert.equal(ch1.showcaseMedia[0].id, 'm-keep')
+      assert.equal(ch1.showcaseMedia[0].url, '/academy-media/ch1-assets-consistency.png')
+      assert.equal(ch1.cases.length, 1)
+      assert.equal(ch1.cases[0].id, 'c-keep')
+      assert.equal(ch1.cases[0].videoUrl, '/academy-media/ch6-origin.mp4')
+      assert.equal(ch1.goodExample.title, '保留正例')
+      assert.equal(ch1.badExample.title, '保留反例')
+
+      // 2) PUT /api/academy/courses/:courseId/chapters/:id 仅传 { title, content }
+      const r2 = await fetch(`${appSrv.base}/api/academy/courses/${tmpCourse.id}/chapters/${origCh.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', cookie: adminCookie },
+        body: JSON.stringify({
+          title: '极简更新标题 v2',
+          content: '## 1.1 通过 content 别名更新的正文 v2',
+        }),
+      })
+      assert.equal(r2.status, 200)
+      const ch2 = (await r2.json()).chapter
+      assert.equal(ch2.title, '极简更新标题 v2')
+      assert.equal(ch2.contentMd, '## 1.1 通过 content 别名更新的正文 v2')
+      assert.equal(ch2.summary, '原始一句话描述，极简编辑时绝不可清空')
+      assert.equal(ch2.showcaseMedia[0].id, 'm-keep')
+      assert.equal(ch2.cases[0].id, 'c-keep')
+
+      // 3) PUT /api/admin/academy/chapters/:id 仅传 { title, contentMd }
+      const r3 = await fetch(`${appSrv.base}/api/admin/academy/chapters/${origCh.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', cookie: adminCookie },
+        body: JSON.stringify({
+          title: '极简更新标题 v3',
+          contentMd: '## 1.1 通过 contentMd 更新的正文 v3',
+        }),
+      })
+      assert.equal(r3.status, 200)
+      const ch3 = (await r3.json()).chapter
+      assert.equal(ch3.title, '极简更新标题 v3')
+      assert.equal(ch3.contentMd, '## 1.1 通过 contentMd 更新的正文 v3')
+      assert.equal(ch3.summary, '原始一句话描述，极简编辑时绝不可清空')
+      assert.equal(ch3.showcaseMedia[0].id, 'm-keep')
+      assert.equal(ch3.cases[0].id, 'c-keep')
+
+      // 清理临时课程
+      const delTmp = await fetch(`${appSrv.base}/api/academy/courses/${tmpCourse.id}`, {
+        method: 'DELETE',
+        headers: { cookie: adminCookie },
+      })
+      assert.equal(delTmp.status, 200)
+    })
+
+    // 7.5 管理员多模态文件上传（multipart + JSON base64）与只读公开访问（200 / HEAD / Range 206 / 防路径穿越 / 413）
+    await test('管理员多模态文件上传（图/音/视频/通用文件）与 GET /api/academy/uploads/:filename（Range 206 与安全防穿越）', async () => {
+      function buildMultipartBody(boundary, fieldName, fileName, mimeType, buf) {
+        const head = Buffer.from(
+          `--${boundary}\r\n` +
+            `Content-Disposition: form-data; name="${fieldName}"; filename="${fileName}"\r\n` +
+            `Content-Type: ${mimeType}\r\n\r\n`,
+          'utf8',
+        )
+        const tail = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8')
+        return Buffer.concat([head, buf, tail])
+      }
+
+      // 1) 普通会员 multipart 上传 -> 强返 403 admin_required
+      const pngBytes = Buffer.from([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+        0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+      ])
+      const b1 = '----AcademyTestBoundary1'
+      const memberUpRes = await fetch(`${appSrv.base}/api/academy/admin/upload`, {
+        method: 'POST',
+        headers: {
+          cookie: cookieA,
+          'Content-Type': `multipart/form-data; boundary=${b1}`,
+        },
+        body: buildMultipartBody(b1, 'file', 'demo.png', 'image/png', pngBytes),
+      })
+      assert.equal(memberUpRes.status, 403)
+      assert.equal((await memberUpRes.json()).code, 'admin_required')
+
+      // 2) 管理员 multipart 上传图片 (.png)
+      const imgRes = await fetch(`${appSrv.base}/api/academy/admin/upload`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          'Content-Type': `multipart/form-data; boundary=${b1}`,
+        },
+        body: buildMultipartBody(b1, 'file', '角色四视图.png', 'image/png', pngBytes),
+      })
+      assert.ok(imgRes.status === 200 || imgRes.status === 201, `图片上传应返 200/201，实际 ${imgRes.status}`)
+      const imgJson = await imgRes.json()
+      assert.equal(imgJson.ok, true)
+      assert.ok(imgJson.url.startsWith('/api/academy/uploads/') && imgJson.url.endsWith('.png'))
+      assert.equal(imgJson.name, '角色四视图.png')
+      assert.equal(imgJson.kind, 'image')
+      assert.equal(imgJson.size, pngBytes.length)
+      assert.equal(imgJson.mimeType, 'image/png')
+
+      // 验证落盘在 billing.sqlite 同级持久化目录下的 academy-uploads/
+      const expectedUploadDir = resolveAcademyUploadsDir(tmpDir)
+      assert.equal(expectedUploadDir, path.join(path.dirname(process.env.BILLING_DB_PATH), 'academy-uploads'))
+      const imgStoredName = imgJson.url.slice('/api/academy/uploads/'.length)
+      assert.ok(fs.existsSync(path.join(expectedUploadDir, imgStoredName)), '上传文件必须持久化落盘')
+
+      // 3) 管理员 multipart 上传视频 (.mp4，4096 字节，用于后续 Range 206 测试)
+      const vidBytes = Buffer.alloc(4096)
+      for (let i = 0; i < vidBytes.length; i++) vidBytes[i] = i % 251
+      const b2 = '----AcademyTestBoundary2'
+      const vidRes = await fetch(`${appSrv.base}/api/academy/admin/upload`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          'Content-Type': `multipart/form-data; boundary=${b2}`,
+        },
+        body: buildMultipartBody(b2, 'file', 'depth-motion.mp4', 'video/mp4', vidBytes),
+      })
+      assert.ok(vidRes.status === 200 || vidRes.status === 201)
+      const vidJson = await vidRes.json()
+      assert.equal(vidJson.ok, true)
+      assert.equal(vidJson.kind, 'video')
+      assert.equal(vidJson.name, 'depth-motion.mp4')
+      assert.equal(vidJson.size, vidBytes.length)
+      assert.equal(vidJson.mimeType, 'video/mp4')
+
+      // 4) 管理员 multipart 上传音频 (.mp3)
+      const audBytes = Buffer.from('ID3-mock-mp3-audio-payload-0123456789')
+      const b3 = '----AcademyTestBoundary3'
+      const audRes = await fetch(`${appSrv.base}/api/academy/admin/upload`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          'Content-Type': `multipart/form-data; boundary=${b3}`,
+        },
+        body: buildMultipartBody(b3, 'file', 'voice-sample.mp3', 'audio/mpeg', audBytes),
+      })
+      assert.ok(audRes.status === 200 || audRes.status === 201)
+      const audJson = await audRes.json()
+      assert.equal(audJson.kind, 'audio')
+      assert.equal(audJson.mimeType, 'audio/mpeg')
+      assert.equal(audJson.size, audBytes.length)
+
+      // 5) 管理员经兼容路由 POST /api/admin/academy/upload 以 JSON base64 上传通用文件 (.pdf 与 .glb)
+      const pdfBytes = Buffer.from('%PDF-1.4\n% academy guide sample\n%%EOF\n')
+      const pdfRes = await fetch(`${appSrv.base}/api/admin/academy/upload`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: adminCookie },
+        body: JSON.stringify({
+          fileName: 'storyboard-template.pdf',
+          mimeType: 'application/pdf',
+          dataBase64: pdfBytes.toString('base64'),
+        }),
+      })
+      assert.ok(pdfRes.status === 200 || pdfRes.status === 201)
+      const pdfJson = await pdfRes.json()
+      assert.equal(pdfJson.ok, true)
+      assert.equal(pdfJson.kind, 'file')
+      assert.equal(pdfJson.name, 'storyboard-template.pdf')
+      assert.equal(pdfJson.size, pdfBytes.length)
+      assert.equal(pdfJson.mimeType, 'application/pdf')
+
+      const glbBytes = Buffer.from('glTF\x02\x00\x00\x00mock-glb-data')
+      const glbRes = await fetch(`${appSrv.base}/api/academy/admin/upload`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: adminCookie },
+        body: JSON.stringify({
+          name: 'stage-prop.glb',
+          base64: `data:model/gltf-binary;base64,${glbBytes.toString('base64')}`,
+        }),
+      })
+      assert.ok(glbRes.status === 200 || glbRes.status === 201)
+      const glbJson = await glbRes.json()
+      assert.equal(glbJson.kind, 'file')
+      assert.equal(glbJson.mimeType, 'model/gltf-binary')
+
+      // 6) 拦截高危可执行脚本后缀 (.sh / .exe / .js / .html)
+      for (const badName of ['evil.sh', 'trojan.exe', 'inject.js', 'xss.html']) {
+        const badRes = await fetch(`${appSrv.base}/api/academy/admin/upload`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', cookie: adminCookie },
+          body: JSON.stringify({
+            fileName: badName,
+            mimeType: 'text/plain',
+            dataBase64: Buffer.from('echo pwned').toString('base64'),
+          }),
+        })
+        assert.equal(badRes.status, 400, `高危后缀 ${badName} 必须被 400 拦截`)
+        assert.equal((await badRes.json()).code, 'unsupported_file_type')
+      }
+
+      // 7) 超过 50MB 单文件上限返回 413
+      const overBuf = Buffer.alloc(MAX_ACADEMY_UPLOAD_BYTES + 1024, 0x41)
+      const bOver = '----AcademyTestBoundaryOver'
+      const overRes = await fetch(`${appSrv.base}/api/academy/admin/upload`, {
+        method: 'POST',
+        headers: {
+          cookie: adminCookie,
+          'Content-Type': `multipart/form-data; boundary=${bOver}`,
+        },
+        body: buildMultipartBody(bOver, 'file', 'too-large.mp4', 'video/mp4', overBuf),
+      })
+      assert.equal(overRes.status, 413, `超过 50MB 必须返回 413，实际 ${overRes.status}`)
+      assert.equal((await overRes.json()).code, 'file_too_large')
+
+      // 8) GET & HEAD /api/academy/uploads/:filename（公开只读，不带 cookie）
+      const getImg = await fetch(`${appSrv.base}${imgJson.url}`)
+      assert.equal(getImg.status, 200)
+      assert.equal(getImg.headers.get('content-type'), 'image/png')
+      assert.equal(getImg.headers.get('cache-control'), 'public, max-age=31536000, immutable')
+      assert.equal(getImg.headers.get('accept-ranges'), 'bytes')
+      assert.deepEqual(Buffer.from(await getImg.arrayBuffer()), pngBytes)
+
+      const headVid = await fetch(`${appSrv.base}${vidJson.url}`, { method: 'HEAD' })
+      assert.equal(headVid.status, 200)
+      assert.equal(headVid.headers.get('content-type'), 'video/mp4')
+      assert.equal(headVid.headers.get('content-length'), String(vidBytes.length))
+      assert.equal((await headVid.arrayBuffer()).byteLength, 0)
+
+      // 9) Range 206 拖动播放（显式区间 + 尾部 suffix + 越界 416）
+      const r1 = await fetch(`${appSrv.base}${vidJson.url}`, { headers: { Range: 'bytes=0-1023' } })
+      assert.equal(r1.status, 206)
+      assert.equal(r1.headers.get('content-type'), 'video/mp4')
+      assert.equal(r1.headers.get('content-range'), `bytes 0-1023/${vidBytes.length}`)
+      assert.equal(r1.headers.get('content-length'), '1024')
+      assert.deepEqual(Buffer.from(await r1.arrayBuffer()), vidBytes.subarray(0, 1024))
+
+      const r2 = await fetch(`${appSrv.base}${vidJson.url}`, { headers: { Range: 'bytes=-512' } })
+      assert.equal(r2.status, 206)
+      assert.equal(r2.headers.get('content-range'), `bytes ${vidBytes.length - 512}-${vidBytes.length - 1}/${vidBytes.length}`)
+      assert.deepEqual(Buffer.from(await r2.arrayBuffer()), vidBytes.subarray(vidBytes.length - 512))
+
+      const r416 = await fetch(`${appSrv.base}${vidJson.url}`, { headers: { Range: 'bytes=99999-100000' } })
+      assert.equal(r416.status, 416)
+
+      // 10) 路径穿越拦截（400/404）与不存在文件（404）
+      for (const travPath of [
+        '/api/academy/uploads/..%2Fbilling.sqlite',
+        '/api/academy/uploads/..%2F..%2Fetc%2Fpasswd',
+        '/api/academy/uploads/nested/sub.png',
+        '/api/academy/uploads/%2e%2e',
+      ]) {
+        const tr = await fetch(`${appSrv.base}${travPath}`)
+        assert.ok(tr.status === 400 || tr.status === 404, `路径穿越 ${travPath} 应返 400/404，实际 ${tr.status}`)
+      }
+      const notFoundRes = await fetch(`${appSrv.base}/api/academy/uploads/does-not-exist-999.png`)
+      assert.equal(notFoundRes.status, 404)
+    })
+
     // 8. 存量旧版默认章节自动幂等升级 & 人工编辑过的不被覆盖
     await test('存量旧版默认章节自动幂等升级，管理员手工编辑过的章节绝不被覆盖', async () => {
       const legacyDbPath = path.join(tmpDir, 'legacy', 'billing.sqlite')
@@ -899,7 +1271,7 @@ async function main() {
       const getRow = (id) =>
         legacyDb.prepare('SELECT id, content_md, created_at, updated_at FROM academy_chapters WHERE id = ?').get(id)
 
-      // 应自动升级的 4 章：1, 2, 4, 7（同时升级正文二级小标题与真实 /academy-media/* 媒体路径）
+      // 应自动升级的 4 章：1, 2, 4, 7（升级为单源富媒体 Markdown 正文并清空旧独立 JSON 字段）
       for (const upgradedId of [
         'ch-01-visual-consistency',
         'ch-02-dialogue-audio',
@@ -907,23 +1279,25 @@ async function main() {
         'ch-07-scene-3d-director',
       ]) {
         const row = legacyDb
-          .prepare('SELECT id, content_md, showcase_media_json, good_example_json, bad_example_json, cases_json FROM academy_chapters WHERE id = ?')
+          .prepare(
+            `SELECT id, content_md, prompt_text, prompts_json, media_json, showcase_media_json,
+                    good_example_json, bad_example_json, positive_examples_json, negative_examples_json, cases_json
+             FROM academy_chapters WHERE id = ?`,
+          )
           .get(upgradedId)
         assert.deepEqual(
-          extractH2Headings(row.content_md),
+          extractNumberedH2Headings(row.content_md),
           EXPECTED_CHAPTER_SUBHEADINGS[upgradedId],
-          `存量旧版章节 ${upgradedId} 应自动升级为带标准 ## 二级小标题的新版正文`,
+          `存量旧版章节 ${upgradedId} 应自动升级为带标准 ## <n>.<m> 二级小标题的单源 Markdown 正文`,
         )
-        const sm = JSON.parse(row.showcase_media_json)
-        assert.ok(Array.isArray(sm) && sm.length >= 1 && sm.every((m) => String(m.url || '').startsWith('/academy-media/')),
-          `存量旧版章节 ${upgradedId} 升级后应包含真实 /academy-media/* 展示媒体`)
-        const goodEx = JSON.parse(row.good_example_json)
-        const badEx = JSON.parse(row.bad_example_json)
-        assert.ok(String(goodEx.mediaUrl || '').startsWith('/academy-media/'), `存量旧版章节 ${upgradedId} 正例应含真实媒体路径`)
-        assert.ok(String(badEx.mediaUrl || '').startsWith('/academy-media/'), `存量旧版章节 ${upgradedId} 反例应含真实媒体路径`)
-        const cs = JSON.parse(row.cases_json)
-        assert.ok(Array.isArray(cs) && cs.length >= 1 && String(cs[0].videoUrl || '').startsWith('/academy-media/'),
-          `存量旧版章节 ${upgradedId} 案例应含真实媒体路径`)
+        const media = extractRichMediaFromMarkdown(row.content_md)
+        assert.ok(
+          media.images.length + media.audios.length + media.videos.length >= 1,
+          `存量旧版章节 ${upgradedId} 升级后 content_md 应内嵌真实 /academy-media/* 媒体`,
+        )
+        assert.ok(row.content_md.includes('## 标准提示词示范'), `存量旧版章节 ${upgradedId} 应包含标准提示词示范`)
+        assert.ok(row.content_md.includes('## 正例 vs 反例对比'), `存量旧版章节 ${upgradedId} 应包含正反例对比`)
+        assertClearedLegacyDbRow(row, `v1 升级章节 ${upgradedId}`)
       }
 
       // 管理员手工编辑过的 3 章：3, 5, 6 必须 100% 保持原样
@@ -944,10 +1318,14 @@ async function main() {
       assert.deepEqual(snapshotAfter, snapshotBefore, '幂等重复调用不得改动任何正文或时间戳')
     })
 
-    // 9. 7 大章节真实 /academy-media/* 路径全量存在性 & 无空占位项断言
-    await test('7 大章节均填入真实 /academy-media/* 路径、无空占位项且磁盘文件全部真实存在', async () => {
+    // 9. 7 大章节单源 Markdown 富媒体语法（图片 ![]()、音频 [audio:]()、视频 [video:]()）与磁盘文件全量存在性断言
+    await test('7 大章节 content_md 内嵌真实 /academy-media/* 富媒体语法（图/音/视频）、提示词代码块与正反例对比且磁盘文件全量存在', async () => {
       const publicDir = path.resolve(process.cwd(), 'public')
       const referencedUrls = new Set()
+      let totalImages = 0
+      let totalAudios = 0
+      let totalVideos = 0
+      let totalCodeBlocks = 0
 
       const assertValidAcademyUrl = (url, label) => {
         const s = String(url || '').trim()
@@ -960,33 +1338,39 @@ async function main() {
       }
 
       for (const ch of defaultChapters) {
-        assert.ok(Array.isArray(ch.showcaseMedia) && ch.showcaseMedia.length >= 1, `${ch.id} showcaseMedia 不得为空`)
-        for (const [idx, m] of ch.showcaseMedia.entries()) {
-          assertValidAcademyUrl(m.url, `${ch.id}.showcaseMedia[${idx}].url`)
+        const { images, audios, videos } = extractRichMediaFromMarkdown(ch.contentMd)
+        assert.ok(images.length >= 1, `${ch.id} content_md 必须内嵌真实图片语法 ![]()`)
+        assert.ok(audios.length >= 1, `${ch.id} content_md 必须内嵌真实音频语法 [audio:]()`)
+        for (const [idx, m] of images.entries()) {
+          assertValidAcademyUrl(m.url, `${ch.id}.md.images[${idx}]`)
         }
+        for (const [idx, m] of audios.entries()) {
+          assertValidAcademyUrl(m.url, `${ch.id}.md.audios[${idx}]`)
+        }
+        for (const [idx, m] of videos.entries()) {
+          assertValidAcademyUrl(m.url, `${ch.id}.md.videos[${idx}]`)
+        }
+        totalImages += images.length
+        totalAudios += audios.length
+        totalVideos += videos.length
 
-        assert.ok(Array.isArray(ch.positiveExamples) && ch.positiveExamples.length >= 1, `${ch.id} positiveExamples 不得为空`)
-        for (const [idx, ex] of ch.positiveExamples.entries()) {
-          assertValidAcademyUrl(ex.mediaUrl, `${ch.id}.positiveExamples[${idx}].mediaUrl`)
-        }
-        assertValidAcademyUrl(ch.goodExample?.mediaUrl, `${ch.id}.goodExample.mediaUrl`)
+        const codeBlocks = [...ch.contentMd.matchAll(/```text\n[\s\S]+?\n```/g)]
+        assert.ok(codeBlocks.length >= 5, `${ch.id} content_md 应包含实战案例与标准提示词代码块`)
+        totalCodeBlocks += codeBlocks.length
 
-        assert.ok(Array.isArray(ch.negativeExamples) && ch.negativeExamples.length >= 1, `${ch.id} negativeExamples 不得为空`)
-        for (const [idx, ex] of ch.negativeExamples.entries()) {
-          assertValidAcademyUrl(ex.mediaUrl, `${ch.id}.negativeExamples[${idx}].mediaUrl`)
-        }
-        assertValidAcademyUrl(ch.badExample?.mediaUrl, `${ch.id}.badExample.mediaUrl`)
-
-        assert.ok(Array.isArray(ch.cases) && ch.cases.length >= 1, `${ch.id} cases 不得为空`)
-        for (const [idx, c] of ch.cases.entries()) {
-          assertValidAcademyUrl(c.videoUrl, `${ch.id}.cases[${idx}].videoUrl`)
-          assert.ok(Array.isArray(c.refImages) && c.refImages.length >= 1, `${ch.id}.cases[${idx}].refImages 不得为空`)
-          for (const [rIdx, imgUrl] of c.refImages.entries()) {
-            assertValidAcademyUrl(imgUrl, `${ch.id}.cases[${idx}].refImages[${rIdx}]`)
-          }
-          assertValidAcademyUrl(c.refAudioUrl, `${ch.id}.cases[${idx}].refAudioUrl`)
-        }
+        assert.ok(ch.contentMd.includes('## 标准提示词示范'), `${ch.id} 必须包含 ## 标准提示词示范`)
+        assert.ok(ch.contentMd.includes('## 正例 vs 反例对比'), `${ch.id} 必须包含 ## 正例 vs 反例对比`)
+        assert.ok(/^###\s+正例：/m.test(ch.contentMd), `${ch.id} 必须包含 ### 正例：`)
+        assert.ok(/^###\s+反例：/m.test(ch.contentMd), `${ch.id} 必须包含 ### 反例：`)
+        assert.ok(ch.contentMd.includes('> **正例解析**：'), `${ch.id} 必须包含正例解析引用块`)
+        assert.ok(ch.contentMd.includes('> **反例剖析**：'), `${ch.id} 必须包含反例剖析引用块`)
+        assert.ok(ch.contentMd.includes('> **改进建议**：'), `${ch.id} 必须包含反例改进建议引用块`)
       }
+
+      assert.ok(totalImages >= 20, `7 大章节图片内嵌总数应 >= 20，实际 ${totalImages}`)
+      assert.ok(totalAudios >= 7, `7 大章节音频内嵌总数应 >= 7，实际 ${totalAudios}`)
+      assert.ok(totalVideos >= 4, `7 大章节视频内嵌总数应 >= 4，实际 ${totalVideos}`)
+      assert.ok(totalCodeBlocks >= 40, `7 大章节 Prompt 代码块总数应 >= 40，实际 ${totalCodeBlocks}`)
 
       const requiredFiles = [
         '/academy-media/ch1-assets-consistency.png',
@@ -1013,13 +1397,13 @@ async function main() {
         '/academy-media/ch7-3-studio3d-camera.png',
       ]
       for (const reqUrl of requiredFiles) {
-        assert.ok(referencedUrls.has(reqUrl), `必须有章节引用核心媒体文件：${reqUrl}`)
+        assert.ok(referencedUrls.has(reqUrl), `必须有章节 content_md 引用核心媒体文件：${reqUrl}`)
       }
     })
 
-    // 9.5 全部 24 个二级小节（1.1–7.3）sectionKey 在 showcase_media 与 cases 中 100% 覆盖 & 规范化函数校验
-    await test('全部 24 个二级小节（1.1–7.3）在 showcase_media 与 cases 中 24/24 全覆盖且字段完整', async () => {
-      // 纯函数规范化透传 sectionKey / section_key
+    // 9.5 全部 24 个标准 ## <n>.<m> 小节（1.1–7.3）内嵌媒体与实战案例 24/24 全覆盖 & 规范化工具校验
+    await test('全部 24 个标准 ## <n>.<m> 二级小节（1.1–7.3）均内嵌媒体与实战案例 24/24 全覆盖', async () => {
+      // 保留纯函数规范化透传 sectionKey / section_key 兼容性断言
       assert.equal(normalizeSectionKey({ sectionKey: ' 1.1 ' }), '1.1')
       assert.equal(normalizeSectionKey({ section_key: '2.3' }), '2.3')
       const normMedia = normalizeMediaList([
@@ -1043,43 +1427,37 @@ async function main() {
         assert.ok(Array.isArray(expectedKeys) && expectedKeys.length >= 3, `${ch.id} 必须配置预期 sectionKey`)
         totalExpectedKeys += expectedKeys.length
 
-        const chMediaKeys = new Set()
-        for (const m of ch.showcaseMedia) {
-          assert.ok(typeof m.sectionKey === 'string' && m.sectionKey.trim(), `${ch.id} showcaseMedia 项 ${m.id} 缺少 sectionKey`)
-          assert.ok(['image', 'audio', 'video'].includes(m.type), `${ch.id} showcaseMedia 项 ${m.id} type 合法`)
-          assert.ok(String(m.title || '').trim().length > 0, `${ch.id} showcaseMedia 项 ${m.id} 必须有 title`)
-          assert.ok(String(m.caption || '').trim().length > 0, `${ch.id} showcaseMedia 项 ${m.id} 必须有 caption`)
-          assert.ok(expectedKeys.includes(m.sectionKey), `${ch.id} showcaseMedia sectionKey ${m.sectionKey} 应属于本章`)
-          chMediaKeys.add(m.sectionKey)
-          allCoveredMediaKeys.add(m.sectionKey)
-        }
-
-        const chCaseKeys = new Set()
-        for (const c of ch.cases) {
-          assert.ok(typeof c.sectionKey === 'string' && c.sectionKey.trim(), `${ch.id} cases 项 ${c.id} 缺少 sectionKey`)
-          assert.ok(String(c.title || '').trim().length > 0, `${ch.id} cases 项 ${c.id} 必须有 title`)
-          assert.ok(String(c.description || '').trim().length > 0, `${ch.id} cases 项 ${c.id} 必须有 description`)
-          assert.ok(String(c.prompt || '').trim().length > 0, `${ch.id} cases 项 ${c.id} 必须有 prompt`)
-          assert.ok(String(c.videoUrl || '').startsWith('/academy-media/'), `${ch.id} cases 项 ${c.id} 必须有有效 videoUrl`)
-          assert.ok(Array.isArray(c.refImages) && c.refImages.length >= 1, `${ch.id} cases 项 ${c.id} 必须有 refImages`)
-          assert.ok(expectedKeys.includes(c.sectionKey), `${ch.id} cases sectionKey ${c.sectionKey} 应属于本章`)
-          chCaseKeys.add(c.sectionKey)
-          allCoveredCaseKeys.add(c.sectionKey)
+        // 按 ## 二级标题切分章节正文，逐小节校验内嵌媒体与 ### 实战案例
+        const parts = ch.contentMd.split(/(?=^##\s+)/m)
+        const secMap = new Map()
+        for (const p of parts) {
+          const m = p.match(/^##\s+(\d+\.\d+)\b/)
+          if (m) secMap.set(m[1], p)
         }
 
         for (const sk of expectedKeys) {
-          assert.ok(chMediaKeys.has(sk), `${ch.id} 缺少小节 ${sk} 的 showcase_media`)
-          assert.ok(chCaseKeys.has(sk), `${ch.id} 缺少小节 ${sk} 的实战案例 cases`)
+          const secMd = secMap.get(sk)
+          assert.ok(secMd, `${ch.id} 缺少标准二级小节 ${sk}`)
+          const { images, audios, videos } = extractRichMediaFromMarkdown(secMd)
+          assert.ok(
+            images.length + audios.length + videos.length >= 1,
+            `${ch.id} 小节 ${sk} 必须内嵌至少 1 个 /academy-media/* 媒体`,
+          )
+          allCoveredMediaKeys.add(sk)
+
+          assert.ok(/^###\s+实战案例：/m.test(secMd), `${ch.id} 小节 ${sk} 必须内嵌「### 实战案例：」`)
+          assert.ok(/```text\n[\s\S]+?\n```/.test(secMd), `${ch.id} 小节 ${sk} 实战案例必须包含 Prompt 代码块`)
+          allCoveredCaseKeys.add(sk)
         }
       }
 
       assert.equal(totalExpectedKeys, 24, '7 章合计必须精确包含 24 个二级小节')
-      assert.equal(allCoveredMediaKeys.size, 24, 'showcase_media 必须 24/24 全覆盖')
-      assert.equal(allCoveredCaseKeys.size, 24, 'cases 必须 24/24 全覆盖')
+      assert.equal(allCoveredMediaKeys.size, 24, '24 个小节必须 24/24 全部内嵌媒体')
+      assert.equal(allCoveredCaseKeys.size, 24, '24 个小节必须 24/24 全部内嵌实战案例')
     })
 
-    // 10. 存量 v2 默认章节（已含 ## <n>.1 但媒体为空占位）幂等升级 + 管理员手改媒体受保护
-    await test('存量 v2 空媒体占位默认章节可幂等升级为真实 /academy-media/*，管理员手改媒体绝不被覆盖', async () => {
+    // 10. 存量 v2 默认章节（已含 ## <n>.1 但媒体为空占位）幂等升级为单源 Markdown + 管理员手改媒体受保护
+    await test('存量 v2 空媒体占位默认章节可幂等升级为单源 Markdown 并清空旧 JSON，管理员手改媒体绝不被覆盖', async () => {
       const v2DbPath = path.join(tmpDir, 'v2-placeholder', 'billing.sqlite')
       const v2Db = openBillingDbFile(v2DbPath)
       const tsOld = '2026-12-01T00:00:00.000Z'
@@ -1112,26 +1490,28 @@ async function main() {
       const customAdminGood = JSON.stringify({ title: '管理员自定义正例', mediaType: 'image', mediaUrl: '' })
 
       for (const ch of DEFAULT_ACADEMY_CHAPTERS) {
+        const legacyV2Md = LEGACY_V2_TO_V5_CHAPTER_CONTENT_MD[ch.id]
+        const v5Snap = LEGACY_V5_DEFAULT_SNAPSHOTS[ch.id]
         if (ch.id === 'ch-02-dialogue-audio') {
           // 管理员已上传自定义媒体 URL -> 必须严格保留
           insertV2.run(
-            ch.id, ch.course_id, ch.sort_order, ch.title, ch.summary, ch.content_md, ch.prompt_text,
+            ch.id, ch.course_id, ch.sort_order, ch.title, ch.summary, legacyV2Md, v5Snap.prompt_text,
             customAdminMedia, customAdminMedia, '{}', '{}', '[]', '[]', '[]', tsOld, tsAdmin,
           )
         } else if (ch.id === 'ch-05-scriptwriting') {
           // 管理员改写了正例标题（即使未填 URL）-> 必须严格保留
           insertV2.run(
-            ch.id, ch.course_id, ch.sort_order, ch.title, ch.summary, ch.content_md, ch.prompt_text,
+            ch.id, ch.course_id, ch.sort_order, ch.title, ch.summary, legacyV2Md, v5Snap.prompt_text,
             '[]', '[]', customAdminGood, '{}', `[${customAdminGood}]`, '[]', '[]', tsOld, tsAdmin,
           )
         } else {
           // 典型 v2 默认空占位行（含空 url: '' / mediaUrl: '' / videoUrl: ''）
-          const placeholderMedia = JSON.stringify([{ id: 'ph-1', type: 'image', title: ch.showcase_media[0].title, url: '' }])
-          const placeholderGood = JSON.stringify({ title: ch.positive_examples[0].title, mediaType: 'image', mediaUrl: '' })
-          const placeholderBad = JSON.stringify({ title: ch.negative_examples[0].title, mediaType: 'image', mediaUrl: '' })
-          const placeholderCases = JSON.stringify([{ id: 'ph-c', title: ch.cases[0].title, videoUrl: '', refImages: [], refAudioUrl: '' }])
+          const placeholderMedia = JSON.stringify([{ id: 'ph-1', type: 'image', title: v5Snap.showcase_media[0].title, url: '' }])
+          const placeholderGood = JSON.stringify({ title: v5Snap.positive_examples[0].title, mediaType: 'image', mediaUrl: '' })
+          const placeholderBad = JSON.stringify({ title: v5Snap.negative_examples[0].title, mediaType: 'image', mediaUrl: '' })
+          const placeholderCases = JSON.stringify([{ id: 'ph-c', title: v5Snap.cases[0].title, videoUrl: '', refImages: [], refAudioUrl: '' }])
           insertV2.run(
-            ch.id, ch.course_id, ch.sort_order, ch.title, ch.summary, ch.content_md, ch.prompt_text,
+            ch.id, ch.course_id, ch.sort_order, ch.title, ch.summary, legacyV2Md, v5Snap.prompt_text,
             placeholderMedia, placeholderMedia, placeholderGood, placeholderBad,
             `[${placeholderGood}]`, `[${placeholderBad}]`, placeholderCases, tsOld, tsOld,
           )
@@ -1139,29 +1519,35 @@ async function main() {
       }
 
       const first = upgradeLegacyDefaultChapters(v2Db)
-      assert.equal(first.upgradedCount, 5, '5 个未编辑空占位默认章节应被自动回填媒体')
+      assert.equal(first.upgradedCount, 5, '5 个未编辑空占位默认章节应被自动升级为单源 Markdown')
       assert.ok(!first.upgradedIds.includes('ch-02-dialogue-audio'), '管理员手改媒体 URL 的第 2 章不得被覆盖')
       assert.ok(!first.upgradedIds.includes('ch-05-scriptwriting'), '管理员手改正例标题的第 5 章不得被覆盖')
 
       const courseAfter = v2Db.prepare('SELECT cover_url FROM academy_courses WHERE id = ?').get(DEFAULT_ACADEMY_COURSE_ID)
       assert.equal(courseAfter.cover_url, DEFAULT_ACADEMY_COURSE.cover_url, '空课程封面应幂等补齐')
 
-      const ch2Row = v2Db.prepare('SELECT showcase_media_json, updated_at FROM academy_chapters WHERE id = ?').get('ch-02-dialogue-audio')
+      const ch2Row = v2Db.prepare('SELECT showcase_media_json, content_md, updated_at FROM academy_chapters WHERE id = ?').get('ch-02-dialogue-audio')
       assert.equal(ch2Row.showcase_media_json, customAdminMedia)
+      assert.equal(ch2Row.content_md, LEGACY_V2_TO_V5_CHAPTER_CONTENT_MD['ch-02-dialogue-audio'])
       assert.equal(ch2Row.updated_at, tsAdmin)
 
-      const ch5Row = v2Db.prepare('SELECT good_example_json, updated_at FROM academy_chapters WHERE id = ?').get('ch-05-scriptwriting')
+      const ch5Row = v2Db.prepare('SELECT good_example_json, content_md, updated_at FROM academy_chapters WHERE id = ?').get('ch-05-scriptwriting')
       assert.equal(ch5Row.good_example_json, customAdminGood)
+      assert.equal(ch5Row.content_md, LEGACY_V2_TO_V5_CHAPTER_CONTENT_MD['ch-05-scriptwriting'])
       assert.equal(ch5Row.updated_at, tsAdmin)
 
-      const ch6Row = v2Db.prepare('SELECT showcase_media_json, cases_json FROM academy_chapters WHERE id = ?').get('ch-06-depth-motion-ref')
-      const ch6Media = JSON.parse(ch6Row.showcase_media_json)
-      assert.ok(ch6Media.some((m) => m.url === '/academy-media/ch6-origin.mp4'))
-      assert.ok(ch6Media.some((m) => m.url === '/academy-media/ch6-depth.mp4'))
-      const ch6Cases = JSON.parse(ch6Row.cases_json)
-      assert.ok(ch6Cases.some((c) => c.sectionKey === '6.1' && c.videoUrl === '/academy-media/ch6-origin.mp4'))
-      assert.ok(ch6Cases.some((c) => c.sectionKey === '6.2' && c.videoUrl === '/academy-media/ch6-depth.mp4'))
-      assert.ok(ch6Cases.some((c) => c.sectionKey === '6.3' && c.videoUrl === '/academy-media/ch6-depth.mp4'))
+      const ch6Row = v2Db
+        .prepare(
+          `SELECT content_md, prompt_text, prompts_json, media_json, showcase_media_json,
+                  good_example_json, bad_example_json, positive_examples_json, negative_examples_json, cases_json
+           FROM academy_chapters WHERE id = ?`,
+        )
+        .get('ch-06-depth-motion-ref')
+      assert.ok(ch6Row.content_md.includes('[video:') && ch6Row.content_md.includes('/academy-media/ch6-origin.mp4'))
+      assert.ok(ch6Row.content_md.includes('/academy-media/ch6-depth.mp4'))
+      assert.ok(ch6Row.content_md.includes('## 标准提示词示范'))
+      assert.ok(ch6Row.content_md.includes('## 正例 vs 反例对比'))
+      assertClearedLegacyDbRow(ch6Row, 'v2 升级后 ch-06')
 
       // 二次升级严格幂等
       const second = upgradeLegacyDefaultChapters(v2Db)
@@ -1169,8 +1555,8 @@ async function main() {
       assert.deepEqual(second.upgradedIds, [])
     })
 
-    // 10.5 存量 v3（有真实 /academy-media/* 但无 sectionKey 的上一版）幂等升级 + 管理员手改保护
-    await test('存量 v3 无 sectionKey 默认章节可幂等升级补齐 24 个 sectionKey，管理员手改内容严格受保护', async () => {
+    // 10.5 存量 v3（有真实 /academy-media/* 但无 sectionKey 的旧版）幂等升级为单源 Markdown + 管理员手改保护
+    await test('存量 v3 无 sectionKey 默认章节可幂等升级为单源 Markdown 并清空旧 JSON，管理员手改内容严格受保护', async () => {
       const v3DbPath = path.join(tmpDir, 'v3-no-section-key', 'billing.sqlite')
       const v3Db = openBillingDbFile(v3DbPath)
       const tsOld = '2026-12-20T00:00:00.000Z'
@@ -1306,10 +1692,12 @@ async function main() {
       ])
 
       for (const ch of DEFAULT_ACADEMY_CHAPTERS) {
+        const legacyV3Md = LEGACY_V2_TO_V5_CHAPTER_CONTENT_MD[ch.id]
+        const v5Snap = LEGACY_V5_DEFAULT_SNAPSHOTS[ch.id]
         const mediaJson = ch.id === 'ch-06-depth-motion-ref' ? adminEditedCh6Media : JSON.stringify(v3SeedMedia[ch.id])
         const casesJson = ch.id === 'ch-03-video-pipeline' ? adminEditedCh3Cases : JSON.stringify(v3SeedCases[ch.id])
-        const posArr = ch.positive_examples || []
-        const negArr = ch.negative_examples || []
+        const posArr = v5Snap.positive_examples || []
+        const negArr = v5Snap.negative_examples || []
         const rowUpdatedAt =
           ch.id === 'ch-03-video-pipeline' || ch.id === 'ch-06-depth-motion-ref' ? tsAdmin : tsAutoUpgraded
         insertV3.run(
@@ -1318,8 +1706,8 @@ async function main() {
           ch.sort_order,
           ch.title,
           ch.summary,
-          ch.content_md,
-          ch.prompt_text,
+          legacyV3Md,
+          v5Snap.prompt_text,
           mediaJson,
           mediaJson,
           JSON.stringify(posArr[0] || {}),
@@ -1332,9 +1720,9 @@ async function main() {
         )
       }
 
-      // 首次升级：未人工修改的 5 章（1, 2, 4, 5, 7）自动升级补齐全部 sectionKey；管理员手改的 3, 6 严格保留
+      // 首次升级：未人工修改的 5 章（1, 2, 4, 5, 7）自动升级为单源 Markdown 并清空旧 JSON；管理员手改的 3, 6 严格保留
       const firstV3 = upgradeLegacyDefaultChapters(v3Db)
-      assert.equal(firstV3.upgradedCount, 5, '未手改的 5 个 v3 默认章节应自动升级补齐 sectionKey')
+      assert.equal(firstV3.upgradedCount, 5, '未手改的 5 个 v3 默认章节应自动升级为单源 Markdown')
       assert.deepEqual(
         [...firstV3.upgradedIds].sort(),
         [
@@ -1348,33 +1736,272 @@ async function main() {
 
       for (const upId of firstV3.upgradedIds) {
         const row = v3Db
-          .prepare('SELECT showcase_media_json, cases_json FROM academy_chapters WHERE id = ?')
+          .prepare(
+            `SELECT content_md, prompt_text, prompts_json, media_json, showcase_media_json,
+                    good_example_json, bad_example_json, positive_examples_json, negative_examples_json, cases_json
+             FROM academy_chapters WHERE id = ?`,
+          )
           .get(upId)
-        const sm = JSON.parse(row.showcase_media_json)
-        const cs = JSON.parse(row.cases_json)
-        const smKeys = new Set(sm.map((x) => x.sectionKey).filter(Boolean))
-        const csKeys = new Set(cs.map((x) => x.sectionKey).filter(Boolean))
-        for (const sk of EXPECTED_CHAPTER_SECTION_KEYS[upId]) {
-          assert.ok(smKeys.has(sk), `v3 升级后 ${upId} showcase_media 必须覆盖 ${sk}`)
-          assert.ok(csKeys.has(sk), `v3 升级后 ${upId} cases 必须覆盖 ${sk}`)
-        }
+        assert.deepEqual(extractNumberedH2Headings(row.content_md), EXPECTED_CHAPTER_SUBHEADINGS[upId])
+        assert.ok(row.content_md.includes('## 标准提示词示范'))
+        assert.ok(row.content_md.includes('## 正例 vs 反例对比'))
+        assertClearedLegacyDbRow(row, `v3 升级后 ${upId}`)
       }
 
       // 保护断言：第 3 章案例 prompt 与第 6 章新增媒体 100% 保持原样
-      const ch3After = v3Db.prepare('SELECT cases_json, updated_at FROM academy_chapters WHERE id = ?').get('ch-03-video-pipeline')
+      const ch3After = v3Db.prepare('SELECT cases_json, content_md, updated_at FROM academy_chapters WHERE id = ?').get('ch-03-video-pipeline')
       assert.equal(ch3After.cases_json, adminEditedCh3Cases, '管理员在 v3 改写案例 prompt 的第 3 章不得被覆盖')
+      assert.equal(ch3After.content_md, LEGACY_V2_TO_V5_CHAPTER_CONTENT_MD['ch-03-video-pipeline'])
       assert.equal(ch3After.updated_at, tsAdmin)
 
-      const ch6After = v3Db.prepare('SELECT showcase_media_json, updated_at FROM academy_chapters WHERE id = ?').get('ch-06-depth-motion-ref')
+      const ch6After = v3Db.prepare('SELECT showcase_media_json, content_md, updated_at FROM academy_chapters WHERE id = ?').get('ch-06-depth-motion-ref')
       assert.equal(ch6After.showcase_media_json, adminEditedCh6Media, '管理员在 v3 新增自定义媒体的第 6 章不得被覆盖')
+      assert.equal(ch6After.content_md, LEGACY_V2_TO_V5_CHAPTER_CONTENT_MD['ch-06-depth-motion-ref'])
       assert.equal(ch6After.updated_at, tsAdmin)
 
       // 二次升级严格幂等（0 条更新）
-      const snapBefore = v3Db.prepare('SELECT id, showcase_media_json, cases_json, updated_at FROM academy_chapters ORDER BY sort_order').all()
+      const snapBefore = v3Db.prepare('SELECT id, content_md, showcase_media_json, cases_json, updated_at FROM academy_chapters ORDER BY sort_order').all()
       const secondV3 = upgradeLegacyDefaultChapters(v3Db)
       assert.equal(secondV3.upgradedCount, 0, 'v3 升级后二次调用必须严格幂等（0 条更新）')
       assert.deepEqual(secondV3.upgradedIds, [])
-      const snapAfter = v3Db.prepare('SELECT id, showcase_media_json, cases_json, updated_at FROM academy_chapters ORDER BY sort_order').all()
+      const snapAfter = v3Db.prepare('SELECT id, content_md, showcase_media_json, cases_json, updated_at FROM academy_chapters ORDER BY sort_order').all()
+      assert.deepEqual(snapAfter, snapBefore)
+    })
+
+    // 10.6 存量 v4/v5（含 24 sectionKey 独立 JSON 的上一代默认章节）幂等升级为单源 Markdown + 管理员手改保护
+    await test('存量 v4/v5 独立 JSON 默认章节可自动幂等升级为单源 Markdown 并清空旧 JSON，管理员手改正文/提示词/案例严格受保护', async () => {
+      const v5DbPath = path.join(tmpDir, 'v5-structured-json', 'billing.sqlite')
+      const v5Db = openBillingDbFile(v5DbPath)
+      const tsOld = '2026-12-22T00:00:00.000Z'
+      const tsPrevUpgrade = '2026-12-25T08:00:00.000Z'
+      const tsAdmin = '2026-12-25T11:30:00.000Z'
+
+      v5Db
+        .prepare(
+          `INSERT INTO academy_courses
+           (id, title, subtitle, description, cover_url, reward_credits, duration_days, sort_order, published, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 1, 30, 1, 1, ?, ?)`,
+        )
+        .run(
+          DEFAULT_ACADEMY_COURSE.id,
+          DEFAULT_ACADEMY_COURSE.title,
+          DEFAULT_ACADEMY_COURSE.subtitle,
+          DEFAULT_ACADEMY_COURSE.description,
+          DEFAULT_ACADEMY_COURSE.cover_url,
+          tsOld,
+          tsPrevUpgrade,
+        )
+
+      const insertV5 = v5Db.prepare(
+        `INSERT INTO academy_chapters
+         (id, course_id, sort_order, title, summary, content_md, prompt_text, prompts_json,
+          media_json, showcase_media_json, good_example_json, bad_example_json,
+          positive_examples_json, negative_examples_json, cases_json, published, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      )
+
+      const adminEditedCh1Md = `${LEGACY_V2_TO_V5_CHAPTER_CONTENT_MD['ch-01-visual-consistency']}\n\n## 1.5 管理员手工追加的内部规范\n- 严禁自动覆盖`
+      const adminEditedCh4Prompts = JSON.stringify([
+        { id: 'custom-p4', title: '管理员自定义运镜词', prompt: '内部专用自定义运镜模板' },
+      ])
+      const adminEditedCh7Cases = JSON.stringify([
+        {
+          ...LEGACY_V5_DEFAULT_SNAPSHOTS['ch-07-scene-3d-director'].cases[0],
+          title: '管理员改写的三维片场内部案例',
+        },
+      ])
+
+      for (const ch of DEFAULT_ACADEMY_CHAPTERS) {
+        const snap = LEGACY_V5_DEFAULT_SNAPSHOTS[ch.id]
+        const legacyTitle = [...(LEGACY_DEFAULT_CHAPTER_TITLES[ch.id] || [])][0]
+        const isV4LongTitle = ch.id === 'ch-02-dialogue-audio'
+        const contentMd = ch.id === 'ch-01-visual-consistency' ? adminEditedCh1Md : LEGACY_V2_TO_V5_CHAPTER_CONTENT_MD[ch.id]
+        const promptsJson = ch.id === 'ch-04-director-camera' ? adminEditedCh4Prompts : JSON.stringify(snap.prompts)
+        const casesJson = ch.id === 'ch-07-scene-3d-director' ? adminEditedCh7Cases : JSON.stringify(snap.cases)
+        const mediaJson = JSON.stringify(snap.showcase_media)
+        const posArr = snap.positive_examples
+        const negArr = snap.negative_examples
+        const rowUpdated =
+          ch.id === 'ch-01-visual-consistency' ||
+          ch.id === 'ch-04-director-camera' ||
+          ch.id === 'ch-07-scene-3d-director'
+            ? tsAdmin
+            : tsPrevUpgrade
+
+        insertV5.run(
+          ch.id,
+          ch.course_id,
+          ch.sort_order,
+          isV4LongTitle ? legacyTitle : ch.title,
+          ch.summary,
+          contentMd,
+          snap.prompt_text,
+          promptsJson,
+          mediaJson,
+          mediaJson,
+          JSON.stringify(posArr[0] || {}),
+          JSON.stringify(negArr[0] || {}),
+          JSON.stringify(posArr),
+          JSON.stringify(negArr),
+          casesJson,
+          tsOld,
+          rowUpdated,
+        )
+      }
+
+      const firstV5 = upgradeLegacyDefaultChapters(v5Db)
+      assert.equal(firstV5.upgradedCount, 4, '未手改的 4 个 v4/v5 章节（2, 3, 5, 6）应自动升级为单源 Markdown')
+      assert.deepEqual(
+        [...firstV5.upgradedIds].sort(),
+        [
+          'ch-02-dialogue-audio',
+          'ch-03-video-pipeline',
+          'ch-05-scriptwriting',
+          'ch-06-depth-motion-ref',
+        ],
+      )
+
+      // 升级后的 4 章均完整迁移为单源 Markdown 并清空全部旧 JSON，且 ch-02 的 v4 旧长标题同步精简
+      for (const upId of firstV5.upgradedIds) {
+        const row = v5Db
+          .prepare(
+            `SELECT id, title, content_md, prompt_text, prompts_json, media_json, showcase_media_json,
+                    good_example_json, bad_example_json, positive_examples_json, negative_examples_json, cases_json
+             FROM academy_chapters WHERE id = ?`,
+          )
+          .get(upId)
+        const expectedDef = DEFAULT_ACADEMY_CHAPTERS.find((c) => c.id === upId)
+        assert.equal(row.title, expectedDef.title)
+        assert.equal(row.content_md, expectedDef.content_md)
+        assertClearedLegacyDbRow(row, `v4/v5 升级后 ${upId}`)
+      }
+
+      // 管理员手改的 3 章（1 改正文、4 改 prompts、7 改 cases）100% 保持原样
+      const ch1After = v5Db.prepare('SELECT content_md, showcase_media_json, updated_at FROM academy_chapters WHERE id = ?').get('ch-01-visual-consistency')
+      assert.equal(ch1After.content_md, adminEditedCh1Md)
+      assert.equal(ch1After.showcase_media_json, JSON.stringify(LEGACY_V5_DEFAULT_SNAPSHOTS['ch-01-visual-consistency'].showcase_media))
+      assert.equal(ch1After.updated_at, tsAdmin)
+
+      const ch4After = v5Db.prepare('SELECT content_md, prompts_json, updated_at FROM academy_chapters WHERE id = ?').get('ch-04-director-camera')
+      assert.equal(ch4After.content_md, LEGACY_V2_TO_V5_CHAPTER_CONTENT_MD['ch-04-director-camera'])
+      assert.equal(ch4After.prompts_json, adminEditedCh4Prompts)
+      assert.equal(ch4After.updated_at, tsAdmin)
+
+      const ch7After = v5Db.prepare('SELECT content_md, cases_json, updated_at FROM academy_chapters WHERE id = ?').get('ch-07-scene-3d-director')
+      assert.equal(ch7After.content_md, LEGACY_V2_TO_V5_CHAPTER_CONTENT_MD['ch-07-scene-3d-director'])
+      assert.equal(ch7After.cases_json, adminEditedCh7Cases)
+      assert.equal(ch7After.updated_at, tsAdmin)
+
+      // 二次升级严格幂等
+      const snapBefore = v5Db.prepare('SELECT id, content_md, prompts_json, showcase_media_json, cases_json, updated_at FROM academy_chapters ORDER BY sort_order').all()
+      const secondV5 = upgradeLegacyDefaultChapters(v5Db)
+      assert.equal(secondV5.upgradedCount, 0, 'v4/v5 升级后二次调用必须严格幂等（0 条更新）')
+      assert.deepEqual(secondV5.upgradedIds, [])
+      const snapAfter = v5Db.prepare('SELECT id, content_md, prompts_json, showcase_media_json, cases_json, updated_at FROM academy_chapters ORDER BY sort_order').all()
+      assert.deepEqual(snapAfter, snapBefore)
+    })
+
+    // 10.8 存量旧版长标题与长描述自动幂等升级为精简 7 大章节标题与一句话描述，管理员手改内容严格受保护
+    await test('存量旧版 7 大章节长标题/长描述自动幂等精简升级，管理员手改标题或描述绝不被覆盖', async () => {
+      const conciseDbPath = path.join(tmpDir, 'v4-concise-titles', 'billing.sqlite')
+      const conciseDb = openBillingDbFile(conciseDbPath)
+      const tsOld = '2026-12-20T00:00:00.000Z'
+      const tsPrevUpgrade = '2026-12-24T18:00:00.000Z'
+      const tsAdmin = '2026-12-25T10:00:00.000Z'
+
+      conciseDb
+        .prepare(
+          `INSERT INTO academy_courses
+           (id, title, subtitle, description, cover_url, reward_credits, duration_days, sort_order, published, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 1, 30, 1, 1, ?, ?)`,
+        )
+        .run(
+          DEFAULT_ACADEMY_COURSE.id,
+          DEFAULT_ACADEMY_COURSE.title,
+          DEFAULT_ACADEMY_COURSE.subtitle,
+          DEFAULT_ACADEMY_COURSE.description,
+          DEFAULT_ACADEMY_COURSE.cover_url,
+          tsOld,
+          tsPrevUpgrade,
+        )
+
+      const insertRow = conciseDb.prepare(
+        `INSERT INTO academy_chapters
+         (id, course_id, sort_order, title, summary, content_md, prompt_text, prompts_json,
+          media_json, showcase_media_json, good_example_json, bad_example_json,
+          positive_examples_json, negative_examples_json, cases_json, published, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      )
+
+      const customCh2Title = '2. 运营手改配音专章'
+      const customCh2Summary = '管理员手写的一句话简介，绝不能被升级脚本覆盖'
+      const customCh5Title = '5. 团队内部爆款剧本手册'
+
+      for (const ch of DEFAULT_ACADEMY_CHAPTERS) {
+        const legacyTitle = [...(LEGACY_DEFAULT_CHAPTER_TITLES[ch.id] || [])][0]
+        const legacySummary = [...(LEGACY_DEFAULT_CHAPTER_SUMMARIES[ch.id] || [])][0]
+        assert.ok(legacyTitle && legacySummary, `${ch.id} 必须存在旧版标题与描述定义`)
+
+        const mediaJson = JSON.stringify(ch.showcase_media || [])
+        const posArr = ch.positive_examples || []
+        const negArr = ch.negative_examples || []
+        const titleToSeed =
+          ch.id === 'ch-02-dialogue-audio'
+            ? customCh2Title
+            : ch.id === 'ch-05-scriptwriting'
+              ? customCh5Title
+              : legacyTitle
+        const summaryToSeed = ch.id === 'ch-02-dialogue-audio' ? customCh2Summary : legacySummary
+        const rowUpdated = ch.id === 'ch-02-dialogue-audio' || ch.id === 'ch-05-scriptwriting' ? tsAdmin : tsPrevUpgrade
+
+        insertRow.run(
+          ch.id,
+          ch.course_id,
+          ch.sort_order,
+          titleToSeed,
+          summaryToSeed,
+          ch.content_md,
+          ch.prompt_text,
+          JSON.stringify(ch.prompts || []),
+          mediaJson,
+          mediaJson,
+          JSON.stringify(posArr[0] || {}),
+          JSON.stringify(negArr[0] || {}),
+          JSON.stringify(posArr),
+          JSON.stringify(negArr),
+          JSON.stringify(ch.cases || []),
+          tsOld,
+          rowUpdated,
+        )
+      }
+
+      const first = upgradeLegacyDefaultChapters(conciseDb)
+      assert.equal(first.upgradedCount, 6, '除 ch-02 标题与描述均手改外，其余 6 章应升级（ch-05 仅升级未手改的旧描述）')
+      assert.ok(!first.upgradedIds.includes('ch-02-dialogue-audio'), '标题与描述均手改的 ch-02 不得被触碰')
+
+      for (const ch of DEFAULT_ACADEMY_CHAPTERS) {
+        const row = conciseDb
+          .prepare('SELECT title, summary, updated_at FROM academy_chapters WHERE id = ?')
+          .get(ch.id)
+        if (ch.id === 'ch-02-dialogue-audio') {
+          assert.equal(row.title, customCh2Title)
+          assert.equal(row.summary, customCh2Summary)
+          assert.equal(row.updated_at, tsAdmin)
+        } else if (ch.id === 'ch-05-scriptwriting') {
+          assert.equal(row.title, customCh5Title, '管理员手改的第 5 章标题必须保留')
+          assert.equal(row.summary, ch.summary, '未手改的旧版第 5 章描述应自动精简升级')
+        } else {
+          assert.equal(row.title, ch.title, `${ch.id} 应自动升级为精简标题`)
+          assert.equal(row.summary, ch.summary, `${ch.id} 应自动升级为精简描述`)
+        }
+      }
+
+      // 幂等验证：再次运行 0 更新
+      const snapBefore = conciseDb.prepare('SELECT id, title, summary, updated_at FROM academy_chapters ORDER BY sort_order').all()
+      const second = upgradeLegacyDefaultChapters(conciseDb)
+      assert.equal(second.upgradedCount, 0, '精简标题与描述二次升级必须严格幂等（0 条更新）')
+      assert.deepEqual(second.upgradedIds, [])
+      const snapAfter = conciseDb.prepare('SELECT id, title, summary, updated_at FROM academy_chapters ORDER BY sort_order').all()
       assert.deepEqual(snapAfter, snapBefore)
     })
 

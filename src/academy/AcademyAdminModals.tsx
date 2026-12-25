@@ -1,15 +1,36 @@
-import React, { useEffect, useState } from 'react'
-import { AlertTriangle, Check, Plus, Save, Trash2, X } from 'lucide-react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  AlertTriangle,
+  Bold,
+  Code2,
+  Columns2,
+  Eye,
+  Film,
+  Heading2,
+  Heading3,
+  Image as ImageIcon,
+  Italic,
+  List,
+  ListOrdered,
+  Loader2,
+  Minus,
+  Music,
+  Paperclip,
+  PenLine,
+  Quote,
+  Save,
+  Upload,
+  X,
+} from 'lucide-react'
+import { uploadAcademyMediaApi } from './academyApi'
 import type {
   AcademyChapter,
   AcademyCourseSummary,
-  AcademyExampleBlock,
-  AcademyMediaItem,
-  AcademyMediaType,
-  AcademyShowcaseCase,
+  AcademyUploadedMedia,
   AdminChapterPayload,
   AdminCoursePayload,
 } from './academyTypes'
+import { AcademyLightbox, AcademyMarkdown, type LightboxImage } from './AcademyRichMarkdown'
 
 /* ==========================================================================
    1. 站内语义二次确认弹窗（严格替代 window.confirm，L3 壳体 + z-index: 80）
@@ -320,211 +341,355 @@ export const CourseEditorModal: React.FC<CourseEditorModalProps> = ({
 }
 
 /* ==========================================================================
-   3. 章节新建 / 编辑弹窗（支持表单项 + JSON 高级模式，L3 标准壳体）
+   3. 极简章节新建 / 编辑弹窗（仅保留标题 + 富媒体 Markdown 编辑器）
    ========================================================================== */
 
-type ChapterFormTab = 'basic' | 'media' | 'compare' | 'cases' | 'json'
+type EditorViewMode = 'edit' | 'split' | 'preview'
+type MarkdownToolAction = 'h2' | 'h3' | 'bold' | 'italic' | 'ul' | 'ol' | 'quote' | 'code' | 'hr'
 
 export interface ChapterEditorModalProps {
   open: boolean
   mode: 'create' | 'edit'
-  courseId: string
   initial?: AcademyChapter | null
-  defaultSortOrder?: number
   saving: boolean
   onClose: () => void
   onSubmit: (payload: AdminChapterPayload) => Promise<void>
 }
 
-interface ExampleDraft {
-  title: string
-  description: string
-  pointsText: string
-  prompt: string
-  mediaType: AcademyMediaType
-  mediaUrl: string
+function sanitizeMarkdownLabel(name: string): string {
+  return (
+    name
+      .replace(/[\r\n]+/g, ' ')
+      .replace(/\[/g, '(')
+      .replace(/\]/g, ')')
+      .trim() || '文件'
+  )
 }
 
-function exampleToDraft(block: AcademyExampleBlock | null | undefined): ExampleDraft {
-  const firstMedia = block?.media?.[0]
-  return {
-    title: block?.title ?? '',
-    description: block?.description ?? '',
-    pointsText: (block?.points ?? []).join('\n'),
-    prompt: block?.prompt ?? '',
-    mediaType: firstMedia?.type ?? block?.mediaType ?? 'image',
-    mediaUrl: firstMedia?.url ?? block?.mediaUrl ?? '',
-  }
-}
-
-function draftToExample(draft: ExampleDraft): AcademyExampleBlock | null {
-  const title = draft.title.trim()
-  const description = draft.description.trim()
-  const prompt = draft.prompt.trim()
-  const mediaUrl = draft.mediaUrl.trim()
-  const points = draft.pointsText
-    .split(/\r?\n/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-
-  if (!title && !description && !prompt && !mediaUrl && points.length === 0) return null
-
-  return {
-    title: title || undefined,
-    description: description || undefined,
-    points: points.length > 0 ? points : undefined,
-    prompt: prompt || undefined,
-    mediaType: mediaUrl ? draft.mediaType : undefined,
-    mediaUrl: mediaUrl || undefined,
-    media: mediaUrl ? [{ type: draft.mediaType, url: mediaUrl, title: title || undefined }] : undefined,
-  }
+function formatUploadedMarkdown(uploaded: AcademyUploadedMedia): string {
+  const safeName = sanitizeMarkdownLabel(uploaded.name)
+  if (uploaded.kind === 'image') return `![${safeName}](${uploaded.url})`
+  if (uploaded.kind === 'audio') return `[audio:${safeName}](${uploaded.url})`
+  if (uploaded.kind === 'video') return `[video:${safeName}](${uploaded.url})`
+  return `[file:${safeName}](${uploaded.url})`
 }
 
 export const ChapterEditorModal: React.FC<ChapterEditorModalProps> = ({
   open,
   mode,
-  courseId,
   initial,
-  defaultSortOrder = 1,
   saving,
   onClose,
   onSubmit,
 }) => {
-  const [tab, setTab] = useState<ChapterFormTab>('basic')
   const [title, setTitle] = useState('')
-  const [summary, setSummary] = useState('')
-  const [sortOrder, setSortOrder] = useState(String(defaultSortOrder))
   const [contentMd, setContentMd] = useState('')
-  const [promptText, setPromptText] = useState('')
-  const [media, setMedia] = useState<AcademyMediaItem[]>([])
-  const [goodDraft, setGoodDraft] = useState<ExampleDraft>(exampleToDraft(null))
-  const [badDraft, setBadDraft] = useState<ExampleDraft>(exampleToDraft(null))
-  const [cases, setCases] = useState<AcademyShowcaseCase[]>([])
-  const [jsonText, setJsonText] = useState('')
+  const [viewMode, setViewMode] = useState<EditorViewMode>('edit')
+  const [uploadingInfo, setUploadingInfo] = useState<string | null>(null)
+  const [isDragActive, setIsDragActive] = useState(false)
+  const [previewLightbox, setPreviewLightbox] = useState<LightboxImage | null>(null)
   const [error, setError] = useState<string | null>(null)
+
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const selectionRef = useRef<{ start: number; end: number }>({ start: 0, end: 0 })
+  const dragDepthRef = useRef(0)
+
+  const imageInputRef = useRef<HTMLInputElement>(null)
+  const audioInputRef = useRef<HTMLInputElement>(null)
+  const videoInputRef = useRef<HTMLInputElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     if (!open) return
-    setTab('basic')
+    const nextContent = initial?.contentMd ?? ''
     setTitle(initial?.title ?? '')
-    setSummary(initial?.summary ?? '')
-    setSortOrder(String(initial?.sortOrder ?? defaultSortOrder))
-    setContentMd(initial?.contentMd ?? '')
-    setPromptText(initial?.promptText ?? '')
-    setMedia(initial?.media ? initial.media.map((m) => ({ ...m })) : [])
-    setGoodDraft(exampleToDraft(initial?.goodExample))
-    setBadDraft(exampleToDraft(initial?.badExample))
-    setCases(
-      initial?.cases
-        ? initial.cases.map((c) => ({ ...c, refImages: [...c.refImages] }))
-        : [],
-    )
+    setContentMd(nextContent)
+    setViewMode('edit')
+    setUploadingInfo(null)
+    setIsDragActive(false)
+    setPreviewLightbox(null)
     setError(null)
-  }, [open, initial, defaultSortOrder])
+    selectionRef.current = { start: nextContent.length, end: nextContent.length }
+    dragDepthRef.current = 0
+  }, [open, initial])
 
   useEffect(() => {
     if (!open) return
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !saving) onClose()
+      if (e.key === 'Escape' && !saving && !uploadingInfo && !previewLightbox) {
+        onClose()
+      }
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [open, saving, onClose])
+  }, [open, saving, uploadingInfo, previewLightbox, onClose])
+
+  const captureSelection = useCallback(() => {
+    const el = textareaRef.current
+    if (!el) return
+    selectionRef.current = {
+      start: el.selectionStart ?? contentMd.length,
+      end: el.selectionEnd ?? contentMd.length,
+    }
+  }, [contentMd.length])
+
+  const focusAndSelect = useCallback((start: number, end: number) => {
+    selectionRef.current = { start, end }
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current
+      if (!el) return
+      el.focus()
+      el.setSelectionRange(start, end)
+    })
+  }, [])
+
+  const insertSnippetAtCursor = useCallback(
+    (snippet: string, ensureOwnBlock = false) => {
+      setContentMd((prev) => {
+        const el = textareaRef.current
+        const rawStart = el ? el.selectionStart : selectionRef.current.start
+        const rawEnd = el ? el.selectionEnd : selectionRef.current.end
+        const start = Math.max(0, Math.min(rawStart, prev.length))
+        const end = Math.max(start, Math.min(rawEnd, prev.length))
+
+        const before = prev.slice(0, start)
+        const after = prev.slice(end)
+
+        let prefix = ''
+        let suffix = ''
+        if (ensureOwnBlock) {
+          if (before.length > 0 && !before.endsWith('\n')) prefix = '\n\n'
+          else if (before.endsWith('\n') && !before.endsWith('\n\n')) prefix = '\n'
+
+          if (after.length > 0 && !after.startsWith('\n')) suffix = '\n\n'
+          else if (after.startsWith('\n') && !after.startsWith('\n\n')) suffix = '\n'
+        }
+
+        const inserted = `${prefix}${snippet}${suffix}`
+        const nextText = `${before}${inserted}${after}`
+        const caretPos = before.length + inserted.length
+        focusAndSelect(caretPos, caretPos)
+        return nextText
+      })
+    },
+    [focusAndSelect],
+  )
+
+  const applyMarkdownTool = useCallback(
+    (action: MarkdownToolAction) => {
+      if (viewMode === 'preview') {
+        setViewMode('edit')
+      }
+
+      const current = contentMd
+      const el = textareaRef.current
+      const rawStart = el ? el.selectionStart : selectionRef.current.start
+      const rawEnd = el ? el.selectionEnd : selectionRef.current.end
+      const start = Math.max(0, Math.min(rawStart, current.length))
+      const end = Math.max(start, Math.min(rawEnd, current.length))
+      const selected = current.slice(start, end)
+      const before = current.slice(0, start)
+      const after = current.slice(end)
+
+      const wrapInline = (marker: string, placeholder: string) => {
+        const inner = selected || placeholder
+        const next = `${before}${marker}${inner}${marker}${after}`
+        const selStart = before.length + marker.length
+        const selEnd = selStart + inner.length
+        setContentMd(next)
+        focusAndSelect(selStart, selEnd)
+      }
+
+      const prefixLines = (prefixForLine: (idx: number) => string, placeholder: string) => {
+        if (selected) {
+          const lines = selected.split('\n')
+          const transformed = lines.map((line, i) => `${prefixForLine(i)}${line}`).join('\n')
+          const needsLeadingNl = before.length > 0 && !before.endsWith('\n')
+          const lead = needsLeadingNl ? '\n' : ''
+          const next = `${before}${lead}${transformed}${after}`
+          const selStart = before.length + lead.length
+          const selEnd = selStart + transformed.length
+          setContentMd(next)
+          focusAndSelect(selStart, selEnd)
+          return
+        }
+
+        const linePrefix = prefixForLine(0)
+        const needsLeadingNl = before.length > 0 && !before.endsWith('\n')
+        const lead = needsLeadingNl ? '\n' : ''
+        const next = `${before}${lead}${linePrefix}${placeholder}${after}`
+        const selStart = before.length + lead.length + linePrefix.length
+        const selEnd = selStart + placeholder.length
+        setContentMd(next)
+        focusAndSelect(selStart, selEnd)
+      }
+
+      switch (action) {
+        case 'h2':
+          prefixLines(() => '## ', '二级小节标题')
+          break
+        case 'h3':
+          prefixLines(() => '### ', '三级小标题')
+          break
+        case 'bold':
+          wrapInline('**', '加粗文字')
+          break
+        case 'italic':
+          wrapInline('*', '斜体文字')
+          break
+        case 'ul':
+          prefixLines(() => '- ', '列表项')
+          break
+        case 'ol':
+          prefixLines((i) => `${i + 1}. `, '有序列表项')
+          break
+        case 'quote':
+          prefixLines(() => '> ', '重点引用说明')
+          break
+        case 'code': {
+          const inner = selected || '在此输入代码或提示词模板'
+          const lead = before.length > 0 && !before.endsWith('\n') ? '\n\n' : ''
+          const trail = after.length > 0 && !after.startsWith('\n') ? '\n\n' : ''
+          const openFence = '```\n'
+          const closeFence = '\n```'
+          const next = `${before}${lead}${openFence}${inner}${closeFence}${trail}${after}`
+          const selStart = before.length + lead.length + openFence.length
+          const selEnd = selStart + inner.length
+          setContentMd(next)
+          focusAndSelect(selStart, selEnd)
+          break
+        }
+        case 'hr': {
+          insertSnippetAtCursor('---', true)
+          break
+        }
+      }
+    },
+    [contentMd, viewMode, focusAndSelect, insertSnippetAtCursor],
+  )
+
+  const handleUploadFiles = useCallback(
+    async (files: File[]) => {
+      const validFiles = files.filter((f) => f && f.size >= 0)
+      if (validFiles.length === 0) return
+
+      setError(null)
+      const insertedSnippets: string[] = []
+
+      try {
+        for (let i = 0; i < validFiles.length; i++) {
+          const file = validFiles[i]
+          const progressLabel =
+            validFiles.length > 1
+              ? `正在上传 (${i + 1}/${validFiles.length})：${file.name}`
+              : `正在上传：${file.name}`
+          setUploadingInfo(progressLabel)
+          const uploaded = await uploadAcademyMediaApi(file)
+          insertedSnippets.push(formatUploadedMarkdown(uploaded))
+        }
+
+        if (insertedSnippets.length > 0) {
+          insertSnippetAtCursor(insertedSnippets.join('\n\n'), true)
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : '文件上传失败，请重试')
+      } finally {
+        setUploadingInfo(null)
+      }
+    },
+    [insertSnippetAtCursor],
+  )
+
+  const handleFileInputChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const files = Array.from(e.target.files ?? [])
+      e.target.value = ''
+      if (files.length > 0) {
+        void handleUploadFiles(files)
+      }
+    },
+    [handleUploadFiles],
+  )
+
+  const handleEditorPaste = useCallback(
+    (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+      const items = Array.from(e.clipboardData?.items ?? [])
+      const imageFiles: File[] = []
+      for (const item of items) {
+        if (item.kind === 'file' && item.type.startsWith('image/')) {
+          const file = item.getAsFile()
+          if (file) imageFiles.push(file)
+        }
+      }
+      if (imageFiles.length === 0) return
+
+      e.preventDefault()
+      captureSelection()
+      void handleUploadFiles(imageFiles)
+    },
+    [captureSelection, handleUploadFiles],
+  )
+
+  const handleDragEnter = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return
+    e.preventDefault()
+    e.stopPropagation()
+    dragDepthRef.current += 1
+    setIsDragActive(true)
+  }, [])
+
+  const handleDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return
+    e.preventDefault()
+    e.stopPropagation()
+    e.dataTransfer.dropEffect = 'copy'
+  }, [])
+
+  const handleDragLeave = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return
+    e.preventDefault()
+    e.stopPropagation()
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+    if (dragDepthRef.current === 0) {
+      setIsDragActive(false)
+    }
+  }, [])
+
+  const handleDrop = useCallback(
+    (e: React.DragEvent<HTMLDivElement>) => {
+      e.preventDefault()
+      e.stopPropagation()
+      dragDepthRef.current = 0
+      setIsDragActive(false)
+      const files = Array.from(e.dataTransfer?.files ?? [])
+      if (files.length > 0) {
+        captureSelection()
+        void handleUploadFiles(files)
+      }
+    },
+    [captureSelection, handleUploadFiles],
+  )
 
   if (!open) return null
 
-  const syncJsonFromForm = () => {
-    const snapshot = {
-      media,
-      goodExample: draftToExample(goodDraft),
-      badExample: draftToExample(badDraft),
-      cases,
-    }
-    setJsonText(JSON.stringify(snapshot, null, 2))
-  }
-
-  const switchTab = (next: ChapterFormTab) => {
-    if (tab === 'json' && next !== 'json') {
-      try {
-        const parsed = JSON.parse(jsonText || '{}') as {
-          media?: AcademyMediaItem[]
-          goodExample?: AcademyExampleBlock | null
-          badExample?: AcademyExampleBlock | null
-          cases?: AcademyShowcaseCase[]
-        }
-        if (Array.isArray(parsed.media)) setMedia(parsed.media)
-        if (parsed.goodExample !== undefined) setGoodDraft(exampleToDraft(parsed.goodExample))
-        if (parsed.badExample !== undefined) setBadDraft(exampleToDraft(parsed.badExample))
-        if (Array.isArray(parsed.cases)) {
-          setCases(
-            parsed.cases.map((c) => ({
-              ...c,
-              refImages: Array.isArray(c.refImages) ? c.refImages : [],
-            })),
-          )
-        }
-        setError(null)
-      } catch {
-        setError('高级 JSON 格式无效，请修正后再切换页签')
-        return
-      }
-    } else if (next === 'json') {
-      syncJsonFromForm()
-    }
-    setTab(next)
-  }
+  const isBusy = saving || Boolean(uploadingInfo)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!title.trim()) {
       setError('请填写章节标题')
-      setTab('basic')
       return
     }
-
-    let finalMedia = media.filter((m) => m.url.trim())
-    let finalGood = draftToExample(goodDraft)
-    let finalBad = draftToExample(badDraft)
-    let finalCases = cases.filter(
-      (c) => c.title.trim() || c.videoUrl?.trim() || c.prompt?.trim() || c.refImages.length > 0 || c.refAudioUrl?.trim(),
-    )
-
-    if (tab === 'json') {
-      try {
-        const parsed = JSON.parse(jsonText || '{}') as {
-          media?: AcademyMediaItem[]
-          goodExample?: AcademyExampleBlock | null
-          badExample?: AcademyExampleBlock | null
-          cases?: AcademyShowcaseCase[]
-        }
-        if (Array.isArray(parsed.media)) finalMedia = parsed.media
-        if (parsed.goodExample !== undefined) finalGood = parsed.goodExample
-        if (parsed.badExample !== undefined) finalBad = parsed.badExample
-        if (Array.isArray(parsed.cases)) {
-          finalCases = parsed.cases.map((c) => ({
-            ...c,
-            refImages: Array.isArray(c.refImages) ? c.refImages : [],
-          }))
-        }
-      } catch {
-        setError('高级 JSON 格式错误，请检查引号与逗号')
-        return
-      }
+    if (uploadingInfo) {
+      setError('文件正在上传中，请稍候完成后再保存')
+      return
     }
 
     setError(null)
     try {
       await onSubmit({
-        courseId,
-        sortOrder: Number.isFinite(Number(sortOrder)) ? Math.floor(Number(sortOrder)) : 1,
         title: title.trim(),
-        summary: summary.trim(),
-        contentMd,
-        promptText,
-        media: finalMedia,
-        goodExample: finalGood,
-        badExample: finalBad,
-        cases: finalCases,
+        content_md: contentMd,
       })
     } catch (err) {
       setError(err instanceof Error ? err.message : '保存章节失败')
@@ -538,505 +703,361 @@ export const ChapterEditorModal: React.FC<ChapterEditorModalProps> = ({
       aria-modal="true"
       aria-labelledby="ac-chapter-modal-title"
       onClick={() => {
-        if (!saving) onClose()
+        if (!isBusy) onClose()
       }}
     >
       <form
-        className="ac-modal is-wide"
+        className="ac-modal is-editor"
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => void handleSubmit(e)}
       >
         <div className="ac-modal-head">
           <h3 id="ac-chapter-modal-title" className="ac-modal-title">
-            {mode === 'create' ? '新增课程章节' : `编辑章节 · ${initial?.title || ''}`}
+            {mode === 'create' ? '新增章节' : `编辑章节 · ${initial?.title || ''}`}
           </h3>
           <button
             type="button"
             className="ac-btn ac-btn-ghost ac-btn-sm"
             onClick={onClose}
-            disabled={saving}
+            disabled={isBusy}
             aria-label="关闭"
           >
             <X size={15} aria-hidden />
           </button>
         </div>
 
-        <div className="ac-modal-body">
+        <div className="ac-modal-body ac-editor-modal-body">
           {error && <div className="ac-form-error">{error}</div>}
 
-          <div className="ac-form-tabs" role="tablist">
-            {(
-              [
-                ['basic', '正文与提示词'],
-                ['media', `成品展示 (${media.length})`],
-                ['compare', '正例 vs 反例'],
-                ['cases', `实战案例 (${cases.length})`],
-                ['json', '高级 JSON'],
-              ] as Array<[ChapterFormTab, string]>
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={tab === id}
-                className={`ac-form-tab ${tab === id ? 'is-active' : ''}`}
-                onClick={() => switchTab(id)}
-              >
-                {label}
-              </button>
-            ))}
+          <div className="ac-field">
+            <label className="ac-label" htmlFor="ac-ch-title">
+              章节标题 *
+            </label>
+            <input
+              id="ac-ch-title"
+              className="ac-input"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="输入章节标题，例如：第 1 章 · 角色与场景一致性实战"
+              required
+            />
           </div>
 
-          {tab === 'basic' && (
-            <>
-              <div className="ac-field-row">
-                <div className="ac-field" style={{ gridColumn: 'span 2' }}>
-                  <label className="ac-label" htmlFor="ac-ch-title">
-                    章节标题 *
-                  </label>
-                  <input
-                    id="ac-ch-title"
-                    className="ac-input"
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    placeholder="例如：视觉与角色/场景/道具/音色一致性"
-                    required
-                  />
-                </div>
-                <div className="ac-field">
-                  <label className="ac-label" htmlFor="ac-ch-order">
-                    章节序号
-                  </label>
-                  <input
-                    id="ac-ch-order"
-                    type="number"
-                    className="ac-input ac-mono"
-                    value={sortOrder}
-                    onChange={(e) => setSortOrder(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="ac-field">
-                <label className="ac-label" htmlFor="ac-ch-summary">
-                  一句话学习目标
-                </label>
-                <input
-                  id="ac-ch-summary"
-                  className="ac-input"
-                  value={summary}
-                  onChange={(e) => setSummary(e.target.value)}
-                  placeholder="简要说明本节核心收获与产出标准"
-                />
-              </div>
-
-              <div className="ac-field">
-                <label className="ac-label" htmlFor="ac-ch-md">
-                  课程详细介绍（支持 Markdown）
-                </label>
-                <textarea
-                  id="ac-ch-md"
-                  className="ac-textarea"
-                  style={{ minHeight: 150 }}
-                  value={contentMd}
-                  onChange={(e) => setContentMd(e.target.value)}
-                  placeholder="支持标题、列表、引用、表格、加粗等 Markdown 语法…"
-                />
-              </div>
-
-              <div className="ac-field">
-                <label className="ac-label" htmlFor="ac-ch-prompt">
-                  标准提示词示范（Prompt）
-                </label>
-                <textarea
-                  id="ac-ch-prompt"
-                  className="ac-textarea is-mono"
-                  style={{ minHeight: 110 }}
-                  value={promptText}
-                  onChange={(e) => setPromptText(e.target.value)}
-                  placeholder="输入可直接供学员一键复制的标准提示词模板…"
-                />
-              </div>
-            </>
-          )}
-
-          {tab === 'media' && (
-            <>
-              <div className="ac-subcard-head">
-                <span className="ac-label">成品展示素材列表（支持图片、音频、视频 URL）</span>
-                <button
-                  type="button"
-                  className="ac-btn ac-btn-sm"
-                  onClick={() =>
-                    setMedia((prev) => [...prev, { type: 'image', url: '', title: '', caption: '' }])
-                  }
-                >
-                  <Plus size={13} aria-hidden />
-                  <span>添加素材</span>
-                </button>
-              </div>
-              {media.length === 0 ? (
-                <div className="ac-empty-box">暂无成品素材，点击上方「添加素材」新增。</div>
-              ) : (
-                media.map((item, idx) => (
-                  <div className="ac-subcard" key={idx}>
-                    <div className="ac-subcard-head">
-                      <span className="ac-pill ac-mono">素材 #{idx + 1}</span>
-                      <button
-                        type="button"
-                        className="ac-btn ac-btn-danger ac-btn-sm"
-                        onClick={() => setMedia((prev) => prev.filter((_, i) => i !== idx))}
-                      >
-                        <Trash2 size={12} aria-hidden />
-                        <span>移除</span>
-                      </button>
-                    </div>
-                    <div className="ac-field-row">
-                      <div className="ac-field">
-                        <label className="ac-label">类型</label>
-                        <select
-                          className="ac-select"
-                          value={item.type}
-                          onChange={(e) => {
-                            const val = e.target.value as AcademyMediaType
-                            setMedia((prev) => prev.map((m, i) => (i === idx ? { ...m, type: val } : m)))
-                          }}
-                        >
-                          <option value="image">图片（image）</option>
-                          <option value="audio">音频（audio）</option>
-                          <option value="video">视频（video）</option>
-                        </select>
-                      </div>
-                      <div className="ac-field">
-                        <label className="ac-label">标题</label>
-                        <input
-                          className="ac-input"
-                          value={item.title ?? ''}
-                          onChange={(e) =>
-                            setMedia((prev) =>
-                              prev.map((m, i) => (i === idx ? { ...m, title: e.target.value } : m)),
-                            )
-                          }
-                          placeholder="如：角色四视图成图"
-                        />
-                      </div>
-                    </div>
-                    <div className="ac-field">
-                      <label className="ac-label">媒体地址（URL 或站内路径）</label>
-                      <input
-                        className="ac-input is-mono"
-                        value={item.url}
-                        onChange={(e) =>
-                          setMedia((prev) =>
-                            prev.map((m, i) => (i === idx ? { ...m, url: e.target.value } : m)),
-                          )
-                        }
-                        placeholder="/generated/xxx.png 或 https://..."
-                      />
-                    </div>
-                    <div className="ac-field">
-                      <label className="ac-label">说明文字</label>
-                      <input
-                        className="ac-input"
-                        value={item.caption ?? ''}
-                        onChange={(e) =>
-                          setMedia((prev) =>
-                            prev.map((m, i) => (i === idx ? { ...m, caption: e.target.value } : m)),
-                          )
-                        }
-                        placeholder="补充说明参数或看点"
-                      />
-                    </div>
-                  </div>
-                ))
-              )}
-            </>
-          )}
-
-          {tab === 'compare' && (
-            <div className="ac-compare-grid">
-              <div className="ac-subcard">
-                <span className="ac-pill is-ok">
-                  <Check size={12} aria-hidden />
-                  <span>正例配置</span>
-                </span>
-                <div className="ac-field">
-                  <label className="ac-label">正例标题</label>
-                  <input
-                    className="ac-input"
-                    value={goodDraft.title}
-                    onChange={(e) => setGoodDraft((d) => ({ ...d, title: e.target.value }))}
-                    placeholder="如：锁定四视图与服装锚点"
-                  />
-                </div>
-                <div className="ac-field">
-                  <label className="ac-label">成功要点说明</label>
-                  <textarea
-                    className="ac-textarea"
-                    value={goodDraft.description}
-                    onChange={(e) => setGoodDraft((d) => ({ ...d, description: e.target.value }))}
-                  />
-                </div>
-                <div className="ac-field">
-                  <label className="ac-label">要点列表（每行一条）</label>
-                  <textarea
-                    className="ac-textarea"
-                    value={goodDraft.pointsText}
-                    onChange={(e) => setGoodDraft((d) => ({ ...d, pointsText: e.target.value }))}
-                    placeholder="每行一条关键成功点"
-                  />
-                </div>
-                <div className="ac-field">
-                  <label className="ac-label">正例提示词（可选）</label>
-                  <textarea
-                    className="ac-textarea is-mono"
-                    style={{ minHeight: 68 }}
-                    value={goodDraft.prompt}
-                    onChange={(e) => setGoodDraft((d) => ({ ...d, prompt: e.target.value }))}
-                  />
-                </div>
-                <div className="ac-field-row">
-                  <div className="ac-field">
-                    <label className="ac-label">媒体类型</label>
-                    <select
-                      className="ac-select"
-                      value={goodDraft.mediaType}
-                      onChange={(e) =>
-                        setGoodDraft((d) => ({ ...d, mediaType: e.target.value as AcademyMediaType }))
-                      }
-                    >
-                      <option value="image">图片</option>
-                      <option value="video">视频</option>
-                      <option value="audio">音频</option>
-                    </select>
-                  </div>
-                  <div className="ac-field">
-                    <label className="ac-label">媒体地址</label>
-                    <input
-                      className="ac-input is-mono"
-                      value={goodDraft.mediaUrl}
-                      onChange={(e) => setGoodDraft((d) => ({ ...d, mediaUrl: e.target.value }))}
-                      placeholder="可选"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="ac-subcard">
-                <span className="ac-pill is-danger">
-                  <X size={12} aria-hidden />
-                  <span>反例配置</span>
-                </span>
-                <div className="ac-field">
-                  <label className="ac-label">反例标题</label>
-                  <input
-                    className="ac-input"
-                    value={badDraft.title}
-                    onChange={(e) => setBadDraft((d) => ({ ...d, title: e.target.value }))}
-                    placeholder="如：无参考图直出导致角色脸崩"
-                  />
-                </div>
-                <div className="ac-field">
-                  <label className="ac-label">翻车剖析与避坑建议</label>
-                  <textarea
-                    className="ac-textarea"
-                    value={badDraft.description}
-                    onChange={(e) => setBadDraft((d) => ({ ...d, description: e.target.value }))}
-                  />
-                </div>
-                <div className="ac-field">
-                  <label className="ac-label">问题清单（每行一条）</label>
-                  <textarea
-                    className="ac-textarea"
-                    value={badDraft.pointsText}
-                    onChange={(e) => setBadDraft((d) => ({ ...d, pointsText: e.target.value }))}
-                    placeholder="每行一条常见问题"
-                  />
-                </div>
-                <div className="ac-field">
-                  <label className="ac-label">反例提示词（可选）</label>
-                  <textarea
-                    className="ac-textarea is-mono"
-                    style={{ minHeight: 68 }}
-                    value={badDraft.prompt}
-                    onChange={(e) => setBadDraft((d) => ({ ...d, prompt: e.target.value }))}
-                  />
-                </div>
-                <div className="ac-field-row">
-                  <div className="ac-field">
-                    <label className="ac-label">媒体类型</label>
-                    <select
-                      className="ac-select"
-                      value={badDraft.mediaType}
-                      onChange={(e) =>
-                        setBadDraft((d) => ({ ...d, mediaType: e.target.value as AcademyMediaType }))
-                      }
-                    >
-                      <option value="image">图片</option>
-                      <option value="video">视频</option>
-                      <option value="audio">音频</option>
-                    </select>
-                  </div>
-                  <div className="ac-field">
-                    <label className="ac-label">媒体地址</label>
-                    <input
-                      className="ac-input is-mono"
-                      value={badDraft.mediaUrl}
-                      onChange={(e) => setBadDraft((d) => ({ ...d, mediaUrl: e.target.value }))}
-                      placeholder="可选"
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {tab === 'cases' && (
-            <>
-              <div className="ac-subcard-head">
-                <span className="ac-label">底部实战案例（视频/图 + 提示词 + 参考图 + 参考音频）</span>
-                <button
-                  type="button"
-                  className="ac-btn ac-btn-sm"
-                  onClick={() =>
-                    setCases((prev) => [
-                      ...prev,
-                      {
-                        id: `case-${Date.now()}`,
-                        title: `实战案例 ${prev.length + 1}`,
-                        description: '',
-                        videoUrl: '',
-                        prompt: '',
-                        refImages: [],
-                        refAudioUrl: '',
-                      },
-                    ])
-                  }
-                >
-                  <Plus size={13} aria-hidden />
-                  <span>新增案例</span>
-                </button>
-              </div>
-              {cases.length === 0 ? (
-                <div className="ac-empty-box">暂无实战案例，点击上方「新增案例」添加。</div>
-              ) : (
-                cases.map((item, idx) => (
-                  <div className="ac-subcard" key={item.id || idx}>
-                    <div className="ac-subcard-head">
-                      <span className="ac-pill ac-mono">案例 #{idx + 1}</span>
-                      <button
-                        type="button"
-                        className="ac-btn ac-btn-danger ac-btn-sm"
-                        onClick={() => setCases((prev) => prev.filter((_, i) => i !== idx))}
-                      >
-                        <Trash2 size={12} aria-hidden />
-                        <span>移除</span>
-                      </button>
-                    </div>
-                    <div className="ac-field-row">
-                      <div className="ac-field">
-                        <label className="ac-label">案例标题</label>
-                        <input
-                          className="ac-input"
-                          value={item.title}
-                          onChange={(e) =>
-                            setCases((prev) =>
-                              prev.map((c, i) => (i === idx ? { ...c, title: e.target.value } : c)),
-                            )
-                          }
-                        />
-                      </div>
-                      <div className="ac-field">
-                        <label className="ac-label">成品视频 / 图片地址</label>
-                        <input
-                          className="ac-input is-mono"
-                          value={item.videoUrl ?? ''}
-                          onChange={(e) =>
-                            setCases((prev) =>
-                              prev.map((c, i) => (i === idx ? { ...c, videoUrl: e.target.value } : c)),
-                            )
-                          }
-                          placeholder="/videos/xxx.mp4 或 https://..."
-                        />
-                      </div>
-                    </div>
-                    <div className="ac-field">
-                      <label className="ac-label">完整提示词</label>
-                      <textarea
-                        className="ac-textarea is-mono"
-                        value={item.prompt ?? ''}
-                        onChange={(e) =>
-                          setCases((prev) =>
-                            prev.map((c, i) => (i === idx ? { ...c, prompt: e.target.value } : c)),
-                          )
-                        }
-                      />
-                    </div>
-                    <div className="ac-field-row">
-                      <div className="ac-field">
-                        <label className="ac-label">参考图地址列表（每行一张）</label>
-                        <textarea
-                          className="ac-textarea is-mono"
-                          style={{ minHeight: 72 }}
-                          value={item.refImages.join('\n')}
-                          onChange={(e) => {
-                            const imgs = e.target.value
-                              .split(/\r?\n/)
-                              .map((s) => s.trim())
-                              .filter(Boolean)
-                            setCases((prev) =>
-                              prev.map((c, i) => (i === idx ? { ...c, refImages: imgs } : c)),
-                            )
-                          }}
-                          placeholder="每行填入一个图片 URL"
-                        />
-                      </div>
-                      <div className="ac-field">
-                        <label className="ac-label">参考音频地址（可选）</label>
-                        <input
-                          className="ac-input is-mono"
-                          value={item.refAudioUrl ?? ''}
-                          onChange={(e) =>
-                            setCases((prev) =>
-                              prev.map((c, i) => (i === idx ? { ...c, refAudioUrl: e.target.value } : c)),
-                            )
-                          }
-                          placeholder="/voices/xxx.mp3 或 https://..."
-                        />
-                      </div>
-                    </div>
-                  </div>
-                ))
-              )}
-            </>
-          )}
-
-          {tab === 'json' && (
-            <div className="ac-field">
-              <label className="ac-label" htmlFor="ac-ch-json">
-                富媒体与案例结构化 JSON（media / goodExample / badExample / cases）
+          <div className="ac-field ac-editor-field">
+            <div className="ac-editor-label-row">
+              <label className="ac-label" htmlFor="ac-ch-md">
+                详情内容（Markdown · 支持富媒体上传）
               </label>
-              <textarea
-                id="ac-ch-json"
-                className="ac-textarea is-mono"
-                style={{ minHeight: 320 }}
-                value={jsonText}
-                onChange={(e) => setJsonText(e.target.value)}
-              />
+              <span className="ac-editor-hint">
+                使用 <code className="ac-inline-code">## 小节名</code> 自动生成左侧小节目录
+              </span>
             </div>
-          )}
+
+            <div
+              className={`ac-editor-shell ${isDragActive ? 'is-dragging' : ''}`}
+              onDragEnter={handleDragEnter}
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+              data-academy-md-editor
+            >
+              {/* 顶部工具栏：Markdown 快捷格式 + 编辑/分栏/预览切换 */}
+              <div className="ac-editor-toolbar">
+                <div className="ac-editor-tool-group" role="toolbar" aria-label="Markdown 格式工具">
+                  <button
+                    type="button"
+                    className="ac-editor-tool-btn"
+                    title="二级标题 (## )"
+                    aria-label="二级标题"
+                    disabled={Boolean(uploadingInfo)}
+                    onClick={() => applyMarkdownTool('h2')}
+                  >
+                    <Heading2 size={14} aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    className="ac-editor-tool-btn"
+                    title="三级标题 (### )"
+                    aria-label="三级标题"
+                    disabled={Boolean(uploadingInfo)}
+                    onClick={() => applyMarkdownTool('h3')}
+                  >
+                    <Heading3 size={14} aria-hidden />
+                  </button>
+                  <span className="ac-editor-divider" aria-hidden="true" />
+                  <button
+                    type="button"
+                    className="ac-editor-tool-btn"
+                    title="加粗 (**文字**)"
+                    aria-label="加粗"
+                    disabled={Boolean(uploadingInfo)}
+                    onClick={() => applyMarkdownTool('bold')}
+                  >
+                    <Bold size={14} aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    className="ac-editor-tool-btn"
+                    title="斜体 (*文字*)"
+                    aria-label="斜体"
+                    disabled={Boolean(uploadingInfo)}
+                    onClick={() => applyMarkdownTool('italic')}
+                  >
+                    <Italic size={14} aria-hidden />
+                  </button>
+                  <span className="ac-editor-divider" aria-hidden="true" />
+                  <button
+                    type="button"
+                    className="ac-editor-tool-btn"
+                    title="无序列表 (- )"
+                    aria-label="无序列表"
+                    disabled={Boolean(uploadingInfo)}
+                    onClick={() => applyMarkdownTool('ul')}
+                  >
+                    <List size={14} aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    className="ac-editor-tool-btn"
+                    title="有序列表 (1. )"
+                    aria-label="有序列表"
+                    disabled={Boolean(uploadingInfo)}
+                    onClick={() => applyMarkdownTool('ol')}
+                  >
+                    <ListOrdered size={14} aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    className="ac-editor-tool-btn"
+                    title="引用 (> )"
+                    aria-label="引用"
+                    disabled={Boolean(uploadingInfo)}
+                    onClick={() => applyMarkdownTool('quote')}
+                  >
+                    <Quote size={14} aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    className="ac-editor-tool-btn"
+                    title="代码块 (```)"
+                    aria-label="代码块"
+                    disabled={Boolean(uploadingInfo)}
+                    onClick={() => applyMarkdownTool('code')}
+                  >
+                    <Code2 size={14} aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    className="ac-editor-tool-btn"
+                    title="分割线 (---)"
+                    aria-label="分割线"
+                    disabled={Boolean(uploadingInfo)}
+                    onClick={() => applyMarkdownTool('hr')}
+                  >
+                    <Minus size={14} aria-hidden />
+                  </button>
+                </div>
+
+                <div className="ac-editor-mode-tabs" role="tablist" aria-label="编辑与预览视图">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={viewMode === 'edit'}
+                    className={`ac-editor-mode-btn ${viewMode === 'edit' ? 'is-active' : ''}`}
+                    onClick={() => setViewMode('edit')}
+                  >
+                    <PenLine size={12} aria-hidden />
+                    <span>编辑</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={viewMode === 'split'}
+                    className={`ac-editor-mode-btn ${viewMode === 'split' ? 'is-active' : ''}`}
+                    onClick={() => setViewMode('split')}
+                  >
+                    <Columns2 size={12} aria-hidden />
+                    <span>分栏</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={viewMode === 'preview'}
+                    className={`ac-editor-mode-btn ${viewMode === 'preview' ? 'is-active' : ''}`}
+                    onClick={() => setViewMode('preview')}
+                  >
+                    <Eye size={12} aria-hidden />
+                    <span>预览</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* 富媒体一键上传条 */}
+              <div className="ac-editor-upload-bar">
+                <div className="ac-editor-upload-btns">
+                  <button
+                    type="button"
+                    className="ac-editor-upload-btn"
+                    disabled={Boolean(uploadingInfo)}
+                    data-academy-upload-image
+                    onClick={() => {
+                      captureSelection()
+                      imageInputRef.current?.click()
+                    }}
+                  >
+                    <ImageIcon size={13} aria-hidden />
+                    <span>上传图片</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ac-editor-upload-btn"
+                    disabled={Boolean(uploadingInfo)}
+                    data-academy-upload-audio
+                    onClick={() => {
+                      captureSelection()
+                      audioInputRef.current?.click()
+                    }}
+                  >
+                    <Music size={13} aria-hidden />
+                    <span>上传音频</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ac-editor-upload-btn"
+                    disabled={Boolean(uploadingInfo)}
+                    data-academy-upload-video
+                    onClick={() => {
+                      captureSelection()
+                      videoInputRef.current?.click()
+                    }}
+                  >
+                    <Film size={13} aria-hidden />
+                    <span>上传视频</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ac-editor-upload-btn"
+                    disabled={Boolean(uploadingInfo)}
+                    data-academy-upload-file
+                    onClick={() => {
+                      captureSelection()
+                      fileInputRef.current?.click()
+                    }}
+                  >
+                    <Paperclip size={13} aria-hidden />
+                    <span>上传文件</span>
+                  </button>
+                </div>
+
+                <div className="ac-editor-status" role="status" aria-live="polite">
+                  {uploadingInfo ? (
+                    <span className="ac-editor-uploading">
+                      <Loader2 size={13} aria-hidden className="ac-spin" />
+                      <span>{uploadingInfo}</span>
+                    </span>
+                  ) : (
+                    <span className="ac-editor-upload-tip">支持拖拽文件或粘贴图片直接上传</span>
+                  )}
+                </div>
+
+                {/* 隐藏文件选择器 */}
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  hidden
+                  onChange={handleFileInputChange}
+                />
+                <input
+                  ref={audioInputRef}
+                  type="file"
+                  accept="audio/*"
+                  multiple
+                  hidden
+                  onChange={handleFileInputChange}
+                />
+                <input
+                  ref={videoInputRef}
+                  type="file"
+                  accept="video/*"
+                  multiple
+                  hidden
+                  onChange={handleFileInputChange}
+                />
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  hidden
+                  onChange={handleFileInputChange}
+                />
+              </div>
+
+              {/* 编辑 / 分栏 / 实时预览工作区 */}
+              <div className={`ac-editor-workspace is-${viewMode}`}>
+                {viewMode !== 'preview' && (
+                  <div className="ac-editor-pane">
+                    <textarea
+                      ref={textareaRef}
+                      id="ac-ch-md"
+                      className="ac-editor-textarea"
+                      value={contentMd}
+                      onChange={(e) => {
+                        setContentMd(e.target.value)
+                        selectionRef.current = {
+                          start: e.target.selectionStart,
+                          end: e.target.selectionEnd,
+                        }
+                      }}
+                      onSelect={captureSelection}
+                      onKeyUp={captureSelection}
+                      onClick={captureSelection}
+                      onPaste={handleEditorPaste}
+                      placeholder={
+                        '使用 Markdown 撰写课程详情…\n\n## 1.1 小节标题\n正文内容，支持点击上方按钮、拖拽文件或粘贴图片直接插入图片 / 音频 / 视频 / 附件。'
+                      }
+                    />
+                  </div>
+                )}
+
+                {viewMode !== 'edit' && (
+                  <div className="ac-editor-preview" data-academy-md-preview>
+                    {contentMd.trim() ? (
+                      <AcademyMarkdown content={contentMd} onZoomImage={setPreviewLightbox} />
+                    ) : (
+                      <div className="ac-editor-preview-empty">
+                        <span>暂无内容，在左侧输入 Markdown 或上传素材即可实时预览效果</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {isDragActive && (
+                  <div className="ac-editor-drop-overlay" aria-hidden="true">
+                    <Upload size={24} aria-hidden className="ac-icon-accent" />
+                    <span>释放文件即可上传并自动插入到光标位置</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
 
         <div className="ac-modal-foot">
-          <button type="button" className="ac-btn" onClick={onClose} disabled={saving}>
+          <button type="button" className="ac-btn" onClick={onClose} disabled={isBusy}>
             取消
           </button>
-          <button type="submit" className="ac-btn ac-btn-accent" disabled={saving}>
+          <button type="submit" className="ac-btn ac-btn-accent" disabled={isBusy}>
             <Save size={14} aria-hidden />
             <span>{saving ? '保存中…' : '保存章节'}</span>
           </button>
         </div>
       </form>
+
+      {previewLightbox && (
+        <AcademyLightbox image={previewLightbox} onClose={() => setPreviewLightbox(null)} />
+      )}
     </div>
   )
 }

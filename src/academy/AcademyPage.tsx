@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   Clock,
   Edit3,
   GraduationCap,
@@ -39,7 +40,8 @@ import type {
   AdminChapterPayload,
   AdminCoursePayload,
 } from './academyTypes'
-import { AcademyChapterDetail } from './AcademyChapterDetail'
+import { extractChapterSubsections, type AcademySubsectionSummary } from './academyMarkdown'
+import { AcademyChapterDetail, type SectionJumpRequest } from './AcademyChapterDetail'
 import {
   AcademyConfirmDialog,
   ChapterEditorModal,
@@ -81,6 +83,9 @@ export default function AcademyPage({
   const [selectedCourseId, setSelectedCourseId] = useState<string>('')
   const [courseDetail, setCourseDetail] = useState<AcademyCourseDetail | null>(null)
   const [selectedChapterId, setSelectedChapterId] = useState<string>('')
+  const [expandedChapters, setExpandedChapters] = useState<Record<string, boolean>>({})
+  const [activeSectionId, setActiveSectionId] = useState<string | null>(null)
+  const [sectionJumpRequest, setSectionJumpRequest] = useState<SectionJumpRequest | null>(null)
   const [courseMenuOpen, setCourseMenuOpen] = useState(false)
 
   const [loadingCourses, setLoadingCourses] = useState(true)
@@ -132,6 +137,7 @@ export default function AcademyPage({
   // 站内 Toast
   const [toast, setToast] = useState<ToastState | null>(null)
   const toastTimerRef = useRef<number | null>(null)
+  const jumpNonceRef = useRef(0)
   const mainScrollRef = useRef<HTMLDivElement>(null)
   const switcherRef = useRef<HTMLDivElement>(null)
 
@@ -146,6 +152,12 @@ export default function AcademyPage({
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
     }
   }, [])
+
+  // 当前选中大章节变化时，默认将其在左侧目录中展开
+  useEffect(() => {
+    if (!selectedChapterId) return
+    setExpandedChapters((prev) => (prev[selectedChapterId] ? prev : { ...prev, [selectedChapterId]: true }))
+  }, [selectedChapterId])
 
   // 多课程下拉点击外部 / Esc 收起
   useEffect(() => {
@@ -257,6 +269,9 @@ export default function AcademyPage({
       if (courseId === selectedCourseId) return
       setSelectedCourseId(courseId)
       setSelectedChapterId('')
+      setExpandedChapters({})
+      setActiveSectionId(null)
+      setSectionJumpRequest(null)
       setCreationGate(null)
       void loadCourseDetail(courseId)
     },
@@ -265,10 +280,34 @@ export default function AcademyPage({
 
   const handleSelectChapter = useCallback((chapterId: string) => {
     setSelectedChapterId(chapterId)
+    setExpandedChapters((prev) => ({ ...prev, [chapterId]: true }))
+    setActiveSectionId(null)
+    setSectionJumpRequest(null)
     setCreationGate(null)
     if (mainScrollRef.current) {
       mainScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' })
     }
+  }, [])
+
+  const handleToggleChapterExpand = useCallback((chapterId: string, e: React.MouseEvent) => {
+    e.stopPropagation()
+    setExpandedChapters((prev) => ({
+      ...prev,
+      [chapterId]: !prev[chapterId],
+    }))
+  }, [])
+
+  const handleSelectSubsection = useCallback((chapterId: string, sectionId: string) => {
+    setExpandedChapters((prev) => ({ ...prev, [chapterId]: true }))
+    setActiveSectionId(sectionId)
+    setCreationGate(null)
+    jumpNonceRef.current += 1
+    setSectionJumpRequest({
+      chapterId,
+      sectionId,
+      nonce: jumpNonceRef.current,
+    })
+    setSelectedChapterId((prev) => (prev === chapterId ? prev : chapterId))
   }, [])
 
   const chapters = courseDetail?.chapters ?? []
@@ -277,6 +316,15 @@ export default function AcademyPage({
     [chapters, selectedChapterId],
   )
   const currentChapter = currentChapterIndex >= 0 ? chapters[currentChapterIndex] : chapters[0] ?? null
+
+  // 预解析所有大章节下的二级小节目录树，与右侧正文 DOM id 100% 一致
+  const subsectionsByChapterId = useMemo(() => {
+    const map = new Map<string, AcademySubsectionSummary[]>()
+    for (const ch of chapters) {
+      map.set(ch.id, extractChapterSubsections(ch.id, ch.contentMd))
+    }
+    return map
+  }, [chapters])
 
   const enrollment = courseDetail?.enrollment ?? null
   const enrollmentStatus: AcademyEnrollmentStatus = enrollment?.status ?? 'not_enrolled'
@@ -407,12 +455,12 @@ export default function AcademyPage({
       setAdminBusy(true)
       try {
         if (chapterModal.mode === 'create') {
-          const created = await createAdminChapter(payload)
+          const created = await createAdminChapter(courseDetail.id, payload)
           setChapterModal({ open: false, mode: 'create', target: null })
           showToast('ok', `已新增章节「${created.title || payload.title}」`)
           await loadCourseDetail(courseDetail.id, created.id || undefined)
         } else if (chapterModal.target) {
-          await updateAdminChapter(chapterModal.target.id, payload)
+          await updateAdminChapter(courseDetail.id, chapterModal.target.id, payload)
           setChapterModal({ open: false, mode: 'edit', target: null })
           showToast('ok', '章节内容已保存')
           await loadCourseDetail(courseDetail.id, chapterModal.target.id)
@@ -729,7 +777,7 @@ export default function AcademyPage({
         </div>
       ) : (
         <div className="ac-body">
-          {/* 2.1 左侧 272px 章节目录（扁平圆角行 + 等宽序号 + 2.5px 选中条 + 完成圆章） */}
+          {/* 2.1 左侧章节目录树（大章节 + 可展开/收起的二级小节目录） */}
           <aside className="ac-sidebar" aria-label="课程章节目录">
             <div className="ac-sidebar-head">
               <span className="ac-sidebar-title">
@@ -741,7 +789,7 @@ export default function AcademyPage({
               </span>
             </div>
 
-            <div className="ac-sidebar-list" role="navigation" aria-label="章节列表">
+            <div className="ac-sidebar-list" role="navigation" aria-label="章节与小节目录树">
               {chapters.length === 0 ? (
                 <div className="ac-empty-box" style={{ margin: 6 }}>
                   <span>本课程暂无章节</span>
@@ -750,24 +798,80 @@ export default function AcademyPage({
                 chapters.map((ch, idx) => {
                   const active = currentChapter?.id === ch.id
                   const seqNo = String(idx + 1).padStart(2, '0')
+                  const subsections = subsectionsByChapterId.get(ch.id) ?? []
+                  const hasSubsections = subsections.length > 0
+                  const isExpanded = Boolean(expandedChapters[ch.id])
+
                   return (
-                    <button
+                    <div
                       key={ch.id}
-                      type="button"
-                      className={`ac-chapter-item ${active ? 'is-active' : ''} ${ch.completed ? 'is-done' : ''}`}
-                      aria-current={active ? 'true' : undefined}
-                      title={ch.summary ? `${ch.title} — ${ch.summary}` : ch.title}
-                      onClick={() => handleSelectChapter(ch.id)}
+                      className={`ac-chapter-group ${active ? 'is-active' : ''}`}
+                      data-academy-chapter-tree={ch.id}
                     >
-                      <span className="ac-chapter-index">{seqNo}</span>
-                      <span className="ac-chapter-item-title">{ch.title}</span>
-                      <span
-                        className={`ac-chapter-stamp ${ch.completed ? 'is-done' : ''}`}
-                        aria-label={ch.completed ? '已完成' : '未完成'}
+                      <div
+                        className={`ac-chapter-row ${active ? 'is-active' : ''} ${ch.completed ? 'is-done' : ''}`}
                       >
-                        {ch.completed && <Check size={12} strokeWidth={2.5} aria-hidden />}
-                      </span>
-                    </button>
+                        {hasSubsections ? (
+                          <button
+                            type="button"
+                            className={`ac-chapter-toggle ${isExpanded ? 'is-expanded' : ''}`}
+                            aria-expanded={isExpanded}
+                            aria-label={isExpanded ? `收起「${ch.title}」小节目录` : `展开「${ch.title}」小节目录`}
+                            title={isExpanded ? '收起小节' : `展开 ${subsections.length} 个小节`}
+                            data-academy-chapter-toggle={ch.id}
+                            onClick={(e) => handleToggleChapterExpand(ch.id, e)}
+                          >
+                            <ChevronRight size={13} aria-hidden />
+                          </button>
+                        ) : (
+                          <span className="ac-chapter-toggle-spacer" aria-hidden="true" />
+                        )}
+
+                        <button
+                          type="button"
+                          className={`ac-chapter-item ${active ? 'is-active' : ''} ${ch.completed ? 'is-done' : ''}`}
+                          aria-current={active ? 'true' : undefined}
+                          title={ch.summary ? `${ch.title} — ${ch.summary}` : ch.title}
+                          onClick={() => handleSelectChapter(ch.id)}
+                        >
+                          <span className="ac-chapter-index">{seqNo}</span>
+                          <span className="ac-chapter-item-title">{ch.title}</span>
+                          <span
+                            className={`ac-chapter-stamp ${ch.completed ? 'is-done' : ''}`}
+                            aria-label={ch.completed ? '已完成' : '未完成'}
+                          >
+                            {ch.completed && <Check size={12} strokeWidth={2.5} aria-hidden />}
+                          </span>
+                        </button>
+                      </div>
+
+                      {hasSubsections && isExpanded && (
+                        <div
+                          className="ac-sub-tree"
+                          role="group"
+                          aria-label={`${ch.title} 小节目录`}
+                          data-academy-subsection-tree={ch.id}
+                        >
+                          {subsections.map((sub) => {
+                            const isSubActive = active && activeSectionId === sub.id
+                            return (
+                              <button
+                                key={sub.id}
+                                type="button"
+                                className={`ac-sub-item ${isSubActive ? 'is-active' : ''}`}
+                                aria-current={isSubActive ? 'location' : undefined}
+                                title={sub.title}
+                                data-academy-sidebar-sub={sub.id}
+                                onClick={() => handleSelectSubsection(ch.id, sub.id)}
+                              >
+                                <span className="ac-sub-badge ac-mono">{sub.badge}</span>
+                                <span className="ac-sub-label">{sub.shortLabel}</span>
+                              </button>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
                   )
                 })
               )}
@@ -788,7 +892,7 @@ export default function AcademyPage({
             )}
           </aside>
 
-          {/* 2.2 右侧 820px 6 区块阅读流 */}
+          {/* 2.2 右侧阅读流 */}
           <main className="ac-main" ref={mainScrollRef}>
             {loadingDetail && !currentChapter ? (
               <div className="ac-full-state">正在加载章节内容…</div>
@@ -801,6 +905,7 @@ export default function AcademyPage({
                 isLoggedIn={isLoggedIn}
                 isAdmin={isAdmin}
                 completing={completingChapterId === currentChapter.id}
+                sectionJumpRequest={sectionJumpRequest}
                 creationGateMessage={
                   creationGate && creationGate.chapterId === currentChapter.id
                     ? creationGate.message
@@ -919,9 +1024,7 @@ export default function AcademyPage({
             <ChapterEditorModal
               open={chapterModal.open}
               mode={chapterModal.mode}
-              courseId={courseDetail.id}
               initial={chapterModal.target}
-              defaultSortOrder={chapters.length + 1}
               saving={adminBusy}
               onClose={() => setChapterModal({ open: false, mode: 'create', target: null })}
               onSubmit={handleSaveChapter}
