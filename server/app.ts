@@ -214,6 +214,8 @@ import {
 } from './apimart.mjs'
 import { getApimartFetch, getExternalFetch } from './apimart-network.mjs'
 import { ensureBillingInit, handleBillingHttp, initBilling } from './billing/http.mjs'
+// @ts-ignore 学院模块 .mjs
+import { ensureAcademySeeded, handleAcademyHttp } from './academy.mjs'
 import {
   extractSessionToken,
   getSessionFromRequest,
@@ -3662,6 +3664,7 @@ export function createAppHandler({ root }: { root: string }) {
   // 但本地模型调用仍会经过预扣/结算，缺库时会抛「billing DB 未打开」这种不可读的错误。
   try {
     initBilling(root)
+    ensureAcademySeeded()
   } catch (e) {
     console.warn(`[billing] 本机账本初始化失败：${(e as Error)?.message || e}`)
   }
@@ -3776,6 +3779,15 @@ export function createAppHandler({ root }: { root: string }) {
 
         if (url.startsWith('/api/auth/') || url.startsWith('/api/billing/')) {
           if (await handleBillingHttp(req, res, url, readJson, root)) return
+        }
+
+        if (
+          url === '/api/academy' ||
+          url.startsWith('/api/academy/') ||
+          url === '/api/admin/academy' ||
+          url.startsWith('/api/admin/academy/')
+        ) {
+          if (await handleAcademyHttp(req, res, url, readJson, root)) return
         }
 
         if (url === '/api/health') {

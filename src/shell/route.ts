@@ -19,6 +19,8 @@ export type Route =
    * 放进项目视图组就意味着「必须先开一个项目才能管库」，而库本来就跨项目。
    */
   | { kind: 'knowledge' }
+  /** 全局学院与课程学习激励页（会员与管理员均可见） */
+  | { kind: 'academy' }
   /** 全局 Bot 协作工作台（多 Bot 群聊 / 触发器 / 分层记忆） */
   | { kind: 'bots' }
   /** 全局计费费率管理后台（仅 Web 端计费管理员可见） */
@@ -44,6 +46,11 @@ export function hubHash(): string {
 
 export function projectHash(project: string, view: ViewId): string {
   return `#/p/${encodeURIComponent(project)}/${view}`
+}
+
+/** 全局学院页地址 */
+export function academyHash(): string {
+  return '#/academy'
 }
 
 /** 全局知识库页地址 */
@@ -111,6 +118,10 @@ export function parseHash(rawHash: string): Route {
     const next = parseAccountNext(rest)
     return next ? { kind: 'account', next } : { kind: 'account' }
   }
+  // 全局学院页：跨项目免费学习与打卡激励
+  if (rest === 'academy' || rest.startsWith('academy?') || rest.startsWith('academy/')) {
+    return { kind: 'academy' }
+  }
   // 全局知识库页：库跨项目，没有项目也能进
   if (rest === 'knowledge') return { kind: 'knowledge' }
   // 全局 Bot 协作工作台
@@ -134,6 +145,7 @@ export function parseHash(rawHash: string): Route {
   // 账号页、知识库页曾经是项目视图：旧链接必须是「重定向到全局页」，
   // 不能因为 ViewId 里已经没有它而落到「未知视图回落概览」。
   if (rawView === 'account') return { kind: 'account' }
+  if (rawView === 'academy') return { kind: 'academy' }
   if (rawView === 'knowledge') return { kind: 'knowledge' }
   if (rawView === 'bots') return { kind: 'bots' }
   if (rawView === 'billing-admin') return { kind: 'billing-admin' }

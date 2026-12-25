@@ -2,6 +2,7 @@ import {
   Bot,
   Clapperboard,
   FileText,
+  GraduationCap,
   Images,
   LayoutDashboard,
   Library,
@@ -76,7 +77,7 @@ export function getVisibleNavItems(opts: { isAdmin: boolean; hiddenViews?: ViewI
  * 也会让 `isViewId()` 开始认一个没有项目的视图。
  */
 export type GlobalNavItem = {
-  id: 'knowledge' | 'bots' | 'billing-admin'
+  id: 'academy' | 'knowledge' | 'bots' | 'billing-admin'
   label: string
   icon: LucideIcon
   /** 目标 hash，由外壳直接 navigate */
@@ -86,6 +87,7 @@ export type GlobalNavItem = {
 }
 
 export const GLOBAL_NAV_ITEMS: GlobalNavItem[] = [
+  { id: 'academy', label: '学院', icon: GraduationCap, hash: '#/academy' },
   { id: 'bots', label: 'Bot 协作', icon: Bot, hash: '#/bots' },
   { id: 'knowledge', label: '知识库', icon: Library, hash: '#/knowledge' },
 ]

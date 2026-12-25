@@ -134,10 +134,80 @@ CREATE TABLE IF NOT EXISTS price_audit_logs (
 CREATE INDEX IF NOT EXISTS idx_ledger_user ON ledger_entries(user_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_hash ON user_sessions(token_hash);
 CREATE INDEX IF NOT EXISTS idx_price_audit_rule ON price_audit_logs(rule_id, id DESC);
+CREATE TABLE IF NOT EXISTS academy_courses (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  subtitle TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  cover_url TEXT NOT NULL DEFAULT '',
+  reward_credits REAL NOT NULL DEFAULT 1,
+  duration_days INTEGER NOT NULL DEFAULT 30,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  published INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS academy_chapters (
+  id TEXT PRIMARY KEY,
+  course_id TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  content_md TEXT NOT NULL DEFAULT '',
+  prompt_text TEXT NOT NULL DEFAULT '',
+  prompts_json TEXT NOT NULL DEFAULT '[]',
+  media_json TEXT NOT NULL DEFAULT '[]',
+  showcase_media_json TEXT NOT NULL DEFAULT '[]',
+  good_example_json TEXT NOT NULL DEFAULT '{}',
+  bad_example_json TEXT NOT NULL DEFAULT '{}',
+  positive_examples_json TEXT NOT NULL DEFAULT '[]',
+  negative_examples_json TEXT NOT NULL DEFAULT '[]',
+  cases_json TEXT NOT NULL DEFAULT '[]',
+  published INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (course_id) REFERENCES academy_courses(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS academy_enrollments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  course_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'completed', 'expired')),
+  enrolled_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  completed_at TEXT,
+  reward_claimed INTEGER NOT NULL DEFAULT 0,
+  reward_claimed_at TEXT,
+  reward_granted INTEGER NOT NULL DEFAULT 0,
+  reward_granted_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(user_id, course_id),
+  FOREIGN KEY (user_id) REFERENCES users(id),
+  FOREIGN KEY (course_id) REFERENCES academy_courses(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS academy_chapter_progress (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  enrollment_id INTEGER NOT NULL,
+  user_id INTEGER NOT NULL,
+  course_id TEXT NOT NULL,
+  chapter_id TEXT NOT NULL,
+  completed_at TEXT NOT NULL,
+  UNIQUE(user_id, chapter_id),
+  FOREIGN KEY (enrollment_id) REFERENCES academy_enrollments(id) ON DELETE CASCADE,
+  FOREIGN KEY (user_id) REFERENCES users(id),
+  FOREIGN KEY (course_id) REFERENCES academy_courses(id) ON DELETE CASCADE,
+  FOREIGN KEY (chapter_id) REFERENCES academy_chapters(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_academy_chapters_course ON academy_chapters(course_id, sort_order, id);
+CREATE INDEX IF NOT EXISTS idx_academy_enrollments_user ON academy_enrollments(user_id, course_id);
+CREATE INDEX IF NOT EXISTS idx_academy_progress_enrollment ON academy_chapter_progress(enrollment_id, chapter_id);
+CREATE INDEX IF NOT EXISTS idx_academy_progress_user_course ON academy_chapter_progress(user_id, course_id);
 `
 
 let db = null
 let dbFile = ''
+let txnDepth = 0
 
 function ensureColumn(d, table, col, ddl) {
   const cols = d.prepare(`PRAGMA table_info(${table})`).all().map((r) => String(r.name))
@@ -302,6 +372,31 @@ function migrateSchema(d) {
 
   d.exec('CREATE INDEX IF NOT EXISTS idx_ledger_trace ON ledger_entries(user_id, trace_id)')
   d.exec('CREATE INDEX IF NOT EXISTS idx_usage_user_cap ON usage_events(user_id, cap, id DESC)')
+
+  // academy 存量补列（幂等）
+  ensureColumn(d, 'academy_courses', 'subtitle', "subtitle TEXT NOT NULL DEFAULT ''")
+  ensureColumn(d, 'academy_courses', 'reward_credits', 'reward_credits REAL NOT NULL DEFAULT 1')
+  ensureColumn(d, 'academy_courses', 'duration_days', 'duration_days INTEGER NOT NULL DEFAULT 30')
+  ensureColumn(d, 'academy_courses', 'sort_order', 'sort_order INTEGER NOT NULL DEFAULT 0')
+  ensureColumn(d, 'academy_courses', 'published', 'published INTEGER NOT NULL DEFAULT 1')
+
+  ensureColumn(d, 'academy_chapters', 'prompts_json', "prompts_json TEXT NOT NULL DEFAULT '[]'")
+  ensureColumn(d, 'academy_chapters', 'media_json', "media_json TEXT NOT NULL DEFAULT '[]'")
+  ensureColumn(d, 'academy_chapters', 'showcase_media_json', "showcase_media_json TEXT NOT NULL DEFAULT '[]'")
+  ensureColumn(d, 'academy_chapters', 'good_example_json', "good_example_json TEXT NOT NULL DEFAULT '{}'")
+  ensureColumn(d, 'academy_chapters', 'bad_example_json', "bad_example_json TEXT NOT NULL DEFAULT '{}'")
+  ensureColumn(d, 'academy_chapters', 'positive_examples_json', "positive_examples_json TEXT NOT NULL DEFAULT '[]'")
+  ensureColumn(d, 'academy_chapters', 'negative_examples_json', "negative_examples_json TEXT NOT NULL DEFAULT '[]'")
+  ensureColumn(d, 'academy_chapters', 'cases_json', "cases_json TEXT NOT NULL DEFAULT '[]'")
+  ensureColumn(d, 'academy_chapters', 'published', 'published INTEGER NOT NULL DEFAULT 1')
+
+  ensureColumn(d, 'academy_enrollments', 'reward_claimed', 'reward_claimed INTEGER NOT NULL DEFAULT 0')
+  ensureColumn(d, 'academy_enrollments', 'reward_claimed_at', 'reward_claimed_at TEXT')
+  ensureColumn(d, 'academy_enrollments', 'reward_granted', 'reward_granted INTEGER NOT NULL DEFAULT 0')
+  ensureColumn(d, 'academy_enrollments', 'reward_granted_at', 'reward_granted_at TEXT')
+  ensureColumn(d, 'academy_enrollments', 'created_at', "created_at TEXT NOT NULL DEFAULT (datetime('now'))")
+
+  ensureColumn(d, 'academy_chapter_progress', 'course_id', "course_id TEXT NOT NULL DEFAULT ''")
 }
 
 export function billingDbPath(appRoot) {
@@ -386,6 +481,7 @@ export function openBillingDb(appRoot) {
   const target = billingDbPath(appRoot)
   if (db && dbFile === target) return db
   db = null
+  txnDepth = 0
   dbFile = billingDbPath(appRoot)
   fs.mkdirSync(path.dirname(dbFile), { recursive: true })
   db = new DatabaseSync(dbFile)
@@ -408,6 +504,7 @@ export function openBillingDbFile(file) {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const d = new DatabaseSync(file)
   d.exec('PRAGMA journal_mode = WAL;')
+  d.exec('PRAGMA foreign_keys = ON;')
   d.exec(SCHEMA)
   migrateSchema(d)
   const row = d.prepare('SELECT json FROM billing_settings WHERE id = 1').get()
@@ -418,6 +515,7 @@ export function openBillingDbFile(file) {
   }
   db = d
   dbFile = file
+  txnDepth = 0
   return d
 }
 
@@ -435,17 +533,35 @@ export function ensureBillingDb(appRoot) {
   return openBillingDb(appRoot)
 }
 
-/** node:sqlite DatabaseSync 无 .transaction，用手写 IMMEDIATE 事务 */
+/** node:sqlite DatabaseSync 无 .transaction，用手写 IMMEDIATE 事务（支持嵌套 SAVEPOINT 重入） */
 export function withBillingTxn(fn) {
   const d = getBillingDb()
-  d.exec('BEGIN IMMEDIATE')
+  const nested = txnDepth > 0
+  const spName = nested ? `sp_billing_${txnDepth}` : ''
+  if (nested) {
+    d.exec(`SAVEPOINT ${spName}`)
+  } else {
+    d.exec('BEGIN IMMEDIATE')
+  }
+  txnDepth++
   try {
     const out = fn(d)
-    d.exec('COMMIT')
+    txnDepth--
+    if (nested) {
+      d.exec(`RELEASE SAVEPOINT ${spName}`)
+    } else {
+      d.exec('COMMIT')
+    }
     return out
   } catch (e) {
+    txnDepth--
     try {
-      d.exec('ROLLBACK')
+      if (nested) {
+        d.exec(`ROLLBACK TO SAVEPOINT ${spName}`)
+        d.exec(`RELEASE SAVEPOINT ${spName}`)
+      } else {
+        d.exec('ROLLBACK')
+      }
     } catch {
       /* ignore */
     }

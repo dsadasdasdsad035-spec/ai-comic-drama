@@ -35,6 +35,7 @@ import ProjectHub from './shell/ProjectHub'
 import { EPISODE_VIEWS, type ViewId } from './shell/nav'
 import {
   ROUTE_EVENT,
+  academyHash,
   accountHash,
   billingAdminHash,
   clearLastView,
@@ -232,6 +233,7 @@ const LazyUserBillingDrawer = lazy(() =>
 )
 const LazySettings = lazy(() => import('./Settings'))
 const LazyAccountPage = lazy(() => import('./account/AccountPage'))
+const LazyAcademyPage = lazy(() => import('./academy/AcademyPage'))
 const LazyBotWorkspaceView = lazy(() => import('./bots/BotWorkspaceView'))
 const LazyKnowledgeView = lazy(() => import('./knowledge/KnowledgeView'))
 const LazyAssetBoard = lazy(() => import('./AssetBoard'))
@@ -615,6 +617,7 @@ function Shell() {
    */
   const session = useSession()
   const isAdmin = session.isAdmin
+  const [academyRewardTick, setAcademyRewardTick] = useState(0)
   const [billingDrawerOpen, setBillingDrawerOpen] = useState(false)
   const [insufficientModal, setInsufficientModal] = useState<{
     open: boolean
@@ -4795,9 +4798,72 @@ function Shell() {
             onOpenAccount={() => navigate(accountHash())}
             accountEmail={session.user?.email ?? null}
             accountReady={session.status !== 'loading'}
+            onOpenAcademy={() => navigate(academyHash())}
             isAdmin={isAdmin}
             onOpenBillingAdmin={() => navigate(billingAdminHash())}
           />
+        </div>
+      ) : gated.kind === 'academy' ? (
+        <div className="app academy-global" data-academy-global>
+          <header className="topbar">
+            <nav className="crumbs" aria-label="位置">
+              <button type="button" className="crumb crumb-hub" onClick={replaceWithHub} title="返回项目大厅">
+                项目
+              </button>
+              <span className="crumb-sep" aria-hidden>
+                /
+              </span>
+              <span className="crumb crumb-view" aria-current="page">
+                学院
+              </span>
+            </nav>
+            <div className="spacer" />
+            <div className="topbar-tools">
+              {isAdmin && (
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => navigate(billingAdminHash())}
+                  title="打开计费与账单管理后台"
+                >
+                  计费与账单
+                </button>
+              )}
+              <BalanceBadge
+                key={`academy-wallet-${academyRewardTick}`}
+                isLoggedIn={session.status === 'authenticated'}
+                userEmail={session.user?.email}
+                onLogin={() => navigate(accountHash())}
+                onRecharge={() => navigate(accountHash())}
+                onOpenLedger={() => setBillingDrawerOpen(true)}
+              />
+              <ThemeToggle />
+            </div>
+          </header>
+          <div className="app-main">
+            <Suspense fallback={VIEW_FALLBACK}>
+              <LazyAcademyPage
+                isAdmin={isAdmin}
+                isLoggedIn={session.status === 'authenticated'}
+                accountReady={session.status !== 'loading'}
+                onLogin={() => navigate(accountHash())}
+                onGoCreate={() => {
+                  const target = projectName || projects[0]?.name
+                  if (target) openProject(target, 'board')
+                  else replaceWithHub()
+                }}
+                onGoAssets={() => {
+                  const target = projectName || projects[0]?.name
+                  if (target) openProject(target, 'assets')
+                  else replaceWithHub()
+                }}
+                onRewardGranted={() => {
+                  void session.refresh()
+                  setAcademyRewardTick((n) => n + 1)
+                }}
+              />
+            </Suspense>
+          </div>
         </div>
       ) : gated.kind === 'bots' ? (
         <div className="app bot-global" data-bots-global>
@@ -4983,13 +5049,15 @@ function Shell() {
         onReturnHub={replaceWithHub}
         onOpenGlobal={(hash) => navigate(hash)}
         activeGlobal={
-          route.kind === 'knowledge'
-            ? knowledgeHash()
-            : route.kind === 'bots'
-              ? botsHash()
-              : route.kind === 'billing-admin'
-                ? billingAdminHash()
-                : ''
+          route.kind === 'academy'
+            ? academyHash()
+            : route.kind === 'knowledge'
+              ? knowledgeHash()
+              : route.kind === 'bots'
+                ? botsHash()
+                : route.kind === 'billing-admin'
+                  ? billingAdminHash()
+                  : ''
         }
         isAdmin={isAdmin}
         projectSlot={

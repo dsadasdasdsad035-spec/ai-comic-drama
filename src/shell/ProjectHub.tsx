@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react'
-import { LogIn, Receipt, Search, Sparkles, UserRound } from 'lucide-react'
+import { GraduationCap, LogIn, Receipt, Search, Sparkles, UserRound } from 'lucide-react'
 import type { ProjectSummary } from '../api'
 import ProjectMenu from '../project/ProjectMenu'
 import NewProjectDialog from '../project/NewProjectDialog'
@@ -21,6 +21,8 @@ export type ProjectHubProps = {
   accountEmail: string | null
   /** 会话是否已确定；未知时按钮禁用，避免「登录」闪一下就变成邮箱 */
   accountReady: boolean
+  /** 打开学院（课程学习与打卡激励） */
+  onOpenAcademy?: () => void
   /** 管理员标识：仅管理员可见「计费与账单」入口 */
   isAdmin?: boolean
   /** 打开管理员计费与账单后台 */
@@ -43,6 +45,7 @@ export default function ProjectHub({
   onOpenAccount,
   accountEmail,
   accountReady,
+  onOpenAcademy,
   isAdmin = false,
   onOpenBillingAdmin,
 }: ProjectHubProps) {
@@ -106,6 +109,18 @@ export default function ProjectHub({
           onDeleted={onDeleted}
           variant="bar"
         />
+        {onOpenAcademy && (
+          <button
+            type="button"
+            className="hub-account"
+            data-hub-academy
+            onClick={onOpenAcademy}
+            title="进入学院：免费学习 AI 漫剧实战课程并打卡领积分"
+          >
+            <GraduationCap size={14} aria-hidden />
+            <span>学院</span>
+          </button>
+        )}
         {isAdmin && onOpenBillingAdmin && (
           <button
             type="button"

@@ -1,0 +1,964 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  AlertTriangle,
+  BookOpen,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  Edit3,
+  GraduationCap,
+  ListChecks,
+  LogIn,
+  PartyPopper,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+  Trophy,
+  X,
+} from 'lucide-react'
+import {
+  AcademyApiError,
+  completeAcademyChapter,
+  createAdminChapter,
+  createAdminCourse,
+  deleteAdminChapter,
+  deleteAdminCourse,
+  enrollAcademyCourse,
+  getAcademyCourseDetail,
+  listAcademyCourses,
+  updateAdminChapter,
+  updateAdminCourse,
+} from './academyApi'
+import type {
+  AcademyChapter,
+  AcademyCourseDetail,
+  AcademyCourseSummary,
+  AcademyEnrollmentStatus,
+  AdminChapterPayload,
+  AdminCoursePayload,
+} from './academyTypes'
+import { AcademyChapterDetail } from './AcademyChapterDetail'
+import {
+  AcademyConfirmDialog,
+  ChapterEditorModal,
+  CourseEditorModal,
+} from './AcademyAdminModals'
+import './academy.css'
+
+export interface AcademyPageProps {
+  /** 当前用户是否为管理员；非管理员彻底隐藏所有编辑/新增/删除控件 */
+  isAdmin: boolean
+  /** 当前是否已登录云端账号 */
+  isLoggedIn: boolean
+  /** 会话探测是否已完成 */
+  accountReady?: boolean
+  /** 跳转登录页 */
+  onLogin: () => void
+  /** 一键跳转去创作（分镜画布/项目） */
+  onGoCreate: () => void
+  /** 一键跳转去素材库 */
+  onGoAssets: () => void
+  /** 完课奖励发放成功后刷新全局余额 */
+  onRewardGranted?: () => void
+}
+
+interface ToastState {
+  type: 'ok' | 'danger'
+  message: string
+}
+
+export default function AcademyPage({
+  isAdmin,
+  isLoggedIn,
+  accountReady = true,
+  onLogin,
+  onGoCreate,
+  onRewardGranted,
+}: AcademyPageProps) {
+  const [courses, setCourses] = useState<AcademyCourseSummary[]>([])
+  const [selectedCourseId, setSelectedCourseId] = useState<string>('')
+  const [courseDetail, setCourseDetail] = useState<AcademyCourseDetail | null>(null)
+  const [selectedChapterId, setSelectedChapterId] = useState<string>('')
+  const [courseMenuOpen, setCourseMenuOpen] = useState(false)
+
+  const [loadingCourses, setLoadingCourses] = useState(true)
+  const [loadingDetail, setLoadingDetail] = useState(false)
+  const [pageError, setPageError] = useState<string | null>(null)
+
+  const [enrolling, setEnrolling] = useState(false)
+  const [completingChapterId, setCompletingChapterId] = useState<string | null>(null)
+
+  // 400 creation_required 防刷校验引导条（在右侧头部打卡栏下方平滑展开）
+  const [creationGate, setCreationGate] = useState<{ chapterId: string; message: string } | null>(null)
+
+  // 完课领奖祝贺弹窗
+  const [rewardModal, setRewardModal] = useState<{
+    open: boolean
+    credits: number
+    alreadyGranted: boolean
+    courseTitle: string
+  }>({
+    open: false,
+    credits: 1,
+    alreadyGranted: false,
+    courseTitle: '',
+  })
+
+  // 管理员弹窗状态（仅 isAdmin 为真时渲染）
+  const [courseModal, setCourseModal] = useState<{
+    open: boolean
+    mode: 'create' | 'edit'
+    target: AcademyCourseSummary | null
+  }>({ open: false, mode: 'create', target: null })
+
+  const [chapterModal, setChapterModal] = useState<{
+    open: boolean
+    mode: 'create' | 'edit'
+    target: AcademyChapter | null
+  }>({ open: false, mode: 'create', target: null })
+
+  const [confirmDelete, setConfirmDelete] = useState<{
+    open: boolean
+    kind: 'course' | 'chapter'
+    id: string
+    courseId: string
+    title: string
+  } | null>(null)
+
+  const [adminBusy, setAdminBusy] = useState(false)
+
+  // 站内 Toast
+  const [toast, setToast] = useState<ToastState | null>(null)
+  const toastTimerRef = useRef<number | null>(null)
+  const mainScrollRef = useRef<HTMLDivElement>(null)
+  const switcherRef = useRef<HTMLDivElement>(null)
+
+  const showToast = useCallback((type: 'ok' | 'danger', message: string) => {
+    setToast({ type, message })
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3400)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    }
+  }, [])
+
+  // 多课程下拉点击外部 / Esc 收起
+  useEffect(() => {
+    if (!courseMenuOpen) return
+    const onPointerDown = (e: MouseEvent) => {
+      if (switcherRef.current && !switcherRef.current.contains(e.target as Node)) {
+        setCourseMenuOpen(false)
+      }
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCourseMenuOpen(false)
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [courseMenuOpen])
+
+  // 完课祝贺弹窗 Esc 关闭
+  useEffect(() => {
+    if (!rewardModal.open) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setRewardModal((r) => ({ ...r, open: false }))
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [rewardModal.open])
+
+  const loadCourseDetail = useCallback(
+    async (courseId: string, preferredChapterId?: string) => {
+      if (!courseId) {
+        setCourseDetail(null)
+        setSelectedChapterId('')
+        return
+      }
+      setLoadingDetail(true)
+      setPageError(null)
+      try {
+        const detail = await getAcademyCourseDetail(courseId)
+        setCourseDetail(detail)
+        setCourses((prev) =>
+          prev.map((c) =>
+            c.id === detail.id
+              ? {
+                  ...c,
+                  title: detail.title,
+                  description: detail.description,
+                  rewardCredits: detail.rewardCredits,
+                  durationDays: detail.durationDays,
+                  chapterCount: detail.chapterCount,
+                  completedCount: detail.completedCount,
+                  enrollment: detail.enrollment,
+                }
+              : c,
+          ),
+        )
+        setSelectedChapterId((prevSelected) => {
+          const want = preferredChapterId ?? prevSelected
+          if (want && detail.chapters.some((ch) => ch.id === want)) return want
+          return detail.chapters[0]?.id ?? ''
+        })
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '加载课程详情失败'
+        setPageError(msg)
+      } finally {
+        setLoadingDetail(false)
+      }
+    },
+    [],
+  )
+
+  const loadCourses = useCallback(
+    async (preferredCourseId?: string, preferredChapterId?: string) => {
+      setLoadingCourses(true)
+      setPageError(null)
+      try {
+        const list = await listAcademyCourses()
+        setCourses(list)
+        const nextCourseId =
+          (preferredCourseId && list.some((c) => c.id === preferredCourseId) && preferredCourseId) ||
+          list[0]?.id ||
+          ''
+        setSelectedCourseId(nextCourseId)
+        if (nextCourseId) {
+          await loadCourseDetail(nextCourseId, preferredChapterId)
+        } else {
+          setCourseDetail(null)
+          setSelectedChapterId('')
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '加载学院课程列表失败'
+        setPageError(msg)
+      } finally {
+        setLoadingCourses(false)
+      }
+    },
+    [loadCourseDetail],
+  )
+
+  useEffect(() => {
+    void loadCourses()
+  }, [loadCourses])
+
+  const handleSelectCourse = useCallback(
+    (courseId: string) => {
+      setCourseMenuOpen(false)
+      if (courseId === selectedCourseId) return
+      setSelectedCourseId(courseId)
+      setSelectedChapterId('')
+      setCreationGate(null)
+      void loadCourseDetail(courseId)
+    },
+    [selectedCourseId, loadCourseDetail],
+  )
+
+  const handleSelectChapter = useCallback((chapterId: string) => {
+    setSelectedChapterId(chapterId)
+    setCreationGate(null)
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }, [])
+
+  const chapters = courseDetail?.chapters ?? []
+  const currentChapterIndex = useMemo(
+    () => chapters.findIndex((ch) => ch.id === selectedChapterId),
+    [chapters, selectedChapterId],
+  )
+  const currentChapter = currentChapterIndex >= 0 ? chapters[currentChapterIndex] : chapters[0] ?? null
+
+  const enrollment = courseDetail?.enrollment ?? null
+  const enrollmentStatus: AcademyEnrollmentStatus = enrollment?.status ?? 'not_enrolled'
+  const totalChapters = chapters.length
+  const completedCount = chapters.filter((ch) => ch.completed).length
+  const progressPct = totalChapters > 0 ? Math.min(100, Math.round((completedCount / totalChapters) * 100)) : 0
+  const rewardCredits = courseDetail?.rewardCredits ?? 1
+  const durationDays = courseDetail?.durationDays ?? 30
+  const remainingDays = enrollment?.remainingDays ?? null
+  const isUrgentCountdown = remainingDays !== null && remainingDays < 5
+
+  const handleEnroll = useCallback(async () => {
+    if (!courseDetail) return
+    if (!isLoggedIn) {
+      showToast('danger', '请先登录账号，再免费报名学习课程')
+      onLogin()
+      return
+    }
+    setEnrolling(true)
+    try {
+      await enrollAcademyCourse(courseDetail.id)
+      setCreationGate(null)
+      showToast('ok', `报名成功！请在 ${durationDays} 天内学完全部章节，即可获得 ${rewardCredits} 积分奖励`)
+      await loadCourseDetail(courseDetail.id, currentChapter?.id)
+    } catch (err) {
+      if (err instanceof AcademyApiError && err.isAuthRequired) {
+        showToast('danger', '登录态已失效，请重新登录后报名')
+        onLogin()
+      } else {
+        showToast('danger', err instanceof Error ? err.message : '报名失败，请稍后重试')
+      }
+    } finally {
+      setEnrolling(false)
+    }
+  }, [courseDetail, isLoggedIn, durationDays, rewardCredits, currentChapter?.id, loadCourseDetail, onLogin, showToast])
+
+  const handleCompleteChapter = useCallback(
+    async (chapter: AcademyChapter) => {
+      if (!courseDetail) return
+      if (!isLoggedIn) {
+        showToast('danger', '请先登录账号后再打卡完成课程')
+        onLogin()
+        return
+      }
+      setCompletingChapterId(chapter.id)
+      try {
+        const result = await completeAcademyChapter(courseDetail.id, chapter.id)
+        setCreationGate(null)
+        await loadCourseDetail(courseDetail.id, chapter.id)
+        if (result.courseCompleted) {
+          setRewardModal({
+            open: true,
+            credits: result.rewardCredits || rewardCredits,
+            alreadyGranted: !result.rewardGranted,
+            courseTitle: courseDetail.title,
+          })
+          if (result.rewardGranted) {
+            onRewardGranted?.()
+          }
+        } else {
+          showToast('ok', `已完成「${chapter.title}」打卡！`)
+        }
+      } catch (err) {
+        if (err instanceof AcademyApiError) {
+          if (err.isCreationRequired) {
+            setCreationGate({
+              chapterId: chapter.id,
+              message:
+                err.message ||
+                '完成打勾需先在平台真实生成至少 1 张图片或 1 个视频',
+            })
+            return
+          }
+          if (err.isAuthRequired) {
+            showToast('danger', '请先登录后再进行章节打卡')
+            onLogin()
+            return
+          }
+          if (err.isNotEnrolled) {
+            showToast('danger', err.message || '当前未报名或报名已超时，请先点击免费报名')
+            await loadCourseDetail(courseDetail.id, chapter.id)
+            return
+          }
+          showToast('danger', err.message)
+          return
+        }
+        showToast('danger', err instanceof Error ? err.message : '打卡失败，请稍后重试')
+      } finally {
+        setCompletingChapterId(null)
+      }
+    },
+    [courseDetail, isLoggedIn, rewardCredits, loadCourseDetail, onLogin, onRewardGranted, showToast],
+  )
+
+  /* ------------------ 管理员 CRUD 回调 ------------------ */
+
+  const handleSaveCourse = useCallback(
+    async (payload: AdminCoursePayload) => {
+      if (!isAdmin) return
+      setAdminBusy(true)
+      try {
+        if (courseModal.mode === 'create') {
+          const created = await createAdminCourse(payload)
+          setCourseModal({ open: false, mode: 'create', target: null })
+          showToast('ok', `已新建课程「${created.title || payload.title}」`)
+          await loadCourses(created.id || undefined)
+        } else if (courseModal.target) {
+          await updateAdminCourse(courseModal.target.id, payload)
+          setCourseModal({ open: false, mode: 'edit', target: null })
+          showToast('ok', '课程信息已更新')
+          await loadCourses(courseModal.target.id, currentChapter?.id)
+        }
+      } catch (err) {
+        if (err instanceof AcademyApiError && err.isAdminRequired) {
+          showToast('danger', '权限不足：仅管理员可执行课程管理操作')
+        }
+        throw err
+      } finally {
+        setAdminBusy(false)
+      }
+    },
+    [isAdmin, courseModal, currentChapter?.id, loadCourses, showToast],
+  )
+
+  const handleSaveChapter = useCallback(
+    async (payload: AdminChapterPayload) => {
+      if (!isAdmin || !courseDetail) return
+      setAdminBusy(true)
+      try {
+        if (chapterModal.mode === 'create') {
+          const created = await createAdminChapter(payload)
+          setChapterModal({ open: false, mode: 'create', target: null })
+          showToast('ok', `已新增章节「${created.title || payload.title}」`)
+          await loadCourseDetail(courseDetail.id, created.id || undefined)
+        } else if (chapterModal.target) {
+          await updateAdminChapter(chapterModal.target.id, payload)
+          setChapterModal({ open: false, mode: 'edit', target: null })
+          showToast('ok', '章节内容已保存')
+          await loadCourseDetail(courseDetail.id, chapterModal.target.id)
+        }
+      } catch (err) {
+        if (err instanceof AcademyApiError && err.isAdminRequired) {
+          showToast('danger', '权限不足：仅管理员可执行章节管理操作')
+        }
+        throw err
+      } finally {
+        setAdminBusy(false)
+      }
+    },
+    [isAdmin, courseDetail, chapterModal, loadCourseDetail, showToast],
+  )
+
+  const handleConfirmDelete = useCallback(async () => {
+    if (!isAdmin || !confirmDelete) return
+    setAdminBusy(true)
+    try {
+      if (confirmDelete.kind === 'course') {
+        await deleteAdminCourse(confirmDelete.id)
+        setConfirmDelete(null)
+        showToast('ok', `已删除课程「${confirmDelete.title}」`)
+        await loadCourses()
+      } else {
+        await deleteAdminChapter(confirmDelete.courseId, confirmDelete.id)
+        setConfirmDelete(null)
+        showToast('ok', `已删除章节「${confirmDelete.title}」`)
+        await loadCourseDetail(confirmDelete.courseId)
+      }
+    } catch (err) {
+      if (err instanceof AcademyApiError && err.isAdminRequired) {
+        showToast('danger', '权限不足：仅管理员可执行删除操作')
+      } else {
+        showToast('danger', err instanceof Error ? err.message : '删除失败')
+      }
+    } finally {
+      setAdminBusy(false)
+    }
+  }, [isAdmin, confirmDelete, loadCourses, loadCourseDetail, showToast])
+
+  /* ------------------ 渲染 ------------------ */
+
+  return (
+    <div className="ac-root" data-academy-page>
+      {/* 1. 顶部课程激励横幅（Hero Banner：左课程身份 + 右 300px 一体化激励进度卡） */}
+      <section className="ac-hero-wrap" aria-label="学院课程概览与学习激励">
+        {courseDetail ? (
+          <div className="ac-hero-main">
+            {/* 左侧：课程身份区 */}
+            <div className="ac-hero-identity">
+              <div className="ac-hero-eyebrow">
+                <span className="ac-free-badge">0 费用免费学</span>
+                {!courseDetail.published && <span className="ac-pill is-warn">未发布</span>}
+
+                {courses.length >= 2 && (
+                  <div className="ac-course-switcher" ref={switcherRef}>
+                    <button
+                      type="button"
+                      className="ac-course-switch-btn"
+                      aria-haspopup="listbox"
+                      aria-expanded={courseMenuOpen}
+                      aria-label="切换课程"
+                      onClick={() => setCourseMenuOpen((v) => !v)}
+                    >
+                      <span>切换课程</span>
+                      <ChevronDown size={12} aria-hidden />
+                    </button>
+                    {courseMenuOpen && (
+                      <div className="ac-course-menu" role="listbox" aria-label="课程列表">
+                        {courses.map((c) => {
+                          const active = c.id === selectedCourseId
+                          return (
+                            <button
+                              key={c.id}
+                              type="button"
+                              role="option"
+                              aria-selected={active}
+                              className={`ac-course-menu-item ${active ? 'is-active' : ''}`}
+                              onClick={() => handleSelectCourse(c.id)}
+                            >
+                              <span className="ac-course-menu-name">{c.title}</span>
+                              <span className="ac-course-menu-meta">
+                                {!c.published && <span className="ac-pill is-warn">未发布</span>}
+                                {c.chapterCount > 0 && (
+                                  <span>
+                                    {c.completedCount}/{c.chapterCount}
+                                  </span>
+                                )}
+                              </span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {isAdmin && (
+                  <div className="ac-admin-bar" data-academy-admin-toolbar>
+                    <button
+                      type="button"
+                      className="ac-admin-chip-btn"
+                      data-academy-admin-edit-course
+                      onClick={() => setCourseModal({ open: true, mode: 'edit', target: courseDetail })}
+                    >
+                      <Edit3 size={12} aria-hidden />
+                      <span>编辑课程</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="ac-admin-chip-btn"
+                      data-academy-admin-create-course
+                      onClick={() => setCourseModal({ open: true, mode: 'create', target: null })}
+                    >
+                      <Plus size={12} aria-hidden />
+                      <span>新建课程</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="ac-admin-chip-btn is-danger"
+                      data-academy-admin-delete-course
+                      onClick={() =>
+                        setConfirmDelete({
+                          open: true,
+                          kind: 'course',
+                          id: courseDetail.id,
+                          courseId: courseDetail.id,
+                          title: courseDetail.title,
+                        })
+                      }
+                    >
+                      <Trash2 size={12} aria-hidden />
+                      <span>删除课程</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="ac-hero-title-row">
+                <h1 className="ac-hero-title">{courseDetail.title}</h1>
+              </div>
+
+              {courseDetail.description && (
+                <p className="ac-hero-desc">{courseDetail.description}</p>
+              )}
+            </div>
+
+            {/* 右侧：一体化 300px 激励进度卡 */}
+            <div className="ac-incentive-card" data-academy-incentive-card>
+              {enrollmentStatus === 'completed' ? (
+                <>
+                  <div className="ac-incentive-top">
+                    <span className="ac-incentive-label">学习进度</span>
+                    <span className="ac-incentive-ratio" data-academy-progress>
+                      {completedCount} / {totalChapters}
+                    </span>
+                  </div>
+                  <div className="ac-progress-track">
+                    <div className="ac-progress-fill is-complete" style={{ width: '100%' }} />
+                  </div>
+                  <div className="ac-reward-done-badge" data-academy-reward-badge>
+                    <Check size={13} aria-hidden />
+                    <span>
+                      已完课 · +<span className="ac-mono">{rewardCredits}</span> 积分已入账
+                    </span>
+                  </div>
+                </>
+              ) : enrollmentStatus === 'active' ? (
+                <>
+                  <div className="ac-incentive-top">
+                    <span className="ac-incentive-label">学习进度</span>
+                    <span className="ac-incentive-ratio" data-academy-progress>
+                      {completedCount} / {totalChapters}
+                    </span>
+                  </div>
+                  <div className="ac-progress-track">
+                    <div
+                      className={`ac-progress-fill ${progressPct >= 100 ? 'is-complete' : ''}`}
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
+                  <div className="ac-incentive-foot">
+                    <span
+                      className={`ac-countdown ${isUrgentCountdown ? 'is-urgent' : ''}`}
+                      data-academy-countdown
+                    >
+                      <Clock size={12} aria-hidden />
+                      <span>
+                        {remainingDays !== null ? `剩余 ${remainingDays} 天` : `限时 ${durationDays} 天`}
+                      </span>
+                    </span>
+                    <span className="ac-reward-medal" title={`学完全部章节奖励 ${rewardCredits} 积分`}>
+                      <Trophy size={12} aria-hidden />
+                      <span>
+                        +<span className="ac-mono">{rewardCredits}</span> 积分
+                      </span>
+                    </span>
+                  </div>
+                </>
+              ) : enrollmentStatus === 'expired' ? (
+                <>
+                  <div className="ac-expired-strip" role="alert" data-academy-expired-notice>
+                    <AlertTriangle size={14} aria-hidden className="ac-icon-warn" />
+                    <span>
+                      <span className="ac-mono">{durationDays}</span> 天学习期已结束，进度已重置
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="ac-btn ac-btn-primary ac-btn-full"
+                    data-academy-reenroll-btn
+                    disabled={enrolling}
+                    onClick={() => void handleEnroll()}
+                  >
+                    <RotateCcw size={13} aria-hidden />
+                    <span>{enrolling ? '报名中…' : '重新免费报名'}</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div className="ac-incentive-offer">
+                    <Trophy size={14} aria-hidden className="ac-incentive-offer-icon" />
+                    <span>
+                      学完全部 <span className="ac-mono">{totalChapters}</span> 章 · 奖励{' '}
+                      <span className="ac-mono">{rewardCredits}</span> 积分
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="ac-btn ac-btn-primary ac-btn-full"
+                    data-academy-enroll-btn
+                    disabled={enrolling || !accountReady}
+                    onClick={() => void handleEnroll()}
+                  >
+                    <span>{enrolling ? '报名中…' : '免费报名开始学习'}</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        ) : (
+          isAdmin && (
+            <div className="ac-hero-main">
+              <div className="ac-hero-identity">
+                <div className="ac-hero-eyebrow">
+                  <span className="ac-free-badge">0 费用免费学</span>
+                  <div className="ac-admin-bar" data-academy-admin-toolbar>
+                    <button
+                      type="button"
+                      className="ac-admin-chip-btn"
+                      data-academy-admin-create-course
+                      onClick={() => setCourseModal({ open: true, mode: 'create', target: null })}
+                    >
+                      <Plus size={12} aria-hidden />
+                      <span>新建课程</span>
+                    </button>
+                  </div>
+                </div>
+                <h1 className="ac-hero-title">创作学院</h1>
+              </div>
+            </div>
+          )
+        )}
+
+        {/* 未登录游客柔和引导条 */}
+        {accountReady && !isLoggedIn && courseDetail && (
+          <div className="ac-notice is-info" role="status">
+            <div className="ac-notice-left">
+              <LogIn size={14} aria-hidden className="ac-icon-accent" />
+              <span>
+                当前为游客浏览模式：可免费阅读全部课程内容，登录后可 0 费用报名打卡并领取{' '}
+                <strong className="ac-mono">{rewardCredits}</strong> 积分完课奖励。
+              </span>
+            </div>
+            <button type="button" className="ac-btn ac-btn-primary ac-btn-sm" onClick={onLogin}>
+              <LogIn size={13} aria-hidden />
+              <span>前往登录</span>
+            </button>
+          </div>
+        )}
+      </section>
+
+      {/* 2. 主体：加载 / 错误 / 空态 / 左右双栏 */}
+      {loadingCourses ? (
+        <div className="ac-full-state" aria-busy="true">
+          <RefreshCw size={20} aria-hidden className="ac-icon-muted" />
+          <span>正在加载学院课程…</span>
+        </div>
+      ) : pageError && !courseDetail ? (
+        <div className="ac-full-state">
+          <AlertTriangle size={22} aria-hidden className="ac-icon-warn" />
+          <span>{pageError}</span>
+          <button type="button" className="ac-btn" onClick={() => void loadCourses(selectedCourseId)}>
+            <RefreshCw size={14} aria-hidden />
+            <span>重新加载</span>
+          </button>
+        </div>
+      ) : !courseDetail ? (
+        <div className="ac-full-state">
+          <GraduationCap size={26} aria-hidden className="ac-icon-muted" />
+          <span>暂无已发布的学院课程</span>
+          {isAdmin && (
+            <button
+              type="button"
+              className="ac-btn ac-btn-accent"
+              onClick={() => setCourseModal({ open: true, mode: 'create', target: null })}
+            >
+              <Plus size={14} aria-hidden />
+              <span>新建第一门课程</span>
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="ac-body">
+          {/* 2.1 左侧 272px 章节目录（扁平圆角行 + 等宽序号 + 2.5px 选中条 + 完成圆章） */}
+          <aside className="ac-sidebar" aria-label="课程章节目录">
+            <div className="ac-sidebar-head">
+              <span className="ac-sidebar-title">
+                <ListChecks size={15} aria-hidden />
+                <span>章节目录</span>
+              </span>
+              <span className="ac-sidebar-count">
+                {completedCount}/{totalChapters}
+              </span>
+            </div>
+
+            <div className="ac-sidebar-list" role="navigation" aria-label="章节列表">
+              {chapters.length === 0 ? (
+                <div className="ac-empty-box" style={{ margin: 6 }}>
+                  <span>本课程暂无章节</span>
+                </div>
+              ) : (
+                chapters.map((ch, idx) => {
+                  const active = currentChapter?.id === ch.id
+                  const seqNo = String(idx + 1).padStart(2, '0')
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      className={`ac-chapter-item ${active ? 'is-active' : ''} ${ch.completed ? 'is-done' : ''}`}
+                      aria-current={active ? 'true' : undefined}
+                      title={ch.summary ? `${ch.title} — ${ch.summary}` : ch.title}
+                      onClick={() => handleSelectChapter(ch.id)}
+                    >
+                      <span className="ac-chapter-index">{seqNo}</span>
+                      <span className="ac-chapter-item-title">{ch.title}</span>
+                      <span
+                        className={`ac-chapter-stamp ${ch.completed ? 'is-done' : ''}`}
+                        aria-label={ch.completed ? '已完成' : '未完成'}
+                      >
+                        {ch.completed && <Check size={12} strokeWidth={2.5} aria-hidden />}
+                      </span>
+                    </button>
+                  )
+                })
+              )}
+            </div>
+
+            {isAdmin && (
+              <div className="ac-sidebar-foot">
+                <button
+                  type="button"
+                  className="ac-btn ac-btn-accent ac-btn-full"
+                  data-academy-admin-create-chapter
+                  onClick={() => setChapterModal({ open: true, mode: 'create', target: null })}
+                >
+                  <Plus size={14} aria-hidden />
+                  <span>新增章节</span>
+                </button>
+              </div>
+            )}
+          </aside>
+
+          {/* 2.2 右侧 820px 6 区块阅读流 */}
+          <main className="ac-main" ref={mainScrollRef}>
+            {loadingDetail && !currentChapter ? (
+              <div className="ac-full-state">正在加载章节内容…</div>
+            ) : currentChapter ? (
+              <AcademyChapterDetail
+                chapter={currentChapter}
+                chapterIndex={currentChapterIndex >= 0 ? currentChapterIndex : 0}
+                totalChapters={totalChapters}
+                enrollmentStatus={enrollmentStatus}
+                isLoggedIn={isLoggedIn}
+                isAdmin={isAdmin}
+                completing={completingChapterId === currentChapter.id}
+                creationGateMessage={
+                  creationGate && creationGate.chapterId === currentChapter.id
+                    ? creationGate.message
+                    : null
+                }
+                onDismissCreationGate={() => setCreationGate(null)}
+                onGoCreate={onGoCreate}
+                onComplete={(ch) => void handleCompleteChapter(ch)}
+                onPrevChapter={
+                  currentChapterIndex > 0
+                    ? () => handleSelectChapter(chapters[currentChapterIndex - 1].id)
+                    : undefined
+                }
+                onNextChapter={
+                  currentChapterIndex >= 0 && currentChapterIndex < chapters.length - 1
+                    ? () => handleSelectChapter(chapters[currentChapterIndex + 1].id)
+                    : undefined
+                }
+                onEditChapter={
+                  isAdmin
+                    ? (ch) => setChapterModal({ open: true, mode: 'edit', target: ch })
+                    : undefined
+                }
+                onDeleteChapter={
+                  isAdmin
+                    ? (ch) =>
+                        setConfirmDelete({
+                          open: true,
+                          kind: 'chapter',
+                          id: ch.id,
+                          courseId: courseDetail.id,
+                          title: ch.title,
+                        })
+                    : undefined
+                }
+                onNotify={showToast}
+              />
+            ) : (
+              <div className="ac-full-state">
+                <BookOpen size={24} aria-hidden className="ac-icon-muted" />
+                <span>请选择左侧章节开始学习</span>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    className="ac-btn ac-btn-accent"
+                    onClick={() => setChapterModal({ open: true, mode: 'create', target: null })}
+                  >
+                    <Plus size={14} aria-hidden />
+                    <span>添加第一章</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </main>
+        </div>
+      )}
+
+      {/* 完课领奖祝贺弹窗（L3 标准壳体） */}
+      {rewardModal.open && (
+        <div
+          className="ac-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="ac-reward-title"
+          onClick={() => setRewardModal((r) => ({ ...r, open: false }))}
+        >
+          <div className="ac-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="ac-modal-head">
+              <h3 id="ac-reward-title" className="ac-modal-title">
+                <PartyPopper size={17} aria-hidden className="ac-icon-ok" />
+                <span>恭喜学完全部章节！</span>
+              </h3>
+              <button
+                type="button"
+                className="ac-btn ac-btn-ghost ac-btn-sm"
+                onClick={() => setRewardModal((r) => ({ ...r, open: false }))}
+                aria-label="关闭"
+              >
+                <X size={15} aria-hidden />
+              </button>
+            </div>
+            <div className="ac-modal-body">
+              <p className="ac-example-desc">
+                {rewardModal.alreadyGranted
+                  ? `您已完成《${rewardModal.courseTitle}》全部章节！该课程的完课积分奖励已发放过，无需重复领取。`
+                  : `恭喜学完《${rewardModal.courseTitle}》全部章节！系统已自动向您的账户发放 ${rewardModal.credits} 积分奖励，可在顶栏余额与消费明细中查看。`}
+              </p>
+            </div>
+            <div className="ac-modal-foot">
+              <button
+                type="button"
+                className="ac-btn ac-btn-accent"
+                onClick={() => setRewardModal((r) => ({ ...r, open: false }))}
+              >
+                太棒了
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 管理员专属弹窗：普通会员彻底不挂载 */}
+      {isAdmin && (
+        <>
+          <CourseEditorModal
+            open={courseModal.open}
+            mode={courseModal.mode}
+            initial={courseModal.target}
+            defaultSortOrder={courses.length + 1}
+            saving={adminBusy}
+            onClose={() => setCourseModal({ open: false, mode: 'create', target: null })}
+            onSubmit={handleSaveCourse}
+          />
+
+          {courseDetail && (
+            <ChapterEditorModal
+              open={chapterModal.open}
+              mode={chapterModal.mode}
+              courseId={courseDetail.id}
+              initial={chapterModal.target}
+              defaultSortOrder={chapters.length + 1}
+              saving={adminBusy}
+              onClose={() => setChapterModal({ open: false, mode: 'create', target: null })}
+              onSubmit={handleSaveChapter}
+            />
+          )}
+
+          <AcademyConfirmDialog
+            open={Boolean(confirmDelete?.open)}
+            title={confirmDelete?.kind === 'course' ? '确认删除课程' : '确认删除章节'}
+            description={
+              confirmDelete?.kind === 'course'
+                ? `确定要删除课程「${confirmDelete.title}」及其下全部章节吗？此操作不可撤销。`
+                : `确定要删除章节「${confirmDelete?.title ?? ''}」吗？删除后将无法恢复。`
+            }
+            confirmLabel={confirmDelete?.kind === 'course' ? '确认删除课程' : '确认删除章节'}
+            busy={adminBusy}
+            onCancel={() => setConfirmDelete(null)}
+            onConfirm={handleConfirmDelete}
+          />
+        </>
+      )}
+
+      {/* 站内轻量 Toast */}
+      {toast && (
+        <div
+          className={`ac-toast ${toast.type === 'ok' ? 'is-ok' : 'is-danger'}`}
+          role="status"
+          aria-live="polite"
+        >
+          {toast.type === 'ok' ? (
+            <CheckCircle2 size={15} aria-hidden className="ac-icon-ok" />
+          ) : (
+            <AlertTriangle size={15} aria-hidden className="ac-icon-danger" />
+          )}
+          <span>{toast.message}</span>
+        </div>
+      )}
+    </div>
+  )
+}

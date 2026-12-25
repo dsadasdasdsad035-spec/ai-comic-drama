@@ -27,8 +27,8 @@ import path from 'node:path'
 import { URL } from 'node:url'
 import { mediaPath } from './paths.mjs'
 
-/** 需要转给线上服务的账号与钱包接口前缀 */
-const REMOTE_PREFIXES = ['/api/auth/', '/api/billing/']
+/** 需要转给线上服务的账号、钱包与学院接口前缀 */
+const REMOTE_PREFIXES = ['/api/auth/', '/api/billing/', '/api/academy/', '/api/admin/academy/']
 
 /** 会产生积分消费或依赖云端平台 Key 的模型与媒体接口：桌面端统一转给线上中转 */
 export const REMOTE_MODEL_ROUTES = [
