@@ -32,6 +32,7 @@ import {
   LEGACY_DEFAULT_CHAPTER_TITLES,
   LEGACY_V2_TO_V5_CHAPTER_CONTENT_MD,
   LEGACY_V5_DEFAULT_SNAPSHOTS,
+  LEGACY_V6_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   MAX_ACADEMY_UPLOAD_BYTES,
   ensureAcademySeeded,
   normalizeCaseList,
@@ -77,9 +78,9 @@ const EXPECTED_CHAPTER_SUBHEADINGS = {
     '## 6.3 深度动作视频反哺生成',
   ],
   'ch-07-scene-3d-director': [
-    '## 7.1 自建 3D 素材（Sculta / Blender）',
-    '## 7.2 场景布局与人物站位',
-    '## 7.3 导演台机位取景与参考生图 / 生视频',
+    '## 7.1 室内装修素材库选件与复用',
+    '## 7.2 室内空间布局与家具软装摆放',
+    '## 7.3 室内多机位导演台取景与出图参考',
   ],
 }
 
@@ -265,7 +266,7 @@ async function main() {
         { title: '4. 运镜与转场', summary: '景别、推拉摇移运镜、导演转场与特效融合' },
         { title: '5. 剧本创作', summary: '强钩子大纲、搞笑台词与分集分镜拆解' },
         { title: '6. 深度动作参考', summary: '参考视频采集、Depth Anything V2 深度捕捉与动作复现' },
-        { title: '7. 三维导演台', summary: 'Sculta 3D 素材、场景站位布局与机位参考生成' },
+        { title: '7. 三维导演台', summary: '室内装修 3D 素材选件、空间布局搭配与多机位出图参考' },
       ]
       for (let i = 0; i < 7; i++) {
         const ch = defaultChapters[i]
@@ -2003,6 +2004,121 @@ async function main() {
       assert.deepEqual(second.upgradedIds, [])
       const snapAfter = conciseDb.prepare('SELECT id, title, summary, updated_at FROM academy_chapters ORDER BY sort_order').all()
       assert.deepEqual(snapAfter, snapBefore)
+    })
+
+    // 10.9 存量上一代单源第 7 章（v6 旧版默认正文与摘要）自动幂等升级为室内装修实战教程，管理员手改严格受保护
+    await test('存量 v6 单源旧版第 7 章自动幂等升级为室内装修教程，管理员手改正文或摘要绝不被覆盖', async () => {
+      const v6DbPath = path.join(tmpDir, 'v6-ch7-interior', 'billing.sqlite')
+      const v6Db = openBillingDbFile(v6DbPath)
+      const tsOld = '2026-12-24T10:00:00.000Z'
+      const tsPrevUpgrade = '2026-12-25T15:10:00.000Z'
+      const tsAdmin = '2026-12-25T16:30:00.000Z'
+
+      v6Db
+        .prepare(
+          `INSERT INTO academy_courses
+           (id, title, subtitle, description, cover_url, reward_credits, duration_days, sort_order, published, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 1, 30, 1, 1, ?, ?)`,
+        )
+        .run(
+          DEFAULT_ACADEMY_COURSE.id,
+          DEFAULT_ACADEMY_COURSE.title,
+          DEFAULT_ACADEMY_COURSE.subtitle,
+          DEFAULT_ACADEMY_COURSE.description,
+          DEFAULT_ACADEMY_COURSE.cover_url,
+          tsOld,
+          tsPrevUpgrade,
+        )
+
+      const insertRow = v6Db.prepare(
+        `INSERT INTO academy_chapters
+         (id, course_id, sort_order, title, summary, content_md, prompt_text, prompts_json,
+          media_json, showcase_media_json, good_example_json, bad_example_json,
+          positive_examples_json, negative_examples_json, cases_json, published, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, '', '[]', '[]', '[]', 'null', 'null', '[]', '[]', '[]', 1, ?, ?)`,
+      )
+
+      const legacyV6Ch7Md = LEGACY_V6_SINGLE_SOURCE_CHAPTER_CONTENT_MD['ch-07-scene-3d-director']
+      assert.ok(legacyV6Ch7Md && legacyV6Ch7Md.includes('## 7.1 自建 3D 素材'), '必须保留 v6 第 7 章正文指纹')
+
+      for (const ch of DEFAULT_ACADEMY_CHAPTERS) {
+        const isCh7 = ch.id === 'ch-07-scene-3d-director'
+        insertRow.run(
+          ch.id,
+          ch.course_id,
+          ch.sort_order,
+          ch.title,
+          isCh7 ? 'Sculta 3D 素材、场景站位布局与机位参考生成' : ch.summary,
+          isCh7 ? legacyV6Ch7Md : ch.content_md,
+          tsOld,
+          tsPrevUpgrade,
+        )
+      }
+
+      // 首次升级：仅未手改的 v6 第 7 章被自动升级为室内装修教程
+      const first = upgradeLegacyDefaultChapters(v6Db)
+      assert.equal(first.upgradedCount, 1, '存量 v6 未编辑第 7 章应精确触发 1 条升级')
+      assert.deepEqual(first.upgradedIds, ['ch-07-scene-3d-director'])
+
+      const ch7After = v6Db
+        .prepare(
+          `SELECT title, summary, content_md, prompt_text, prompts_json, media_json, showcase_media_json,
+                  good_example_json, bad_example_json, positive_examples_json, negative_examples_json, cases_json
+           FROM academy_chapters WHERE id = ?`,
+        )
+        .get('ch-07-scene-3d-director')
+      const defCh7 = DEFAULT_ACADEMY_CHAPTERS.find((c) => c.id === 'ch-07-scene-3d-director')
+      assert.equal(ch7After.summary, defCh7.summary)
+      assert.equal(ch7After.content_md, defCh7.content_md)
+      assert.deepEqual(extractNumberedH2Headings(ch7After.content_md), EXPECTED_CHAPTER_SUBHEADINGS['ch-07-scene-3d-director'])
+      assert.ok(ch7After.content_md.includes('/academy-media/ch7-1-studio3d-assets.png'))
+      assert.ok(ch7After.content_md.includes('/academy-media/ch7-studio3d.png'))
+      assert.ok(ch7After.content_md.includes('/academy-media/ch7-3-studio3d-camera.png'))
+      assertClearedLegacyDbRow(ch7After, 'v6 升级后 ch-07')
+
+      // 二次升级严格幂等
+      const second = upgradeLegacyDefaultChapters(v6Db)
+      assert.equal(second.upgradedCount, 0, 'v6 第 7 章升级后二次调用必须严格幂等（0 条更新）')
+      assert.deepEqual(second.upgradedIds, [])
+
+      // 管理员手改场景保护：若管理员在 v6 第 7 章正文或摘要做了手工修改，则绝不可被覆盖
+      const v6AdminDbPath = path.join(tmpDir, 'v6-ch7-admin-protected', 'billing.sqlite')
+      const v6AdminDb = openBillingDbFile(v6AdminDbPath)
+      v6AdminDb
+        .prepare(
+          `INSERT INTO academy_courses
+           (id, title, subtitle, description, cover_url, reward_credits, duration_days, sort_order, published, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 1, 30, 1, 1, ?, ?)`,
+        )
+        .run(
+          DEFAULT_ACADEMY_COURSE.id,
+          DEFAULT_ACADEMY_COURSE.title,
+          DEFAULT_ACADEMY_COURSE.subtitle,
+          DEFAULT_ACADEMY_COURSE.description,
+          DEFAULT_ACADEMY_COURSE.cover_url,
+          tsOld,
+          tsAdmin,
+        )
+      const customSummary = '管理员手改第 7 章自定义室内规范'
+      const customMd = `${legacyV6Ch7Md}\n\n## 7.4 管理员自定义室内补充\n- 禁止覆盖`
+      v6AdminDb
+        .prepare(
+          `INSERT INTO academy_chapters
+           (id, course_id, sort_order, title, summary, content_md, prompt_text, prompts_json,
+            media_json, showcase_media_json, good_example_json, bad_example_json,
+            positive_examples_json, negative_examples_json, cases_json, published, created_at, updated_at)
+           VALUES (?, ?, 7, ?, ?, ?, '', '[]', '[]', '[]', 'null', 'null', '[]', '[]', '[]', 1, ?, ?)`,
+        )
+        .run('ch-07-scene-3d-director', DEFAULT_ACADEMY_COURSE_ID, defCh7.title, customSummary, customMd, tsOld, tsAdmin)
+
+      const adminRes = upgradeLegacyDefaultChapters(v6AdminDb)
+      assert.equal(adminRes.upgradedCount, 0, '管理员手改过的第 7 章绝对不得被覆盖')
+      const adminRow = v6AdminDb
+        .prepare('SELECT summary, content_md, updated_at FROM academy_chapters WHERE id = ?')
+        .get('ch-07-scene-3d-director')
+      assert.equal(adminRow.summary, customSummary)
+      assert.equal(adminRow.content_md, customMd)
+      assert.equal(adminRow.updated_at, tsAdmin)
     })
 
     // 11. 静态资源服务验证：/academy-media/* 正确返回 PNG/MP4/MP3、缓存头与 HTTP 206 Range 拖动播放
