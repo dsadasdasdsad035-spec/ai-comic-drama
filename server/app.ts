@@ -29,6 +29,7 @@ import { hotspotStatus, runDtkHotspotSearch, runHotspotSearch } from './hotspot.
 import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
+import zlib from 'node:zlib'
 import { execFile, spawn } from 'node:child_process'
 import { mediaPath, mediaPathFromUrl, resolveMediaRoot, resolveStaticRoot } from './paths.mjs'
 import { routeIdForProvider } from './studio-profile.mjs'
@@ -216,6 +217,8 @@ import { getApimartFetch, getExternalFetch } from './apimart-network.mjs'
 import { ensureBillingInit, handleBillingHttp, initBilling } from './billing/http.mjs'
 // @ts-ignore 学院模块 .mjs
 import { ensureAcademySeeded, handleAcademyHttp } from './academy.mjs'
+// @ts-ignore 复用静态层协商编码与 ETag 匹配工具
+import { matchesIfNoneMatch, pickEncoding } from './static-serve.mjs'
 import { handleDownloadsHttp } from './downloads.mjs'
 import {
   extractSessionToken,
@@ -3821,6 +3824,159 @@ export function runServerShutdownTasks() {
   }
 }
 
+const ACADEMY_JSON_COMPRESS_MIN_BYTES = 512
+
+function appendVaryHeader(res: any, token: string) {
+  const existing = res.getHeader?.('vary')
+  const raw = Array.isArray(existing) ? existing.join(', ') : String(existing || '')
+  const parts = raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  if (!parts.some((p) => p.toLowerCase() === token.toLowerCase())) {
+    parts.push(token)
+    res.setHeader('Vary', parts.join(', '))
+  }
+}
+
+/**
+ * 为 GET /api/academy/*（不含 /api/academy/uploads/* 二进制流）的 200 JSON 响应
+ * 统一附加弱 ETag（基于响应体 SHA-256 前 16 位）、Cache-Control、Vary、
+ * If-None-Match → 304 协商缓存，以及基于 Accept-Encoding 的实时 br / gzip 压缩（> 512B 生效）。
+ */
+async function handleAcademyWithCompressionAndEtag(
+  req: any,
+  res: any,
+  url: string,
+  readJson: (r: any) => Promise<any>,
+  root: string,
+): Promise<boolean> {
+  const method = String(req.method || 'GET').toUpperCase()
+  const enableCacheAndCompress =
+    method === 'GET' &&
+    url.startsWith('/api/academy/') &&
+    !url.startsWith('/api/academy/uploads/')
+
+  if (!enableCacheAndCompress) {
+    return handleAcademyHttp(req, res, url, readJson, root)
+  }
+
+  const origWrite = typeof res.write === 'function' ? res.write.bind(res) : null
+  const origEnd = res.end.bind(res)
+  const chunks: Buffer[] = []
+  let bypassed = false
+
+  const restore = () => {
+    if (origWrite) res.write = origWrite
+    res.end = origEnd
+  }
+
+  const isEligibleJson200 = () => {
+    if (res.headersSent) return false
+    const status = Number(res.statusCode || 200)
+    if (status !== 200) return false
+    const ct = String(res.getHeader?.('content-type') || '').toLowerCase()
+    if (!ct.includes('application/json')) return false
+    if (res.getHeader?.('content-encoding')) return false
+    return true
+  }
+
+  if (origWrite) {
+    res.write = (...args: any[]) => {
+      if (bypassed || !isEligibleJson200()) {
+        bypassed = true
+        if (chunks.length > 0) {
+          for (const prev of chunks.splice(0)) origWrite(prev)
+        }
+        return origWrite(...args)
+      }
+      const [chunk, encoding, cb] = args
+      if (chunk !== undefined && chunk !== null) {
+        chunks.push(
+          Buffer.isBuffer(chunk)
+            ? chunk
+            : Buffer.from(String(chunk), typeof encoding === 'string' ? (encoding as BufferEncoding) : 'utf8'),
+        )
+      }
+      const callback = typeof encoding === 'function' ? encoding : cb
+      if (typeof callback === 'function') callback()
+      return true
+    }
+  }
+
+  res.end = (...args: any[]) => {
+    restore()
+
+    const [chunk, encoding, cb] = args
+    let finalCb: (() => void) | undefined
+    let finalChunk: any = chunk
+    let finalEnc: BufferEncoding = 'utf8'
+    if (typeof chunk === 'function') {
+      finalCb = chunk
+      finalChunk = undefined
+    } else if (typeof encoding === 'function') {
+      finalCb = encoding
+    } else {
+      if (typeof encoding === 'string') finalEnc = encoding as BufferEncoding
+      if (typeof cb === 'function') finalCb = cb
+    }
+
+    if (bypassed || !isEligibleJson200()) {
+      if (origWrite && chunks.length > 0) {
+        for (const prev of chunks.splice(0)) origWrite(prev)
+      }
+      return origEnd(...args)
+    }
+
+    if (finalChunk !== undefined && finalChunk !== null) {
+      chunks.push(Buffer.isBuffer(finalChunk) ? finalChunk : Buffer.from(String(finalChunk), finalEnc))
+    }
+
+    const rawBuf = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks)
+    const digest = crypto.createHash('sha256').update(rawBuf).digest('hex').slice(0, 16)
+    const etag = `W/"${digest}"`
+
+    res.setHeader('ETag', etag)
+    res.setHeader('Cache-Control', 'private, no-cache')
+    appendVaryHeader(res, 'Accept-Encoding')
+
+    if (matchesIfNoneMatch(req.headers?.['if-none-match'], etag)) {
+      res.statusCode = 304
+      res.removeHeader?.('content-type')
+      res.removeHeader?.('content-length')
+      res.removeHeader?.('content-encoding')
+      return finalCb ? origEnd(finalCb) : origEnd()
+    }
+
+    let payload = rawBuf
+    if (rawBuf.length > ACADEMY_JSON_COMPRESS_MIN_BYTES) {
+      const picked = pickEncoding(req.headers?.['accept-encoding'])
+      if (picked === 'br') {
+        payload = zlib.brotliCompressSync(rawBuf, {
+          params: {
+            [zlib.constants.BROTLI_PARAM_QUALITY]: 4,
+            [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT,
+            [zlib.constants.BROTLI_PARAM_SIZE_HINT]: rawBuf.length,
+          },
+        })
+        res.setHeader('Content-Encoding', 'br')
+      } else if (picked === 'gzip') {
+        payload = zlib.gzipSync(rawBuf, { level: 6 })
+        res.setHeader('Content-Encoding', 'gzip')
+      }
+    }
+
+    res.setHeader('Content-Length', String(payload.length))
+    return finalCb ? origEnd(payload, finalCb) : origEnd(payload)
+  }
+
+  try {
+    return await handleAcademyHttp(req, res, url, readJson, root)
+  } finally {
+    restore()
+  }
+}
+
 /**
  * 生成 HTTP 处理器。root 是仓库根（含 projects/ 与 public/）。
  * 注意：appRoot 是模块级变量，语义与原先 configureServer 里的赋值一致；
@@ -3959,7 +4115,7 @@ export function createAppHandler({ root }: { root: string }) {
           url === '/api/admin/academy' ||
           url.startsWith('/api/admin/academy/')
         ) {
-          if (await handleAcademyHttp(req, res, url, readJson, root)) return
+          if (await handleAcademyWithCompressionAndEtag(req, res, url, readJson, root)) return
         }
 
         if (url === '/api/downloads/manifest' || url === '/downloads' || url.startsWith('/downloads/')) {

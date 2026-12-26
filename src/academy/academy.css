@@ -2440,6 +2440,110 @@
 }
 
 /* ==========================================================================
+   2.4 冷启动双栏骨架屏（100% 语义 Token，零硬编码色值，平滑 shimmer）
+   ========================================================================== */
+@keyframes ac-skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.ac-skel-bar,
+.ac-skel-block {
+  display: block;
+  flex-shrink: 0;
+  border-radius: var(--r-sm);
+  background-color: var(--panel);
+  background-image: linear-gradient(
+    90deg,
+    var(--panel) 0%,
+    color-mix(in srgb, var(--panel-2) 45%, var(--line-2)) 50%,
+    var(--panel) 100%
+  );
+  background-size: 200% 100%;
+  animation: ac-skeleton-shimmer 1.6s ease-in-out infinite;
+}
+
+/* 置于 --panel 容器内（如 Hero 横幅）时抬高一层底色，保证暗/亮双主题清晰可辨 */
+.ac-skel-bar.ac-skel-on-panel {
+  background-color: var(--panel-2);
+  background-image: linear-gradient(
+    90deg,
+    var(--panel-2) 0%,
+    color-mix(in srgb, var(--panel-2) 35%, var(--line-2)) 50%,
+    var(--panel-2) 100%
+  );
+}
+
+.ac-skel-pill {
+  border-radius: var(--r-full);
+}
+
+.ac-skel-incentive-card {
+  gap: 10px;
+}
+
+.ac-skel-sidebar-list {
+  gap: 8px;
+}
+
+.ac-skel-chapter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ac-skel-chapter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: var(--r-md);
+}
+
+.ac-skel-sub-tree {
+  gap: 6px;
+}
+
+.ac-skel-sub-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+}
+
+.ac-skel-stack {
+  gap: 10px;
+}
+
+.ac-skel-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+}
+
+.ac-skel-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.ac-skel-media-card {
+  width: 100%;
+  height: 196px;
+  margin-top: 4px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line);
+}
+
+/* ==========================================================================
    3. 全站 L3 标准 Modal 壳体（12px 圆角 / 48px 头 / 56px 底 / 32px 输入框）
    ========================================================================== */
 .ac-modal-backdrop {
@@ -3222,8 +3326,15 @@
 @media (prefers-reduced-motion: reduce) {
   .ac-chapter-stamp.is-done,
   .ac-creation-guide,
-  .ac-spin {
+  .ac-spin,
+  .ac-skel-bar,
+  .ac-skel-block {
     animation: none;
+  }
+
+  .ac-skel-bar,
+  .ac-skel-block {
+    background-image: none;
   }
 
   .ac-btn,

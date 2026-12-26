@@ -55,6 +55,15 @@ import {
   ChapterEditorModal,
   CourseEditorModal,
 } from './AcademyAdminModals'
+import {
+  isSameAcademySnapshot,
+  readCachedAcademyCourseDetail,
+  removeCachedAcademyCourseDetail,
+  resolveInitialAcademySnapshot,
+  writeCachedAcademyCourseDetail,
+  writeCachedAcademyCourses,
+  type InitialAcademySnapshot,
+} from './academyCache'
 import './academy.css'
 
 export interface AcademyPageProps {
@@ -79,6 +88,120 @@ interface ToastState {
   message: string
 }
 
+const SKELETON_SIDEBAR_CHAPTERS = [
+  { id: 'ch-1', width: '78%', expanded: true },
+  { id: 'ch-2', width: '68%', expanded: false },
+  { id: 'ch-3', width: '84%', expanded: false },
+  { id: 'ch-4', width: '62%', expanded: false },
+  { id: 'ch-5', width: '74%', expanded: false },
+  { id: 'ch-6', width: '70%', expanded: false },
+] as const
+
+const SKELETON_SIDEBAR_SUBS = ['72%', '86%', '64%'] as const
+
+const AcademyHeroSkeleton: React.FC = () => (
+  <div className="ac-hero-main ac-skel-hero" aria-hidden="true">
+    <div className="ac-hero-identity">
+      <div className="ac-hero-eyebrow">
+        <span className="ac-skel-bar ac-skel-on-panel ac-skel-pill" style={{ width: 88, height: 22 }} />
+        <span className="ac-skel-bar ac-skel-on-panel ac-skel-pill" style={{ width: 72, height: 22 }} />
+      </div>
+      <div className="ac-skel-bar ac-skel-on-panel" style={{ width: '48%', maxWidth: 320, height: 24 }} />
+      <div className="ac-skel-bar ac-skel-on-panel" style={{ width: '74%', maxWidth: 520, height: 14 }} />
+    </div>
+    <div className="ac-incentive-card ac-skel-incentive-card">
+      <div className="ac-incentive-top">
+        <span className="ac-skel-bar" style={{ width: 64, height: 13 }} />
+        <span className="ac-skel-bar" style={{ width: 44, height: 13 }} />
+      </div>
+      <div className="ac-skel-bar ac-skel-pill" style={{ width: '100%', height: 7 }} />
+      <div className="ac-skel-bar" style={{ width: '100%', height: 32, borderRadius: 'var(--r-md)' }} />
+    </div>
+  </div>
+)
+
+const AcademyDetailSkeleton: React.FC = () => (
+  <div className="ac-detail ac-skel-detail" aria-hidden="true">
+    <div className="ac-chapter-top">
+      <div className="ac-chapter-header">
+        <div className="ac-chapter-header-left ac-skel-stack">
+          <div className="ac-chapter-kicker-row">
+            <span className="ac-skel-bar ac-skel-pill" style={{ width: 58, height: 20 }} />
+            <span className="ac-skel-bar ac-skel-pill" style={{ width: 68, height: 20 }} />
+          </div>
+          <div className="ac-skel-bar" style={{ width: '58%', height: 28 }} />
+          <div className="ac-skel-bar" style={{ width: '82%', height: 15 }} />
+        </div>
+        <div className="ac-chapter-header-actions">
+          <span className="ac-skel-bar" style={{ width: 92, height: 32, borderRadius: 'var(--r-md)' }} />
+          <span className="ac-skel-bar" style={{ width: 118, height: 32, borderRadius: 'var(--r-md)' }} />
+        </div>
+      </div>
+    </div>
+
+    <div className="ac-skel-section">
+      <div className="ac-skel-bar" style={{ width: '38%', height: 20 }} />
+      <div className="ac-skel-lines">
+        <div className="ac-skel-bar" style={{ width: '100%', height: 14 }} />
+        <div className="ac-skel-bar" style={{ width: '94%', height: 14 }} />
+        <div className="ac-skel-bar" style={{ width: '76%', height: 14 }} />
+      </div>
+      <div className="ac-skel-block ac-skel-media-card" />
+    </div>
+
+    <div className="ac-skel-section">
+      <div className="ac-skel-bar" style={{ width: '32%', height: 20 }} />
+      <div className="ac-skel-lines">
+        <div className="ac-skel-bar" style={{ width: '98%', height: 14 }} />
+        <div className="ac-skel-bar" style={{ width: '90%', height: 14 }} />
+        <div className="ac-skel-bar" style={{ width: '68%', height: 14 }} />
+      </div>
+    </div>
+  </div>
+)
+
+const AcademyBodySkeleton: React.FC = () => (
+  <div
+    className="ac-body ac-skel-body"
+    role="status"
+    aria-busy="true"
+    aria-label="正在加载学院课程内容"
+    data-academy-skeleton
+  >
+    <aside className="ac-sidebar" aria-hidden="true">
+      <div className="ac-sidebar-head">
+        <span className="ac-skel-bar" style={{ width: 84, height: 15 }} />
+        <span className="ac-skel-bar ac-skel-pill" style={{ width: 34, height: 14 }} />
+      </div>
+      <div className="ac-sidebar-list ac-skel-sidebar-list">
+        {SKELETON_SIDEBAR_CHAPTERS.map((item) => (
+          <div key={item.id} className="ac-skel-chapter-group">
+            <div className="ac-skel-chapter-row">
+              <span className="ac-skel-bar" style={{ width: 16, height: 16, borderRadius: 'var(--r-sm)' }} />
+              <span className="ac-skel-bar" style={{ width: 22, height: 14 }} />
+              <span className="ac-skel-bar" style={{ width: item.width, height: 14 }} />
+            </div>
+            {item.expanded && (
+              <div className="ac-sub-tree ac-skel-sub-tree">
+                {SKELETON_SIDEBAR_SUBS.map((w, idx) => (
+                  <div key={idx} className="ac-skel-sub-row">
+                    <span className="ac-skel-bar" style={{ width: 24, height: 12 }} />
+                    <span className="ac-skel-bar" style={{ width: w, height: 12 }} />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </aside>
+
+    <main className="ac-main">
+      <AcademyDetailSkeleton />
+    </main>
+  </div>
+)
+
 export default function AcademyPage({
   isAdmin,
   isLoggedIn,
@@ -87,16 +210,47 @@ export default function AcademyPage({
   onGoCreate,
   onRewardGranted,
 }: AcademyPageProps) {
-  const [courses, setCourses] = useState<AcademyCourseSummary[]>([])
-  const [selectedCourseId, setSelectedCourseId] = useState<string>('')
-  const [courseDetail, setCourseDetail] = useState<AcademyCourseDetail | null>(null)
-  const [selectedChapterId, setSelectedChapterId] = useState<string>('')
-  const [expandedChapters, setExpandedChapters] = useState<Record<string, boolean>>({})
-  const [activeSectionId, setActiveSectionId] = useState<string | null>(null)
-  const [sectionJumpRequest, setSectionJumpRequest] = useState<SectionJumpRequest | null>(null)
+  const initialHashRef = useRef<AcademyShareParams | null>(null)
+  if (initialHashRef.current === null) {
+    initialHashRef.current =
+      typeof window !== 'undefined' ? parseAcademyHash(window.location.hash) : {}
+  }
+  const initialSnapshotRef = useRef<InitialAcademySnapshot | null>(null)
+  if (initialSnapshotRef.current === null) {
+    initialSnapshotRef.current = resolveInitialAcademySnapshot(initialHashRef.current)
+  }
+  const initialSnapshot = initialSnapshotRef.current
+
+  const [courses, setCourses] = useState<AcademyCourseSummary[]>(() => initialSnapshot.courses)
+  const [selectedCourseId, setSelectedCourseId] = useState<string>(
+    () => initialSnapshot.selectedCourseId,
+  )
+  const [courseDetail, setCourseDetail] = useState<AcademyCourseDetail | null>(
+    () => initialSnapshot.courseDetail,
+  )
+  const [selectedChapterId, setSelectedChapterId] = useState<string>(
+    () => initialSnapshot.selectedChapterId,
+  )
+  const [expandedChapters, setExpandedChapters] = useState<Record<string, boolean>>(
+    () => initialSnapshot.expandedChapters,
+  )
+  const [activeSectionId, setActiveSectionId] = useState<string | null>(
+    () => initialSnapshot.activeSectionId,
+  )
+  const [sectionJumpRequest, setSectionJumpRequest] = useState<SectionJumpRequest | null>(() =>
+    initialSnapshot.hydratedFromCache &&
+    initialSnapshot.selectedChapterId &&
+    initialSnapshot.activeSectionId
+      ? {
+          chapterId: initialSnapshot.selectedChapterId,
+          sectionId: initialSnapshot.activeSectionId,
+          nonce: 1,
+        }
+      : null,
+  )
   const [courseMenuOpen, setCourseMenuOpen] = useState(false)
 
-  const [loadingCourses, setLoadingCourses] = useState(true)
+  const [loadingCourses, setLoadingCourses] = useState(() => !initialSnapshot.hydratedFromCache)
   const [loadingDetail, setLoadingDetail] = useState(false)
   const [pageError, setPageError] = useState<string | null>(null)
 
@@ -145,7 +299,13 @@ export default function AcademyPage({
   // 站内 Toast
   const [toast, setToast] = useState<ToastState | null>(null)
   const toastTimerRef = useRef<number | null>(null)
-  const jumpNonceRef = useRef(0)
+  const jumpNonceRef = useRef(
+    initialSnapshot.hydratedFromCache &&
+      initialSnapshot.selectedChapterId &&
+      initialSnapshot.activeSectionId
+      ? 1
+      : 0,
+  )
   const loadSeqRef = useRef(0)
   const coursesRef = useRef<AcademyCourseSummary[]>([])
   const courseDetailRef = useRef<AcademyCourseDetail | null>(null)
@@ -211,29 +371,57 @@ export default function AcademyPage({
     targetSection?: string | null
     resetSection?: boolean
     syncHash?: boolean
+    silent?: boolean
+    fromCache?: boolean
     seq?: number
   }
 
   const applyCourseDetailState = useCallback(
     (detail: AcademyCourseDetail, options: Omit<LoadDetailOptions, 'seq'> = {}) => {
-      const { preferredChapterId, targetSection, resetSection = false, syncHash = false } = options
-      setCourseDetail(detail)
-      setCourses((prev) =>
-        prev.map((c) =>
-          c.id === detail.id
-            ? {
-                ...c,
-                title: detail.title,
-                description: detail.description,
-                rewardCredits: detail.rewardCredits,
-                durationDays: detail.durationDays,
-                chapterCount: detail.chapterCount,
-                completedCount: detail.completedCount,
-                enrollment: detail.enrollment,
-              }
-            : c,
-        ),
-      )
+      const {
+        preferredChapterId,
+        targetSection,
+        resetSection = false,
+        syncHash = false,
+        silent = false,
+        fromCache = false,
+      } = options
+
+      if (!fromCache) {
+        writeCachedAcademyCourseDetail(detail)
+      }
+
+      const sameDetail = isSameAcademySnapshot(courseDetailRef.current, detail)
+      if (!sameDetail) {
+        setCourseDetail(detail)
+      }
+
+      setCourses((prev) => {
+        let changed = false
+        const next = prev.map((c) => {
+          if (c.id !== detail.id) return c
+          const updated: AcademyCourseSummary = {
+            ...c,
+            title: detail.title,
+            description: detail.description,
+            rewardCredits: detail.rewardCredits,
+            durationDays: detail.durationDays,
+            chapterCount: detail.chapterCount,
+            completedCount: detail.completedCount,
+            enrollment: detail.enrollment,
+          }
+          if (!isSameAcademySnapshot(c, updated)) {
+            changed = true
+            return updated
+          }
+          return c
+        })
+        if (changed) {
+          if (!fromCache) writeCachedAcademyCourses(next)
+          return next
+        }
+        return prev
+      })
 
       const fallbackChapterId = selectedChapterIdRef.current
       const wantChapterId = preferredChapterId ?? fallbackChapterId
@@ -243,7 +431,21 @@ export default function AcademyPage({
         null
       const nextChapterId = resolvedChapter?.id ?? ''
 
-      setSelectedChapterId(nextChapterId)
+      // 后台静默 SWR 校验时若章节与数据均未变化且无显式小节跳转请求，保持当前阅读态与滚动位置不抖动
+      if (
+        silent &&
+        sameDetail &&
+        nextChapterId === fallbackChapterId &&
+        !targetSection &&
+        !resetSection &&
+        !syncHash
+      ) {
+        return
+      }
+
+      if (nextChapterId !== fallbackChapterId) {
+        setSelectedChapterId(nextChapterId)
+      }
       if (nextChapterId) {
         setExpandedChapters((prev) => (prev[nextChapterId] ? prev : { ...prev, [nextChapterId]: true }))
       }
@@ -305,23 +507,29 @@ export default function AcademyPage({
           : preferredChapterIdOrOptions ?? {}
 
       const seq = options.seq ?? ++loadSeqRef.current
+      const isSilent = Boolean(options.silent)
       if (!courseId) {
         setCourseDetail(null)
         setSelectedChapterId('')
         return
       }
-      setLoadingDetail(true)
-      setPageError(null)
+      if (!isSilent) {
+        setLoadingDetail(true)
+        setPageError(null)
+      }
       try {
         const detail = await getAcademyCourseDetail(courseId)
         if (seq !== loadSeqRef.current) return
         applyCourseDetailState(detail, options)
       } catch (err) {
         if (seq !== loadSeqRef.current) return
+        if (isSilent && courseDetailRef.current) {
+          return
+        }
         const msg = err instanceof Error ? err.message : '加载课程详情失败'
         setPageError(msg)
       } finally {
-        if (seq === loadSeqRef.current) {
+        if (!isSilent && seq === loadSeqRef.current) {
           setLoadingDetail(false)
         }
       }
@@ -335,14 +543,21 @@ export default function AcademyPage({
       preferredChapterId?: string,
       targetSection?: string,
       syncHash = false,
+      silent = false,
     ) => {
       const seq = ++loadSeqRef.current
-      setLoadingCourses(true)
-      setPageError(null)
+      const isSilent = silent && Boolean(courseDetailRef.current)
+      if (!isSilent) {
+        setLoadingCourses(true)
+        setPageError(null)
+      }
       try {
         const list = await listAcademyCourses()
         if (seq !== loadSeqRef.current) return
-        setCourses(list)
+        writeCachedAcademyCourses(list)
+        if (!isSameAcademySnapshot(coursesRef.current, list)) {
+          setCourses(list)
+        }
 
         const matchedCourse = preferredCourseId
           ? list.find((c) => c.id === preferredCourseId)
@@ -358,7 +573,9 @@ export default function AcademyPage({
 
         // 若分享链接只带 chapter（未带 course）且存在多门课程，先查首门课，未命中则顺次检索其余课程
         if (!matchedCourse && preferredChapterId && list.length > 1) {
-          setLoadingDetail(true)
+          if (!isSilent) {
+            setLoadingDetail(true)
+          }
           try {
             let resolvedDetail = await getAcademyCourseDetail(nextCourseId)
             if (seq !== loadSeqRef.current) return
@@ -384,27 +601,33 @@ export default function AcademyPage({
             applyCourseDetailState(resolvedDetail, {
               preferredChapterId,
               targetSection,
-              resetSection: !targetSection,
+              resetSection: !isSilent && !targetSection,
               syncHash,
+              silent: isSilent && courseDetailRef.current?.id === nextCourseId,
             })
           } finally {
-            if (seq === loadSeqRef.current) {
+            if (!isSilent && seq === loadSeqRef.current) {
               setLoadingDetail(false)
             }
           }
           return
         }
 
+        const sameActiveCourse = courseDetailRef.current?.id === nextCourseId
         setSelectedCourseId(nextCourseId)
         await loadCourseDetail(nextCourseId, {
           preferredChapterId,
           targetSection,
-          resetSection: !targetSection,
+          resetSection: !(isSilent && sameActiveCourse) && !targetSection,
           syncHash,
+          silent: isSilent && sameActiveCourse,
           seq,
         })
       } catch (err) {
         if (seq !== loadSeqRef.current) return
+        if (isSilent && courseDetailRef.current) {
+          return
+        }
         const msg = err instanceof Error ? err.message : '加载学院课程列表失败'
         setPageError(msg)
       } finally {
@@ -417,9 +640,23 @@ export default function AcademyPage({
   )
 
   useEffect(() => {
-    const initial =
-      typeof window !== 'undefined' ? parseAcademyHash(window.location.hash) : {}
-    void loadCourses(initial.course, initial.chapter, initial.section, false)
+    const initial = initialHashRef.current ?? {}
+    const snap = initialSnapshotRef.current
+    const warmHit = Boolean(snap?.hydratedFromCache)
+    // 若缓存已命中并精准定位了初始链接目标，后台静默校验不覆写用户可能已切换的章节/小节
+    const hashCourseMatched = !initial.course || snap?.selectedCourseId === initial.course
+    const hashChapterMatched = !initial.chapter || snap?.selectedChapterId === initial.chapter
+    const hashSectionMatched = !initial.section || Boolean(snap?.activeSectionId)
+    const preserveInteractiveState =
+      warmHit && hashCourseMatched && hashChapterMatched && hashSectionMatched
+
+    void loadCourses(
+      initial.course,
+      preserveInteractiveState ? undefined : initial.chapter,
+      preserveInteractiveState ? undefined : initial.section,
+      false,
+      warmHit,
+    )
   }, [loadCourses])
 
   const applyHashNavigation = useCallback(
@@ -562,10 +799,27 @@ export default function AcademyPage({
       setActiveSectionId(null)
       setSectionJumpRequest(null)
       setCreationGate(null)
+
+      const cachedDetail = readCachedAcademyCourseDetail(courseId)
+      if (cachedDetail) {
+        applyCourseDetailState(cachedDetail, {
+          resetSection: true,
+          syncHash: true,
+          fromCache: true,
+        })
+        void loadCourseDetail(courseId, {
+          resetSection: false,
+          syncHash: false,
+          silent: true,
+        })
+        return
+      }
+
+      setCourseDetail(null)
       replaceAcademyHash({ course: courseId })
       void loadCourseDetail(courseId, { resetSection: true, syncHash: true })
     },
-    [selectedCourseId, loadCourseDetail],
+    [selectedCourseId, applyCourseDetailState, loadCourseDetail],
   )
 
   const handleSelectChapter = useCallback((chapterId: string) => {
@@ -804,6 +1058,7 @@ export default function AcademyPage({
     try {
       if (confirmDelete.kind === 'course') {
         await deleteAdminCourse(confirmDelete.id)
+        removeCachedAcademyCourseDetail(confirmDelete.id)
         setConfirmDelete(null)
         showToast('ok', `已删除课程「${confirmDelete.title}」`)
         await loadCourses()
@@ -825,6 +1080,8 @@ export default function AcademyPage({
   }, [isAdmin, confirmDelete, loadCourses, loadCourseDetail, showToast])
 
   /* ------------------ 渲染 ------------------ */
+
+  const showColdSkeleton = (loadingCourses || loadingDetail) && !courseDetail
 
   return (
     <div className="ac-root" data-academy-page>
@@ -1024,6 +1281,8 @@ export default function AcademyPage({
               )}
             </div>
           </div>
+        ) : showColdSkeleton ? (
+          <AcademyHeroSkeleton />
         ) : (
           isAdmin && (
             <div className="ac-hero-main">
@@ -1066,12 +1325,9 @@ export default function AcademyPage({
         )}
       </section>
 
-      {/* 2. 主体：加载 / 错误 / 空态 / 左右双栏 */}
-      {loadingCourses ? (
-        <div className="ac-full-state" aria-busy="true">
-          <RefreshCw size={20} aria-hidden className="ac-icon-muted" />
-          <span>正在加载学院课程…</span>
-        </div>
+      {/* 2. 主体：冷启动双栏骨架屏 / 错误 / 空态 / 左右双栏 */}
+      {showColdSkeleton ? (
+        <AcademyBodySkeleton />
       ) : pageError && !courseDetail ? (
         <div className="ac-full-state">
           <AlertTriangle size={22} aria-hidden className="ac-icon-warn" />
@@ -1216,7 +1472,7 @@ export default function AcademyPage({
           {/* 2.2 右侧阅读流 */}
           <main className="ac-main" ref={mainScrollRef}>
             {loadingDetail && !currentChapter ? (
-              <div className="ac-full-state">正在加载章节内容…</div>
+              <AcademyDetailSkeleton />
             ) : currentChapter ? (
               <AcademyChapterDetail
                 courseId={courseDetail.id}

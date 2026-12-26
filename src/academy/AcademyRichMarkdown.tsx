@@ -3,9 +3,9 @@
  * 同时服务于右侧阅读态正文与管理员编辑弹窗实时预览，确保所见即所得。
  *
  * 原生支持语法：
- * - 图片：`![alt](url)`（支持点击全屏灯箱预览 + onError 兜底）
- * - 音频：`[audio:名](url)`（带标题 `<audio controls preload="metadata" />` + onError 兜底）
- * - 视频：`[video:名](url)`（带标题 `<video controls playsInline preload="metadata" />` + onError 兜底）
+ * - 图片：`![alt](url)`（支持点击全屏灯箱预览 + onError 兜底；默认 loading="lazy" decoding="async"，仅章节首图可 eager）
+ * - 音频：`[audio:名](url)`（带标题 `<audio controls preload="none" />` + onError 兜底）
+ * - 视频：`[video:名](url)`（带标题 `<video controls playsInline preload="none" />` + onError 兜底）
  * - 文件：`[file:名](url)`（带图标、文件名、类型与下载按钮的语义文件卡片）
  * - 常规 Markdown（## / ### / 引用 / 代码块 / 分割线 / 斜体 / 加粗 / 行内代码 / 列表 / GFM 表格）
  */
@@ -134,6 +134,7 @@ export const AcademyLightbox: React.FC<AcademyLightboxProps> = ({ image, onClose
             className="ac-lightbox-img"
             src={image.url}
             alt={image.title || image.caption || '预览图'}
+            decoding="async"
             onError={() => setLoadFailed(true)}
           />
         )}
@@ -206,6 +207,7 @@ interface HastNodeLike {
   }
   properties?: {
     className?: string | string[]
+    dataFirstImage?: string
   }
   children?: HastNodeLike[]
 }
@@ -292,10 +294,16 @@ function paragraphHasBlockMedia(node: HastNodeLike | undefined): boolean {
 interface MarkdownImageBlockProps {
   src: string
   alt?: string
+  loading?: 'eager' | 'lazy'
   onZoomImage?: (img: LightboxImage) => void
 }
 
-const MarkdownImageBlock: React.FC<MarkdownImageBlockProps> = ({ src, alt, onZoomImage }) => {
+const MarkdownImageBlock: React.FC<MarkdownImageBlockProps> = ({
+  src,
+  alt,
+  loading = 'lazy',
+  onZoomImage,
+}) => {
   const [loadFailed, setLoadFailed] = useState(false)
 
   useEffect(() => {
@@ -329,7 +337,8 @@ const MarkdownImageBlock: React.FC<MarkdownImageBlockProps> = ({ src, alt, onZoo
         <img
           src={src}
           alt={caption || '课程配图'}
-          loading="lazy"
+          loading={loading}
+          decoding="async"
           onError={() => setLoadFailed(true)}
         />
         <span className="ac-media-zoom-overlay" aria-hidden="true">
@@ -374,7 +383,7 @@ const MarkdownAudioCard: React.FC<MarkdownAudioCardProps> = ({ title, url }) => 
           className="ac-md-audio-player"
           src={url}
           controls
-          preload="metadata"
+          preload="none"
           onError={() => setLoadFailed(true)}
         />
       )}
@@ -413,7 +422,7 @@ const MarkdownVideoCard: React.FC<MarkdownVideoCardProps> = ({ title, url }) => 
           src={url}
           controls
           playsInline
-          preload="metadata"
+          preload="none"
           onError={() => setLoadFailed(true)}
         />
       )}
@@ -553,12 +562,41 @@ const MarkdownCodeBlock: React.FC<MarkdownCodeBlockProps> = ({
 
 const MARKDOWN_REMARK_PLUGINS = [remarkGfm, remarkBreaks]
 
+/**
+ * 轻量 HAST 插件：精准标记当前 Markdown 片段中的首张 `<img>`，
+ * 确保即使在 React StrictMode 或多次渲染下，也仅对首图启用 `loading="eager"`。
+ */
+function rehypeMarkFirstImage() {
+  return (tree: HastNodeLike) => {
+    let marked = false
+    const visit = (node: HastNodeLike | undefined) => {
+      if (!node || marked) return
+      if (node.type === 'element' && node.tagName === 'img') {
+        node.properties = { ...(node.properties ?? {}), dataFirstImage: 'true' }
+        marked = true
+        return
+      }
+      if (Array.isArray(node.children)) {
+        for (const child of node.children) {
+          if (marked) break
+          visit(child)
+        }
+      }
+    }
+    visit(tree)
+  }
+}
+
+const MARKDOWN_REHYPE_PLUGINS_EAGER = [rehypeMarkFirstImage]
+
 export interface AcademyMarkdownProps {
   content: string
   onZoomImage?: (img: LightboxImage) => void
   onCopiedCode?: (lang: string) => void
   /** 可选：紧跟在首行二级标题（h2）旁的轻量操作区（如「复制小节链接」按钮） */
   h2Action?: React.ReactNode
+  /** 是否允许当前 Markdown 片段的首张正文图片使用 loading="eager"（其余图片恒为 lazy） */
+  eagerFirstImage?: boolean
   className?: string
 }
 
@@ -567,6 +605,7 @@ export const AcademyMarkdown: React.FC<AcademyMarkdownProps> = ({
   onZoomImage,
   onCopiedCode,
   h2Action,
+  eagerFirstImage = false,
   className,
 }) => {
   const components = useMemo<Components>(
@@ -607,9 +646,19 @@ export const AcademyMarkdown: React.FC<AcademyMarkdownProps> = ({
           </MarkdownCodeBlock>
         )
       },
-      img: ({ src, alt }) => (
-        <MarkdownImageBlock src={src || ''} alt={alt} onZoomImage={onZoomImage} />
-      ),
+      img: ({ node, src, alt }) => {
+        const hastNode = node as unknown as HastNodeLike | undefined
+        const isFirst =
+          eagerFirstImage && hastNode?.properties?.dataFirstImage === 'true'
+        return (
+          <MarkdownImageBlock
+            src={src || ''}
+            alt={alt}
+            loading={isFirst ? 'eager' : 'lazy'}
+            onZoomImage={onZoomImage}
+          />
+        )
+      },
       a: ({ href, children, ...props }) => {
         const rawUrl = (href || '').trim()
         const plainText = extractPlainTextFromChildren(children)
@@ -638,12 +687,16 @@ export const AcademyMarkdown: React.FC<AcademyMarkdownProps> = ({
         )
       },
     }),
-    [onZoomImage, onCopiedCode, h2Action],
+    [onZoomImage, onCopiedCode, h2Action, eagerFirstImage],
   )
 
   return (
     <div className={className ? `ac-markdown ${className}` : 'ac-markdown'}>
-      <ReactMarkdown remarkPlugins={MARKDOWN_REMARK_PLUGINS} components={components}>
+      <ReactMarkdown
+        remarkPlugins={MARKDOWN_REMARK_PLUGINS}
+        rehypePlugins={eagerFirstImage ? MARKDOWN_REHYPE_PLUGINS_EAGER : undefined}
+        components={components}
+      >
         {content}
       </ReactMarkdown>
     </div>

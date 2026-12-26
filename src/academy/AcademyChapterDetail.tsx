@@ -34,6 +34,7 @@ import type {
 } from './academyTypes'
 import {
   formatSectionNo,
+  hasMarkdownImage,
   parseChapterContent,
   resolveMediaType,
   type ChapterSubsection,
@@ -189,6 +190,7 @@ const MediaItemView: React.FC<MediaItemViewProps> = ({
         src={item.url}
         alt={altText}
         loading="lazy"
+        decoding="async"
         onError={() => setLoadFailed(true)}
       />
       <span className="ac-media-zoom-overlay" aria-hidden="true">
@@ -205,7 +207,7 @@ const MediaItemView: React.FC<MediaItemViewProps> = ({
       poster={item.poster}
       controls
       playsInline
-      preload="metadata"
+      preload="none"
       onError={() => setLoadFailed(true)}
     />
   ) : (
@@ -217,7 +219,7 @@ const MediaItemView: React.FC<MediaItemViewProps> = ({
       <audio
         src={item.url}
         controls
-        preload="metadata"
+        preload="none"
         onError={() => setLoadFailed(true)}
       />
     </div>
@@ -287,6 +289,7 @@ const CaseRefImageThumb: React.FC<CaseRefImageThumbProps> = ({
         src={url}
         alt={label}
         loading="lazy"
+        decoding="async"
         onError={() => setLoadFailed(true)}
       />
       <span className="ac-ref-thumb-zoom" aria-hidden="true">
@@ -316,7 +319,7 @@ const CaseAudioBox: React.FC<CaseAudioBoxProps> = ({ url }) => {
       <audio
         src={url}
         controls
-        preload="metadata"
+        preload="none"
         onError={() => setLoadFailed(true)}
       />
     </div>
@@ -613,6 +616,7 @@ interface ChapterSubsectionItemProps {
   sectionShareKey: string
   isHighlighted: boolean
   isSingleSourceMarkdown: boolean
+  eagerFirstImage?: boolean
   media: AcademyMediaItem[]
   cases: AcademyShowcaseCase[]
   onZoomImage: (img: LightboxImage) => void
@@ -630,6 +634,7 @@ const ChapterSubsectionItem: React.FC<ChapterSubsectionItemProps> = React.memo(
     sectionShareKey,
     isHighlighted,
     isSingleSourceMarkdown,
+    eagerFirstImage = false,
     media,
     cases,
     onZoomImage,
@@ -667,6 +672,7 @@ const ChapterSubsectionItem: React.FC<ChapterSubsectionItemProps> = React.memo(
           onZoomImage={onZoomImage}
           onCopiedCode={onCopiedCode}
           h2Action={h2Action}
+          eagerFirstImage={eagerFirstImage}
         />
 
         {hasEmbeds && (
@@ -763,6 +769,18 @@ export const AcademyChapterDetail: React.FC<AcademyChapterDetailProps> = ({
     () => parseChapterContent(chapter.id, chapter.contentMd),
     [chapter.id, chapter.contentMd],
   )
+  // 精准定位本章首张正文图片所在分段：仅该分段的首图使用 loading="eager"，其余全部懒加载
+  const firstImageBlockKey = useMemo<string | null>(() => {
+    if (parsedContent.leadMarkdown && hasMarkdownImage(parsedContent.leadMarkdown)) {
+      return '__lead__'
+    }
+    for (const sec of parsedContent.sections) {
+      if (hasMarkdownImage(sec.markdown)) {
+        return sec.id
+      }
+    }
+    return null
+  }, [parsedContent])
   const validMedia = useMemo(
     () => (chapter.media ?? []).filter((item) => Boolean(item?.url?.trim())),
     [chapter.media],
@@ -1142,6 +1160,7 @@ export const AcademyChapterDetail: React.FC<AcademyChapterDetailProps> = ({
                   content={parsedContent.leadMarkdown}
                   onZoomImage={handleOpenLightbox}
                   onCopiedCode={handleCopiedCode}
+                  eagerFirstImage={firstImageBlockKey === '__lead__'}
                 />
               )}
               <div className="ac-md-sections">
@@ -1154,6 +1173,7 @@ export const AcademyChapterDetail: React.FC<AcademyChapterDetailProps> = ({
                     sectionShareKey={getSubsectionShareKey(sec, parsedContent.sections)}
                     isHighlighted={highlightedSectionId === sec.id}
                     isSingleSourceMarkdown={isSingleSourceMarkdown}
+                    eagerFirstImage={firstImageBlockKey === sec.id}
                     media={mediaBySectionId.get(sec.id) ?? []}
                     cases={casesBySectionId.get(sec.id) ?? []}
                     onZoomImage={handleOpenLightbox}
@@ -1170,6 +1190,7 @@ export const AcademyChapterDetail: React.FC<AcademyChapterDetailProps> = ({
               content={chapter.contentMd}
               onZoomImage={handleOpenLightbox}
               onCopiedCode={handleCopiedCode}
+              eagerFirstImage
             />
           )
         ) : (

@@ -212,6 +212,9 @@ export function resolveCacheControl(urlPath, file, isSpaFallback = false) {
   if (isHashedAssetPath(urlPath)) {
     return 'public, max-age=31536000, immutable'
   }
+  if (urlPath.startsWith('/academy-media/')) {
+    return 'public, max-age=604800, stale-while-revalidate=86400'
+  }
   return 'public, max-age=3600'
 }
 
@@ -329,10 +332,11 @@ async function compressBuffer(raw, encoding, file) {
   return gzipAsync(raw, { level: 6 })
 }
 
-function sendUncompressedFile(req, res, file, stat, mime, cacheControl, etag, isHead) {
+function sendUncompressedFile(req, res, file, stat, mime, cacheControl, etag, lastModified, isHead) {
   res.setHeader('Content-Type', mime)
   res.setHeader('Cache-Control', cacheControl)
   res.setHeader('ETag', etag)
+  if (lastModified) res.setHeader('Last-Modified', lastModified)
   res.setHeader('Accept-Ranges', 'bytes')
 
   const range = String(req.headers?.range || '')
@@ -425,16 +429,18 @@ export function createStaticHandler({
     }
 
     const etag = buildWeakEtag(stat, encoding)
+    const lastModified = stat.mtime.toUTCString()
     if (matchesIfNoneMatch(req.headers?.['if-none-match'], etag)) {
       res.statusCode = 304
       res.setHeader('Cache-Control', cacheControl)
       res.setHeader('ETag', etag)
+      res.setHeader('Last-Modified', lastModified)
       res.end()
       return
     }
 
     if (!encoding) {
-      sendUncompressedFile(req, res, file, stat, mime, cacheControl, etag, isHead)
+      sendUncompressedFile(req, res, file, stat, mime, cacheControl, etag, lastModified, isHead)
       return
     }
 
@@ -448,6 +454,7 @@ export function createStaticHandler({
     res.setHeader('Content-Type', mime)
     res.setHeader('Cache-Control', cacheControl)
     res.setHeader('ETag', etag)
+    res.setHeader('Last-Modified', lastModified)
     res.setHeader('Content-Encoding', encoding)
     res.setHeader('Content-Length', String(compressed.length))
     if (isHead) {

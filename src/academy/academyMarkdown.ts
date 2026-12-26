@@ -233,3 +233,41 @@ export function extractChapterSubsections(
     shortLabel: sec.shortLabel,
   }))
 }
+
+/**
+ * 判断一段 Markdown 文本中是否包含有效图片语法 `![alt](url)`（自动跳过围栏代码块与行内代码），
+ * 用于判定当前章节哪一个分段包含首张正文图片，仅对该首图启用 eager 加载。
+ */
+export function hasMarkdownImage(contentMd: string): boolean {
+  const normalized = contentMd.replace(/\r\n?/g, '\n')
+  if (!normalized.includes('![')) return false
+
+  const lines = normalized.split('\n')
+  let fenceChar: '`' | '~' | null = null
+  let fenceLen = 0
+
+  for (const line of lines) {
+    const fenceMatch = line.match(/^[ \t]{0,3}(`{3,}|~{3,})(.*)$/)
+    if (fenceMatch) {
+      const marker = fenceMatch[1]
+      const rest = fenceMatch[2]
+      if (!fenceChar) {
+        fenceChar = marker[0] as '`' | '~'
+        fenceLen = marker.length
+      } else if (marker[0] === fenceChar && marker.length >= fenceLen && rest.trim() === '') {
+        fenceChar = null
+        fenceLen = 0
+      }
+      continue
+    }
+
+    if (fenceChar) continue
+    // 移除行内代码片段，避免代码示例中的 ![alt](url) 误判
+    const withoutInlineCode = line.replace(/`[^`]*`/g, '')
+    if (/!\[[^\]]*\]\([^)\s]+(?:\s+["'][^"']*["'])?\)/.test(withoutInlineCode)) {
+      return true
+    }
+  }
+
+  return false
+}
