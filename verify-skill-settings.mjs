@@ -15,7 +15,7 @@ const PORT = 5322
 const APP = `http://127.0.0.1:${PORT}`
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-settings-'))
 /** 有引用的内置技能：详情里必然出现附件清单 */
-const SKILL_ID = 'short-drama-video-prompts'
+const SKILL_ID = 'hell-grind-ai-cinema-suite'
 let bad = 0
 const check = (name, cond, extra = '') => {
   console.log(`${cond ? '✅' : '❌'} ${name}${extra ? ` | ${extra}` : ''}`)
@@ -83,7 +83,7 @@ try {
 
   await openSettings()
   const count = await page.locator('[data-skill]').count()
-  check('设置页列出已安装技能', count >= 20, String(count))
+  check('设置页列出已安装技能', count >= 10, String(count))
   check('目录含目标技能', (await card().count()) === 1)
 
   await openDetail()
@@ -126,7 +126,7 @@ try {
   const emptyCards = await page.locator('[data-skill]').evaluateAll((els) =>
     els.map((el) => el.getAttribute('data-skill')).filter(Boolean),
   )
-  const noAttachId = emptyCards.find((id) => id === 'novel-characters') || emptyCards[0]
+  const noAttachId = emptyCards.find((id) => id === 'orchestration') || emptyCards[0]
   await page.locator(`[data-skill="${noAttachId}"]`).first().click()
   await page.getByRole('dialog').waitFor({ timeout: 10000 })
   const hint = page.locator('[data-skill-no-attachments]')

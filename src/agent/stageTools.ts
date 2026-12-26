@@ -1375,7 +1375,12 @@ function createReadSkillTool(): ToolDef {
     description:
       '读取已解析的工作台技能：完整 SKILL.md 与 manifest（tools/inputs/契约）。工作台宿主优先用此工具。',
     schema: z.object({
-      id: z.string().min(1).describe('技能 id，例如 character、asset、shotlist、transition-director'),
+      id: z
+        .string()
+        .min(1)
+        .describe(
+          '技能 id，例如 addictive-story-hooks、shot-by-shot-visualization、hell-grind-ai-cinema-suite、whitebox-to-video-pipeline',
+        ),
     }),
     run: async ({ id }) => {
       try {
@@ -1520,7 +1525,7 @@ function createReadSkillTextTool(): ToolDef {
     description:
       '读取任意已安装技能的 SKILL.md 原文（含 SkillHub / Agent 包）。宿主为 agent-pack 时应用此工具读宿主与其它技能。',
     schema: z.object({
-      id: z.string().min(1).describe('技能 id，例如 short-drama、byted-sol-seedance-prompt'),
+      id: z.string().min(1).describe('技能 id，例如 addictive-story-hooks、hell-grind-ai-cinema-suite'),
     }),
     run: async ({ id }) => {
       try {
@@ -1565,8 +1570,8 @@ function createReadSkillFileTool(): ToolDef {
     description:
       '读取技能包内的单个附件文件（references/、scripts/、assets/ 等相对路径）。先用 list_installed_skills 看该技能的 files 清单，再按需读一个文件；路径越界、文件不存在或超过单文件上限都会直接失败并说明原因。',
     schema: z.object({
-      id: z.string().min(1).describe('技能 id，例如 short-drama-video-prompts'),
-      path: z.string().min(1).describe('包内相对路径，例如 references/video-prompt-guide.md'),
+      id: z.string().min(1).describe('技能 id，例如 hell-grind-ai-cinema-suite'),
+      path: z.string().min(1).describe('包内相对路径，例如 references/cinedance-v4-director.md'),
     }),
     run: async ({ id, path }) => {
       try {

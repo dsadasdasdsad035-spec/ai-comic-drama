@@ -59,7 +59,7 @@ export function resolveSkillDir(appRoot, id) {
   const blenderRoot = blenderPluginSkillsDir(appRoot)
   if (blenderRoot) {
     const fromPlugin = path.join(blenderRoot, safe)
-    if (isDir(fromPlugin)) return { dir: fromPlugin, source: 'builtin' }
+    if (isDir(fromPlugin)) return { dir: fromPlugin, source: 'builtin', fromPlugin: true }
   }
   return null
 }
@@ -132,8 +132,9 @@ export function readSkillFile(appRoot, id) {
   const file = resolveInsideDir(hit.dir, 'SKILL.md')
   const st = fs.statSync(file)
   if (!st.isFile()) throw new Error(`技能路径不是文件：${safe}`)
-  if (st.size > MAX_SKILL_BYTES) {
-    throw new Error(`技能文件超过 ${MAX_SKILL_BYTES} 字节：${safe}`)
+  const maxBytes = hit.fromPlugin ? MAX_SKILL_FILE_BYTES : MAX_SKILL_BYTES
+  if (st.size > maxBytes) {
+    throw new Error(`技能文件超过 ${maxBytes} 字节：${safe}`)
   }
   return fs.readFileSync(file, 'utf8')
 }
@@ -201,6 +202,11 @@ export function listSkillAttachments(appRoot, id) {
   if (isDir(installed)) collectFiles(installed, '', seen, SAFE_ATTACHMENT_SKIP)
   const builtin = path.join(skillsDir(appRoot), safe)
   if (isDir(builtin)) collectFiles(builtin, '', seen, SAFE_ATTACHMENT_SKIP)
+  const blenderRoot = blenderPluginSkillsDir(appRoot)
+  if (blenderRoot) {
+    const fromPlugin = path.join(blenderRoot, safe)
+    if (isDir(fromPlugin)) collectFiles(fromPlugin, '', seen, SAFE_ATTACHMENT_SKIP)
+  }
 
   return [...seen.values()].sort((a, b) => a.path.localeCompare(b.path))
 }
@@ -302,6 +308,35 @@ export function listSkillFiles(appRoot) {
     }
   }
   return { skills, errors }
+}
+
+/**
+ * 列出磁盘上真实可用的技能 ID 清单（安装目录 ∪ 内置 skills/ ∪ 插件技能目录）。
+ * 仅收入包含真实 SKILL.md 文件的技能目录，供专家白名单与存量引用对账共用。
+ */
+export function listAvailableSkillIds(appRoot) {
+  const ids = new Set()
+  const pluginSkills = blenderPluginSkillsDir(appRoot)
+  const scanRoots = [installedSkillsDir(appRoot), skillsDir(appRoot)]
+  if (pluginSkills) scanRoots.push(pluginSkills)
+  for (const dir of scanRoots) {
+    let entries = []
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !ID_RE.test(entry.name)) continue
+      const skillFile = path.join(dir, entry.name, 'SKILL.md')
+      try {
+        if (fs.statSync(skillFile).isFile()) ids.add(entry.name)
+      } catch {
+        /* 缺少 SKILL.md 不视为有效技能 */
+      }
+    }
+  }
+  return [...ids].sort()
 }
 
 /** 确保安装根存在（启动时调用一次，避免首次安装与并发读互相等目录） */

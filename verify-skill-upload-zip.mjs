@@ -346,13 +346,13 @@ try {
   )
 
   // 3.3：内置技能不可卸载，且内置文件不受影响
-  const unBuiltin = await api('/api/skill-installs/byted-sol-seedance-prompt', { method: 'DELETE' })
+  const unBuiltin = await api('/api/skill-installs/hell-grind-ai-cinema-suite', { method: 'DELETE' })
   unit(
     '卸载内置技能被拒绝',
     unBuiltin.status === 400 && String(unBuiltin.json?.message || '').includes('内置'),
     unBuiltin.json?.message,
   )
-  unit('内置文件未受影响', fs.existsSync(path.join(ROOT, 'skills', 'byted-sol-seedance-prompt', 'SKILL.md')))
+  unit('内置文件未受影响', fs.existsSync(path.join(ROOT, 'skills', 'hell-grind-ai-cinema-suite', 'SKILL.md')))
 
   // 3.4：meta 记录目录、文件数、字节数、来源代次
   const metaRow = (list2.json?.skills || []).find((s) => s.id === HUB_SLUG)

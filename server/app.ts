@@ -352,7 +352,7 @@ import {
   listAdapters as listIngestAdapters,
 } from './ingest.mjs'
 // @ts-ignore 宿主 .mjs
-import { createCustomExpert, deleteCustomExpert, deriveBotFromTemplate, getExpert, listAllExperts, listBuiltinExperts, mergeCustomExperts, saveCustomExperts, serveBuiltinExpertIcon, updateCustomExpert } from './experts.mjs'
+import { createCustomExpert, deleteCustomExpert, deriveBotFromTemplate, getExpert, listAllExperts, listBuiltinExperts, mergeCustomExperts, reconcileStoredExpertSkillRefs, saveCustomExperts, serveBuiltinExpertIcon, updateCustomExpert } from './experts.mjs'
 // @ts-ignore 宿主 .mjs
 import { getSessionBotId, setSessionBotId } from './bot-sessions.mjs'
 // @ts-ignore 宿主 .mjs
@@ -3779,6 +3779,16 @@ export function runServerStartupTasks(root: string) {
     ensureInstalledSkillsDir(root)
   } catch {
     /* 只读环境忽略；安装时会给出可读错误 */
+  }
+  try {
+    // 幂等清理存量专家配置中已删/不存在的技能死链，并确保内置专家对齐最新默认技能
+    reconcileStoredExpertSkillRefs({
+      appRoot: root,
+      removeAllMissing: true,
+      log: (line: string) => console.log(line),
+    })
+  } catch {
+    /* 专家技能引用对账失败不阻塞启动 */
   }
   try {
     void bootstrapFeishuWsBridges().catch((err: any) => {

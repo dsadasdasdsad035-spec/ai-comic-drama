@@ -76,11 +76,11 @@ await check('soul 占位符编译为静态文案且不残留 {{', async () => {
     id: 'demo',
     name: '演示',
     soul,
-    skillIds: ['short-drama'],
+    skillIds: ['addictive-story-hooks'],
   })
-  assert.equal(out, '你是「演示」，项目「当前项目」，技能 short-drama，其它 ')
+  assert.equal(out, '你是「演示」，项目「当前项目」，技能 addictive-story-hooks，其它 ')
   const preset = compileExpertPreset({
-    expert: { id: 'demo', name: '演示', soul, skillIds: ['short-drama'], toolIds: [] },
+    expert: { id: 'demo', name: '演示', soul, skillIds: ['addictive-story-hooks'], toolIds: [] },
     registeredNames,
   })
   const persona = preset.plugins.find((p) => p.name === '@deepseek-ai/dsh-persona')
@@ -162,9 +162,9 @@ await check('不在 toolIds 的工具不会进白名单', async () => {
 })
 
 await check('技能白名单：普通列表只留真实存在的 id', async () => {
-  const r = resolveSkillWhitelist(['short-drama', 'ghost-skill'], ['short-drama', 'other'])
+  const r = resolveSkillWhitelist(['addictive-story-hooks', 'ghost-skill'], ['addictive-story-hooks', 'other'])
   assert.equal(r.wildcard, false)
-  assert.deepEqual(r.ids, ['short-drama'])
+  assert.deepEqual(r.ids, ['addictive-story-hooks'])
 })
 
 await check('技能白名单：* 视为全部', async () => {
@@ -185,13 +185,13 @@ await check('resolveExpertSkillAllowlist 与专家 skillIds 同源', async () =>
       name: '有限测',
       description: '',
       soul: '测',
-      skillIds: ['short-drama', 'short-drama-write'],
+      skillIds: ['addictive-story-hooks', 'shot-by-shot-visualization'],
       toolIds: ['read_source'],
     },
   ])
   const c = resolveExpertSkillAllowlist('finite-test', ROOT)
   assert.equal(c.wildcard, false)
-  assert.deepEqual([...c.ids].sort(), ['short-drama', 'short-drama-write'].sort())
+  assert.deepEqual([...c.ids].sort(), ['addictive-story-hooks', 'shot-by-shot-visualization'].sort())
   const available = new Set(listSkillFiles(ROOT).skills.map((s) => s.id))
   assert.ok(c.ids.every((id) => available.has(id)))
 })
@@ -209,7 +209,7 @@ await check('通配 * 编译进 preset 技能闸门（展开 ids）', async () =
 await check('per-expert 技能根只挂白名单内的技能', async () => {
   const info = syncExpertSkillRoot({
     dshHome: TMP,
-    expert: { id: 'root-test', skillIds: ['short-drama', 'short-drama-write'] },
+    expert: { id: 'root-test', skillIds: ['addictive-story-hooks', 'shot-by-shot-visualization'] },
     root: ROOT,
   })
   const entries = fs.readdirSync(info.dir)
@@ -268,13 +268,13 @@ await check('会话按 preset id 查到专家显示名', async () => {
 
 await check('内置 id 写入被拒绝', async () => {
   const builtinId = listAllExperts().find((e) => e.source === 'builtin').id
-  assert.throws(() => saveCustomExperts([{ id: builtinId, name: 'x', soul: 'y' }]), /不能覆盖内置专家/)
-  assert.throws(() => mergeCustomExperts([{ id: builtinId, name: 'x', soul: 'y' }]), /不能覆盖内置专家/)
+  assert.throws(() => saveCustomExperts([{ id: builtinId, name: 'x', soul: 'y' }]), /不能覆盖内置(专家|模板)/)
+  assert.throws(() => mergeCustomExperts([{ id: builtinId, name: 'x', soul: 'y' }]), /不能覆盖内置(专家|模板)/)
 })
 
 await check('自定义专家保存后再次读取仍在', async () => {
   const id = 'custom-persist-test'
-  saveCustomExperts([{ id, name: '持久化测试', soul: '你是测试专家。', skillIds: ['short-drama'], toolIds: ['read_source'] }])
+  saveCustomExperts([{ id, name: '持久化测试', soul: '你是测试专家。', skillIds: ['addictive-story-hooks'], toolIds: ['read_source'] }])
   const again = listAllExperts().find((e) => e.id === id)
   assert.ok(again, '自定义专家读不回来')
   assert.equal(again.soul, '你是测试专家。')
@@ -309,7 +309,7 @@ await check('专家包往返：新结构导入后 persona 与技能都在', asyn
     name: '往返测试',
     description: '往返',
     soul: '你是往返测试专家。',
-    skillIds: ['short-drama'],
+    skillIds: ['addictive-story-hooks'],
     toolIds: ['read_source', 'submit_shots'],
   }
   const [back] = expertsFromZipBuffer(expertToZipBuffer(source))
@@ -328,14 +328,14 @@ await check('旧格式包（persona 字段 + skills/tools 键）可导入', asyn
         id: 'legacy-expert',
         name: '旧包专家',
         persona: '你是从旧包导入的专家。',
-        skills: ['short-drama'],
+        skills: ['addictive-story-hooks'],
         tools: ['read_source'],
       }),
     ),
   })
   const [row] = expertsFromZipBuffer(Buffer.from(legacy))
   assert.equal(row.soul, '你是从旧包导入的专家。')
-  assert.deepEqual(row.skillIds, ['short-drama'])
+  assert.deepEqual(row.skillIds, ['addictive-story-hooks'])
   assert.deepEqual(row.toolIds, ['read_source'])
 })
 

@@ -120,14 +120,14 @@ await check('技能可读：正文与子文件都能取到', async () => {
   const list = skills.body.details?.skills
   assert.ok(Array.isArray(list) && list.length > 0, '技能清单为空')
   assert.ok(
-    list.some((s) => s.id === 'short-drama'),
-    `技能清单里没有 short-drama：${list.map((s) => s.id).join(',')}`,
+    list.some((s) => s.id === 'addictive-story-hooks'),
+    `技能清单里没有 addictive-story-hooks：${list.map((s) => s.id).join(',')}`,
   )
 
-  const text = await bridge('read_skill_text', { id: 'short-drama' })
+  const text = await bridge('read_skill_text', { id: 'addictive-story-hooks' })
   assert.equal(text.status, 200)
   const summary = JSON.stringify(text.body)
-  assert.match(summary, /短剧创作路由/, '读到的不是 short-drama 正文')
+  assert.match(summary, /addictive-story-hooks/, '读到的不是 addictive-story-hooks 正文')
 })
 
 await check('破坏性工具在桥层面仍是「问一次」而不是直接执行', async () => {

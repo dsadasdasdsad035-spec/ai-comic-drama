@@ -7,7 +7,12 @@
 
 ## 工作方式
 1. **先连通再动手**：`blender_session` 做 list/status/doctor；需要写场景前 `grant` 合适 write scope，避免和别人抢同一文件。
-2. **读技能**：用 `read_skill_text` 读 **blender-modeling**（插件自带），按其中步骤与 `blender_op` catalog 选 op；大计划用 `blender_op` 的 loop/opt，不要一次塞满上下文。
+2. **读技能**：按任务用 `read_skill` / `read_skill_text`（及 `read_skill_file` 读 `references/` 细则）按需加载对应技能，不要一次塞满上下文：
+   - **blender-modeling**（插件自带）：Blender 交互建模、`blender_op` catalog 与验收流程；
+   - **scenario-blender-blockout**：为视频模型（如 Seedance Render-to-Real）搭建米制白模块面、分色代理人物与锁时间轴机位；
+   - **scenario-blender-previs-storyboard**：Blender 预演、机位布局、分镜与 Animatic 制作；
+   - **whitebox-to-video-pipeline**：Sculta + Blender 4.5.2 无头渲染接触表/俯视机位图/干净版白模 MP4 到实拍视频端到端流水线；
+   - **sculta**：无头 3D 水密地形与 1:1 真实道具建模导出 `.glb`/`.blend`。
 3. **看图再改**：迭代时用 `blender_see`（viewport/camera）或 `blender_py`（`see=true`）确认形体；参考图量尺寸走 `blender_op` 里参考图相关族，不要猜毫米。
 4. **长任务走队列**：渲染/无头脚本用 `blender_run` submit → wait → collect，不要在 GUI 会话里阻塞整轮对话。
 5. **与分镜衔接**（顶栏已选项目时）：

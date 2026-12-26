@@ -8,13 +8,88 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { getSetting, setSetting } from './db.mjs'
+import { getSetting, listSkillInstalls, setSetting } from './db.mjs'
 import { statePath } from './paths.mjs'
+import { listAvailableSkillIds, skillsDir } from './skills.mjs'
 
 const ID_RE = /^[a-z][a-z0-9-]{0,47}$/
 const BUILTIN_ICON_NAMES = ['icon.svg', 'icon.png', 'icon.webp', 'icon.jpg', 'icon.jpeg']
 /** 迁移完成标记：搬迁只做一次 */
 const MIGRATED_KEY = 'creativeExpertsMigrated'
+
+/**
+ * 已知已下线/删除的旧内置技能 ID 集合：
+ * 用于存量专家配置对账与迁移时精准清除悬空死链，不误伤用户自建或有效安装的技能。
+ */
+export const DEPRECATED_BUILTIN_SKILL_IDS = new Set([
+  'byted-sol-seedance-prompt',
+  'short-drama',
+  'short-drama-assets',
+  'short-drama-breakdown',
+  'short-drama-develop',
+  'short-drama-edit',
+  'short-drama-image-prompts',
+  'short-drama-novel-analyze',
+  'short-drama-produce',
+  'short-drama-review',
+  'short-drama-storyboard',
+  'short-drama-video-prompts',
+  'short-drama-write',
+  'seedance-prompt-render',
+  'seedance-prompt-refine',
+  'shotlist-intake',
+  'transition-director',
+  'script',
+  'shotlist',
+  'joins',
+])
+
+function collectRealAvailableSkillIds(appRoot = process.cwd()) {
+  const available = new Set(listAvailableSkillIds(appRoot))
+  try {
+    for (const inst of listSkillInstalls() || []) {
+      const id = String(inst?.id || '').trim()
+      if (id) available.add(id)
+    }
+  } catch {
+    /* DB 未打开时只看磁盘真实技能清单 */
+  }
+  return available
+}
+
+/**
+ * 清理技能 ID 列表中的无效/已删引用（保持去重与原有顺序，恒保留 `*` 与所有真实存在的技能）。
+ * - `onlyDeprecated: false`（默认）：移除所有不在 `availableIds` 中的技能 ID；
+ * - `onlyDeprecated: true`：仅移除属于 `DEPRECATED_BUILTIN_SKILL_IDS` 且不在 `availableIds` 中的技能 ID。
+ */
+export function pruneStaleSkillIds(skillIds, availableIds, { onlyDeprecated = false } = {}) {
+  const availableSet = availableIds instanceof Set
+    ? availableIds
+    : new Set((Array.isArray(availableIds) ? availableIds : []).map((s) => String(s || '').trim()).filter(Boolean))
+  const raw = Array.isArray(skillIds) ? skillIds : []
+  const next = []
+  const removed = []
+  const seen = new Set()
+  for (const item of raw) {
+    const id = String(item || '').trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    if (id === '*' || availableSet.has(id)) {
+      next.push(id)
+      continue
+    }
+    if (onlyDeprecated && !DEPRECATED_BUILTIN_SKILL_IDS.has(id)) {
+      next.push(id)
+      continue
+    }
+    removed.push(id)
+  }
+  const changed =
+    removed.length > 0 ||
+    next.length !== raw.length ||
+    next.some((v, idx) => String(raw[idx] || '').trim() !== v)
+  return { skillIds: next, removed, changed }
+}
 
 /** 自定义专家根：宿主配置目录下的 experts/ */
 function customExpertsDir() {
@@ -108,42 +183,141 @@ function readBuiltinExpert(dir, id) {
   }
 }
 
-export function listBuiltinExperts() {
-  const root = repoExpertsDir()
+export function listBuiltinExperts(appRoot = process.cwd()) {
+  const root = path.join(appRoot, 'experts')
   if (!fs.existsSync(root)) return []
+  const hasSkillsRoot = fs.existsSync(skillsDir(appRoot))
+  const available = hasSkillsRoot ? collectRealAvailableSkillIds(appRoot) : null
   const out = []
   for (const ent of fs.readdirSync(root, { withFileTypes: true })) {
     if (!ent.isDirectory()) continue
     if (!ID_RE.test(ent.name)) continue
     const row = readBuiltinExpert(path.join(root, ent.name), ent.name)
-    if (row) out.push(row)
+    if (!row) continue
+    if (available) {
+      const pruned = pruneStaleSkillIds(row.skillIds, available, { onlyDeprecated: false })
+      row.skillIds = pruned.skillIds
+    }
+    out.push(row)
   }
   return out.sort((a, b) => a.name.localeCompare(b.name, 'zh'))
 }
 
-export function getBuiltinExpert(id) {
+export function getBuiltinExpert(id, appRoot = process.cwd()) {
   const safe = safeExpertId(id)
-  const row = readBuiltinExpert(path.join(repoExpertsDir(), safe), safe)
+  const row = readBuiltinExpert(path.join(appRoot, 'experts', safe), safe)
   if (!row) throw new Error(`内置专家「${safe}」不存在`)
+  if (fs.existsSync(skillsDir(appRoot))) {
+    const pruned = pruneStaleSkillIds(row.skillIds, collectRealAvailableSkillIds(appRoot), { onlyDeprecated: false })
+    row.skillIds = pruned.skillIds
+  }
   return row
 }
 
+/**
+ * 幂等对账存量专家的技能引用：
+ * 1. 清理 `<stateRoot>/dsh/experts/<builtinId>/` 下历史残留的内置专家 `manifest.json`/`soul.md` 副本（不碰 `skills/` 软链目录），
+ *    确保存量内置专家严格对齐最新默认技能；
+ * 2. 清理存量自定义专家 `manifest.json` 中已删除/无效的技能引用，同时完整保留自定义 Bot 本体及用户手工勾选的全部有效技能（含 `*` 与已安装技能）。
+ * 3. 无变化时不写盘，重复执行严格幂等。
+ */
+export function reconcileStoredExpertSkillRefs({
+  appRoot = process.cwd(),
+  removeAllMissing = false,
+  log = () => {},
+} = {}) {
+  const root = customExpertsDir()
+  const builtinIds = new Set(listBuiltinExperts(appRoot).map((b) => b.id))
+  const available = collectRealAvailableSkillIds(appRoot)
+  const cleanedBuiltins = []
+  const updatedExperts = []
+
+  let entries = []
+  try {
+    entries = fs.readdirSync(root, { withFileTypes: true })
+  } catch {
+    return { changed: false, cleanedBuiltins, updatedExperts, availableCount: available.size }
+  }
+
+  for (const entry of entries) {
+    if (!entry.isDirectory() || RESERVED_DIRS.has(entry.name)) continue
+    const id = entry.name
+    if (!ID_RE.test(id)) continue
+    const dir = path.join(root, id)
+
+    if (builtinIds.has(id)) {
+      // 内置专家权威来源是仓库 experts/<id>/：若状态目录误留旧 manifest.json / soul.md 副本则清除（保留 skills/ 软链目录）
+      let removedAny = false
+      for (const staleFile of ['manifest.json', 'soul.md']) {
+        const full = path.join(dir, staleFile)
+        if (fs.existsSync(full)) {
+          fs.rmSync(full, { force: true })
+          removedAny = true
+        }
+      }
+      if (removedAny) {
+        cleanedBuiltins.push(id)
+        log(`[experts] 已清理内置专家「${id}」的过期本地覆盖，恢复对齐最新默认技能`)
+      }
+      continue
+    }
+
+    const manifestPath = path.join(dir, 'manifest.json')
+    if (!fs.existsSync(manifestPath)) continue
+    let manifest
+    try {
+      manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
+    } catch {
+      continue
+    }
+    if (!manifest || typeof manifest !== 'object') continue
+    const rawSkillIds = Array.isArray(manifest.skillIds)
+      ? manifest.skillIds
+      : Array.isArray(manifest.skills)
+        ? manifest.skills
+        : []
+    const pruned = pruneStaleSkillIds(rawSkillIds, available, { onlyDeprecated: !removeAllMissing })
+    if (!pruned.changed && !('skills' in manifest)) continue
+    const nextManifest = { ...manifest, skillIds: pruned.skillIds }
+    delete nextManifest.skills
+    const nextText = `${JSON.stringify(nextManifest, null, 2)}\n`
+    const prevText = fs.readFileSync(manifestPath, 'utf8')
+    if (prevText !== nextText) {
+      fs.writeFileSync(manifestPath, nextText, 'utf8')
+      updatedExperts.push({ id, removed: pruned.removed, skillIds: pruned.skillIds })
+      if (pruned.removed.length > 0) {
+        log(`[experts] 已从自定义 Bot「${id}」清理无效技能引用：${pruned.removed.join('、')}`)
+      }
+    }
+  }
+
+  return {
+    changed: cleanedBuiltins.length > 0 || updatedExperts.length > 0,
+    cleanedBuiltins,
+    updatedExperts,
+    availableCount: available.size,
+  }
+}
+
 /** 把旧设置里的自定义专家搬到宿主配置目录；只做一次，失败不阻断读取 */
-function migrateLegacyCustomExperts(log = () => {}) {
+function migrateLegacyCustomExperts(log = () => {}, appRoot = process.cwd()) {
   try {
     if (getSetting(MIGRATED_KEY)) return
     const legacy = getSetting('creativeExperts')
     if (Array.isArray(legacy) && legacy.length) {
-      const builtinIds = new Set(listBuiltinExperts().map((b) => b.id))
+      const builtinIds = new Set(listBuiltinExperts(appRoot).map((b) => b.id))
+      const available = collectRealAvailableSkillIds(appRoot)
       for (const row of legacy) {
         if (!row || typeof row !== 'object') continue
         const id = String(row.id || '').trim()
         if (!ID_RE.test(id) || builtinIds.has(id)) continue
+        const rawSkillIds = Array.isArray(row.skillIds ?? row.skills) ? (row.skillIds ?? row.skills) : []
+        const pruned = pruneStaleSkillIds(rawSkillIds, available, { onlyDeprecated: true })
         writeExpertFiles({
           id,
           name: row.name,
           description: row.description,
-          skillIds: row.skillIds,
+          skillIds: pruned.skillIds,
           toolIds: row.toolIds,
           soul: row.soul,
         })

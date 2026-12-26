@@ -209,7 +209,7 @@ await check('9.2 新建窄口专家后，preset 只放行它声明的工具与�
             name: '窄口专家',
             description: '只允许读分镜与读技能',
             soul: '你只做分镜只读核对。',
-            skillIds: ['short-drama'],
+            skillIds: ['addictive-story-hooks'],
             toolIds: ['read_shots', 'read_skill_text'],
           },
         ],

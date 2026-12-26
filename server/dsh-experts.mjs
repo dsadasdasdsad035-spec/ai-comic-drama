@@ -16,8 +16,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { stringify as stringifyYaml } from 'yaml'
-import { listAllExperts } from './experts.mjs'
-import { listSkillFiles, resolveSkillDir } from './skills.mjs'
+import { listAllExperts, reconcileStoredExpertSkillRefs } from './experts.mjs'
+import { listAvailableSkillIds, resolveSkillDir } from './skills.mjs'
 import { BLENDER_HOST_TOOLS, HOST_NATIVE_TOOLS } from './studio-host-tools.mjs'
 
 /**
@@ -125,8 +125,14 @@ export function resolveExpertSkillAllowlist(expertId, root) {
   if (!id) return { wildcard: false, ids: [] }
   const expert = listAllExperts().find((e) => e.id === id)
   if (!expert) return { wildcard: false, ids: [] }
-  const available = listSkillFiles(root).skills.map((s) => s.id)
-  return resolveSkillWhitelist(expert.skillIds, available)
+  const available = new Set(listAvailableSkillIds(root))
+  const rawSkillIds = Array.isArray(expert.skillIds) ? [...expert.skillIds] : []
+  for (const raw of rawSkillIds) {
+    const sid = String(raw).trim()
+    if (!sid || sid === '*') continue
+    if (resolveSkillDir(root, sid)) available.add(sid)
+  }
+  return resolveSkillWhitelist(rawSkillIds, [...available])
 }
 
 /** 专家 id → 允许调用的工具名集合；无专家或未知专家返回 null（不限制） */
@@ -156,10 +162,15 @@ export function syncExpertSkillRoot({ dshHome, expert, root, log = () => {}, ava
 
   // 技能清单由调用方给：一次进创意会为每个专家各同步一次，
   // 每次重新扫技能根等于把「读全部 SKILL.md + 附件」重复几十遍。
-  const available = new Set(availableIds || listSkillFiles(root).skills.map((s) => s.id))
-  // 插件技能（如 blender-modeling）的 SKILL.md 可能超过 listSkillFiles 的字节上限，但仍须能挂载
+  const available = new Set(availableIds || listAvailableSkillIds(root))
+  // 插件技能（如 blender-modeling）在安装插件包时须能挂载；若未安装则不硬塞死链
   const rawSkillIds = Array.isArray(expert.skillIds) ? [...expert.skillIds] : []
-  if (expertId === 'expert-blender' && !rawSkillIds.includes('blender-modeling') && !rawSkillIds.includes('*')) {
+  if (
+    expertId === 'expert-blender' &&
+    !rawSkillIds.includes('blender-modeling') &&
+    !rawSkillIds.includes('*') &&
+    resolveSkillDir(root, 'blender-modeling')
+  ) {
     rawSkillIds.push('blender-modeling')
   }
   for (const raw of rawSkillIds) {
@@ -399,10 +410,12 @@ export function expertsPatchPath(dshHome) {
  * 增量改会留下已删除专家的残留 preset。
  */
 export function writeExpertsPatch({ dshHome, root, registeredNames, log = () => {} }) {
+  // 编译前先幂等清理内置专家过期覆盖与存量专家里的已删旧技能引用
+  reconcileStoredExpertSkillRefs({ appRoot: root, removeAllMissing: false, log })
   const experts = listAllExperts()
   const rows = []
   const compiled = []
-  const available = listSkillFiles(root).skills.map((s) => s.id)
+  const available = listAvailableSkillIds(root)
   // 先在宿主配置目录留一份可读来源，再写 preset 派生数据
   mirrorExpertSources({ dshHome, experts, log })
 

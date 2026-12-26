@@ -20,9 +20,25 @@ export type ExpertRow = {
   source: 'builtin' | 'custom'
 }
 
+export declare const DEPRECATED_BUILTIN_SKILL_IDS: Set<string>
 export function safeExpertId(id: unknown): string
-export function listBuiltinExperts(): ExpertRow[]
-export function getBuiltinExpert(id: string): ExpertRow
+export function pruneStaleSkillIds(
+  skillIds: unknown,
+  availableIds: Iterable<string>,
+  options?: { onlyDeprecated?: boolean },
+): { skillIds: string[]; removed: string[]; changed: boolean }
+export function reconcileStoredExpertSkillRefs(options?: {
+  appRoot?: string
+  removeAllMissing?: boolean
+  log?: (line: string) => void
+}): {
+  changed: boolean
+  cleanedBuiltins: string[]
+  updatedExperts: Array<{ id: string; removed: string[]; skillIds: string[] }>
+  availableCount: number
+}
+export function listBuiltinExperts(appRoot?: string): ExpertRow[]
+export function getBuiltinExpert(id: string, appRoot?: string): ExpertRow
 export function listAllExperts(): ExpertRow[]
 export function getExpert(id: string): ExpertRow
 export function createCustomExpert(input?: Record<string, unknown>): ExpertRow

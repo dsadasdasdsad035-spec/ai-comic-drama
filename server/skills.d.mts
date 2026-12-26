@@ -9,7 +9,7 @@ export declare function hasInstalledSkillDir(appRoot: string, id: unknown): bool
 export declare function resolveSkillDir(
   appRoot: string,
   id: unknown,
-): { dir: string; source: 'installed' | 'builtin' } | null
+): { dir: string; source: 'installed' | 'builtin'; fromPlugin?: boolean } | null
 export declare function splitSkillText(text: string): { frontmatter: string; body: string }
 export declare function withBuiltinFrontmatter(builtinText: string, body: string): string
 export declare function readSkillFile(appRoot: string, id: unknown): string
@@ -24,6 +24,7 @@ export declare function listSkillFiles(appRoot: string): {
   skills: { id: string; text: string; attachments: SkillAttachment[]; fileCount: number }[]
   errors: { id: string; message: string }[]
 }
+export declare function listAvailableSkillIds(appRoot: string): string[]
 export declare function mergeSkillCatalog(
   diskSkills: { id: string; text: string }[],
   installs: Array<{

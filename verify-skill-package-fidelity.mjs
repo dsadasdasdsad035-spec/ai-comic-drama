@@ -157,8 +157,8 @@ try {  // ---- 1. 旧记录：目录不在，回执必须标明 ----
   const detail1 = await (await fetch(`${APP}/api/skills/${LEGACY_ID}`)).json()
   check('详情回执同样带 filesMissing', detail1.skill?.filesMissing === true)
 
-  const builtin = (list1.skills || []).find((s) => s.id === 'byted-sol-seedance-prompt')
-  check('内置技能不带 filesMissing', builtin?.filesMissing === undefined, String(builtin?.filesMissing))
+  const builtin = (list1.skills || []).find((s) => s.id === 'hell-grind-ai-cinema-suite')
+  check('内置技能不带 filesMissing', builtin !== undefined && builtin?.filesMissing === undefined, String(builtin?.filesMissing))
 
   // ---- 2. 纯文本上装：目录存在、附件 0，不得误报 ----
   const textRes = await fetch(`${APP}/api/skills/upload`, {

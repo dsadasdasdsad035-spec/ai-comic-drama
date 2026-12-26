@@ -39,7 +39,16 @@ const {
 } = await import('./server/bot-orchestrator.mjs')
 const { createBotGroup, sendBotGroupMessage } = await import('./server/bot-group-chat.mjs')
 const { subscribeBotEvents } = await import('./server/bot-event-bus.mjs')
-const { listAllExperts, createCustomExpert, updateCustomExpert, deleteCustomExpert } = await import('./server/experts.mjs')
+const {
+  listAllExperts,
+  listBuiltinExperts,
+  createCustomExpert,
+  updateCustomExpert,
+  deleteCustomExpert,
+  reconcileStoredExpertSkillRefs,
+} = await import('./server/experts.mjs')
+const { listAvailableSkillIds } = await import('./server/skills.mjs')
+const { resolveExpertSkillAllowlist } = await import('./server/dsh-experts.mjs')
 const { writeBotMemory } = await import('./server/bot-memory.mjs')
 const {
   DshBotRunner,
@@ -2416,6 +2425,45 @@ try {
       await new Promise((resolve) => mockBridgeServer.close(resolve))
     }
     ok('轨道 2 回归：open_decision_gate 与 post_orch_message 工具注册、Schema 与工具桥转发通过')
+  }
+
+  // 22. 内置专家技能引用防回归：全部内置专家 0 悬空技能死链 + 存量无效技能幂等清理
+  {
+    const availableSkillSet = new Set(listAvailableSkillIds(process.cwd()))
+    const builtins = listBuiltinExperts(process.cwd())
+    assert.ok(builtins.length >= 2, '内置专家清单不应为空')
+    for (const expert of builtins) {
+      const allow = resolveExpertSkillAllowlist(expert.id, process.cwd())
+      assert.ok(allow.ids.length > 0, `内置专家「${expert.id}」应至少解析出 1 个可用技能`)
+      for (const sid of expert.skillIds) {
+        if (sid === '*') continue
+        assert.ok(
+          availableSkillSet.has(sid),
+          `内置专家「${expert.id}」引用了不存在的技能「${sid}」`,
+        )
+        assert.ok(
+          allow.ids.includes(sid),
+          `内置专家「${expert.id}」白名单未包含绑定技能「${sid}」`,
+        )
+      }
+    }
+
+    const legacyBotId = 'bot-stale-skill-cleanup'
+    createCustomExpert({
+      id: legacyBotId,
+      name: '存量死链回归测试 Bot',
+      soul: '保留原 SOUL',
+      skillIds: ['short-drama', 'byted-sol-seedance-prompt', 'addictive-story-hooks'],
+      toolIds: ['read_skill'],
+    })
+    const pass1 = reconcileStoredExpertSkillRefs({ appRoot: process.cwd(), removeAllMissing: true })
+    assert.equal(pass1.changed, true, '首次对账应清理已删旧技能引用')
+    const after1 = listAllExperts().find((e) => e.id === legacyBotId)
+    assert.deepEqual(after1?.skillIds, ['addictive-story-hooks'], '应仅保留真实存在的技能')
+    const pass2 = reconcileStoredExpertSkillRefs({ appRoot: process.cwd(), removeAllMissing: true })
+    assert.equal(pass2.changed, false, '二次对账必须幂等无变更')
+    deleteCustomExpert(legacyBotId)
+    ok('内置专家技能引用回归：全部内置专家 0 悬空死链，存量无效技能引用可幂等清理')
   }
 
   console.log(`=== verify-dsh-bots-plugin.mjs 全部通过（${passed} 项断言）===`)
