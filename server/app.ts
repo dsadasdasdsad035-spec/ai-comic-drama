@@ -358,6 +358,20 @@ import {
 import { createCustomExpert, deleteCustomExpert, deriveBotFromTemplate, getExpert, listAllExperts, listBuiltinExperts, mergeCustomExperts, reconcileStoredExpertSkillRefs, saveCustomExperts, serveBuiltinExpertIcon, updateCustomExpert } from './experts.mjs'
 // @ts-ignore 宿主 .mjs
 import { getSessionBotId, setSessionBotId } from './bot-sessions.mjs'
+import {
+  FaceRefineParamError,
+  buildFaceRefinePrompt,
+  formatMaskRegionHint,
+  sanitizeCharacterPrefix,
+  validateFaceRefineInput,
+} from './face-refine.mjs'
+import {
+  blendFaceRefineInpaint,
+  inferNearestRatio,
+  inspectMaskDataUrl,
+  parseImageDataUrl,
+  probeImageSize,
+} from './face-refine-blend.mjs'
 // @ts-ignore 宿主 .mjs
 import { deleteMcpServer, listMcpServers, saveMcpServers, testMcpServer, upsertMcpServer } from './mcp-hub.mjs'
 // @ts-ignore 宿主 .mjs
@@ -1721,6 +1735,164 @@ function pickModel(cap: Cap, keyOverride?: string): { entry?: ModelEntry; provid
 /** 音频/配音模型解析：支持显式 modelKey / voiceKey / 上游模型名，未传优雅回落全局默认 */
 function pickAudioModel(keyOrModel?: string): { entry?: ModelEntry; provider?: Provider } {
   return pickModel('audio', keyOrModel)
+}
+
+/** 角色面部微调模型选择：必须可运行且支持参考图编辑 */
+function pickFaceRefineModel(keyOverride?: string): {
+  entry?: ModelEntry
+  provider?: Provider
+  error?: { status: number; kind: string; message: string }
+} {
+  const s = getAppSettings()
+  const key = String(keyOverride || '').trim()
+  const providerOf = (m?: ModelEntry) => (m ? s.providers.find((p) => p.id === m.provider) : undefined)
+  const acceptsRef = (m: ModelEntry, p?: Provider) => {
+    const kind = p?.kind || 'ark'
+    return kind === 'apimart' ? m.features?.imageRef !== 'none' : kind === 'ark' || kind === 'ark-plan'
+  }
+
+  if (key) {
+    const imageModels = s.models.filter((m) => modelHasCap(m, 'image'))
+    const byUpstream = imageModels.filter((m) => String(m.model || '') === key)
+    const entry =
+      imageModels.find((m) => m.key === key) ||
+      byUpstream.find((m) => m.key === s.defaults.view || m.key === s.defaults.image) ||
+      byUpstream[0]
+    if (!entry) {
+      return {
+        error: {
+          status: 400,
+          kind: 'model-not-found',
+          message: `未找到指定的图像模型「${key}」，请到设置页检查模型配置`,
+        },
+      }
+    }
+    const provider = providerOf(entry)
+    if (!isRunnableModel(entry)) {
+      return {
+        entry,
+        provider,
+        error: {
+          status: 400,
+          kind: 'unsupported',
+          message: `模型「${entry.label}」尚未接入运行时`,
+        },
+      }
+    }
+    if (!acceptsRef(entry, provider)) {
+      return {
+        entry,
+        provider,
+        error: {
+          status: 400,
+          kind: 'unsupported',
+          message: `模型「${entry.label}」不支持参考图编辑，请换一个支持图生图/参考图的模型`,
+        },
+      }
+    }
+    return { entry, provider }
+  }
+
+  const usable = s.models.filter((m) => modelHasCap(m, 'image') && isRunnableModel(m))
+  const candidates: (ModelEntry | undefined)[] = [
+    usable.find((m) => m.key === s.defaults.view),
+    usable.find((m) => m.key === s.defaults.image),
+    ...usable,
+  ]
+  for (const m of candidates) {
+    if (!m) continue
+    const p = providerOf(m)
+    if (acceptsRef(m, p)) return { entry: m, provider: p }
+  }
+  const fallback = usable[0]
+  if (!fallback) {
+    return {
+      error: {
+        status: 400,
+        kind: 'no-image-model',
+        message: '没有可用的图像模型，请到设置页配置支持参考图的生图模型',
+      },
+    }
+  }
+  return {
+    entry: fallback,
+    provider: providerOf(fallback),
+    error: {
+      status: 400,
+      kind: 'unsupported',
+      message: `模型「${fallback.label}」不支持参考图编辑，请换一个支持图生图/参考图的模型`,
+    },
+  }
+}
+
+/** 读取面部微调底图字节（支持站内项目媒体 / generated / creative / dataURL / http(s)） */
+async function loadFaceRefineSourceImage(
+  sourceImageUrl: string,
+  root: string,
+  signal?: AbortSignal,
+): Promise<{ bytes: Buffer; mime: string; ext: string; dataUrl: string }> {
+  const s = String(sourceImageUrl || '').trim()
+  if (s.startsWith('data:')) {
+    const parsed = parseImageDataUrl(s)
+    if (parsed.bytes.length > MAX_REF_BYTES) {
+      throw new FaceRefineParamError('原图超过 30MB 上限')
+    }
+    return { ...parsed, dataUrl: s }
+  }
+  if (/^https?:\/\//i.test(s)) {
+    const lt = linkedTimeout(signal, SEEDREAM_DOWNLOAD_TIMEOUT_MS)
+    try {
+      const r = await fetch(s, { signal: lt.signal })
+      if (!r.ok) {
+        throw new FaceRefineParamError(`无法读取原图（HTTP ${r.status}）`)
+      }
+      const bytes = Buffer.from(await r.arrayBuffer())
+      if (!bytes.length) throw new FaceRefineParamError('原图内容为空')
+      if (bytes.length > MAX_REF_BYTES) throw new FaceRefineParamError('原图超过 30MB 上限')
+      const ct = String(r.headers.get('content-type') || '').toLowerCase()
+      const probed = probeImageSize(bytes)
+      const ext =
+        probed?.format === 'jpeg' || /jpe?g/.test(ct)
+          ? 'jpg'
+          : probed?.format === 'webp' || /webp/.test(ct)
+            ? 'webp'
+            : 'png'
+      const mime = ext === 'jpg' ? 'image/jpeg' : `image/${ext}`
+      return { bytes, mime, ext, dataUrl: `data:${mime};base64,${bytes.toString('base64')}` }
+    } catch (e) {
+      if (e instanceof FaceRefineParamError) throw e
+      throw new FaceRefineParamError(`下载原图失败：${(e as Error)?.message || String(e)}`)
+    } finally {
+      lt.dispose()
+    }
+  }
+
+  let localFile = localFileForRef(s, root)
+  if (!localFile && s.startsWith('/creative/')) {
+    try {
+      const candidate = resolveCreativeFile(root, decodeURIComponent(s.split('?')[0]))
+      if (fs.existsSync(candidate)) localFile = candidate
+    } catch {
+      /* 非法或越界路径 */
+    }
+  }
+  if (!localFile || !fs.existsSync(localFile)) {
+    throw new FaceRefineParamError(`原图不存在：${s}`)
+  }
+  const st = fs.statSync(localFile)
+  if (st.size <= 0) throw new FaceRefineParamError('原图文件为空')
+  if (st.size > MAX_REF_BYTES) throw new FaceRefineParamError('原图超过 30MB 上限')
+  const bytes = fs.readFileSync(localFile)
+  const probed = probeImageSize(bytes)
+  const fileExt = path.extname(localFile).slice(1).toLowerCase()
+  const ext =
+    probed?.format === 'jpeg' || fileExt === 'jpg' || fileExt === 'jpeg'
+      ? 'jpg'
+      : probed?.format === 'webp' || fileExt === 'webp'
+        ? 'webp'
+        : 'png'
+  const mime = ext === 'jpg' ? 'image/jpeg' : `image/${ext}`
+  return { bytes, mime, ext, dataUrl: `data:${mime};base64,${bytes.toString('base64')}` }
 }
 
 type VideoPick = {
@@ -12098,6 +12270,407 @@ export function createAppHandler({ root }: { root: string }) {
           } catch (e) {
             res.statusCode = 500
             res.end(JSON.stringify({ ok: false, message: (e as Error).message }))
+          }
+          return
+        }
+
+        // ---- 角色面部真实感微调（P0 结构化全局精修 + P1 局部涂抹向内羽化融合）----
+        if (url === '/api/character/face-refine') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          if (req.method !== 'POST') {
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '只支持 POST' }))
+            return
+          }
+
+          const routeAbort = new AbortController()
+          const onClientClose = () => {
+            if (!res.writableEnded) routeAbort.abort()
+          }
+          res.on('close', onClientClose)
+          req.on('aborted', onClientClose)
+          res.socket?.on('close', onClientClose)
+
+          let billCtx: ReturnType<typeof guardApimartImage> | null = null
+          try {
+            let body: any
+            try {
+              body = await readJson(req)
+            } catch (e) {
+              res.statusCode = 400
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  kind: 'bad-request',
+                  message: (e as Error)?.message || '请求体不是合法 JSON',
+                }),
+              )
+              return
+            }
+
+            const validated = validateFaceRefineInput(body)
+
+            let mediaProject = ''
+            if (validated.projectId) {
+              try {
+                mediaProject = safeProjectName(validated.projectId)
+              } catch (e) {
+                res.statusCode = 400
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    kind: 'bad-request',
+                    message: (e as Error).message,
+                  }),
+                )
+                return
+              }
+            } else {
+              const parsedPm = parseProjectMediaUrl(validated.sourceImageUrl)
+              if (parsedPm) mediaProject = parsedPm.name
+            }
+
+            // 选模型与能力校验（在读图/预扣前先做快速失败）
+            const picked = pickFaceRefineModel(validated.modelKey)
+            if (picked.error || !picked.entry) {
+              res.statusCode = picked.error?.status || 400
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  kind: picked.error?.kind || 'no-image-model',
+                  message: picked.error?.message || '没有可用的图像编辑模型',
+                }),
+              )
+              return
+            }
+            const imgEntry = picked.entry
+            const imgProvider = picked.provider
+            const kind: ProviderKind = imgProvider?.kind || 'ark'
+            const model = imgEntry.model || effImageModel('view')
+
+            // 先检查鉴权与平台计费守卫（未登录 401 / 未验证 403 / 积分不足 402）
+            // 注意：先预检原图与蒙版，再预扣积分，避免参数错误白触发冻结；
+            // 但未登录/无权限在平台托管模式下也应尽早拦截，所以这里先做 billingDecision 只读鉴权检查！
+            const authPrecheck = billingDecision(imgProvider, req)
+            if (authPrecheck?.error) {
+              res.statusCode = authPrecheck.error.status || 401
+              res.end(JSON.stringify({ ok: false, ...authPrecheck.error }))
+              return
+            }
+
+            const imgKey = providerKey(imgProvider)
+            if (!imgKey) {
+              res.statusCode = 400
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  kind: 'no-key',
+                  message: missingKeyMessage(imgProvider),
+                }),
+              )
+              return
+            }
+
+            // 加载底图并校验有效尺寸
+            const sourceImg = await loadFaceRefineSourceImage(
+              validated.sourceImageUrl,
+              root,
+              routeAbort.signal,
+            )
+            const sourceSize = probeImageSize(sourceImg.bytes)
+            const ratio =
+              validated.ratio ||
+              (sourceSize ? inferNearestRatio(sourceSize.width, sourceSize.height) : '3:4')
+
+            // P1 局部涂抹预检：先校验蒙版非空并推导聚焦方位提示
+            let maskRegionHint = ''
+            if (validated.mode === 'inpaint') {
+              const maskMeta = await inspectMaskDataUrl(validated.maskDataUrl)
+              maskRegionHint = formatMaskRegionHint(maskMeta.bbox, maskMeta.width, maskMeta.height)
+            }
+
+            const { appliedPrompt, summaryTraits } = buildFaceRefinePrompt(validated, {
+              maskRegionHint,
+            })
+
+            // 正式预扣平台积分（BYOK 时 skipBilling=true）
+            billCtx = guardApimartImage({
+              provider: imgProvider,
+              providerKind: kind || '*',
+              req,
+              model,
+              n: 1,
+              projectId: mediaProject,
+            })
+            if (billCtx?.error) {
+              const errObj = billCtx.error
+              billCtx = null
+              res.statusCode = errObj.status || 402
+              res.end(JSON.stringify({ ok: false, ...errObj }))
+              return
+            }
+
+            const t0 = Date.now()
+            let generatedBytes: Buffer
+            let generatedExt = 'png'
+            let taskDataForBilling: unknown = null
+
+            if (kind === 'apimart') {
+              const base = resolveApimartBaseUrl(imgProvider?.baseUrl)
+              let refUrl = ''
+              if (/^https?:\/\//i.test(validated.sourceImageUrl)) {
+                refUrl = validated.sourceImageUrl
+              } else {
+                if (
+                  /apimart\.ai/i.test(base) &&
+                  !(await probeApimartReachable({ baseUrl: base, apiKey: imgKey }))
+                ) {
+                  releaseApimartHold(billCtx || undefined, 'apimart_unreachable')
+                  billCtx = null
+                  const px = resolveApimartHttpsProxy()
+                  res.statusCode = 400
+                  res.end(
+                    JSON.stringify({
+                      ok: false,
+                      kind: 'network',
+                      message: px
+                        ? `无法经代理 ${px} 连接 APIMart，请检查代理规则是否放行 api.apib.ai`
+                        : '无法连接 APIMart：请开启系统 HTTP/HTTPS 代理，或设置环境变量 HTTPS_PROXY（桌面端会自动读取 macOS 系统代理）',
+                    }),
+                  )
+                  return
+                }
+                const up = await uploadApimartImage({
+                  baseUrl: base,
+                  apiKey: imgKey,
+                  buffer: sourceImg.bytes,
+                  mime: sourceImg.mime,
+                  filename: `face-source.${sourceImg.ext}`,
+                  signal: routeAbort.signal,
+                })
+                refUrl = up.url
+              }
+
+              const payload = buildApimartImagePayload({
+                model,
+                prompt: appliedPrompt,
+                ratio,
+                refUrls: [refUrl],
+                n: 1,
+              })
+              const submitted = await submitApimartImage({
+                baseUrl: base,
+                apiKey: imgKey,
+                payload,
+                signal: routeAbort.signal,
+              })
+              const taskData = submitted.url
+                ? { result: { images: [{ url: [submitted.url] }] } }
+                : await pollApimartTask({
+                    baseUrl: base,
+                    apiKey: imgKey,
+                    taskId: submitted.taskId || '',
+                    signal: routeAbort.signal,
+                  })
+              taskDataForBilling = taskData
+              const urls = imageUrlsFromTask(taskData)
+              if (!urls.length) throw new ApimartError('图像编辑任务未返回图片', { kind: 'api' })
+              const dl = await downloadApimartResult({ url: urls[0], signal: routeAbort.signal })
+              generatedBytes = dl.bytes
+              generatedExt = /jpeg|jpg/i.test(dl.contentType)
+                ? 'jpg'
+                : /webp/i.test(dl.contentType)
+                  ? 'webp'
+                  : 'png'
+            } else {
+              const base = String(
+                imgProvider?.baseUrl || 'https://ark.cn-beijing.volces.com/api/v3',
+              ).replace(/\/+$/, '')
+              const imgEndpoint = `${base}/images/generations`
+              const size = RATIO_SIZE[ratio] || RATIO_SIZE['3:4']
+              const payload: Record<string, unknown> = {
+                model,
+                prompt: appliedPrompt,
+                size,
+                response_format: 'url',
+                watermark: false,
+                image: sourceImg.dataUrl,
+              }
+              const lt = linkedTimeout(routeAbort.signal, SEEDREAM_TIMEOUT_MS)
+              let rawResp: any
+              try {
+                const r = await fetch(imgEndpoint, {
+                  method: 'POST',
+                  headers: {
+                    Authorization: `Bearer ${imgKey}`,
+                    'Content-Type': 'application/json',
+                  },
+                  body: JSON.stringify(payload),
+                  signal: lt.signal,
+                })
+                const text = await r.text()
+                if (!r.ok) {
+                  let msg = text.slice(0, 300)
+                  try {
+                    const j = JSON.parse(text)
+                    msg = `${j?.error?.code ?? ''} — ${j?.error?.message ?? msg}`
+                  } catch {
+                    /* 保持原文 */
+                  }
+                  const errKind = /overdue|arrear|balance|insufficient|欠费/.test(text.toLowerCase())
+                    ? 'billing'
+                    : r.status === 401
+                      ? 'auth'
+                      : 'api'
+                  const err = new Error(msg) as Error & { kind?: string; status?: number }
+                  err.kind = errKind
+                  err.status = r.status
+                  throw err
+                }
+                rawResp = JSON.parse(text)
+              } catch (e) {
+                if ((e as Error)?.name === 'AbortError') {
+                  const err = new Error(lt.timedOut() ? '面部微调生成超时' : '请求已取消') as Error & {
+                    kind?: string
+                  }
+                  err.kind = lt.timedOut() ? 'timeout' : 'aborted'
+                  throw err
+                }
+                throw e
+              } finally {
+                lt.dispose()
+              }
+
+              taskDataForBilling = rawResp
+              const firstItem = (Array.isArray(rawResp?.data) ? rawResp.data : []).find(
+                (it: any) => it?.url || it?.b64_json,
+              )
+              if (!firstItem) {
+                const err = new Error('上游图像接口未返回图片') as Error & {
+                  kind?: string
+                  status?: number
+                }
+                err.kind = 'api'
+                err.status = 502
+                throw err
+              }
+              if (firstItem.url) {
+                const dlt = linkedTimeout(routeAbort.signal, SEEDREAM_DOWNLOAD_TIMEOUT_MS)
+                try {
+                  const ir = await fetch(firstItem.url, { signal: dlt.signal })
+                  if (!ir.ok) throw new Error(`下载微调图片失败 HTTP ${ir.status}`)
+                  const ct = ir.headers.get('content-type') || ''
+                  generatedExt = /jpeg|jpg/i.test(ct) ? 'jpg' : /webp/i.test(ct) ? 'webp' : 'png'
+                  generatedBytes = Buffer.from(await ir.arrayBuffer())
+                } finally {
+                  dlt.dispose()
+                }
+              } else {
+                generatedBytes = Buffer.from(firstItem.b64_json, 'base64')
+                generatedExt = 'png'
+              }
+            }
+
+            if (routeAbort.signal.aborted) {
+              releaseApimartHold(billCtx || undefined, 'client_aborted')
+              billCtx = null
+              if (!res.writableEnded) {
+                res.statusCode = 499
+                res.end(JSON.stringify({ ok: false, message: '请求已取消', kind: 'aborted' }))
+              }
+              return
+            }
+
+            // P1 局部涂抹：在本地执行向内羽化像素融合，保证未涂抹区域 100% 保留原图像素不变
+            let finalBytes = generatedBytes
+            let finalExt = generatedExt
+            if (validated.mode === 'inpaint') {
+              const blended = await blendFaceRefineInpaint({
+                sourceBytes: sourceImg.bytes,
+                generatedBytes,
+                maskDataUrl: validated.maskDataUrl,
+                featherRadius: validated.featherRadius,
+              })
+              finalBytes = blended.pngBytes
+              // 强制无损 PNG 落盘，防止有损压缩污染非涂抹区域像素
+              finalExt = 'png'
+            }
+
+            // 结算平台积分
+            try {
+              if (billCtx && !billCtx.skipBilling) {
+                finalizeApimartImage(billCtx, {
+                  produced: 1,
+                  taskDatas: taskDataForBilling ? [taskDataForBilling] : [],
+                })
+                billCtx = null
+              }
+            } catch (billErr: any) {
+              billCtx = null
+              res.statusCode = 402
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  kind: 'billing',
+                  message: billErr?.message || String(billErr),
+                }),
+              )
+              return
+            }
+
+            // 落盘至项目媒体目录（或无项目时落至公共产物目录）
+            const filePrefix = sanitizeCharacterPrefix(validated.characterId)
+            let imageUrl = ''
+            if (mediaProject) {
+              const saved = saveProjectImage(root, mediaProject, finalBytes, finalExt, filePrefix)
+              imageUrl = saved.url
+            } else {
+              fs.mkdirSync(outDir, { recursive: true })
+              const name = `${filePrefix}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${finalExt}`
+              fs.writeFileSync(path.join(outDir, name), finalBytes)
+              imageUrl = `/generated/${name}`
+            }
+
+            res.end(
+              JSON.stringify({
+                ok: true,
+                imageUrl,
+                appliedPrompt,
+                summaryTraits,
+                mode: validated.mode,
+                model,
+                provider: imgProvider?.label || kind,
+                elapsed: Date.now() - t0,
+              }),
+            )
+          } catch (e) {
+            if (billCtx) {
+              releaseApimartHold(billCtx, 'face_refine_failed')
+              billCtx = null
+            }
+            if (res.writableEnded || res.destroyed) return
+            const err = e as Error & { kind?: string; status?: number; code?: string }
+            const status =
+              err instanceof FaceRefineParamError
+                ? err.status
+                : err.kind === 'timeout'
+                  ? 504
+                  : err.status && err.status >= 400 && err.status < 600
+                    ? err.status
+                    : 500
+            res.statusCode = status
+            res.end(
+              JSON.stringify({
+                ok: false,
+                message: err.message || '面部微调失败，可重试',
+                kind: err.kind || (status === 400 ? 'bad-request' : 'api'),
+                ...(err.code ? { code: err.code } : {}),
+              }),
+            )
+          } finally {
+            res.off('close', onClientClose)
+            req.off('aborted', onClientClose)
+            res.socket?.off('close', onClientClose)
           }
           return
         }
