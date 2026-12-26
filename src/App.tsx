@@ -5173,8 +5173,6 @@ function Shell() {
               projectName={projectName}
               settings={appSettings}
               onDesignCountChange={setDesignSheetCount}
-              stagePick={stagePick}
-              onPickStage={pickStageModel}
               imageModelKey={modelPick.image}
               onPickImageModel={(key) => pickModelKey('image', key)}
               onCanvasDesignIds={onCanvasDesignIds}

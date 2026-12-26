@@ -10,7 +10,6 @@ import {
   type DesignSubtype,
   type ProjectAsset,
   type ProjectData,
-  type Stage,
 } from './api'
 import { buildDesignPrompt, designRatio } from './designExtract'
 import {
@@ -21,7 +20,7 @@ import {
   resolveDesignSubtype,
   subtypesForKind,
 } from './designViews'
-import { CapModelSelect, StageModelSelect, type StagePick } from './ModelSelect'
+import { CapModelSelect } from './ModelSelect'
 import { IMAGE_CAPS, isRunnableModel, modelHasCap } from './modelCaps'
 import { CharacterImageCropModal } from './CharacterImageCropModal'
 import type { MaterialCropPlan } from './imageMaterialCrop'
@@ -77,8 +76,6 @@ function readInitialMaterialTab(): MaterialTab {
 type Props = {
   projectName: string
   settings: AppSettings | null
-  stagePick: StagePick
-  onPickStage: (stage: Stage, key: string) => void
   imageModelKey?: string
   onPickImageModel: (key: string) => void
   /** 已在当前项目画布上的设定 id */
@@ -99,7 +96,7 @@ type Props = {
   onDesignCountChange?: (count: number) => void
 } & Omit<
   CharacterBoardProps,
-  'embedded' | 'settings' | 'stagePick' | 'onPickStage' | 'projectName' | 'price' | 'toast' | 'missing' | 'onImageMissing'
+  'embedded' | 'settings' | 'projectName' | 'price' | 'toast' | 'missing' | 'onImageMissing'
 >
 
 /** 非设定类 tab（video / studio3d / prompt-lens / hotspot / voices）不走设定卡列表，
@@ -121,8 +118,6 @@ function kindLabel(tab: MaterialTab): string {
 export default function AssetBoard({
   projectName,
   settings,
-  stagePick,
-  onPickStage,
   imageModelKey,
   onPickImageModel,
   onCanvasDesignIds,
@@ -729,25 +724,15 @@ export default function AssetBoard({
         }
         settings={
           lexiconOpen || tab === 'video' || tab === 'studio3d' || tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'depth' ? null : tab === 'character' ? (
-            <>
-              <StageModelSelect
-                stage={'character' as Stage}
-                label="拆角色模型"
-                settings={settings}
-                pick={stagePick}
-                onChange={onPickStage}
-                compact
-              />
-              <CapModelSelect
-                cap="view"
-                caps={IMAGE_CAPS}
-                label="三视图模型"
-                settings={settings}
-                value={characterProps.viewModel}
-                onChange={characterProps.onPickViewModel}
-                className="wb-field"
-              />
-            </>
+            <CapModelSelect
+              cap="view"
+              caps={IMAGE_CAPS}
+              label="三视图模型"
+              settings={settings}
+              value={characterProps.viewModel}
+              onChange={characterProps.onPickViewModel}
+              className="wb-field"
+            />
           ) : (
           <>
             <CapModelSelect
@@ -966,8 +951,6 @@ export default function AssetBoard({
           embedded
           {...characterProps}
           settings={settings}
-          stagePick={stagePick}
-          onPickStage={onPickStage}
           projectName={projectName}
           price={price}
           toast={toast}

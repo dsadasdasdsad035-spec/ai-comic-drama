@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { BoardListToolbar } from './BoardListToolbar'
 import { BOARD_LIST_PAGE_SIZE, characterListMatch, useBoardListFilter } from './boardListFilter'
-import { type AppSettings, type Stage } from './api'
+import { type AppSettings } from './api'
 import type { Pricing } from './pricing'
 import { type CharacterSheet } from './characters'
 import CharacterCard from './CharacterCard'
-import { CapModelSelect, hasTextModels, StageModelSelect, type StagePick } from './ModelSelect'
+import { CapModelSelect } from './ModelSelect'
 import { IMAGE_CAPS } from './modelCaps'
 import WorkbenchBar from './WorkbenchBar'
 
@@ -21,8 +21,6 @@ export type CharacterBoardProps = {
   viewModel?: string
   onPickViewModel: (key: string) => void
   settings: AppSettings | null
-  stagePick: StagePick
-  onPickStage: (stage: Stage, key: string) => void
   price?: Pricing
   projectName: string
   onPersist: (next: CharacterSheet[]) => void
@@ -48,8 +46,6 @@ export default function CharacterBoard({
   viewModel,
   onPickViewModel,
   settings,
-  stagePick,
-  onPickStage,
   projectName,
   onPersist,
   onPublishSheet,
@@ -143,25 +139,15 @@ export default function CharacterBoard({
         scope={<span className="wb-bar-title">角色</span>}
         scopeDetail={scopeDetail}
         settings={
-          <>
-            <StageModelSelect
-              stage="character"
-              label="拆角色模型"
-              settings={settings}
-              pick={stagePick}
-              onChange={onPickStage}
-              compact
-            />
-            <CapModelSelect
-              cap="view"
-              caps={IMAGE_CAPS}
-              label="三视图模型"
-              settings={settings}
-              value={viewModel}
-              onChange={onPickViewModel}
-              className="wb-field"
-            />
-          </>
+          <CapModelSelect
+            cap="view"
+            caps={IMAGE_CAPS}
+            label="三视图模型"
+            settings={settings}
+            value={viewModel}
+            onChange={onPickViewModel}
+            className="wb-field"
+          />
         }
         actions={
           <>
