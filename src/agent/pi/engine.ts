@@ -70,7 +70,8 @@ function assistantText(message: AgentMessage): string {
  * 只由 sceneAgentGraph 门面调用。
  */
 export async function runSceneAgentPi(input: RunSceneAgentInput): Promise<SceneAgentResult> {
-  const modelKey = stageModelKey(input.settings, 'sceneCode', input.stagePick)
+  const modelKey =
+    String(input.modelKey || '').trim() || stageModelKey(input.settings, 'sceneCode', input.stagePick)
   if (!modelKey) throw new Error('没有可用的白模 3D 代码模型，请到设置页绑定「白模 3D 代码」环节')
 
   const configured = resolveAgentLimits(input.settings)

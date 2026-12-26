@@ -4,7 +4,7 @@ import { getProject } from './api'
 import type { ScheduleMeta, SceneCode, SceneCodeMeta } from './types'
 import { effectiveSeconds, isRenderableSceneCode } from './types'
 import type { StagePick } from './ModelSelect'
-import { stageModelKey, StageModelSelect } from './ModelSelect'
+import { CapModelSelect, stageModelKey, StageModelSelect } from './ModelSelect'
 import { renderSize } from './renderSize'
 import { prepareSceneCodeContext, type PreparedCodeContext } from './sceneCodePrepare'
 import { renderSceneCode, trialSceneCode, sceneCodeRenderError } from './sceneCodeRender'
@@ -1129,6 +1129,16 @@ export default function SceneCodeWorkbench({
                   pick={stagePick}
                   onChange={onPickStageModel}
                   className="wb-field cw-model-select"
+                />
+                <CapModelSelect
+                  cap="vision"
+                  label="视觉验收"
+                  settings={settings}
+                  value={stagePick?.vision || ''}
+                  onChange={(key) => onPickStageModel('vision', key)}
+                  storageKey="sb-model-scene-vision"
+                  className="wb-field cw-model-select"
+                  compact
                 />
               </div>
             )}

@@ -10027,3 +10027,562 @@
 .bp2-feishu-qr-success-desc strong {
   color: var(--text);
 }
+
+/* ============================================================================
+ * 7. BotModelSelect 统一模型选择器（按渠道分组 + 胶囊筛选 + 搜索）
+ * - 100% 使用 ChatGPT Dark / Light 语义 Token，零硬编码颜色
+ * - Portal 浮层 z-index: 95，覆盖抽屉（60/65）与弹窗（60/80）
+ * ============================================================================ */
+
+.bot-ms-root {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+}
+
+.bot-ms-root.is-form {
+  display: flex;
+  width: 100%;
+}
+
+.bot-ms-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-family: var(--font-sans);
+  cursor: pointer;
+  outline: none;
+  transition: background var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease);
+}
+
+.bot-ms-trigger:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+.bot-ms-trigger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* 形态 A：底部输入框紧凑胶囊 */
+.bot-ms-trigger.is-composer {
+  height: 28px;
+  max-width: 248px;
+  padding: 0 9px 0 10px;
+  border-radius: var(--r-full);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.bot-ms-trigger.is-composer:hover:not(:disabled),
+.bot-ms-trigger.is-composer.is-open {
+  background: var(--panel-2);
+  border-color: var(--line);
+  color: var(--text);
+}
+
+.bot-ms-trigger.is-composer.is-open {
+  border-color: var(--accent);
+}
+
+.bot-ms-trigger.is-composer.has-value {
+  color: var(--text);
+}
+
+/* 形态 B：弹窗表单标准宽度 */
+.bot-ms-trigger.is-form {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.bot-ms-trigger.is-form:hover:not(:disabled) {
+  border-color: var(--line-2);
+  background: var(--panel);
+}
+
+.bot-ms-trigger.is-form.is-open,
+.bot-ms-trigger.is-form:focus-visible {
+  border-color: var(--accent);
+}
+
+.bot-ms-trigger-prefix {
+  color: var(--muted);
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+
+.bot-ms-trigger-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-ms-trigger.is-form.is-default .bot-ms-trigger-value {
+  color: var(--text-2);
+}
+
+.bot-ms-trigger-provider {
+  display: inline-flex;
+  align-items: center;
+  max-width: 120px;
+  padding: 1px 6px;
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.bot-ms-trigger-chevron {
+  color: var(--muted);
+  flex-shrink: 0;
+  transition: transform var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.bot-ms-trigger-chevron.is-open {
+  transform: rotate(180deg);
+  color: var(--text);
+}
+
+/* Portal 浮层面板 */
+.bot-ms-popover {
+  position: fixed;
+  z-index: 95;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  box-shadow: var(--shadow-pop);
+  color: var(--text);
+  font-family: var(--font-sans);
+  animation: bot-ms-enter var(--dur-fast) var(--ease);
+}
+
+@keyframes bot-ms-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.bot-ms-popover[data-placement='down'] {
+  animation-name: bot-ms-enter-down;
+}
+
+@keyframes bot-ms-enter-down {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bot-ms-popover {
+    animation: none;
+  }
+}
+
+/* 浮层搜索区 */
+.bot-ms-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 10px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.bot-ms-search-icon {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.bot-ms-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.bot-ms-search-input::placeholder {
+  color: var(--muted);
+}
+
+.bot-ms-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.bot-ms-search-clear:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+/* 渠道筛选胶囊栏 */
+.bot-ms-providers {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 10px;
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  overflow-y: hidden;
+  flex-shrink: 0;
+  scrollbar-width: none;
+}
+
+.bot-ms-providers::-webkit-scrollbar {
+  display: none;
+}
+
+.bot-ms-provider-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text-2);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease),
+    opacity var(--dur-fast) var(--ease);
+}
+
+.bot-ms-provider-pill:hover {
+  border-color: var(--line-2);
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.bot-ms-provider-pill:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.bot-ms-provider-pill.is-active {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.bot-ms-provider-pill.is-empty {
+  opacity: 0.45;
+}
+
+.bot-ms-provider-name {
+  max-width: 136px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-ms-provider-count {
+  font-size: 10.5px;
+  opacity: 0.78;
+}
+
+/* 滚动模型列表 */
+.bot-ms-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bot-ms-default-section {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.bot-ms-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bot-ms-group-head {
+  position: sticky;
+  top: -6px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.bot-ms-group-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-ms-group-count {
+  padding: 0 5px;
+  border-radius: var(--r-full);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  flex-shrink: 0;
+}
+
+.bot-ms-group-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* 单个模型项 */
+.bot-ms-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-left: 2px solid transparent;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
+}
+
+.bot-ms-option:hover,
+.bot-ms-option.is-focused {
+  background: var(--panel-2);
+}
+
+.bot-ms-option.is-selected {
+  background: var(--accent-dim);
+  border-left-color: var(--accent);
+}
+
+.bot-ms-option.is-selected:hover,
+.bot-ms-option.is-selected.is-focused {
+  background: var(--accent-dim);
+}
+
+.bot-ms-option.is-unavailable {
+  opacity: 0.62;
+}
+
+.bot-ms-option-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.bot-ms-option-title-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.bot-ms-option-name {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-ms-option-sub {
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-ms-option-check {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+/* 状态与能力微徽标 */
+.bot-ms-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: var(--r-sm);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.bot-ms-badge.is-accent {
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+.bot-ms-badge.is-warn {
+  background: var(--warn-dim);
+  color: var(--warn);
+}
+
+.bot-ms-badge.is-neutral {
+  background: var(--panel-2);
+  color: var(--text-2);
+  border: 1px solid var(--line);
+}
+
+/* 空状态 */
+.bot-ms-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 24px 16px;
+  text-align: center;
+}
+
+.bot-ms-empty-icon {
+  color: var(--muted);
+}
+
+.bot-ms-empty-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.bot-ms-empty-desc {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.bot-ms-empty-reset {
+  margin-top: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line-2);
+  background: var(--panel-2);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.bot-ms-empty-reset:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* 底部自定义入口 */
+.bot-ms-footer {
+  padding: 6px;
+  border-top: 1px solid var(--line);
+  background: var(--bg-2);
+  flex-shrink: 0;
+}
+
+.bot-ms-custom-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--accent);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.bot-ms-custom-btn:hover {
+  background: var(--accent-dim);
+}
+
+.bot-ms-custom-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}

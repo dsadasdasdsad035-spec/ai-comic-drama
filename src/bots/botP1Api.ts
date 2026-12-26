@@ -9,6 +9,7 @@ import type {
   BotModelOption,
   BotOptionsResponse,
   BotProfile,
+  BotProviderOption,
   BotSessionMessage,
   BotSessionSummary,
   BotSkillOption,
@@ -48,11 +49,370 @@ export const DEFAULT_BOT_WORKSPACE_MODES: BotWorkspaceModeOption[] = [
 export function getFallbackBotOptions(): BotOptionsResponse {
   return {
     models: [],
+    providers: [],
     skills: [],
     mcpServers: [],
     knowledgeBases: [],
     workspaceModes: DEFAULT_BOT_WORKSPACE_MODES,
     tools: [],
+  }
+}
+
+export interface ResolvedBotModelProvider {
+  providerId: string
+  providerLabel: string
+  providerKind?: string
+}
+
+interface KnownProviderPreset {
+  id: string
+  label: string
+  kind?: string
+  aliases: string[]
+  prefixes: string[]
+}
+
+const KNOWN_PROVIDER_PRESETS: KnownProviderPreset[] = [
+  {
+    id: 'ark-plan',
+    label: '字节 · Agent Plan',
+    kind: 'ark-plan',
+    aliases: ['ark-plan', 'ark_plan', 'agent plan', '字节 · agent plan', '字节·agent plan', 'volc-plan'],
+    prefixes: ['sb/ark-plan-', 'sb/ark-plan/', 'ark-plan-', 'ark-plan/'],
+  },
+  {
+    id: 'ark',
+    label: '字节 · 火山方舟',
+    kind: 'ark',
+    aliases: ['ark', 'volcengine', 'volces', 'doubao', '字节 · 火山方舟', '字节·火山方舟', '火山方舟'],
+    prefixes: ['sb/ark-', 'sb/ark/', 'ark-', 'ark/', 'doubao-', 'doubao/', 'volcengine/'],
+  },
+  {
+    id: 'apimart',
+    label: 'APIMart',
+    kind: 'apimart',
+    aliases: ['apimart', 'apib', 'apimart（apib）', 'apimart(apib)'],
+    prefixes: ['sb/apimart-', 'sb/apimart/', 'apimart-', 'apimart/', 'apib-', 'apib/'],
+  },
+  {
+    id: 'minimax',
+    label: 'MiniMax',
+    kind: 'minimax',
+    aliases: ['minimax', 'minimaxi'],
+    prefixes: ['sb/minimax-', 'sb/minimax/', 'minimax-', 'minimax/', 'abab'],
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    kind: 'openai',
+    aliases: ['deepseek', '深度求索'],
+    prefixes: ['sb/deepseek-', 'sb/deepseek/', 'deepseek/', 'deepseek-'],
+  },
+  {
+    id: 'anthropic',
+    label: 'Anthropic',
+    kind: 'anthropic',
+    aliases: ['anthropic', 'claude'],
+    prefixes: ['sb/anthropic-', 'sb/anthropic/', 'anthropic/', 'anthropic-', 'claude-', 'claude/'],
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    kind: 'openai',
+    aliases: ['openai', '第三方 · openai 兼容', '第三方·openai兼容', 'openai 兼容'],
+    prefixes: ['sb/openai-', 'sb/openai/', 'openai/', 'openai-', 'gpt-', 'o1-', 'o3-', 'o4-'],
+  },
+  {
+    id: 'google',
+    label: 'Google Gemini',
+    kind: 'google',
+    aliases: ['google', 'gemini', 'google gemini', 'vertex', 'google-ai'],
+    prefixes: ['sb/google-', 'sb/google/', 'sb/gemini-', 'google/', 'google-', 'gemini/', 'gemini-'],
+  },
+  {
+    id: 'qwen',
+    label: '通义千问',
+    kind: 'openai',
+    aliases: ['qwen', 'dashscope', 'aliyun', '通义千问', '阿里百炼'],
+    prefixes: ['sb/qwen-', 'sb/qwen/', 'qwen/', 'qwen-', 'dashscope/'],
+  },
+  {
+    id: 'zhipu',
+    label: '智谱 GLM',
+    kind: 'openai',
+    aliases: ['zhipu', 'bigmodel', 'glm', '智谱', '智谱 glm'],
+    prefixes: ['sb/zhipu-', 'sb/zhipu/', 'zhipu/', 'zhipu-', 'glm/', 'glm-'],
+  },
+  {
+    id: 'moonshot',
+    label: 'Moonshot / Kimi',
+    kind: 'openai',
+    aliases: ['moonshot', 'kimi', '月之暗面', 'moonshot / kimi'],
+    prefixes: ['sb/moonshot-', 'sb/moonshot/', 'sb/kimi-', 'moonshot/', 'moonshot-', 'kimi/', 'kimi-'],
+  },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    kind: 'openai',
+    aliases: ['openrouter'],
+    prefixes: ['sb/openrouter-', 'sb/openrouter/', 'openrouter/', 'openrouter-'],
+  },
+  {
+    id: 'volc-tts',
+    label: '火山语音',
+    kind: 'volc-tts',
+    aliases: ['volc-tts', '火山语音 · seed tts', '火山语音'],
+    prefixes: ['sb/volc-tts-', 'volc-tts-'],
+  },
+  {
+    id: 'elevenlabs',
+    label: 'ElevenLabs',
+    kind: 'elevenlabs',
+    aliases: ['elevenlabs'],
+    prefixes: ['sb/elevenlabs-', 'elevenlabs-', 'elevenlabs/'],
+  },
+]
+
+function matchKnownProviderByToken(raw: string): KnownProviderPreset | null {
+  const norm = raw.trim().toLowerCase()
+  if (!norm) return null
+  for (const preset of KNOWN_PROVIDER_PRESETS) {
+    if (preset.id === norm || preset.label.toLowerCase() === norm || preset.aliases.includes(norm)) {
+      return preset
+    }
+  }
+  return null
+}
+
+function matchKnownProviderByModelKey(rawKey: string): KnownProviderPreset | null {
+  const norm = rawKey.trim().toLowerCase()
+  if (!norm) return null
+  for (const preset of KNOWN_PROVIDER_PRESETS) {
+    if (preset.prefixes.some((p) => norm.startsWith(p))) {
+      return preset
+    }
+  }
+  return null
+}
+
+function prettifyProviderSlug(slug: string): string {
+  const cleaned = slug.trim()
+  if (!cleaned) return '其他渠道'
+  const matched = matchKnownProviderByToken(cleaned)
+  if (matched) return matched.label
+  return cleaned
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ')
+}
+
+function inferProviderFromModelId(id: string, model?: string): ResolvedBotModelProvider | null {
+  const candidates = [id, model || ''].map((s) => s.trim()).filter(Boolean)
+  for (const candidate of candidates) {
+    const preset = matchKnownProviderByModelKey(candidate)
+    if (preset) {
+      return {
+        providerId: preset.id,
+        providerLabel: preset.label,
+        ...(preset.kind ? { providerKind: preset.kind } : {}),
+      }
+    }
+  }
+  for (const candidate of candidates) {
+    const low = candidate.toLowerCase()
+    if (low.startsWith('sb/')) {
+      const rest = candidate.slice(3)
+      const seg = rest.split(/[-/]/)[0]?.trim()
+      if (seg) {
+        const preset = matchKnownProviderByToken(seg)
+        if (preset) {
+          return {
+            providerId: preset.id,
+            providerLabel: preset.label,
+            ...(preset.kind ? { providerKind: preset.kind } : {}),
+          }
+        }
+        return {
+          providerId: seg.toLowerCase(),
+          providerLabel: prettifyProviderSlug(seg),
+        }
+      }
+    }
+    const slashIdx = candidate.indexOf('/')
+    if (slashIdx > 0) {
+      const prefix = candidate.slice(0, slashIdx).trim()
+      if (prefix && prefix.toLowerCase() !== 'sb') {
+        const preset = matchKnownProviderByToken(prefix)
+        if (preset) {
+          return {
+            providerId: preset.id,
+            providerLabel: preset.label,
+            ...(preset.kind ? { providerKind: preset.kind } : {}),
+          }
+        }
+        return {
+          providerId: prefix.toLowerCase(),
+          providerLabel: prettifyProviderSlug(prefix),
+        }
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * 稳定解析模型的渠道归属：
+ * 1) 优先保留后端返回的 providerId / providerLabel / providerKind
+ * 2) 缺失时按 provider 字段匹配已知预设或规范化
+ * 3) 仍缺失时按模型 id / model 前缀（sb/minimax-*、sb/apimart-*、anthropic/* 等）兜底
+ */
+export function resolveBotModelProvider(
+  option: Partial<BotModelOption> & { id?: string; value?: string; model?: string },
+): ResolvedBotModelProvider {
+  const rawProviderId = typeof option.providerId === 'string' ? option.providerId.trim() : ''
+  const rawProviderLabel = typeof option.providerLabel === 'string' ? option.providerLabel.trim() : ''
+  const rawProviderKind = typeof option.providerKind === 'string' ? option.providerKind.trim() : ''
+  const rawLegacyProvider = typeof option.provider === 'string' ? option.provider.trim() : ''
+  const modelKey = String(option.id || option.value || '').trim()
+  const modelName = typeof option.model === 'string' ? option.model.trim() : ''
+
+  if (rawProviderId && rawProviderLabel) {
+    const preset = matchKnownProviderByToken(rawProviderId) || matchKnownProviderByToken(rawProviderLabel)
+    return {
+      providerId: rawProviderId,
+      providerLabel: rawProviderLabel,
+      ...(rawProviderKind || preset?.kind ? { providerKind: rawProviderKind || preset?.kind } : {}),
+    }
+  }
+
+  if (rawProviderId) {
+    const preset = matchKnownProviderByToken(rawProviderId)
+    return {
+      providerId: rawProviderId,
+      providerLabel: rawLegacyProvider || preset?.label || prettifyProviderSlug(rawProviderId),
+      ...(rawProviderKind || preset?.kind ? { providerKind: rawProviderKind || preset?.kind } : {}),
+    }
+  }
+
+  if (rawProviderLabel) {
+    const preset = matchKnownProviderByToken(rawProviderLabel)
+    return {
+      providerId: preset?.id || `provider:${rawProviderLabel.toLowerCase()}`,
+      providerLabel: rawProviderLabel,
+      ...(rawProviderKind || preset?.kind ? { providerKind: rawProviderKind || preset?.kind } : {}),
+    }
+  }
+
+  if (rawLegacyProvider) {
+    const preset = matchKnownProviderByToken(rawLegacyProvider)
+    if (preset) {
+      return {
+        providerId: preset.id,
+        providerLabel: rawLegacyProvider.toLowerCase() === preset.id ? preset.label : rawLegacyProvider,
+        ...(rawProviderKind || preset.kind ? { providerKind: rawProviderKind || preset.kind } : {}),
+      }
+    }
+    return {
+      providerId: `provider:${rawLegacyProvider.toLowerCase()}`,
+      providerLabel: rawLegacyProvider,
+      ...(rawProviderKind ? { providerKind: rawProviderKind } : {}),
+    }
+  }
+
+  const inferred = inferProviderFromModelId(modelKey, modelName)
+  if (inferred) {
+    return {
+      ...inferred,
+      ...(rawProviderKind && !inferred.providerKind ? { providerKind: rawProviderKind } : {}),
+    }
+  }
+
+  return {
+    providerId: 'other',
+    providerLabel: '其他渠道',
+    ...(rawProviderKind ? { providerKind: rawProviderKind } : {}),
+  }
+}
+
+export function normalizeBotModelOption(
+  raw: unknown,
+  providerCatalog?: Map<string, BotProviderOption>,
+): BotModelOption | null {
+  if (!raw || typeof raw !== 'object') return null
+  const obj = raw as Record<string, unknown>
+  const id = String(obj.id ?? obj.value ?? obj.key ?? '').trim()
+  if (!id) return null
+
+  const value = typeof obj.value === 'string' && obj.value.trim() ? obj.value.trim() : undefined
+  const model = typeof obj.model === 'string' && obj.model.trim() ? obj.model.trim() : undefined
+  const label = String(obj.label ?? obj.name ?? model ?? id).trim() || id
+  const rawProvider = typeof obj.provider === 'string' && obj.provider.trim() ? obj.provider.trim() : undefined
+  const rawProviderId =
+    typeof obj.providerId === 'string' && obj.providerId.trim()
+      ? obj.providerId.trim()
+      : typeof obj.provider_id === 'string' && obj.provider_id.trim()
+        ? obj.provider_id.trim()
+        : undefined
+  const catalogHit = rawProviderId ? providerCatalog?.get(rawProviderId) : undefined
+  const rawProviderLabel =
+    typeof obj.providerLabel === 'string' && obj.providerLabel.trim()
+      ? obj.providerLabel.trim()
+      : typeof obj.provider_label === 'string' && obj.provider_label.trim()
+        ? obj.provider_label.trim()
+        : catalogHit?.label
+  const rawProviderKind =
+    typeof obj.providerKind === 'string' && obj.providerKind.trim()
+      ? obj.providerKind.trim()
+      : typeof obj.provider_kind === 'string' && obj.provider_kind.trim()
+        ? obj.provider_kind.trim()
+        : catalogHit?.kind
+
+  const resolvedProvider = resolveBotModelProvider({
+    id,
+    value,
+    model,
+    provider: rawProvider,
+    providerId: rawProviderId,
+    providerLabel: rawProviderLabel,
+    providerKind: rawProviderKind,
+  })
+
+  const rawCaps = Array.isArray(obj.caps)
+    ? obj.caps.map((c) => String(c || '').trim()).filter(Boolean)
+    : typeof obj.cap === 'string' && obj.cap.trim()
+      ? [obj.cap.trim()]
+      : undefined
+  const caps = rawCaps && rawCaps.length > 0 ? Array.from(new Set(rawCaps)) : undefined
+
+  const rawAvailable =
+    typeof obj.isAvailable === 'boolean'
+      ? obj.isAvailable
+      : typeof obj.is_available === 'boolean'
+        ? obj.is_available
+        : typeof obj.available === 'boolean'
+          ? obj.available
+          : undefined
+
+  const rawDefault =
+    typeof obj.isDefault === 'boolean'
+      ? obj.isDefault
+      : typeof obj.is_default === 'boolean'
+        ? obj.is_default
+        : undefined
+
+  return {
+    id,
+    ...(value && value !== id ? { value } : {}),
+    label,
+    ...(model ? { model } : {}),
+    provider: rawProvider || resolvedProvider.providerLabel,
+    providerId: resolvedProvider.providerId,
+    providerLabel: resolvedProvider.providerLabel,
+    ...(resolvedProvider.providerKind ? { providerKind: resolvedProvider.providerKind } : {}),
+    ...(caps ? { caps } : {}),
+    ...(rawAvailable !== undefined ? { isAvailable: rawAvailable } : {}),
+    ...(rawDefault !== undefined ? { isDefault: rawDefault } : {}),
   }
 }
 
@@ -63,7 +423,42 @@ export async function fetchBotOptionsApi(): Promise<BotOptionsResponse> {
     if (!res.ok || j.ok === false) {
       return getFallbackBotOptions()
     }
-    const models = Array.isArray(j.models) ? (j.models as BotModelOption[]) : []
+    const rawProviders = Array.isArray(j.providers) ? j.providers : []
+    const providers: BotProviderOption[] = rawProviders
+      .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
+      .map((p) => {
+        const id = String(p.id ?? p.providerId ?? '').trim()
+        if (!id) return null
+        const label = String(p.label ?? p.providerLabel ?? p.name ?? id).trim() || id
+        const kind = typeof p.kind === 'string' ? p.kind.trim() : typeof p.providerKind === 'string' ? p.providerKind.trim() : ''
+        const caps = Array.isArray(p.caps) ? p.caps.map((c) => String(c || '').trim()).filter(Boolean) : undefined
+        const isAvailable =
+          typeof p.isAvailable === 'boolean'
+            ? p.isAvailable
+            : typeof p.available === 'boolean'
+              ? p.available
+              : undefined
+        return {
+          id,
+          label,
+          ...(kind ? { kind } : {}),
+          ...(caps && caps.length > 0 ? { caps } : {}),
+          ...(isAvailable !== undefined ? { isAvailable } : {}),
+        }
+      })
+      .filter((p): p is BotProviderOption => p !== null)
+    const providerCatalog = new Map(providers.map((p) => [p.id, p]))
+
+    const rawModels = Array.isArray(j.models) ? j.models : []
+    const seenModelIds = new Set<string>()
+    const models: BotModelOption[] = []
+    for (const item of rawModels) {
+      const normalized = normalizeBotModelOption(item, providerCatalog)
+      if (!normalized || seenModelIds.has(normalized.id)) continue
+      seenModelIds.add(normalized.id)
+      models.push(normalized)
+    }
+
     const skills = Array.isArray(j.skills) ? (j.skills as BotSkillOption[]) : []
     const mcpServers = Array.isArray(j.mcpServers) ? (j.mcpServers as BotMcpServerOption[]) : []
     const knowledgeBases = Array.isArray(j.knowledgeBases)
@@ -93,6 +488,7 @@ export async function fetchBotOptionsApi(): Promise<BotOptionsResponse> {
       : []
     return {
       models,
+      ...(providers.length > 0 ? { providers } : {}),
       skills,
       mcpServers,
       knowledgeBases,

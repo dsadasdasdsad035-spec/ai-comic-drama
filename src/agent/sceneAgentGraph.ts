@@ -18,6 +18,8 @@ export type RunSceneAgentInput = {
   deps: SceneAgentDeps
   settings: AppSettings | null
   stagePick?: StagePick
+  /** 现场手选的对话/代码模型键；非空时优先于 stagePick 与环节默认 */
+  modelKey?: string
   ask?: SceneCodeAsk
   requirements?: string[]
   /** 可在本轮开始时作为运行基线的当前工作台代码 */
@@ -32,7 +34,7 @@ export type RunSceneAgentInput = {
   limits?: Partial<Pick<AgentRunLimits, 'totalMs'>>
 }
 
-export type SceneAgentEngineInput = Pick<RunSceneAgentInput, 'settings' | 'stagePick'>
+export type SceneAgentEngineInput = Pick<RunSceneAgentInput, 'settings' | 'stagePick' | 'modelKey'>
 
 export type SceneAgentCapability = {
   available: boolean
@@ -45,7 +47,8 @@ export type SceneAgentCapability = {
 
 /** 3D 聊天是否具备运行前提（已绑定环节模型）；不再按能力表拦截原生工具。 */
 export function sceneAgentCapability(input: SceneAgentEngineInput): SceneAgentCapability {
-  const modelKey = stageModelKey(input.settings, 'sceneCode', input.stagePick)
+  const modelKey =
+    String(input.modelKey || '').trim() || stageModelKey(input.settings, 'sceneCode', input.stagePick)
   if (!modelKey) {
     return {
       available: false,

@@ -114,9 +114,12 @@ export async function reviewFramesWithVision(input: {
   requirements: string[]
   settings: AppSettings | null
   stagePick?: StagePick
+  /** 现场手选的视觉模型键；非空时优先于 stagePick 与默认 */
+  modelKey?: string
   signal?: AbortSignal
 }): Promise<AgentReview> {
-  const modelKey = stageModelKey(input.settings, 'vision', input.stagePick)
+  const modelKey =
+    String(input.modelKey || '').trim() || stageModelKey(input.settings, 'vision', input.stagePick)
   if (!modelKey) {
     return {
       passed: false,

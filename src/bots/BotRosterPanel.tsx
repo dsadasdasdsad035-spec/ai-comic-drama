@@ -43,8 +43,7 @@ import {
   ToolPickerModal,
 } from './BotCapabilityPickers'
 import { BotEditorMemoryTab } from './BotEditorMemoryTab'
-
-const CUSTOM_MODEL_SENTINEL = '__custom_model__'
+import { BotModelSelect } from './BotModelSelect'
 
 type EditTabKey = 'basic' | 'capabilities' | 'memory'
 type ActivePicker = 'tools' | 'skills' | 'mcps' | 'kbs' | null
@@ -516,28 +515,19 @@ export default function BotRosterPanel({
             placeholder="输入自定义模型 ID，留空跟随系统默认"
           />
         ) : (
-          <select
-            className="bot-roster-select"
+          <BotModelSelect
+            variant="form"
+            placement="auto"
+            defaultLabel="跟随系统默认模型"
+            defaultDescription="留空则跟随设置页的全局默认文本模型"
+            options={options.models}
             value={form.modelId}
-            onChange={(e) => {
-              const val = e.target.value
-              if (val === CUSTOM_MODEL_SENTINEL) {
-                setForm((f) => ({ ...f, customModelMode: true }))
-              } else {
-                setForm((f) => ({ ...f, modelId: val }))
-              }
-            }}
-          >
-            <option value="">跟随系统默认模型</option>
-            {options.models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-                {m.provider ? ` [${m.provider}]` : ''}
-                {m.isDefault ? '（系统默认）' : ''}
-              </option>
-            ))}
-            <option value={CUSTOM_MODEL_SENTINEL}>+ 自定义模型 ID…</option>
-          </select>
+            onChange={(val) => setForm((f) => ({ ...f, modelId: val }))}
+            onSelectCustom={() => setForm((f) => ({ ...f, customModelMode: true }))}
+            customActionLabel="自定义模型 ID…"
+            disabled={saving}
+            ariaLabel="默认模型"
+          />
         )}
       </div>
 

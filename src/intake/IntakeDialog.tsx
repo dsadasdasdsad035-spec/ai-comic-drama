@@ -8,7 +8,13 @@
  * - 应用永远交给调用方，本组件不写项目。
  */
 import { useMemo, useRef, useState } from 'react'
-import { hasTextModels, stageModelKey, type StagePick } from '../ModelSelect'
+import {
+  CapModelSelect,
+  hasTextModels,
+  readStoredModelKey,
+  stageModelKey,
+  type StagePick,
+} from '../ModelSelect'
 import type { AppSettings, ProjectEpisode, ProjectShot } from '../api'
 import type { CharacterSheet } from '../characters'
 import { buildShotsFromImport } from '../agent/shotDraft'
@@ -92,7 +98,9 @@ export default function IntakeDialog({
   const format = useMemo(() => detectFormat(raw), [raw])
   const canUseModel = hasTextModels(settings)
   const stage = target === 'shots' ? 'shot' : 'prompt'
-  const modelKey = stageModelKey(settings, stage, stagePick)
+  const intakeModelStorageKey = `sb-model-intake-${target}`
+  const [pickedModelKey, setPickedModelKey] = useState(() => readStoredModelKey(intakeModelStorageKey))
+  const modelKey = pickedModelKey || stageModelKey(settings, stage, stagePick)
 
   /** 零模型路径：表格直接映射成导入行 */
   const tableResult = useMemo(() => {
@@ -329,6 +337,17 @@ export default function IntakeDialog({
             >
               资料包 .zip
             </button>
+            <CapModelSelect
+              cap="text"
+              caps={['text', 'textPro']}
+              label="整理模型"
+              settings={settings}
+              value={pickedModelKey}
+              onChange={setPickedModelKey}
+              storageKey={intakeModelStorageKey}
+              className="ms-field"
+              compact
+            />
             <span className="intake-format" data-intake-format={format.kind}>
               {raw.trim() ? `识别为：${format.reason}` : ''}
               {fileName ? ` · ${fileName}` : ''}

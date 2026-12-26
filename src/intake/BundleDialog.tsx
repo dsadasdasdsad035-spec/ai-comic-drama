@@ -7,7 +7,12 @@
 import { useMemo, useRef, useState } from 'react'
 import type { AppSettings, ProjectEpisode, ProjectShot } from '../api'
 import type { CharacterSheet } from '../characters'
-import type { StagePick } from '../ModelSelect'
+import {
+  CapModelSelect,
+  readStoredModelKey,
+  stageModelKey,
+  type StagePick,
+} from '../ModelSelect'
 import { buildShotsFromImport } from '../agent/shotDraft'
 import { mergeShotsDraft } from '../shotSync'
 import { rowsFromTable, rowsToShotInputs } from './rows'
@@ -63,9 +68,13 @@ function mb(n: number) {
   return n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`
 }
 
+const BUNDLE_MODEL_STORAGE_KEY = 'sb-model-intake-bundle'
+
 export default function BundleDialog({
   projectName,
   epNo,
+  settings,
+  stagePick,
   shots,
   episodes,
   characters,
@@ -74,6 +83,8 @@ export default function BundleDialog({
   onClose,
   onApply,
 }: Props) {
+  const [pickedModelKey, setPickedModelKey] = useState(() => readStoredModelKey(BUNDLE_MODEL_STORAGE_KEY))
+  const effectiveModelKey = pickedModelKey || stageModelKey(settings, 'shot', stagePick)
   const [bundleId, setBundleId] = useState('')
   const [files, setFiles] = useState<ClassifiedFile[]>([])
   const [rejected, setRejected] = useState<{ path: string; reason: string }[]>([])
@@ -95,9 +106,16 @@ export default function BundleDialog({
     setBusy(true)
     try {
       if (!/\.zip$/i.test(file.name)) throw new Error('只支持 .zip 压缩包；rar / 7z / 加密包不支持')
-      const r = await fetch('/api/import/bundle', {
+      const bundleUrl = effectiveModelKey
+        ? `/api/import/bundle?modelKey=${encodeURIComponent(effectiveModelKey)}`
+        : '/api/import/bundle'
+      const r = await fetch(bundleUrl, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) },
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'X-File-Name': encodeURIComponent(file.name),
+          ...(effectiveModelKey ? { 'X-Model-Key': effectiveModelKey } : {}),
+        },
         body: file,
       })
       const j = await r.json().catch(() => ({}))
@@ -315,6 +333,17 @@ export default function BundleDialog({
             <button className="btn" disabled={busy} onClick={() => fileRef.current?.click()} data-bundle-pick>
               {busy ? '处理中…' : files.length ? '换一个压缩包' : '选择 .zip'}
             </button>
+            <CapModelSelect
+              cap="text"
+              caps={['text', 'textPro']}
+              label="解析模型"
+              settings={settings}
+              value={pickedModelKey}
+              onChange={setPickedModelKey}
+              storageKey={BUNDLE_MODEL_STORAGE_KEY}
+              className="ms-field"
+              compact
+            />
             <span className="st-hint">支持 zip；rar / 7z / 加密包 / 分卷包不支持。单包上限 200MB。</span>
             <input
               ref={fileRef}

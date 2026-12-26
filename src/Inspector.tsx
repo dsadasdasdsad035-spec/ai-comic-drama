@@ -74,7 +74,7 @@ function AssetPanel({
   onPick: (cap: Cap, key: string) => void
   onGenerate?: (id: string) => void
   onGenerateAudio?: (id: string) => void
-  onGenerateTimedVoice?: (id: string) => void
+  onGenerateTimedVoice?: (id: string, opts?: { modelKey?: string }) => void
   shotNodes?: ShotNodeType[]
   canvasNodes?: { id: string; data: unknown }[]
 }) {
@@ -368,19 +368,12 @@ function AssetPanel({
       ) : null}
       {d.kind === 'audio' ? (
         <>
-          <CapModelSelect
-            cap="audio"
-            label="配音模型"
-            settings={settings}
-            value={pick.audio}
-            onChange={(key) => onPick('audio', key)}
-            filterEntry={(m) => !isMusicAudioModel(m)}
-          />
           <TimedVoicePanel
             node={node}
             patch={patch}
             settings={settings}
             pick={pick}
+            onPickAudioModel={(key) => onPick('audio', key)}
             onGenerateTimedVoice={onGenerateTimedVoice}
             nodes={canvasNodes}
           />
@@ -844,7 +837,7 @@ type Props = {
   onGenerate: (id: string) => void
   onGenerateAssetAudio?: (id: string) => void
   onGenerateAssetMusic?: (id: string) => void
-  onGenerateTimedVoice?: (id: string) => void
+  onGenerateTimedVoice?: (id: string, opts?: { modelKey?: string }) => void
   onCancelGenerate: (id: string) => void
   ratio: string
   setRatio: (v: string) => void

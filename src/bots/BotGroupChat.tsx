@@ -78,6 +78,7 @@ import type {
 } from './botP1Types'
 import { subscribeBotEventFrames, useBotTaskStore } from './botTaskApi'
 import { BotMessageRichContent, type PreviewImagePayload } from './BotMessageRichContent'
+import { BotModelSelect } from './BotModelSelect'
 import { BotSessionView } from './BotSessionDrawer'
 import { BotTrajectoryBlock } from './BotTrajectoryBlock'
 import DispatchLiveDrawer from './DispatchLiveDrawer'
@@ -3210,23 +3211,19 @@ export default function BotGroupChat({
                 >
                   <Paperclip size={16} />
                 </button>
-                <label className="orca-model-pill" title="临时覆盖本次群聊回复所使用的模型">
-                  <span className="orca-model-pill-label">模型</span>
-                  <select
-                    className="orca-model-pill-select"
-                    aria-label="群聊模型选择"
-                    disabled={!activeGroup}
-                    value={selectedModelOverride}
-                    onChange={(e) => setSelectedModelOverride(e.target.value)}
-                  >
-                    <option value="">跟随 Bot 默认</option>
-                    {modelOptions.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.label || m.id}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <BotModelSelect
+                  variant="composer"
+                  placement="up"
+                  prefixLabel="模型"
+                  defaultLabel="跟随 Bot 默认"
+                  defaultDescription="按群内各机器人配置的默认模型回复"
+                  options={modelOptions}
+                  value={selectedModelOverride}
+                  onChange={setSelectedModelOverride}
+                  disabled={!activeGroup}
+                  ariaLabel="群聊模型选择"
+                  title="临时覆盖本次群聊回复所使用的模型"
+                />
               </div>
 
               <div className="orca-composer-tools-right">

@@ -89,7 +89,7 @@ export default function AudioAssetPanel({
   pick: Partial<Record<Cap, string>>
   onPick: (cap: Cap, key: string) => void
   onGenerateAudio?: (id: string) => void
-  onGenerateTimedVoice?: (id: string) => void
+  onGenerateTimedVoice?: (id: string, opts?: { modelKey?: string }) => void
   shotNodes: ShotNodeType[]
   canvasNodes: { id: string; data: unknown }[]
 }) {
@@ -288,11 +288,12 @@ export default function AudioAssetPanel({
         <span className="aud-card-title">声线配置</span>
       </div>
       <CapModelSelect
-        cap="audio"
+        cap="voice"
         label="配音模型"
         settings={settings}
         value={pick.audio}
         onChange={(key) => onPick('audio', key)}
+        storageKey="sb-model-timed-voice"
         filterEntry={(m) => !isMusicAudioModel(m)}
       />
       <label className="field">
@@ -568,7 +569,7 @@ export default function AudioAssetPanel({
               type="button"
               className="gen-go"
               disabled={running}
-              onClick={() => onGenerateTimedVoice(node.id)}
+              onClick={() => onGenerateTimedVoice(node.id, { modelKey: audioKey || undefined })}
               data-generate-timed-voice
             >
               {running ? '生成中…' : cueCount ? `按字幕生成配音（${cueCount} 句）` : '按字幕生成配音'}

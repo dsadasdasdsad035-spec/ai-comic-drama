@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import type { AppSettings } from '../api'
 import ReferenceVideoPanel from './ReferenceVideoPanel'
 import VideoEditPanel from './VideoEditPanel'
 import AudioAnalyzePanel from './AudioAnalyzePanel'
@@ -8,6 +9,7 @@ type SubTab = 'reference' | 'edit' | 'audio' | 'samples'
 
 type Props = {
   projectName: string
+  settings?: AppSettings | null
   toast: (msg: string) => void
 }
 
@@ -18,7 +20,7 @@ const SUB_TABS: { id: SubTab; label: string }[] = [
   { id: 'samples', label: '样例画廊' },
 ]
 
-export default function PromptLensTab({ projectName, toast }: Props) {
+export default function PromptLensTab({ projectName, settings = null, toast }: Props) {
   const [subTab, setSubTab] = useState<SubTab>('reference')
 
   return (
@@ -37,7 +39,9 @@ export default function PromptLensTab({ projectName, toast }: Props) {
         ))}
       </div>
 
-      {subTab === 'reference' && <ReferenceVideoPanel projectName={projectName} toast={toast} />}
+      {subTab === 'reference' && (
+        <ReferenceVideoPanel projectName={projectName} settings={settings} toast={toast} />
+      )}
       {subTab === 'edit' && <VideoEditPanel projectName={projectName} toast={toast} />}
       {subTab === 'audio' && <AudioAnalyzePanel toast={toast} />}
       {subTab === 'samples' && <SamplesGalleryPanel toast={toast} />}

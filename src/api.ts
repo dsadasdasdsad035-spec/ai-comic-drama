@@ -1532,6 +1532,40 @@ export async function askVideoVision(
   }
 }
 
+export type VideoAnalyzeOpts = {
+  prompt: string
+  /** 关键帧图片 URL / dataURL 列表 */
+  frames?: string[]
+  modelKey?: string
+  maxTokens?: number
+  signal?: AbortSignal
+}
+
+/** 调用服务端统一视频/帧视觉分析端点（/api/video/analyze），支持透传 modelKey */
+export async function analyzeVideo(
+  o: VideoAnalyzeOpts,
+): Promise<{ text: string; model: string; usage?: unknown }> {
+  const { signal, ...body } = o
+  let res: Response
+  try {
+    res = await apiFetch('/api/video/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal,
+    })
+  } catch {
+    throw new Error('连不上本地代理，dev server 是否还在运行？')
+  }
+  const j = await readJsonRes(res)
+  if (!j.ok) throw new Error(proxyErrorMessage(j, '视频分析失败'))
+  return {
+    text: String(j.text ?? ''),
+    model: String(j.model ?? ''),
+    usage: j.usage,
+  }
+}
+
 // ---------------------------------------------------------------- 设置页
 
 export type RulePack = { enabled: boolean; text: string }
@@ -1627,6 +1661,14 @@ export type ModelEntry = {
   runtime?: 'ready' | 'catalog-only'
   /** 能力细节，供 UI 与服务端判定 */
   features?: ModelFeatureSet
+  /** 渠道标识（后端派生，缺省回退 provider） */
+  providerId?: string
+  /** 渠道展示名（后端派生，如 APIMart (apib.ai) / 火山方舟 / MiniMax） */
+  providerLabel?: string
+  /** 渠道类型（后端派生，如 apimart / ark / minimax / openai 等） */
+  providerKind?: ProviderKind | string
+  /** 渠道密钥/运行态是否可用（后端派生；false 时下拉灰显提示） */
+  isAvailable?: boolean
 }
 
 export type LipSyncSettings = {

@@ -239,6 +239,7 @@ import {
 import * as billingGuard from './billing/guard.mjs'
 import {
   billingDecision,
+  isPlatformManagedProvider,
   guardApimartText,
   finalizeApimartText,
   releaseApimartHold,
@@ -248,6 +249,11 @@ import {
   finalizeApimartVideo,
   upstreamApimartBillingMessage,
 } from './billing/guard.mjs'
+import {
+  buildStandardModelMeta,
+  stripDerivedModelMeta,
+  type StandardModelMeta,
+} from './model-meta.mjs'
 import { FileError, ensureUploadedVideo } from './files.mjs'
 import { runSyncLabs } from './lipsync.mjs'
 import { analyzeLipSync } from './lipsyncQa.mjs'
@@ -1453,14 +1459,44 @@ function stripKeyState(p: Provider): Provider {
   return next
 }
 
-/** 设置页状态条只需要“有没有 Key”，不回传 Key 本身 */
-function withKeyStatus(s: AppSettings): AppSettings {
+type EnrichedModelEntry = Omit<ModelEntry, 'caps'> & StandardModelMeta
+
+/** 计算单条模型的标准化元数据字段（只读派生，零明文密钥） */
+function enrichModelEntry(m: ModelEntry, providers: Provider[]): EnrichedModelEntry {
+  const provider = providers.find((p) => p.id === m.provider)
+  const hasCredential = Boolean(provider && (providerKey(provider) || isPlatformManagedProvider(provider)))
+  const isRemoteHosted = Boolean(provider && remoteBillingBase() && provider.kind === 'apimart')
+  const isLocalFree = Boolean(
+    provider &&
+      ((provider as any).local === true ||
+        (provider as any).isFree === true ||
+        (provider as any).free === true ||
+        isMockTextProvider(provider, m)),
+  )
+  return {
+    ...m,
+    ...buildStandardModelMeta(m, provider, {
+      isRunnable: isRunnableModel(m),
+      hasCredential,
+      isRemoteHosted,
+      isLocalFree,
+    }),
+  }
+}
+
+/** 设置页状态条只需要“有没有 Key”，不回传 Key 本身；同时补齐模型统一标准化元数据 */
+function withKeyStatus(s: AppSettings): AppSettings & { models: EnrichedModelEntry[] } {
   // 先算一遍环境兜底：设置页据此提示「这一项由 .env 提供」，
   // 否则表单显示「关闭」而运行时却可用，用户无从判断该改哪一边。
   const envApplied = applyCreativeEnvDefaults(normalizeCreativeSettings(s.creative), process.env)
+  const providers = s.providers || []
   return {
     ...s,
-    providers: s.providers.map((p) => ({ ...p, keyAvailable: Boolean(providerKey(p)) })),
+    providers: providers.map((p) => ({
+      ...p,
+      keyAvailable: Boolean(providerKey(p) || isPlatformManagedProvider(p)),
+    })),
+    models: (s.models || []).map((m) => enrichModelEntry(m, providers)),
     // 创意配置里的 DTK Key 同样只回「有没有」
     creative: redactCreativeSettings(normalizeCreativeSettings(s.creative)) as AppSettings['creative'],
     // 环境兜底来源作为独立字段回传，不混进 creative（它会被整体回写进设置库）
@@ -1469,7 +1505,7 @@ function withKeyStatus(s: AppSettings): AppSettings {
     stock: redactStockSettings(s.stock) as AppSettings['stock'],
     // 知识库 Key 同理；环境兜底的来源单独标出，避免用户分不清该改哪边
     knowledge: redactKbSettings(s.knowledge, process.env) as unknown as AppSettings['knowledge'],
-  } as AppSettings
+  } as AppSettings & { models: EnrichedModelEntry[] }
 }
 
 /**
@@ -1477,7 +1513,7 @@ function withKeyStatus(s: AppSettings): AppSettings {
  * 保留模型目录、默认路由、环节预算、定价和自定义音色等创作必需元数据，
  * 彻底清除所有明文 apiKey、渠道密钥、上游地址和服务器磁盘路径。
  */
-function redactSettingsForMember(s: AppSettings): AppSettings {
+function redactSettingsForMember(s: AppSettings): AppSettings & { models: EnrichedModelEntry[] } {
   const safe = withKeyStatus(s) as any
   const stockRaw = safe.stock && typeof safe.stock === 'object' ? safe.stock : {}
   const stockSanitized: Record<string, unknown> = {}
@@ -1526,6 +1562,7 @@ function redactSettingsForMember(s: AppSettings): AppSettings {
       baseUrl: '',
       apiKey: '',
       ...(p.caps ? { caps: p.caps } : {}),
+      ...((p as any).enabled === false ? { enabled: false } : {}),
       keyAvailable: Boolean(p.keyAvailable),
     })),
     models: safe.models,
@@ -1589,7 +1626,7 @@ function saveAppSettings(patch: Partial<AppSettings>): AppSettings {
   const cur = getAppSettings()
   const next: AppSettings = {
     providers: Array.isArray(patch.providers) ? patch.providers.map(stripKeyState) : cur.providers,
-    models: Array.isArray(patch.models) ? patch.models : cur.models,
+    models: Array.isArray(patch.models) ? patch.models.map((m) => stripDerivedModelMeta(m)) : cur.models,
     defaults: { ...cur.defaults, ...(patch.defaults || {}) },
     // 设置页提交完整映射：整体替换才能清空某个环节；patch 省略时保留原值
     stageModels:
@@ -1649,19 +1686,32 @@ function saveAppSettings(patch: Partial<AppSettings>): AppSettings {
   return next
 }
 
-/** 按能力取模型条目：显式 key > 该能力默认 > 该能力第一条 */
+/** 按能力取模型条目：显式 key > 显式上游模型名 > 该能力默认 > 该能力第一条 */
 function pickModel(cap: Cap, keyOverride?: string): { entry?: ModelEntry; provider?: Provider } {
   const s = getAppSettings()
   const key = String(keyOverride || '').trim()
   // 生图族由 modelHasCap 统一：image / view 任一声明都算数，
   // 所以主声明为另一个生图能力的 key 在这里也能精确命中，不会回落默认位。
   const usable = (m: ModelEntry) => modelHasCap(m, cap) && isRunnableModel(m)
+  let byUpstream: ModelEntry | undefined
+  if (key) {
+    const matches = s.models.filter((m) => String(m.model || '') === key && usable(m))
+    if (matches.length) {
+      byUpstream = matches.find((m) => m.key === s.defaults[cap]) || matches[0]
+    }
+  }
   const entry =
     (key && s.models.find((m) => m.key === key && usable(m))) ||
+    byUpstream ||
     s.models.find((m) => m.key === s.defaults[cap] && usable(m)) ||
     s.models.find(usable)
   const provider = entry ? s.providers.find((p) => p.id === entry.provider) : undefined
   return { entry, provider }
+}
+
+/** 音频/配音模型解析：支持显式 modelKey / voiceKey / 上游模型名，未传优雅回落全局默认 */
+function pickAudioModel(keyOrModel?: string): { entry?: ModelEntry; provider?: Provider } {
+  return pickModel('audio', keyOrModel)
 }
 
 type VideoPick = {
@@ -1671,7 +1721,7 @@ type VideoPick = {
 }
 
 /**
- * 视频族解析：显式 key 在 video / videoRef 两族里精确命中，找不到就报错，
+ * 视频族解析：显式 key 或上游模型名在 video / videoRef 两族里精确命中，找不到就报错，
  * 不静默换成另一档。视频参考还必须由条目显式声明 supportsVideoRef。
  */
 function pickVideoModel(
@@ -1690,7 +1740,12 @@ function pickVideoModel(
     provider: s.providers.find((p) => p.id === entry.provider),
   })
   if (key) {
-    const entry = family.find((m) => m.key === key)
+    const defCap: Cap = opts.refMode ? 'videoRef' : 'video'
+    const byModel = family.filter((m) => String(m.model || '') === key)
+    const entry =
+      family.find((m) => m.key === key) ||
+      byModel.find((m) => m.key === s.defaults[defCap]) ||
+      byModel[0]
     if (!entry) return { error: 'model-key-not-found' }
     if (opts.needVideoRef && !modelHasCap(entry, 'videoRef')) {
       return { ...withProvider(entry), error: 'video-ref-unsupported' }
@@ -1736,7 +1791,8 @@ function pickTextModel(keyOverride?: string, tier: 'lite' | 'pro' = 'lite'): Tex
   const key = String(keyOverride || '').trim()
   const usable = (m: ModelEntry) => hasTextCap(m) && isRunnableModel(m)
   if (key) {
-    const entry = s.models.find((m) => m.key === key && usable(m))
+    const normalizedKey = key.startsWith('sb/') ? key.slice(3) : key
+    const entry = s.models.find((m) => (m.key === key || m.key === normalizedKey) && usable(m))
     if (!entry) return { error: 'model-key-not-found' }
     return { entry, provider: s.providers.find((p) => p.id === entry.provider) }
   }
@@ -1747,6 +1803,38 @@ function pickTextModel(keyOverride?: string, tier: 'lite' | 'pro' = 'lite'): Tex
     s.models.find(usable)
   if (!entry) return { error: 'no-text-model' }
   return { entry, provider: s.providers.find((p) => p.id === entry.provider) }
+}
+
+/**
+ * 统一文本请求模型覆盖解析：
+ * 1) 显式 modelKey（应用内键，兼容 sb/<key>）
+ * 2) 显式 model（非 lite/pro 时按应用内键或上游模型名精确匹配，找不到报错）
+ * 3) 未指定具体模型时，按 model/tier 档位（lite/pro）优雅回落全局默认
+ */
+function pickTextModelByRequest(modelKey?: unknown, model?: unknown, tierHint?: unknown): TextPick {
+  const key = String(modelKey || '').trim()
+  if (key) return pickTextModel(key, 'lite')
+  const rawModel = String(model || '').trim()
+  if (rawModel && rawModel !== 'lite' && rawModel !== 'pro') {
+    const s = getAppSettings()
+    const usable = (m: ModelEntry) => hasTextCap(m) && isRunnableModel(m)
+    const stripped = rawModel.startsWith('sb/') ? rawModel.slice(3) : rawModel
+    const byKey = s.models.find((m) => (m.key === rawModel || m.key === stripped) && usable(m))
+    if (byKey) return { entry: byKey, provider: s.providers.find((p) => p.id === byKey.provider) }
+    const byUpstream = s.models.filter((m) => String(m.model || '') === rawModel && usable(m))
+    if (byUpstream.length) {
+      const defText = String(s.defaults.text || '')
+      const defPro = String(s.defaults.textPro || '')
+      const entry =
+        byUpstream.find((m) => m.key === defText) ||
+        byUpstream.find((m) => m.key === defPro) ||
+        byUpstream[0]
+      return { entry, provider: s.providers.find((p) => p.id === entry.provider) }
+    }
+    return { error: 'model-key-not-found' }
+  }
+  const tier: 'lite' | 'pro' = rawModel === 'pro' || String(tierHint || '').trim() === 'pro' ? 'pro' : 'lite'
+  return pickTextModel('', tier)
 }
 
 type VisionPick = {
@@ -1782,19 +1870,24 @@ function pickVisionModelByUpstreamName(name: string): VisionPick {
  * 反推面板的候选视觉模型。
  *
  * 只列声明了 vision 且 runnable 的模型，标出是否等于默认路由的选择。
- * 不回传 Key、不回传渠道凭据，最多给渠道显示名。
+ * 不回传 Key、不回传渠道凭据，补齐统一标准化渠道与能力元数据。
  */
 function listVisionModelOptions() {
   const s = getAppSettings()
   const usable = (m: ModelEntry) => modelHasCap(m, 'vision') && isRunnableModel(m)
   const def = String(s.defaults.vision || '')
   return s.models.filter(usable).map((m) => {
-    const provider = s.providers.find((p) => p.id === m.provider)
+    const enriched = enrichModelEntry(m, s.providers || [])
     return {
       key: m.key,
       label: m.label || m.model,
       model: m.model,
-      provider: provider?.label || provider?.kind || m.provider,
+      provider: enriched.providerLabel,
+      providerId: enriched.providerId,
+      providerLabel: enriched.providerLabel,
+      providerKind: enriched.providerKind,
+      caps: enriched.caps,
+      isAvailable: enriched.isAvailable,
       isDefault: m.key === def,
     }
   })
@@ -1815,6 +1908,21 @@ function pickVisionModel(keyOverride?: string): VisionPick {
   return { entry, provider: s.providers.find((p) => p.id === entry.provider) }
 }
 
+/** 按上游模型名或应用键解析视频理解模型 */
+function pickVideoVisionModelByUpstreamName(name: string): VisionPick {
+  const wanted = String(name || '').trim()
+  if (!wanted) return { error: 'model-key-not-found' }
+  const s = getAppSettings()
+  const usable = (m: ModelEntry) => modelHasCap(m, 'videoVision') && isRunnableModel(m)
+  const candidates = s.models.filter((m) => usable(m) && String(m.model || '') === wanted)
+  if (!candidates.length) {
+    return pickVideoVisionModel(wanted)
+  }
+  const defaultKey = String(s.defaults.videoVision || '')
+  const entry = candidates.find((m) => m.key === defaultKey) || candidates[0]
+  return { entry, provider: s.providers.find((p) => p.id === entry.provider) }
+}
+
 /** 视频理解只认 cap=videoVision；本地文件不能直接交给远端模型，由调用方回退关键帧。 */
 function pickVideoVisionModel(keyOverride?: string): VisionPick {
   const s = getAppSettings()
@@ -1829,6 +1937,51 @@ function pickVideoVisionModel(keyOverride?: string): VisionPick {
     s.models.find((m) => m.key === s.defaults.videoVision && usable(m)) || s.models.find(usable)
   if (!entry) return { error: 'no-video-vision-model' }
   return { entry, provider: s.providers.find((p) => p.id === entry.provider) }
+}
+
+/**
+ * /api/video/analyze 模型解析：
+ * - 显式传入 modelKey / model 时，在 videoVision / vision / text / textPro 可运行模型中精确命中，
+ *   找不到即报 model-key-not-found，避免显式覆盖被默许回退吞掉；
+ * - 未传时优雅回落默认顺序：videoVision -> vision -> text。
+ */
+function pickVideoAnalyzeModel(modelKey?: unknown, model?: unknown): {
+  entry?: ModelEntry
+  provider?: Provider
+  error?: 'model-key-not-found' | 'no-model'
+} {
+  const s = getAppSettings()
+  const eligible = (m: ModelEntry) =>
+    isRunnableModel(m) && (modelHasCap(m, 'videoVision') || modelHasCap(m, 'vision') || hasTextCap(m))
+  const key = String(modelKey || '').trim()
+  const rawModel = String(model || '').trim()
+  if (key) {
+    const entry = s.models.find((m) => m.key === key && eligible(m))
+    if (!entry) return { error: 'model-key-not-found' }
+    return { entry, provider: s.providers.find((p) => p.id === entry.provider) }
+  }
+  if (rawModel) {
+    const byKey = s.models.find((m) => m.key === rawModel && eligible(m))
+    if (byKey) return { entry: byKey, provider: s.providers.find((p) => p.id === byKey.provider) }
+    const candidates = s.models.filter((m) => String(m.model || '') === rawModel && eligible(m))
+    if (!candidates.length) return { error: 'model-key-not-found' }
+    const rank = (m: ModelEntry) => {
+      if (m.key === s.defaults.videoVision) return 0
+      if (modelHasCap(m, 'videoVision')) return 1
+      if (m.key === s.defaults.vision) return 2
+      if (modelHasCap(m, 'vision')) return 3
+      if (m.key === s.defaults.text) return 4
+      return 5
+    }
+    candidates.sort((a, b) => rank(a) - rank(b))
+    const entry = candidates[0]
+    return { entry, provider: s.providers.find((p) => p.id === entry.provider) }
+  }
+  let picked = pickModel('videoVision')
+  if (!picked.provider || !picked.entry) picked = pickModel('vision')
+  if (!picked.provider || !picked.entry) picked = pickModel('text')
+  if (!picked.provider || !picked.entry) return { error: 'no-model' }
+  return picked
 }
 
 /** 渠道 Key：设置库里的值优先；没有时再读本地 .env / 环境变量，避免重建库后丢 Key */
@@ -2229,7 +2382,7 @@ async function probeSayVoices(): Promise<{ id: string; label: string }[]> {
 }
 
 async function listVoices(modelKey?: string, refresh = false): Promise<VoiceCacheEntry> {
-  const { provider, entry } = pickModel('audio', modelKey)
+  const { provider, entry } = pickAudioModel(modelKey)
   const kind = provider?.kind || 'macos-say'
   const providerId = provider?.id || kind
   const resolvedModelKey = modelKey || entry?.key || ''
@@ -2611,7 +2764,7 @@ async function synthesize(
 ): Promise<VoiceSynthResult> {
   const performance = normalizedPerformance(inputPerformance)
   // 设置页选了哪个音频模型，就走对应渠道；没配 Key 再回落旧行为
-  const { provider, entry } = pickModel('audio', modelKey)
+  const { provider, entry } = pickAudioModel(modelKey)
   const kind = provider?.kind
   const ownKey = providerKey(provider)
   if (kind === 'apimart') {
@@ -4302,16 +4455,19 @@ export function createAppHandler({ root }: { root: string }) {
              * 只认 `modelKey` 会静默回退到默认模型——用户在下拉里选的模型形同虚设，
              * 日志里却显示着他选的那个名字。
              */
+            const wantedModelKey = String(body?.modelKey || '').trim()
             const wantedModel = String(body?.model || '').trim()
-            const picked = wantedModel
-              ? pickVisionModelByUpstreamName(wantedModel)
-              : pickVisionModel(String(body?.modelKey || '').trim())
+            const picked = wantedModelKey
+              ? pickVisionModel(wantedModelKey)
+              : wantedModel
+                ? pickVisionModelByUpstreamName(wantedModel)
+                : pickVisionModel('')
             if (picked.error || !picked.entry) {
               res.statusCode = 400
               res.end(
                 JSON.stringify({
                   ok: false,
-                  message: `视觉模型不可用：${picked.error === 'model-key-not-found' ? `找不到模型「${wantedModel || body?.modelKey || ''}」` : picked.error || ''}`,
+                  message: `视觉模型不可用：${picked.error === 'model-key-not-found' ? `找不到模型「${wantedModelKey || wantedModel}」` : picked.error || ''}`,
                 }),
               )
               return
@@ -4340,7 +4496,7 @@ export function createAppHandler({ root }: { root: string }) {
               res.end(JSON.stringify({ ok: false, ...vlmBill.error }))
               return
             }
-            const base = String(provider.baseUrl || '').replace(/\/+$/, '')
+            const base = providerBaseUrl(provider)
             // apimart 必须走它自己的 fetch（代理 + IPv4）
             const doFetch = provider.kind === 'apimart' ? getApimartFetch() : fetch
             try {
@@ -5847,7 +6003,7 @@ export function createAppHandler({ root }: { root: string }) {
             }
             if (parts.length === 2 && parts[1] === 'messages' && req.method === 'POST') {
               const body = await readJson(req)
-              const modelOverride = typeof body?.modelOverride === 'string' ? body.modelOverride.trim() : ''
+              const modelOverride = String(body?.modelOverride || body?.modelKey || body?.model || '').trim()
               const result = await sendBotGroupMessage({
                 groupId: parts[0],
                 senderKind: body?.senderKind || 'owner',
@@ -5865,7 +6021,7 @@ export function createAppHandler({ root }: { root: string }) {
             }
             if (parts.length === 4 && parts[1] === 'messages' && parts[3] === 'retry' && req.method === 'POST') {
               const body = await readJson(req).catch(() => ({}))
-              const modelOverride = typeof body?.modelOverride === 'string' ? body.modelOverride.trim() : ''
+              const modelOverride = String(body?.modelOverride || body?.modelKey || body?.model || '').trim()
               const result = await retryBotGroupMessage({
                 groupId: parts[0],
                 messageId: Number(parts[2]),
@@ -6445,7 +6601,14 @@ export function createAppHandler({ root }: { root: string }) {
         if (url === '/api/bots/options' && req.method === 'GET') {
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           const rootDir = resolveRoot(root)
-          let models: Array<{ id: string; label: string; provider?: string; isDefault?: boolean }> = []
+          let models: Array<
+            {
+              id: string
+              label: string
+              provider?: string
+              isDefault?: boolean
+            } & StandardModelMeta
+          > = []
           let skills: Array<{ id: string; name: string; description?: string }> = []
           let mcpServers: Array<{ id: string; name: string; transport?: string; status?: string }> = []
           let knowledgeBases: Array<{ id: string; name: string; docCount?: number }> = []
@@ -6459,7 +6622,7 @@ export function createAppHandler({ root }: { root: string }) {
           try {
             dbPath(rootDir)
             const s = getAppSettings()
-            const providerLabelById = new Map((s.providers || []).map((p) => [p.id, String(p.label || p.id)]))
+            const providers = s.providers || []
             const runnableText = (s.models || []).filter((m) => hasTextCap(m) && isRunnableModel(m))
             const candidates = runnableText.length ? runnableText : (s.models || []).filter((m) => hasTextCap(m))
             const candidateKeys = new Set(candidates.map((m) => m.key))
@@ -6471,12 +6634,16 @@ export function createAppHandler({ root }: { root: string }) {
                 ? defaultTextKey
                 : candidates[0]?.key || ''
             models = candidates.map((m) => {
-              const providerId = String(m.provider || '').trim()
-              const provider = providerId ? providerLabelById.get(providerId) || providerId : ''
+              const enriched = enrichModelEntry(m, providers)
               return {
                 id: m.key,
                 label: String(m.label || m.model || m.key),
-                ...(provider ? { provider } : {}),
+                ...(enriched.providerLabel ? { provider: enriched.providerLabel } : {}),
+                providerId: enriched.providerId,
+                providerLabel: enriched.providerLabel,
+                providerKind: enriched.providerKind,
+                caps: enriched.caps,
+                isAvailable: enriched.isAvailable,
                 isDefault: m.key === defaultKey,
               }
             })
@@ -6696,7 +6863,7 @@ export function createAppHandler({ root }: { root: string }) {
             }
             if (parts.length === 3 && parts[1] === 'home' && parts[2] === 'messages' && req.method === 'POST') {
               const body = await readJson(req)
-              const modelOverride = typeof body?.modelOverride === 'string' ? body.modelOverride.trim() : ''
+              const modelOverride = String(body?.modelOverride || body?.modelKey || body?.model || '').trim()
               const result = await sendBotHomeMessage(parts[0], {
                 content: String(body?.content || ''),
                 attachments: Array.isArray(body?.attachments) ? body.attachments : [],
@@ -7562,14 +7729,20 @@ export function createAppHandler({ root }: { root: string }) {
             const m = image.match(/^data:image\/(png|jpe?g|webp);base64,([A-Za-z0-9+/=]+)$/)
             if (!m) throw new Error('参考板必须是 png/jpeg/webp 的 dataURL')
             if (Buffer.byteLength(m[2], 'base64') > 4 * 1024 * 1024) throw new Error('参考板超过 4MB')
-            const picked = pickVisionModel(String(body.modelKey || '').trim())
+            const reqModelKey = String(body.modelKey || '').trim()
+            const reqModel = String(body.model || '').trim()
+            const picked = reqModelKey
+              ? pickVisionModel(reqModelKey)
+              : reqModel
+                ? pickVisionModelByUpstreamName(reqModel)
+                : pickVisionModel('')
             if (picked.error || !picked.entry) {
               res.statusCode = 400
               res.end(JSON.stringify({
                 ok: false,
                 kind: picked.error || 'no-vision-model',
                 message: picked.error === 'model-key-not-found'
-                  ? `模型表里找不到视觉模型「${body.modelKey}」`
+                  ? `模型表里找不到视觉模型「${reqModelKey || reqModel}」`
                   : '设置页还没有可用的视觉模型，3D 将回退为文本生成',
               }))
               return
@@ -7603,7 +7776,7 @@ export function createAppHandler({ root }: { root: string }) {
               res.end(JSON.stringify({ ok: false, ...apimartVisionBill.error }))
               return
             }
-            const base = String(provider.baseUrl || 'https://ark.cn-beijing.volces.com/api/v3').replace(/\/+$/, '')
+            const base = providerBaseUrl(provider)
             const messages: { role: string; content: unknown }[] = []
             if (body.system) messages.push({ role: 'system', content: String(body.system) })
             messages.push({
@@ -7700,23 +7873,29 @@ export function createAppHandler({ root }: { root: string }) {
               }))
               return
             }
-            const picked = pickVideoVisionModel(String(body.modelKey || '').trim())
+            const reqModelKey = String(body.modelKey || '').trim()
+            const reqModel = String(body.model || '').trim()
+            const picked = reqModelKey
+              ? pickVideoVisionModel(reqModelKey)
+              : reqModel
+                ? pickVideoVisionModelByUpstreamName(reqModel)
+                : pickVideoVisionModel('')
             if (picked.error || !picked.entry) {
               res.statusCode = 400
               res.end(JSON.stringify({
                 ok: false,
                 kind: picked.error || 'no-video-vision-model',
                 message: picked.error === 'model-key-not-found'
-                  ? `模型表里找不到视频理解模型「${body.modelKey}」`
+                  ? `模型表里找不到视频理解模型「${reqModelKey || reqModel}」`
                   : '设置页还没有可用的视频理解模型，已回退关键帧',
               }))
               return
             }
             const entry = picked.entry
             const provider = picked.provider
-            if (!provider || !['ark', 'ark-plan', 'openai'].includes(provider.kind)) {
+            if (!provider || !['ark', 'ark-plan', 'apimart', 'openai'].includes(provider.kind)) {
               res.statusCode = 400
-              res.end(JSON.stringify({ ok: false, kind: 'unsupported-video-provider', message: '视频理解只支持方舟 / OpenAI 兼容渠道' }))
+              res.end(JSON.stringify({ ok: false, kind: 'unsupported-video-provider', message: '视频理解只支持方舟 / APIMart / OpenAI 兼容渠道' }))
               return
             }
             const key = providerKey(provider)
@@ -7725,7 +7904,23 @@ export function createAppHandler({ root }: { root: string }) {
               res.end(JSON.stringify({ ok: false, kind: 'no-key', message: `渠道「${provider.label || provider.kind}」没有 API Key` }))
               return
             }
-            const base = String(provider.baseUrl || 'https://ark.cn-beijing.volces.com/api/v3').replace(/\/+$/, '')
+            let apimartVideoVisionBill: ReturnType<typeof guardApimartText> | null = guardApimartText({
+              provider,
+              providerKind: provider.kind || '*',
+              req,
+              model: entry.model,
+              body: {
+                prompt,
+                maxTokens: Number(body.maxTokens) || 1800,
+                projectId: body.projectId || body.project || '',
+              },
+            })
+            if (apimartVideoVisionBill?.error) {
+              res.statusCode = apimartVideoVisionBill.error.status || 402
+              res.end(JSON.stringify({ ok: false, ...apimartVideoVisionBill.error }))
+              return
+            }
+            const base = providerBaseUrl(provider)
             const messages: { role: string; content: unknown }[] = []
             if (body.system) messages.push({ role: 'system', content: String(body.system) })
             messages.push({
@@ -7736,31 +7931,63 @@ export function createAppHandler({ root }: { root: string }) {
               ],
             })
             const deepThink = deepSeekThinking(entry, provider, entry.model, Boolean(body.json))
-            const r = await fetch(`${base}/chat/completions`, {
-              method: 'POST',
-              headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-              body: JSON.stringify({
+            const doFetch = provider.kind === 'apimart' ? getApimartFetch() : fetch
+            try {
+              const r = await doFetch(`${base}/chat/completions`, {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  model: entry.model,
+                  messages,
+                  max_tokens: Number(body.maxTokens) || 1800,
+                  temperature: 0.2,
+                  ...(deepThink ? { thinking: { type: deepThink } } : {}),
+                }),
+              })
+              const raw = await r.text()
+              if (!r.ok) {
+                if (provider.kind === 'apimart' && r.status === 402) {
+                  if (apimartVideoVisionBill) {
+                    releaseApimartHold(apimartVideoVisionBill, 'video_vision_upstream_402')
+                    apimartVideoVisionBill = null
+                  }
+                  const up = upstreamApimartBillingMessage(new Error(raw.slice(0, 200)))
+                  res.statusCode = 402
+                  res.end(JSON.stringify({ ok: false, ...up }))
+                  return
+                }
+                throw new Error(`${provider.label || provider.kind} ${r.status}: ${raw.slice(0, 300)}`)
+              }
+              const j = parseChatBody(raw, r.headers.get('content-type') || '')
+              const text = String(j?.choices?.[0]?.message?.content ?? j?.reply ?? '')
+              if (!text.trim()) throw new Error('视频理解模型没有返回内容')
+              if (apimartVideoVisionBill) {
+                try {
+                  finalizeApimartText(apimartVideoVisionBill, (j as any)?.usage, { response: j, headers: r.headers })
+                  apimartVideoVisionBill = null
+                } catch (billErr: any) {
+                  apimartVideoVisionBill = null
+                  res.statusCode = 402
+                  res.end(JSON.stringify({ ok: false, kind: 'billing', message: billErr?.message || String(billErr) }))
+                  return
+                }
+              }
+              res.end(JSON.stringify({
+                ok: true,
+                text,
+                ...(body.json ? { json: extractJson(text) } : {}),
                 model: entry.model,
-                messages,
-                max_tokens: Number(body.maxTokens) || 1800,
-                temperature: 0.2,
-                ...(deepThink ? { thinking: { type: deepThink } } : {}),
-              }),
-            })
-            const raw = await r.text()
-            if (!r.ok) throw new Error(`${provider.label || provider.kind} ${r.status}: ${raw.slice(0, 300)}`)
-            const j = JSON.parse(raw)
-            const text = String(j?.choices?.[0]?.message?.content ?? j?.reply ?? '')
-            if (!text.trim()) throw new Error('视频理解模型没有返回内容')
-            res.end(JSON.stringify({
-              ok: true,
-              text,
-              ...(body.json ? { json: extractJson(text) } : {}),
-              model: entry.model,
-              modelKey: entry.key,
-              modelLabel: entry.label,
-              provider: provider.label || provider.kind,
-            }))
+                modelKey: entry.key,
+                modelLabel: entry.label,
+                provider: provider.label || provider.kind,
+              }))
+            } catch (videoVisionErr) {
+              if (apimartVideoVisionBill) {
+                releaseApimartHold(apimartVideoVisionBill, 'video_vision_failed')
+                apimartVideoVisionBill = null
+              }
+              throw videoVisionErr
+            }
           } catch (e: any) {
             res.statusCode = 500
             res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
@@ -7794,10 +8021,10 @@ export function createAppHandler({ root }: { root: string }) {
               return
             }
 
-            // 选模型：modelKey（设置页里的模型表键，text/textPro 都算）> 档位 lite/pro
+            // 选模型：modelKey（设置页里的模型表键，text/textPro 都算）> model（键或上游模型名）> 档位 lite/pro
             const modelKey = String(body.modelKey || '').trim()
-            const tier: 'lite' | 'pro' = body.model === 'pro' ? 'pro' : 'lite'
-            const picked = pickTextModel(modelKey, tier)
+            const rawModel = String(body.model || '').trim()
+            const picked = pickTextModelByRequest(modelKey, rawModel, body.tier)
             if (picked.error || !picked.entry) {
               res.statusCode = 400
               res.end(
@@ -7806,7 +8033,7 @@ export function createAppHandler({ root }: { root: string }) {
                   kind: picked.error || 'no-text-model',
                   message:
                     picked.error === 'model-key-not-found'
-                      ? `模型表里找不到可用的文本模型「${modelKey}」，请到设置页检查环节模型或重新选择`
+                      ? `模型表里找不到可用的文本模型「${modelKey || rawModel}」，请到设置页检查环节模型或重新选择`
                       : '设置页还没有可用的文本模型，先添加一条 text / textPro 模型',
                 }),
               )
@@ -7840,7 +8067,7 @@ export function createAppHandler({ root }: { root: string }) {
             if (toolMode && kind === 'apimart') {
               assertChatToolsObjectParameters(tools, { providerId: provider?.id, providerKind: kind })
             }
-            const base = String(provider?.baseUrl || 'https://ark.cn-beijing.volces.com/api/v3').replace(/\/+$/, '')
+            const base = providerBaseUrl(provider)
             textProvider = provider
             textBase = base
 
@@ -8568,8 +8795,12 @@ export function createAppHandler({ root }: { root: string }) {
                 return
               }
               const body = await readJson(req)
-              const modelKey = String(body.modelKey || '').trim() || undefined
-              const picked = pickModel('text', modelKey)
+              const reqModelKey = String(body.modelKey || '').trim()
+              const reqModel = String(body.model || '').trim()
+              const picked = pickTextModelByRequest(reqModelKey, reqModel, body.tier)
+              if (picked.error === 'model-key-not-found') {
+                throw new Error(`模型表里找不到可用的文本模型「${reqModelKey || reqModel}」`)
+              }
               const entry = picked.entry
               const provider = picked.provider
               if (!entry || !provider) throw new Error('没有可用的文本模型，请在设置页配置模型')
@@ -8966,8 +9197,11 @@ export function createAppHandler({ root }: { root: string }) {
            * 中文关键词翻译：复用设置里已配置的文本模型，超时就降级。
            * 图库基本只认英文，这一步失败不阻断检索，但会带 translateFailed 让界面提示。
            */
+          const stockReqQuery = new URL(req.url || '', 'http://x').searchParams
+          const stockTranslateModelKey = String(stockReqQuery.get('modelKey') || '').trim()
+          const stockTranslateModel = String(stockReqQuery.get('model') || '').trim()
           const translateChat = async (text: string, timeoutMs: number) => {
-            const picked = pickModel('text')
+            const picked = pickTextModelByRequest(stockTranslateModelKey, stockTranslateModel)
             const entry = picked.entry
             const provider = picked.provider
             if (!entry || !provider) throw new Error('没有可用的文本模型')
@@ -8984,7 +9218,7 @@ export function createAppHandler({ root }: { root: string }) {
             if (stockBill?.error) {
               throw new Error(stockBill.error.message || stockBill.error.code || 'billing_blocked')
             }
-            const base = String(provider.baseUrl || 'https://ark.cn-beijing.volces.com/api/v3').replace(/\/+$/, '')
+            const base = providerBaseUrl(provider)
             const doFetch = provider.kind === 'apimart' ? getApimartFetch() : fetch
             try {
               const r = await doFetch(`${base}/chat/completions`, {
@@ -9571,14 +9805,37 @@ export function createAppHandler({ root }: { root: string }) {
             const body = (await readJson(req)) || {}
             const projectName = String(body.projectName || '').trim()
             const sampleText = String(body.sampleText || '你好，这是固定音色参考样本。').trim()
-            const model = String(body.model || 'speech-02-hd').trim()
+            const reqModelKey = String(body.modelKey || body.voiceKey || '').trim()
+            const reqModel = String(body.model || '').trim()
             const voiceId = String(body.voiceId || 'male-qn-qingse').trim()
             if (!projectName) {
               res.statusCode = 400
               res.end(JSON.stringify({ ok: false, message: '缺少 projectName' }))
               return
             }
-            let apiKey = String(process.env.MINIMAX_API_KEY || '').trim()
+            const audioPick = reqModelKey || reqModel ? pickAudioModel(reqModelKey || reqModel) : pickAudioModel('')
+            const pickedProvider = audioPick.provider
+            const pickedEntry = audioPick.entry
+            if (reqModelKey && pickedProvider && pickedProvider.kind !== 'minimax' && providerKey(pickedProvider)) {
+              const outDir = mediaPath(root, 'voices')
+              fs.mkdirSync(outDir, { recursive: true })
+              const stamp = `vlib-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`
+              const synth = await synthesize(sampleText, voiceId, 180, outDir, stamp, pickedEntry?.key || reqModelKey, undefined, true)
+              const src = mediaPathFromUrl(root, synth.url)
+              const ext = path.extname(src) || '.mp3'
+              const copied = copyIntoProjectMedia(root, projectName, src, `voice-gen-${Date.now()}${ext}`)
+              res.end(JSON.stringify({ ok: true, sampleUrl: copied.url, modelKey: pickedEntry?.key || reqModelKey, model: pickedEntry?.model || reqModel }))
+              return
+            }
+            const model =
+              reqModel ||
+              (pickedProvider?.kind === 'minimax' && pickedEntry?.model ? pickedEntry.model : '') ||
+              'speech-02-hd'
+            const minimaxProvider =
+              pickedProvider?.kind === 'minimax'
+                ? pickedProvider
+                : getAppSettings().providers.find((p) => p.kind === 'minimax')
+            let apiKey = (minimaxProvider ? providerKey(minimaxProvider) : '') || String(process.env.MINIMAX_API_KEY || '').trim()
             if (!apiKey) {
               const envFile = path.join(os.homedir(), '.canghe-skills', '.env')
               if (fs.existsSync(envFile)) {
@@ -9591,7 +9848,8 @@ export function createAppHandler({ root }: { root: string }) {
               res.end(JSON.stringify({ ok: false, message: '未配置 MINIMAX_API_KEY，无法调用在线 TTS 生成' }))
               return
             }
-            const ttsRes = await fetch('https://api.minimaxi.com/v1/t2a_v2', {
+            const minimaxBase = String(minimaxProvider?.baseUrl || 'https://api.minimaxi.com/v1').replace(/\/+$/, '')
+            const ttsRes = await fetch(`${minimaxBase}/t2a_v2`, {
               method: 'POST',
               headers: {
                 'Content-Type': 'application/json',
@@ -9617,7 +9875,7 @@ export function createAppHandler({ root }: { root: string }) {
             const fname = `voice-gen-${Date.now()}.mp3`
             fs.writeFileSync(path.join(assetsDir, fname), Buffer.from(hexAudio, 'hex'))
             const sampleUrl = `/project-assets/${encodeURIComponent(projectName)}/${encodeURIComponent(fname)}`
-            res.end(JSON.stringify({ ok: true, sampleUrl }))
+            res.end(JSON.stringify({ ok: true, sampleUrl, model, ...(pickedEntry?.key ? { modelKey: pickedEntry.key } : {}) }))
           } catch (e: any) {
             res.statusCode = 500
             res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
@@ -9882,7 +10140,7 @@ export function createAppHandler({ root }: { root: string }) {
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           try {
             const q = new URL(req.url || '', 'http://x').searchParams
-            const list = await listVoices(q.get('modelKey') || '', q.get('refresh') === '1')
+            const list = await listVoices(q.get('modelKey') || q.get('voiceKey') || q.get('model') || '', q.get('refresh') === '1')
             res.end(JSON.stringify({ ok: true, ...list }))
           } catch (e) {
             res.statusCode = 500
@@ -9988,15 +10246,23 @@ export function createAppHandler({ root }: { root: string }) {
               return
             }
             const reqModelKey = String(body.modelKey || '').trim()
-            let picked = pickModel('videoVision', reqModelKey)
-            if (!picked.provider || !picked.entry) picked = pickModel('vision', reqModelKey)
-            if (!picked.provider || !picked.entry) picked = pickModel('text', reqModelKey)
-            const { provider, entry } = picked
-            if (!provider || !entry) {
+            const reqModel = String(body.model || '').trim()
+            const picked = pickVideoAnalyzeModel(reqModelKey, reqModel)
+            if (picked.error || !picked.provider || !picked.entry) {
               res.statusCode = 400
-              res.end(JSON.stringify({ ok: false, kind: 'no-model', message: '未配置可用的视频分析/视觉模型' }))
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  kind: picked.error || 'no-model',
+                  message:
+                    picked.error === 'model-key-not-found'
+                      ? `模型表里找不到可用的视频分析模型「${reqModelKey || reqModel}」`
+                      : '未配置可用的视频分析/视觉模型',
+                }),
+              )
               return
             }
+            const { provider, entry } = picked
             const model = entry.model
             const guardVision = (billingGuard as any).guardApimartVision
             apimartAnalyzeBill =
@@ -10015,7 +10281,7 @@ export function createAppHandler({ root }: { root: string }) {
               res.end(JSON.stringify({ ok: false, kind: 'missing-key', message: missingKeyMessage(provider) }))
               return
             }
-            const baseUrl = resolveApimartBaseUrl(provider.baseUrl)
+            const baseUrl = providerBaseUrl(provider)
             const contentParts: any[] = []
             if (prompt) contentParts.push({ type: 'text', text: prompt })
             const frames = Array.isArray(body.frames) ? body.frames : []
@@ -10045,7 +10311,7 @@ export function createAppHandler({ root }: { root: string }) {
               res.end(JSON.stringify({ ok: false, kind: 'upstream', message: rawText.slice(0, 400) }))
               return
             }
-            const parsed = JSON.parse(rawText)
+            const parsed = parseChatBody(rawText, upstream.headers.get('content-type') || '')
             const data = parsed?.data && typeof parsed.data === 'object' ? parsed.data : parsed
             const textOut = String(data?.choices?.[0]?.message?.content || '')
             const usage = data?.usage || parsed?.usage || null
@@ -10055,7 +10321,17 @@ export function createAppHandler({ root }: { root: string }) {
               else finalizeApimartText(apimartAnalyzeBill, usage, { response: data, headers: upstream.headers })
               apimartAnalyzeBill = null
             }
-            res.end(JSON.stringify({ ok: true, text: textOut, model, usage }))
+            res.end(
+              JSON.stringify({
+                ok: true,
+                text: textOut,
+                model,
+                modelKey: entry.key,
+                modelLabel: entry.label,
+                provider: provider.label || provider.kind,
+                usage,
+              }),
+            )
           } catch (e) {
             if (apimartAnalyzeBill && !apimartAnalyzeBill.skipBilling) {
               try {
@@ -10094,7 +10370,7 @@ export function createAppHandler({ root }: { root: string }) {
               res.end(JSON.stringify({ ok: false, message: '单句台词过长（上限 400 字）' }))
               return
             }
-            const voiceKey = String(body.modelKey || '').trim()
+            const voiceKey = String(body.modelKey || body.voiceKey || body.model || '').trim()
             const voice = String(body.voice || 'Tingting')
             const rate = Math.min(260, Math.max(110, Number(body.rate) || 180))
             const stamp = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
@@ -10134,8 +10410,8 @@ export function createAppHandler({ root }: { root: string }) {
                   res.end(JSON.stringify({ ok: false, message: `第 ${i + 1} 句台词过长（上限 400 字）` }))
                   return
                 }
-                const lineModelKey = String(lines[i]?.modelKey || voiceKey || '').trim()
-                const linePick = pickModel('audio', lineModelKey)
+                const lineModelKey = String(lines[i]?.modelKey || lines[i]?.voiceKey || lines[i]?.model || voiceKey || '').trim()
+                const linePick = pickAudioModel(lineModelKey)
                 if (linePick.provider) {
                   const lineModel = linePick.entry?.model || 'gpt-4o-mini-tts'
                   const gKey = `${linePick.provider.id || linePick.provider.kind || 'audio'}::${lineModel}`
@@ -10164,7 +10440,7 @@ export function createAppHandler({ root }: { root: string }) {
                 apimartVoiceBills.push({ ctx: bill, chars: group.chars })
               }
             } else {
-              const voicePick = pickModel('audio', voiceKey)
+              const voicePick = pickAudioModel(voiceKey)
               if (voicePick.provider) {
                 const voiceModel = voicePick.entry?.model || 'gpt-4o-mini-tts'
                 const bill = billingGuard.guardApimartAudio({
@@ -10210,7 +10486,7 @@ export function createAppHandler({ root }: { root: string }) {
                   if (t.length > 400) throw new Error(`第 ${i + 1} 句台词过长（上限 400 字）`)
                   const v = String(lines[i]?.voice || voice)
                   const r = Math.min(260, Math.max(110, Number(lines[i]?.rate) || rate))
-                  const lineModelKey = String(lines[i]?.modelKey || voiceKey || '').trim()
+                  const lineModelKey = String(lines[i]?.modelKey || lines[i]?.voiceKey || lines[i]?.model || voiceKey || '').trim()
                   const one = await synthesize(t, v, r, outDir, `${stamp}-${i}`, lineModelKey, lines[i], true)
                   for (const k of one.applied ?? []) applied.add(k)
                   for (const k of one.unsupported ?? []) unsupported.add(k)
@@ -10301,40 +10577,76 @@ export function createAppHandler({ root }: { root: string }) {
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           try {
             const body = await readJson(req)
-            const norm = normalizeTimedCues(body.cues)
+            const rawCues = Array.isArray(body.cues) ? body.cues : Array.isArray(body.lines) ? body.lines : body.cues
+            const norm = normalizeTimedCues(rawCues)
             if (!norm.ok) {
               res.statusCode = 400
               res.end(JSON.stringify({ ok: false, message: norm.error }))
               return
             }
             const cues = norm.cues
-            const modelKey = String(body.modelKey || '').trim()
-            // 没带音色时不要塞一个具体名字：各渠道有自己的默认音色。
-            // 只有回落到 macOS say 时才需要一个名字（否则 say -v "" 直接失败）。
-            const provPick = pickModel('audio', modelKey)
-            const useSayFallback = !provPick.provider || !providerKey(provPick.provider)
-            const defaultVoice = useSayFallback ? 'Tingting' : ''
+            const topModelKey = String(body.modelKey || body.voiceKey || body.model || '').trim()
+            const topPick = pickAudioModel(topModelKey)
             const rate = Math.min(260, Math.max(110, Number(body.rate) || 180))
             const sampleProject = String(body.project || '').trim()
             const stamp = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
-            const timelineTexts = cues.map((c: any) => String(c?.text || '').trim()).filter(Boolean)
-            const timelineChars = Math.max(1, timelineTexts.reduce((sum: number, s: string) => sum + s.length, 0))
-            let apimartTimelineBill: any = null
-            if (provPick.provider) {
-              apimartTimelineBill = billingGuard.guardApimartAudio({
-                provider: provPick.provider,
-                providerKind: provPick.provider.kind || '*',
+
+            // /api/voice-timeline 配音计费守卫：同时覆盖顶层 modelKey/voiceKey 与单句 cues[]/lines[].modelKey 覆盖
+            const timelineBills: Array<{ ctx: any; chars: number }> = []
+            const releaseTimelineBilling = (reason = 'voice_timeline_failed') => {
+              while (timelineBills.length > 0) {
+                const item = timelineBills.pop()
+                if (item?.ctx && !item.ctx.skipBilling) {
+                  try {
+                    releaseApimartHold(item.ctx, reason)
+                  } catch {
+                    /* 释放失败不掩盖原错误 */
+                  }
+                }
+              }
+            }
+            const settleTimelineBilling = () => {
+              const pending = timelineBills.splice(0, timelineBills.length)
+              for (const item of pending) {
+                if (!item?.ctx || item.ctx.skipBilling) continue
+                billingGuard.finalizeApimartAudio(item.ctx, { chars: item.chars })
+              }
+            }
+
+            const grouped = new Map<string, { provider: any; model: string; texts: string[]; chars: number }>()
+            const resolvedCueModels: Array<{ modelKey: string; pick: ReturnType<typeof pickAudioModel> }> = []
+            for (const cue of cues) {
+              const cueModelKey = String(cue.modelKey || topModelKey || '').trim()
+              const cuePick = pickAudioModel(cueModelKey)
+              const effectiveKey = cuePick.entry?.key || cueModelKey
+              resolvedCueModels.push({ modelKey: effectiveKey, pick: cuePick })
+              const t = String(cue.text || '').trim()
+              if (cuePick.provider && t) {
+                const lineModel = cuePick.entry?.model || 'gpt-4o-mini-tts'
+                const gKey = `${cuePick.provider.id || cuePick.provider.kind || 'audio'}::${lineModel}`
+                const cur = grouped.get(gKey) || { provider: cuePick.provider, model: lineModel, texts: [], chars: 0 }
+                cur.texts.push(t)
+                cur.chars += t.length
+                grouped.set(gKey, cur)
+              }
+            }
+            for (const group of grouped.values()) {
+              const bill = billingGuard.guardApimartAudio({
+                provider: group.provider,
+                providerKind: group.provider?.kind || '*',
                 req,
-                model: provPick.entry?.model || 'gpt-4o-mini-tts',
-                chars: timelineChars,
-                text: timelineTexts.join('\n'),
+                model: group.model,
+                chars: Math.max(1, group.chars),
+                text: group.texts.join('\n'),
                 projectId: sampleProject,
               })
-              if (apimartTimelineBill?.error) {
-                res.statusCode = apimartTimelineBill.error.status || 402
-                res.end(JSON.stringify({ ok: false, ...apimartTimelineBill.error }))
+              if (bill?.error) {
+                releaseTimelineBilling('voice_timeline_guard_rejected')
+                res.statusCode = bill.error.status || 402
+                res.end(JSON.stringify({ ok: false, ...bill.error }))
                 return
               }
+              timelineBills.push({ ctx: bill, chars: Math.max(1, group.chars) })
             }
 
             try {
@@ -10345,14 +10657,21 @@ export function createAppHandler({ root }: { root: string }) {
 
               // 逐句合成：任一句失败即抛出，此时还没有写任何输出文件
               const { files, audioSecs } = await synthesizeTimedCues(cues, async (cue, i) => {
-                const voice = String(cue.voice || body.voice || '').trim() || defaultVoice
+                const lineMeta = resolvedCueModels[i]
+                const linePick = lineMeta?.pick || topPick
+                const lineModelKey = lineMeta?.modelKey || topModelKey
+                // 没带音色时不要塞一个具体名字：各渠道有自己的默认音色。
+                // 只有回落到 macOS say 时才需要一个名字（否则 say -v "" 直接失败）。
+                const useSayFallback = !linePick.provider || !providerKey(linePick.provider)
+                const lineDefaultVoice = useSayFallback ? 'Tingting' : ''
+                const voice = String(cue.voice || body.voice || '').trim() || lineDefaultVoice
                 const one = await synthesize(
                   cue.text,
                   voice,
                   rate,
                   outDir,
                   `${stamp}-${i}`,
-                  modelKey,
+                  lineModelKey,
                   cue.performance || body.performance || undefined,
                   Boolean(voice),
                 )
@@ -10384,30 +10703,22 @@ export function createAppHandler({ root }: { root: string }) {
               } else {
                 outUrl = `/voices/${path.basename(merged)}`
               }
-              if (apimartTimelineBill && !apimartTimelineBill.skipBilling) {
-                billingGuard.finalizeApimartAudio(apimartTimelineBill, { chars: timelineChars })
-                apimartTimelineBill = null
-              }
+              settleTimelineBilling()
               res.end(
                 JSON.stringify({
                   ok: true,
                   url: outUrl,
                   seconds,
                   cueCount: cues.length,
+                  modelKey: topPick.entry?.key || topModelKey,
+                  cueModelKeys: resolvedCueModels.map((x) => x.modelKey),
                   audioSecs: audioSecs.map((s) => Math.round((Number(s) || 0) * 1000) / 1000),
                   overflow,
                   elapsed: Date.now() - t0,
                 }),
               )
             } catch (timelineErr) {
-              if (apimartTimelineBill && !apimartTimelineBill.skipBilling) {
-                try {
-                  releaseApimartHold(apimartTimelineBill, 'voice_timeline_failed')
-                } catch {
-                  /* 释放失败不掩盖原错误 */
-                }
-                apimartTimelineBill = null
-              }
+              releaseTimelineBilling('voice_timeline_failed')
               throw timelineErr
             }
           } catch (e) {
@@ -10543,7 +10854,7 @@ export function createAppHandler({ root }: { root: string }) {
           }
           try {
             const body = await readJson(req)
-            const modelKey = String(body.modelKey || '').trim()
+            const modelKey = String(body.modelKey || body.model || '').trim()
             const { provider, entry } = pickModel('audio', modelKey)
             if (provider?.kind !== 'apimart') {
               res.statusCode = 400
@@ -10868,7 +11179,7 @@ export function createAppHandler({ root }: { root: string }) {
           try {
             const body = await readJson(req)
             const upstreamTaskId = String(body.upstreamTaskId || '').trim()
-            const wantKey = String(body.modelKey || '').trim()
+            const wantKey = String(body.modelKey || body.model || '').trim()
             const kindHint = String(body.providerKind || '').trim()
             if (!upstreamTaskId) {
               res.statusCode = 400
@@ -11048,7 +11359,7 @@ export function createAppHandler({ root }: { root: string }) {
             const cameraFixed = Boolean(body.cameraFixed)
 
             // 视频族解析：显式 key 在 video / videoRef 两族精确命中；视频参考必须由条目声明能力
-            const wantKey = String(body.modelKey || '').trim()
+            const wantKey = String(body.modelKey || body.model || '').trim()
             let pick = videoRefMode
               ? pickVideoModel(wantKey, { needVideoRef: true, refMode: true })
               : refMode
@@ -11639,7 +11950,7 @@ export function createAppHandler({ root }: { root: string }) {
 
           // 渠道分发：方舟 Seedream 支持参考图；第三方走 OpenAI 兼容 images/generations（纯文生图）
           const cap: Cap = body.cap === 'view' ? 'view' : 'image'
-          const { entry: imgEntry, provider: imgProvider } = pickModel(cap, String(body.modelKey || ''))
+          const { entry: imgEntry, provider: imgProvider } = pickModel(cap, String(body.modelKey || body.model || ''))
           if (!imgEntry) {
             res.statusCode = 400
             res.end(JSON.stringify({ ok: false, message: `没有可用的${cap === 'view' ? '三视图' : '图像'}模型，请到设置页配置`, kind: 'no-image-model' }))

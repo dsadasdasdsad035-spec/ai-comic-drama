@@ -198,7 +198,7 @@ export function createOpenAIGateway({ baseUrl, getModels, getCreativeMaxTokens, 
       )
       return
     }
-    const resolved = resolveModelId(body.model, list)
+    const resolved = resolveModelId(body.modelKey || body.model, list)
     if (resolved.error) {
       sendJson(res, 404, errorBody(resolved.error, 'invalid_request_error', 'model_not_found'))
       return
@@ -221,7 +221,7 @@ export function createOpenAIGateway({ baseUrl, getModels, getCreativeMaxTokens, 
       messages: body.messages,
       tools: body.tools,
       modelKey: resolved.modelKey,
-      ...(resolved.tier ? { tier: resolved.tier } : {}),
+      ...(resolved.tier ? { model: resolved.tier, tier: resolved.tier } : {}),
       maxTokens: effectiveMaxTokens,
       stream: true,
     }

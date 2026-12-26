@@ -13,7 +13,7 @@ import {
   type ThreadMessageLike,
 } from '@assistant-ui/react'
 import type { AppSettings } from '../api'
-import type { StagePick } from '../ModelSelect'
+import { CapModelSelect, readStoredModelKey, type StagePick } from '../ModelSelect'
 import type { SceneCodeCheck } from '../sceneCodeSanitize'
 import type { PreparedCodeContext } from '../sceneCodePrepare'
 import { runSceneAgent, sceneAgentCapability } from './sceneAgentGraph'
@@ -283,6 +283,9 @@ type Props = {
   composerSeed?: string
 }
 
+const SCENE_AGENT_TEXT_STORAGE_KEY = 'sb-model-scene-agent-text'
+const SCENE_AGENT_VISION_STORAGE_KEY = 'sb-model-scene-vision'
+
 export default function SceneAgentChat({
   settings,
   stagePick,
@@ -309,6 +312,8 @@ export default function SceneAgentChat({
   composerSeed,
 }: Props) {
   const [messages, setMessages] = useState<AgentMessage[]>([])
+  const [chatModelKey, setChatModelKey] = useState(() => readStoredModelKey(SCENE_AGENT_TEXT_STORAGE_KEY))
+  const [visionModelKey, setVisionModelKey] = useState(() => readStoredModelKey(SCENE_AGENT_VISION_STORAGE_KEY))
   const [inspectorOpen, setInspectorOpen] = useState(false)
   const [preparedSnapshot, setPreparedSnapshot] = useState<PreparedCodeContext | null>(null)
   const [running, setRunning] = useState(false)
@@ -321,7 +326,19 @@ export default function SceneAgentChat({
   const videoSessionsRef = useRef<Map<string, VideoSession>>(new Map())
   const draftIdRef = useRef<string | null>(null)
   const requirementsList = requirements?.length ? requirements : undefined
-  const capability = sceneAgentCapability({ settings, stagePick })
+  const effectiveStagePick: StagePick | undefined =
+    chatModelKey || visionModelKey
+      ? {
+          ...(stagePick || {}),
+          ...(chatModelKey ? { sceneCode: chatModelKey } : {}),
+          ...(visionModelKey ? { vision: visionModelKey } : {}),
+        }
+      : stagePick
+  const capability = sceneAgentCapability({
+    settings,
+    stagePick: effectiveStagePick,
+    ...(chatModelKey ? { modelKey: chatModelKey } : {}),
+  })
   const protocolLabel = capability.available ? '原生 tool calls' : '未绑定白模 3D 代码模型'
   const [threadLoaded, setThreadLoaded] = useState(false)
   const [sceneSkillMeta, setSceneSkillMeta] = useState<{
@@ -562,7 +579,8 @@ export default function SceneAgentChat({
           aspect,
           requirements: videoRequirements,
           settings,
-          stagePick,
+          stagePick: effectiveStagePick,
+          ...(visionModelKey ? { visionModelKey } : {}),
           signal: args.signal,
           onProgress: (progress) =>
             patchVideoPart(
@@ -726,7 +744,14 @@ export default function SceneAgentChat({
           return sessionRef.current.capture(times, controller.signal)
         },
         reviewFrames: async (frames, reqs) =>
-          reviewFramesWithVision({ frames, requirements: reqs, settings, stagePick, signal: controller.signal }),
+          reviewFramesWithVision({
+            frames,
+            requirements: reqs,
+            settings,
+            stagePick: effectiveStagePick,
+            ...(visionModelKey ? { modelKey: visionModelKey } : {}),
+            signal: controller.signal,
+          }),
         onDraftCode: (code, check) => {
           const preparedNow = preparedRef.current
           if (preparedNow) void onDraftCode(code, check, preparedNow)
@@ -785,7 +810,8 @@ export default function SceneAgentChat({
         prompt: text,
         deps,
         settings,
-        stagePick,
+        stagePick: effectiveStagePick,
+        ...(chatModelKey ? { modelKey: chatModelKey } : {}),
         initialCode: currentCode,
         requirements: requirementsList,
         system: skillSystem,
@@ -1062,6 +1088,29 @@ export default function SceneAgentChat({
             <div className="scene-skill-chip" data-tool-protocol>
               工具协议：{protocolLabel}
             </div>
+            <CapModelSelect
+              cap="text"
+              caps={['text', 'textPro']}
+              label="对话模型"
+              settings={settings}
+              value={chatModelKey}
+              onChange={setChatModelKey}
+              storageKey={SCENE_AGENT_TEXT_STORAGE_KEY}
+              className="ms-field"
+              compact
+              disabled={running}
+            />
+            <CapModelSelect
+              cap="vision"
+              label="验收视觉"
+              settings={settings}
+              value={visionModelKey}
+              onChange={setVisionModelKey}
+              storageKey={SCENE_AGENT_VISION_STORAGE_KEY}
+              className="ms-field"
+              compact
+              disabled={running}
+            />
             <button
               type="button"
               className="ca-link ml-auto text-[11px]"

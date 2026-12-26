@@ -1,10 +1,109 @@
-import type { AppSettings, Cap, ModelEntry, Stage } from './api'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import type { AppSettings, Cap, ModelEntry, Provider, Stage } from './api'
 import { isRunnableModel, modelHasCap } from './modelCaps'
+import './modelSelect.css'
 
 /** 环节手选：只存模型表键；空串/缺省 = 用环节默认 */
 export type StagePick = Partial<Record<Stage, string>>
 
+/** 模型选择器支持的能力类型：向后兼容全部 Cap，并新增语义别名 'voice'（严格指 TTS 配音） */
+export type ModelSelectCap = Cap | 'voice'
+
 export const STAGE_PICK_KEY = 'storyboard-stage-model-pick'
+
+const PROVIDER_KIND_FALLBACK_LABELS: Record<string, string> = {
+  apimart: 'APIMart (apib.ai)',
+  ark: '火山方舟',
+  'ark-plan': '火山方舟 (Coding Plan)',
+  minimax: 'MiniMax',
+  openai: 'OpenAI',
+  elevenlabs: 'ElevenLabs',
+  'volc-tts': '火山引擎语音',
+}
+
+function isMusicGenModel(m: ModelEntry): boolean {
+  return Boolean(m.features?.music) || /^flowmusic$/i.test(String(m.model || ''))
+}
+
+function normalizeSelectCap(cap: ModelSelectCap): Cap {
+  return cap === 'voice' ? 'audio' : cap
+}
+
+function entryMatchesSelectCap(m: ModelEntry, cap: ModelSelectCap): boolean {
+  if (cap === 'voice') {
+    return modelHasCap(m, 'audio') && !isMusicGenModel(m)
+  }
+  return modelHasCap(m, cap)
+}
+
+/** 读取本机记忆的模型键（带 try/catch 防隐私模式异常） */
+export function readStoredModelKey(storageKey?: string): string {
+  if (!storageKey || typeof window === 'undefined') return ''
+  try {
+    return String(window.localStorage.getItem(storageKey) || '').trim()
+  } catch {
+    return ''
+  }
+}
+
+/** 写入本机记忆的模型键；空串表示回到「跟随全局默认」并清除记录 */
+export function writeStoredModelKey(storageKey: string | undefined, key: string): void {
+  if (!storageKey || typeof window === 'undefined') return
+  try {
+    const clean = String(key || '').trim()
+    if (clean) window.localStorage.setItem(storageKey, clean)
+    else window.localStorage.removeItem(storageKey)
+  } catch {
+    /* ignore storage quota / privacy errors */
+  }
+}
+
+export type ResolvedProviderMeta = {
+  providerId: string
+  providerLabel: string
+  providerKind: string
+}
+
+/**
+ * 解析模型的渠道元数据：
+ * 优先使用后端新增的 providerId / providerLabel / providerKind；
+ * 旧数据无 providerLabel 时，自动通过 settings.providers 或 providerKind 优雅兜底。
+ */
+export function resolveModelProviderMeta(
+  m: ModelEntry,
+  settings: { providers?: Provider[] } | null | undefined,
+): ResolvedProviderMeta {
+  const providerId = String(m.providerId || m.provider || '').trim() || 'other'
+  const matchedProvider = settings?.providers?.find((p) => p.id === providerId)
+  const providerKind = String(m.providerKind || matchedProvider?.kind || '').trim()
+  const rawLabel = String(m.providerLabel || matchedProvider?.label || '').trim()
+  const fallbackLabel =
+    (providerKind && PROVIDER_KIND_FALLBACK_LABELS[providerKind]) ||
+    PROVIDER_KIND_FALLBACK_LABELS[providerId] ||
+    (providerId !== 'other' ? providerId : '其他渠道')
+  return {
+    providerId,
+    providerLabel: rawLabel || fallbackLabel,
+    providerKind,
+  }
+}
+
+/**
+ * 解析模型可用性：
+ * 优先使用后端派生字段 isAvailable；
+ * 缺省时回退到所属 provider 的 keyAvailable；均无则默认可用（不误伤旧数据/单测）。
+ */
+export function resolveModelAvailability(
+  m: ModelEntry,
+  settings: { providers?: Provider[] } | null | undefined,
+): boolean {
+  if (typeof m.isAvailable === 'boolean') return m.isAvailable
+  const providerId = String(m.providerId || m.provider || '').trim()
+  const matchedProvider = providerId ? settings?.providers?.find((p) => p.id === providerId) : undefined
+  if (typeof matchedProvider?.keyAvailable === 'boolean') return matchedProvider.keyAvailable
+  return true
+}
 
 /** 文本族：text / textPro 是同一种能力的两个档位，手选时一起列 */
 export const isTextCap = (cap: Cap) => cap === 'text' || cap === 'textPro'
@@ -15,7 +114,7 @@ export function textModelEntries(settings: AppSettings | null): ModelEntry[] {
   )
 }
 
-/** 环节可选模型：视觉环节只看 vision；其余走文本族 */
+/** 环节可选模型：视觉环节只看 vision / videoVision；其余走文本族 */
 export function stageModelEntries(settings: AppSettings | null, stage: Stage): ModelEntry[] {
   if (stage === 'vision') {
     return (settings?.models ?? []).filter((m) => modelHasCap(m, 'vision') && isRunnableModel(m))
@@ -55,6 +154,11 @@ export function resolveStageModel(
     return hit ? { entry: hit, source: 'stage' } : { source: 'none', invalidKey: stageKey }
   }
   if (stage === 'vision' || stage === 'videoVision') {
+    const defKey = String(settings?.defaults?.[stage] || '').trim()
+    if (defKey) {
+      const hit = models.find((m) => m.key === defKey)
+      if (hit) return { entry: hit, source: 'stage' }
+    }
     return models[0] ? { entry: models[0], source: 'first' } : { source: 'none' }
   }
   const defKey = String(settings?.defaults?.text || '').trim()
@@ -100,20 +204,22 @@ export function hasTextModels(settings: AppSettings | null): boolean {
  */
 export function capModelEntries(
   settings: { models?: ModelEntry[] } | null,
-  cap: Cap,
-  caps?: Cap[],
+  cap: ModelSelectCap,
+  caps?: ModelSelectCap[],
   preferKey?: string,
 ): ModelEntry[] {
-  const family = caps ?? [cap]
+  const family = caps?.length ? caps : [cap]
+  const normalizedCap = normalizeSelectCap(cap)
   const matched = (settings?.models ?? []).filter(
-    (m) => family.some((c) => modelHasCap(m, c)) && isRunnableModel(m),
+    (m) => family.some((c) => entryMatchesSelectCap(m, c)) && isRunnableModel(m),
   )
   const keep = String(preferKey || '').trim()
   /** 同名条目里谁该留下：已选键 > 能力匹配 > 先出现 */
-  const rank = (m: ModelEntry) => (m.key === keep ? 0 : m.cap === cap ? 1 : 2)
+  const rank = (m: ModelEntry) => (m.key === keep ? 0 : m.cap === normalizedCap ? 1 : 2)
   const byModel = new Map<string, ModelEntry>()
   for (const m of matched) {
-    const id = `${m.provider}\u0000${m.model}`
+    const prov = String(m.providerId || m.provider || '')
+    const id = `${prov}\u0000${m.model}`
     const prev = byModel.get(id)
     // set 已有键不改变插入位置，顺序仍按首次出现
     if (!prev || rank(m) < rank(prev)) byModel.set(id, m)
@@ -121,9 +227,520 @@ export function capModelEntries(
   return [...byModel.values()]
 }
 
+type EnrichedModel = {
+  entry: ModelEntry
+  providerId: string
+  providerLabel: string
+  providerKind: string
+  isAvailable: boolean
+  tags: { text: string; tone?: 'accent' | 'warn' }[]
+}
+
+function buildModelTags(m: ModelEntry, isAvailable: boolean): { text: string; tone?: 'accent' | 'warn' }[] {
+  const tags: { text: string; tone?: 'accent' | 'warn' }[] = []
+  if (!isAvailable) {
+    tags.push({ text: '不可用', tone: 'warn' })
+  }
+  if (m.supportsVideoRef || modelHasCap(m, 'videoRef')) {
+    tags.push({ text: '视频参考', tone: 'accent' })
+  }
+  if (modelHasCap(m, 'videoVision')) {
+    tags.push({ text: '视频理解', tone: 'accent' })
+  } else if (modelHasCap(m, 'vision') && m.cap !== 'vision') {
+    tags.push({ text: '视觉' })
+  }
+  if (m.features?.audioOut) {
+    tags.push({ text: '原生音频' })
+  }
+  if (m.cap === 'textPro' && !m.label.toLowerCase().includes('pro')) {
+    tags.push({ text: 'Pro' })
+  }
+  return tags
+}
+
+type PopoverPos = {
+  top: number
+  left: number
+  width: number
+  maxHeight: number
+}
+
+function ModelPickerPopover({
+  settings,
+  list,
+  value,
+  defaultEntry,
+  defaultHint,
+  defaultWarn,
+  label,
+  compact,
+  disabled,
+  onSelect,
+}: {
+  settings: AppSettings | null
+  list: ModelEntry[]
+  value: string
+  defaultEntry?: ModelEntry
+  defaultHint: string
+  defaultWarn?: boolean
+  label: string
+  compact?: boolean
+  disabled?: boolean
+  onSelect: (key: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [providerFilter, setProviderFilter] = useState<string>('all')
+  const [pos, setPos] = useState<PopoverPos | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const popoverRef = useRef<HTMLDivElement | null>(null)
+  const searchRef = useRef<HTMLInputElement | null>(null)
+
+  const enriched = useMemo<EnrichedModel[]>(() => {
+    return list.map((entry) => {
+      const meta = resolveModelProviderMeta(entry, settings)
+      const isAvailable = resolveModelAvailability(entry, settings)
+      return {
+        entry,
+        ...meta,
+        isAvailable,
+        tags: buildModelTags(entry, isAvailable),
+      }
+    })
+  }, [list, settings])
+
+  const selectedItem = useMemo(
+    () => (value ? enriched.find((x) => x.entry.key === value) : undefined),
+    [enriched, value],
+  )
+
+  const defaultProviderMeta = useMemo(
+    () => (defaultEntry ? resolveModelProviderMeta(defaultEntry, settings) : null),
+    [defaultEntry, settings],
+  )
+
+  const defaultHitText = useMemo(() => {
+    if (defaultEntry) {
+      const pLabel = defaultProviderMeta?.providerLabel || ''
+      return pLabel
+        ? `${pLabel} · ${defaultEntry.label}（${defaultEntry.model}）`
+        : `${defaultEntry.label}（${defaultEntry.model}）`
+    }
+    return defaultHint
+  }, [defaultEntry, defaultProviderMeta, defaultHint])
+
+  /** 渠道筛选胶囊：按 settings.providers 顺序优先，其次按首次出现顺序 */
+  const providerPills = useMemo(() => {
+    const orderMap = new Map<string, number>()
+    ;(settings?.providers ?? []).forEach((p, idx) => orderMap.set(p.id, idx))
+    const byId = new Map<
+      string,
+      { id: string; label: string; count: number; availableCount: number; order: number }
+    >()
+    enriched.forEach((item, idx) => {
+      const prev = byId.get(item.providerId)
+      if (prev) {
+        prev.count += 1
+        if (item.isAvailable) prev.availableCount += 1
+      } else {
+        byId.set(item.providerId, {
+          id: item.providerId,
+          label: item.providerLabel,
+          count: 1,
+          availableCount: item.isAvailable ? 1 : 0,
+          order: orderMap.has(item.providerId) ? orderMap.get(item.providerId)! : 10_000 + idx,
+        })
+      }
+    })
+    return [...byId.values()].sort((a, b) => a.order - b.order)
+  }, [enriched, settings?.providers])
+
+  /** 若当前选中的渠道胶囊已不存在，自动回到「全部」 */
+  useEffect(() => {
+    if (providerFilter !== 'all' && !providerPills.some((p) => p.id === providerFilter)) {
+      setProviderFilter('all')
+    }
+  }, [providerFilter, providerPills])
+
+  const grouped = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    const filtered = enriched.filter((item) => {
+      if (providerFilter !== 'all' && item.providerId !== providerFilter) return false
+      if (!q) return true
+      const hay = `${item.entry.label} ${item.entry.model} ${item.entry.key} ${item.providerLabel} ${item.providerKind} ${item.entry.note || ''}`.toLowerCase()
+      return hay.includes(q)
+    })
+    const pillOrder = new Map(providerPills.map((p, idx) => [p.id, idx]))
+    const map = new Map<
+      string,
+      { providerId: string; providerLabel: string; anyAvailable: boolean; items: EnrichedModel[] }
+    >()
+    for (const item of filtered) {
+      let group = map.get(item.providerId)
+      if (!group) {
+        group = {
+          providerId: item.providerId,
+          providerLabel: item.providerLabel,
+          anyAvailable: false,
+          items: [],
+        }
+        map.set(item.providerId, group)
+      }
+      if (item.isAvailable) group.anyAvailable = true
+      group.items.push(item)
+    }
+    return [...map.values()].sort(
+      (a, b) => (pillOrder.get(a.providerId) ?? 9999) - (pillOrder.get(b.providerId) ?? 9999),
+    )
+  }, [enriched, providerFilter, query, providerPills])
+
+  const updatePosition = useCallback(() => {
+    const el = triggerRef.current
+    if (!el || typeof window === 'undefined') return
+    const rect = el.getBoundingClientRect()
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const margin = 8
+    const popWidth = Math.min(368, Math.max(288, rect.width), vw - margin * 2)
+    const spaceBelow = vh - rect.bottom - margin
+    const spaceAbove = rect.top - margin
+    const preferredMaxH = 430
+    const openUp = spaceBelow < 240 && spaceAbove > spaceBelow
+    const availH = Math.max(180, Math.min(preferredMaxH, openUp ? spaceAbove - 6 : spaceBelow - 6))
+    const left = Math.max(margin, Math.min(rect.left, vw - popWidth - margin))
+    const top = openUp
+      ? Math.max(margin, rect.top - availH - 4)
+      : Math.min(vh - availH - margin, rect.bottom + 4)
+    setPos({ top, left, width: popWidth, maxHeight: availH })
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!open) return
+    updatePosition()
+    const raf = window.requestAnimationFrame(() => {
+      searchRef.current?.focus()
+    })
+    const onScrollOrResize = () => updatePosition()
+    window.addEventListener('resize', onScrollOrResize)
+    window.addEventListener('scroll', onScrollOrResize, true)
+    return () => {
+      window.cancelAnimationFrame(raf)
+      window.removeEventListener('resize', onScrollOrResize)
+      window.removeEventListener('scroll', onScrollOrResize, true)
+    }
+  }, [open, updatePosition])
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node | null
+      if (!target) return
+      if (triggerRef.current?.contains(target) || popoverRef.current?.contains(target)) return
+      setOpen(false)
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setOpen(false)
+        triggerRef.current?.focus()
+      }
+    }
+    document.addEventListener('mousedown', onPointerDown, true)
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown, true)
+      document.removeEventListener('keydown', onKeyDown, true)
+    }
+  }, [open])
+
+  const handleToggle = () => {
+    if (disabled) return
+    setOpen((prev) => {
+      if (!prev) {
+        setQuery('')
+        setProviderFilter('all')
+      }
+      return !prev
+    })
+  }
+
+  const handleChoose = (key: string) => {
+    onSelect(key)
+    setOpen(false)
+    triggerRef.current?.focus()
+  }
+
+  // 触发器展示文案
+  const isDefaultSelected = !value
+  const triggerUnavailable = Boolean(selectedItem && !selectedItem.isAvailable)
+  const triggerMainText = selectedItem
+    ? compact
+      ? selectedItem.entry.label || selectedItem.entry.model
+      : selectedItem.entry.label
+    : defaultEntry
+      ? compact
+        ? defaultEntry.label || defaultEntry.model
+        : defaultEntry.label
+      : defaultHint
+  const triggerSubText = selectedItem
+    ? compact
+      ? ''
+      : selectedItem.providerLabel
+    : defaultEntry && !compact
+      ? defaultProviderMeta?.providerLabel || ''
+      : ''
+
+  const triggerTitle = selectedItem
+    ? `${label}：${selectedItem.providerLabel} · ${selectedItem.entry.label}（${selectedItem.entry.model}）${
+        !selectedItem.isAvailable ? '（当前渠道不可用）' : ''
+      }`
+    : value
+      ? `${label}：模型不可用（${value}）`
+      : `${label}：跟随全局默认 → ${defaultHitText}`
+
+  return (
+    <div className="ms-root">
+      <button
+        ref={triggerRef}
+        type="button"
+        className={`ms-trigger${compact ? ' is-compact' : ''}${open ? ' is-open' : ''}${
+          triggerUnavailable || (isDefaultSelected && defaultWarn) ? ' is-unavailable' : ''
+        }`}
+        disabled={disabled}
+        aria-label={label}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        title={triggerTitle}
+        onClick={handleToggle}
+      >
+        <span className="ms-trigger-main">
+          {isDefaultSelected ? (
+            <span className={`ms-trigger-badge${defaultWarn ? ' is-warn' : ' is-default'}`}>默认</span>
+          ) : triggerUnavailable ? (
+            <span className="ms-trigger-badge is-warn">不可用</span>
+          ) : null}
+          <span className="ms-trigger-text">{triggerMainText}</span>
+          {triggerSubText ? <span className="ms-trigger-sub">· {triggerSubText}</span> : null}
+        </span>
+        <span className="ms-caret" aria-hidden="true">
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+            <path
+              d="M3 4.5L6 7.5L9 4.5"
+              stroke="currentColor"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </span>
+      </button>
+
+      {open && pos && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              ref={popoverRef}
+              className="ms-popover"
+              role="dialog"
+              aria-label={`${label}选择面板`}
+              style={{
+                top: `${pos.top}px`,
+                left: `${pos.left}px`,
+                width: `${pos.width}px`,
+                maxHeight: `${pos.maxHeight}px`,
+              }}
+              onMouseDown={(e) => e.stopPropagation()}
+            >
+              <div className="ms-pop-head">
+                <div className="ms-search-wrap">
+                  <span className="ms-search-icon" aria-hidden="true">
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+                      <circle cx="7" cy="7" r="4.8" stroke="currentColor" strokeWidth="1.4" />
+                      <path
+                        d="M10.7 10.7L14 14"
+                        stroke="currentColor"
+                        strokeWidth="1.4"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                  </span>
+                  <input
+                    ref={searchRef}
+                    type="text"
+                    className="ms-search"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="搜索模型名、ID 或渠道…"
+                    aria-label="搜索模型"
+                  />
+                  {query ? (
+                    <button
+                      type="button"
+                      className="ms-search-clear"
+                      aria-label="清空搜索"
+                      onClick={() => {
+                        setQuery('')
+                        searchRef.current?.focus()
+                      }}
+                    >
+                      ×
+                    </button>
+                  ) : null}
+                </div>
+
+                {providerPills.length > 0 ? (
+                  <div className="ms-pills" role="tablist" aria-label="按渠道筛选">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={providerFilter === 'all'}
+                      className={`ms-pill${providerFilter === 'all' ? ' is-active' : ''}`}
+                      onClick={() => setProviderFilter('all')}
+                    >
+                      <span>全部</span>
+                      <span className="ms-pill-count">{enriched.length}</span>
+                    </button>
+                    {providerPills.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={providerFilter === p.id}
+                        className={`ms-pill${providerFilter === p.id ? ' is-active' : ''}${
+                          p.availableCount === 0 ? ' is-unavailable' : ''
+                        }`}
+                        title={
+                          p.availableCount === 0
+                            ? `${p.label}（当前渠道密钥未配置，暂不可用）`
+                            : `${p.label}（${p.count} 个模型）`
+                        }
+                        onClick={() => setProviderFilter(p.id)}
+                      >
+                        <span>{p.label}</span>
+                        <span className="ms-pill-count">{p.count}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="ms-default-wrap">
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={isDefaultSelected}
+                  className={`ms-default-opt${isDefaultSelected ? ' is-selected' : ''}`}
+                  onClick={() => handleChoose('')}
+                >
+                  <span className="ms-default-body">
+                    <span className="ms-default-title">
+                      <span>跟随全局默认</span>
+                      <span className="ms-trigger-badge is-default">自动</span>
+                    </span>
+                    <span className={`ms-default-hit${defaultWarn ? ' is-warn' : ''}`}>
+                      当前命中：{defaultHitText}
+                    </span>
+                  </span>
+                  {isDefaultSelected ? <span className="ms-check" aria-hidden="true">✓</span> : null}
+                </button>
+              </div>
+
+              <div className="ms-list" role="listbox" aria-label={label}>
+                {grouped.length === 0 ? (
+                  <div className="ms-empty">
+                    <span>
+                      {enriched.length === 0
+                        ? '当前能力下暂无可选模型，请前往设置页启用或添加'
+                        : '没有找到匹配的模型'}
+                    </span>
+                    {(query || providerFilter !== 'all') && enriched.length > 0 ? (
+                      <button
+                        type="button"
+                        className="ms-empty-btn"
+                        onClick={() => {
+                          setQuery('')
+                          setProviderFilter('all')
+                        }}
+                      >
+                        清除筛选
+                      </button>
+                    ) : null}
+                  </div>
+                ) : (
+                  grouped.map((group) => (
+                    <div key={group.providerId} className="ms-group" role="group" aria-label={group.providerLabel}>
+                      <div className="ms-group-head">
+                        <span className="ms-group-head-left">
+                          <span className="ms-group-name">{group.providerLabel}</span>
+                          <span className="ms-group-count">{group.items.length}</span>
+                        </span>
+                        {!group.anyAvailable ? (
+                          <span className="ms-group-status">渠道未就绪</span>
+                        ) : null}
+                      </div>
+
+                      {group.items.map((item) => {
+                        const isSelected = value === item.entry.key
+                        const unavailable = !item.isAvailable
+                        return (
+                          <button
+                            key={item.entry.key}
+                            type="button"
+                            role="option"
+                            aria-selected={isSelected}
+                            aria-disabled={unavailable}
+                            className={`ms-option${isSelected ? ' is-selected' : ''}${
+                              unavailable ? ' is-unavailable' : ''
+                            }`}
+                            title={
+                              unavailable
+                                ? `${item.providerLabel} · ${item.entry.label}（渠道未配置密钥，暂不可用）`
+                                : `${item.providerLabel} · ${item.entry.label} · ${item.entry.model}`
+                            }
+                            onClick={() => {
+                              if (unavailable) return
+                              handleChoose(item.entry.key)
+                            }}
+                          >
+                            <span className="ms-option-body">
+                              <span className="ms-option-top">
+                                <span className="ms-option-label">{item.entry.label}</span>
+                                {item.tags.length > 0 ? (
+                                  <span className="ms-tags">
+                                    {item.tags.map((t, idx) => (
+                                      <span
+                                        key={`${t.text}-${idx}`}
+                                        className={`ms-tag${t.tone ? ` is-${t.tone}` : ''}`}
+                                      >
+                                        {t.text}
+                                      </span>
+                                    ))}
+                                  </span>
+                                ) : null}
+                              </span>
+                              <span className="ms-option-sub">
+                                <span className="ms-option-id">{item.entry.model}</span>
+                              </span>
+                            </span>
+                            {isSelected ? <span className="ms-check" aria-hidden="true">✓</span> : null}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
+    </div>
+  )
+}
+
 /**
  * 按能力选模型。空值 = 用设置页该能力的默认模型。
- * 出图 / 出片 / 配音 / 三视图共用，行为与旧 Inspector 里的 ModelPicker 一致。
+ * 出图 / 出片 / 配音 / 三视图 / 文本 / 视觉理解共用。
+ * 100% 向后兼容既有调用方；支持可选 storageKey 自动记忆用户偏好。
  */
 export function CapModelSelect({
   cap,
@@ -135,48 +752,91 @@ export function CapModelSelect({
   onChange,
   className = 'mp-row',
   filterEntry,
+  storageKey,
+  compact,
+  disabled,
 }: {
-  cap: Cap
+  cap: ModelSelectCap
   /** 可选：同时列出多个能力的模型（如视频族 video + videoRef） */
-  caps?: Cap[]
+  caps?: ModelSelectCap[]
   /** 默认 modelKey 取自 defaults 的哪一项（如音乐卡用 music，模型表仍属 audio 能力） */
-  defaultCap?: Cap
+  defaultCap?: ModelSelectCap
   label: string
   settings: AppSettings | null
   value?: string
   onChange: (key: string) => void
   className?: string
   filterEntry?: (m: ModelEntry) => boolean
+  /** 可选：按功能维度持久化上次手选的模型键到 localStorage */
+  storageKey?: string
+  /** 可选：紧凑样式，用于顶栏或工具条 */
+  compact?: boolean
+  disabled?: boolean
 }) {
-  const defCap = defaultCap ?? cap
+  const defCap = normalizeSelectCap(defaultCap ?? cap)
   const defKey = settings?.defaults?.[defCap] || ''
-  const list = capModelEntries(settings, cap, caps, value || defKey).filter((m) =>
-    filterEntry ? filterEntry(m) : true,
+  const list = useMemo(
+    () =>
+      capModelEntries(settings, cap, caps, value || defKey).filter((m) =>
+        filterEntry ? filterEntry(m) : true,
+      ),
+    [settings, cap, caps, value, defKey, filterEntry],
   )
-  const def = list.find((m) => m.key === defKey) || list[0]
+  const def = useMemo(() => list.find((m) => m.key === defKey) || list[0], [list, defKey])
+
+  // 偏好记忆：首次 settings 就绪且外部尚未指定 value 时自动回填有效且可用的模型
+  const hydratedKeyRef = useRef<string>('')
+  useEffect(() => {
+    if (!storageKey) return
+    if (hydratedKeyRef.current === storageKey) return
+    if (!list.length) return
+    hydratedKeyRef.current = storageKey
+    if (value) return
+    const saved = readStoredModelKey(storageKey)
+    if (!saved) return
+    const hit = list.find((m) => m.key === saved)
+    if (hit && resolveModelAvailability(hit, settings)) {
+      onChange(saved)
+    }
+  }, [storageKey, list, value, settings, onChange])
+
+  const handleSelect = useCallback(
+    (key: string) => {
+      if (storageKey) {
+        hydratedKeyRef.current = storageKey
+        writeStoredModelKey(storageKey, key)
+      }
+      onChange(key)
+    },
+    [storageKey, onChange],
+  )
+
   return (
-    <label
+    <div
       className={className}
       data-cap-model-select={cap}
       title="这个环节用哪个模型；不选就用设置页的默认"
     >
       <span className="label">{label}</span>
-      <select value={value || ''} onChange={(e) => onChange(e.target.value)} aria-label={label}>
-        <option value="">{def ? `默认 · ${def.label}` : '默认（未配置）'}</option>
-        {list.map((m) => (
-          <option key={m.key} value={m.key}>
-            {m.label} · {m.model}
-            {m.supportsVideoRef ? ' · 视频参考' : ''}
-          </option>
-        ))}
-      </select>
-    </label>
+      <ModelPickerPopover
+        settings={settings}
+        list={list}
+        value={value || ''}
+        defaultEntry={def}
+        defaultHint={def ? `${def.label}（${def.model}）` : '未配置默认模型'}
+        defaultWarn={!def}
+        label={label}
+        compact={compact}
+        disabled={disabled}
+        onSelect={handleSelect}
+      />
+    </div>
   )
 }
 
 /**
- * 按生成环节选文本模型。首项显示当前默认解析结果，
- * 手选后由调用方写进 StagePick（本机持久化）。
+ * 按生成环节选文本/视觉模型。首项显示当前默认解析结果，
+ * 手选后由调用方写进 StagePick（本机持久化）；同时支持可选 storageKey。
  * compact：上沿上下文带里只显示模型名，完整信息放在 title，避免下拉撑宽整条带。
  */
 export function StageModelSelect({
@@ -188,6 +848,7 @@ export function StageModelSelect({
   className = 'wb-field',
   disabled,
   compact,
+  storageKey,
 }: {
   stage: Stage
   label?: string
@@ -197,31 +858,62 @@ export function StageModelSelect({
   className?: string
   disabled?: boolean
   compact?: boolean
+  /** 可选：独立按功能维度记住本环节手选模型 */
+  storageKey?: string
 }) {
-  const list = stageModelEntries(settings, stage)
+  const list = useMemo(() => stageModelEntries(settings, stage), [settings, stage])
   const value = pick?.[stage] || ''
-  const defLabel = stageDefaultLabel(settings, stage, pick)
-  const defEntry = resolveStageModel(settings, stage, pick).entry
+  // 解析「不带本次手选」时的默认命中结果，确保「跟随全局默认」行展示真实默认模型
+  const defaultResolution = useMemo(() => resolveStageModel(settings, stage, undefined), [settings, stage])
+  const defEntry = defaultResolution.entry
+  const defHint = useMemo(() => stageDefaultLabel(settings, stage, undefined), [settings, stage])
+  const defWarn = !defEntry || Boolean(defaultResolution.invalidKey)
+
+  const hydratedKeyRef = useRef<string>('')
+  useEffect(() => {
+    if (!storageKey) return
+    if (hydratedKeyRef.current === storageKey) return
+    if (!list.length) return
+    hydratedKeyRef.current = storageKey
+    if (value) return
+    const saved = readStoredModelKey(storageKey)
+    if (!saved) return
+    const hit = list.find((m) => m.key === saved)
+    if (hit && resolveModelAvailability(hit, settings)) {
+      onChange(stage, saved)
+    }
+  }, [storageKey, list, value, settings, stage, onChange])
+
+  const handleSelect = useCallback(
+    (key: string) => {
+      if (storageKey) {
+        hydratedKeyRef.current = storageKey
+        writeStoredModelKey(storageKey, key)
+      }
+      onChange(stage, key)
+    },
+    [storageKey, stage, onChange],
+  )
+
   return (
-    <label
+    <div
       className={className}
       data-stage-model-select={stage}
-      title={`${label}：${defLabel}\n默认来自设置页的「生成环节默认模型」，手选只保存在本机`}
+      title={`${label}：${stageDefaultLabel(settings, stage, pick)}\n默认来自设置页的「生成环节默认模型」，手选只保存在本机`}
     >
       <span className="label">{label}</span>
-      <select
+      <ModelPickerPopover
+        settings={settings}
+        list={list}
         value={value}
-        onChange={(e) => onChange(stage, e.target.value)}
+        defaultEntry={defEntry}
+        defaultHint={defHint}
+        defaultWarn={defWarn}
+        label={label}
+        compact={compact}
         disabled={disabled || list.length === 0}
-        aria-label={label}
-      >
-        <option value="">默认 · {compact ? defEntry?.model || defLabel : defLabel}</option>
-        {list.map((m) => (
-          <option key={m.key} value={m.key}>
-            {compact ? m.model : `${m.label} · ${m.model}`}
-          </option>
-        ))}
-      </select>
-    </label>
+        onSelect={handleSelect}
+      />
+    </div>
   )
 }

@@ -991,7 +991,7 @@ export default function AssetBoard({
           toast={toast}
         />
       ) : tab === 'prompt-lens' ? (
-        <PromptLensTab projectName={projectName} toast={toast} />
+        <PromptLensTab projectName={projectName} settings={settings} toast={toast} />
       ) : tab === 'hotspot' ? (
         <HotspotTab projectName={projectName} toast={toast} />
       ) : tab === 'voices' ? (

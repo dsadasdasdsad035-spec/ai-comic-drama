@@ -27,6 +27,8 @@ export type AgentVideoAcceptanceInput = {
   requirements: string[]
   settings: AppSettings | null
   stagePick?: StagePick
+  /** 现场手选的视觉验收模型键；非空时优先于 stagePick 与默认 */
+  visionModelKey?: string
   signal?: AbortSignal
   onProgress?: (progress: AgentVideoProgress) => void
   limits?: Partial<AgentVideoAcceptanceLimits>
@@ -234,6 +236,7 @@ export async function runVideoAcceptance(
         requirements,
         settings: input.settings,
         stagePick: input.stagePick,
+        ...(input.visionModelKey ? { modelKey: input.visionModelKey } : {}),
         signal,
       }),
     persist: async () => {

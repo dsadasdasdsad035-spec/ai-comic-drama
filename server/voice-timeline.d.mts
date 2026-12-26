@@ -12,6 +12,7 @@ export type TimedCue = {
   text: string
   speaker?: string
   voice?: string
+  modelKey?: string
   performance?: TimedCuePerformance
 }
 

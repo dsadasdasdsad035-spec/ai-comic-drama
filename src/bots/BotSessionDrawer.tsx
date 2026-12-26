@@ -37,6 +37,7 @@ import type {
 } from './botP1Types'
 import { subscribeBotEventFrames } from './botTaskApi'
 import { BotMessageRichContent, type PreviewImagePayload } from './BotMessageRichContent'
+import { BotModelSelect } from './BotModelSelect'
 import { BotTrajectoryBlock } from './BotTrajectoryBlock'
 import './botP2.css'
 
@@ -309,11 +310,6 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
   }, [bot])
 
   const botToneClass = useMemo(() => hashToneClass(bot.id || bot.name), [bot.id, bot.name])
-
-  const hasFallbackModelOption = useMemo(
-    () => Boolean(selectedModel && !modelOptions.some((m) => m.id === selectedModel)),
-    [modelOptions, selectedModel],
-  )
 
   useEffect(() => {
     let cancelled = false
@@ -1212,26 +1208,19 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
         />
         <div className="orca-composer-toolbar">
           <div className="orca-composer-tools-left">
-            <label className="orca-model-pill" title="切换该 Bot 默认模型并立即生效">
-              <span className="orca-model-pill-label">模型</span>
-              <select
-                className="orca-model-pill-select"
-                aria-label="私聊模型选择"
-                value={selectedModel}
-                disabled={sending || savingModel}
-                onChange={(e) => void handleModelChange(e.target.value)}
-              >
-                <option value="">跟随系统默认</option>
-                {hasFallbackModelOption && (
-                  <option value={selectedModel}>{selectedModel}</option>
-                )}
-                {modelOptions.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label || m.id}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <BotModelSelect
+              variant="composer"
+              placement="up"
+              prefixLabel="模型"
+              defaultLabel="跟随系统默认"
+              defaultDescription="使用设置页配置的默认文本模型"
+              options={modelOptions}
+              value={selectedModel}
+              onChange={(nextVal) => void handleModelChange(nextVal)}
+              disabled={sending || savingModel}
+              ariaLabel="私聊模型选择"
+              title="切换该 Bot 默认模型并立即生效"
+            />
           </div>
           <div className="orca-composer-tools-right">
             <button

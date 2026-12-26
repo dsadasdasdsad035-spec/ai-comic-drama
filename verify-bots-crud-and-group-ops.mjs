@@ -52,6 +52,12 @@ try {
   ])
   for (const m of optsRes.data.models) {
     assert.ok(typeof m.id === 'string' && m.id.length > 0 && typeof m.label === 'string')
+    assert.ok(typeof m.providerId === 'string' && m.providerId.length > 0, `model.providerId 应为非空字符串: ${m.id}`)
+    assert.ok(typeof m.providerLabel === 'string' && m.providerLabel.length > 0, `model.providerLabel 应为非空字符串: ${m.id}`)
+    assert.ok(typeof m.providerKind === 'string' && m.providerKind.length > 0, `model.providerKind 应为非空字符串: ${m.id}`)
+    assert.ok(Array.isArray(m.caps) && m.caps.length > 0, `model.caps 应为非空数组: ${m.id}`)
+    assert.equal(typeof m.isAvailable, 'boolean', `model.isAvailable 应为布尔值: ${m.id}`)
+    assert.equal(Object.prototype.hasOwnProperty.call(m, 'apiKey'), false, `options.models 不得暴露 apiKey: ${m.id}`)
   }
   for (const s of optsRes.data.skills) {
     assert.ok(typeof s.id === 'string' && s.id.length > 0 && typeof s.name === 'string')

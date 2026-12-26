@@ -3,6 +3,7 @@ import { callText, listVoicesCached, type VoiceOption } from './api'
 import type { AssetNodeType } from './data'
 import { parseSrtBlocks, syncSrtWithAudioSecs } from './subtitleCard'
 import { resolveAudioModelKey, resolveTextModelKey, textModelReady } from './assetCardGeneration'
+import { CapModelSelect, readStoredModelKey } from './ModelSelect'
 import type { AppSettings, Cap } from './api'
 import {
   CUE_EMOTION_OPTIONS,
@@ -38,11 +39,14 @@ type TimedVoiceMeta = {
  * 单独成一个组件而不是塞进 AssetPanel：它有自己的异步状态（音色目录）
  * 与较长的报告区，混在素材卡主面板里会让那条已经很长的手写分支更难读。
  */
+const TIMED_VOICE_MODEL_STORAGE_KEY = 'sb-model-timed-voice'
+
 export default function TimedVoicePanel({
   node,
   patch,
   settings,
   pick,
+  onPickAudioModel,
   onGenerateTimedVoice,
   nodes,
 }: {
@@ -50,7 +54,8 @@ export default function TimedVoicePanel({
   patch: (id: string, p: Record<string, unknown>) => void
   settings: AppSettings | null
   pick: Partial<Record<Cap, string>>
-  onGenerateTimedVoice?: (id: string) => void
+  onPickAudioModel?: (key: string) => void
+  onGenerateTimedVoice?: (id: string, opts?: { modelKey?: string }) => void
   nodes: { id: string; data: unknown }[]
 }) {
   const d = node.data as typeof node.data & {
@@ -60,6 +65,9 @@ export default function TimedVoicePanel({
     directorNote?: string
     timedVoiceMeta?: TimedVoiceMeta
   }
+  const [voiceModelKey, setVoiceModelKey] = useState(
+    () => readStoredModelKey(TIMED_VOICE_MODEL_STORAGE_KEY) || pick.audio || '',
+  )
   const [voices, setVoices] = useState<VoiceOption[]>([])
   const [voiceErr, setVoiceErr] = useState('')
   const [exportFmt, setExportFmt] = useState('mp3')
@@ -67,7 +75,16 @@ export default function TimedVoicePanel({
   const [dirErr, setDirErr] = useState('')
   const [syncNotice, setSyncNotice] = useState('')
 
-  const audioKey = resolveAudioModelKey(pick.audio, settings)
+  const handleVoiceModelChange = useCallback(
+    (key: string) => {
+      setVoiceModelKey(key)
+      onPickAudioModel?.(key)
+    },
+    [onPickAudioModel],
+  )
+
+  const selectedAudioPick = voiceModelKey || pick.audio || ''
+  const audioKey = resolveAudioModelKey(selectedAudioPick, settings)
   useEffect(() => {
     let alive = true
     setVoiceErr('')
@@ -170,6 +187,14 @@ export default function TimedVoicePanel({
 
   return (
     <>
+      <CapModelSelect
+        cap="voice"
+        label="配音模型"
+        settings={settings}
+        value={selectedAudioPick}
+        onChange={handleVoiceModelChange}
+        storageKey={TIMED_VOICE_MODEL_STORAGE_KEY}
+      />
       <label className="field">
         <span>配音音色</span>
         <select
@@ -359,7 +384,7 @@ export default function TimedVoicePanel({
           type="button"
           className="gen-go"
           disabled={running}
-          onClick={() => onGenerateTimedVoice(node.id)}
+          onClick={() => onGenerateTimedVoice(node.id, { modelKey: audioKey || undefined })}
           data-generate-timed-voice
         >
           {running ? '生成中…' : cueCount ? `按字幕生成配音（${cueCount} 句）` : '按字幕生成配音'}

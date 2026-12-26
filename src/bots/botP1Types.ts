@@ -4,10 +4,25 @@ import type { CreativeExpert } from '../creative/expertTypes'
 
 export type BotWorkspaceMode = 'inherit' | 'sandbox_dir' | 'git_worktree'
 
-export interface BotModelOption {
+export interface BotProviderOption {
   id: string
   label: string
+  kind?: string
+  caps?: string[]
+  isAvailable?: boolean
+}
+
+export interface BotModelOption {
+  id: string
+  value?: string
+  label: string
+  model?: string
   provider?: string
+  providerId?: string
+  providerLabel?: string
+  providerKind?: string
+  caps?: string[]
+  isAvailable?: boolean
   isDefault?: boolean
 }
 
@@ -44,6 +59,7 @@ export interface BotWorkspaceModeOption {
 
 export interface BotOptionsResponse {
   models: BotModelOption[]
+  providers?: BotProviderOption[]
   skills: BotSkillOption[]
   mcpServers: BotMcpServerOption[]
   knowledgeBases: BotKnowledgeBaseOption[]

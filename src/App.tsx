@@ -3828,7 +3828,7 @@ function Shell() {
    * cue 在前端解析（字幕卡已有 parseSrtBlocks），服务端只做「cue → 音频 → 混音」。
    */
   const generateAssetTimedVoice = useCallback(
-    async (id: string) => {
+    async (id: string, opts?: { modelKey?: string }) => {
       const node = nodesRef.current.find((n) => n.id === id)
       if (!node || !isAssetCanvasNode(node)) return
       const d = node.data as unknown as {
@@ -3908,7 +3908,7 @@ function Shell() {
         return
       }
       const models = appSettings?.models ?? []
-      const audKey = resolveAudioModelKey(modelPick.audio, appSettings)
+      const audKey = resolveAudioModelKey(opts?.modelKey || modelPick.audio, appSettings)
       const ready = audioModelReady(audKey, models)
       if (!ready.ok) {
         patch(id, { genState: 'error', genError: ready.reason } as never)

@@ -86,6 +86,7 @@ export function normalizeTimedCues(raw) {
     }
     const speaker = String(c.speaker ?? '').trim()
     const voice = String(c.voice ?? '').trim()
+    const modelKey = String(c.modelKey ?? c.voiceKey ?? c.model ?? '').trim()
     const performance = normalizeCuePerformance(c.performance)
     out.push({
       startMs,
@@ -93,6 +94,7 @@ export function normalizeTimedCues(raw) {
       text,
       ...(speaker ? { speaker } : {}),
       ...(voice ? { voice } : {}),
+      ...(modelKey ? { modelKey } : {}),
       ...(performance ? { performance } : {}),
     })
   }
