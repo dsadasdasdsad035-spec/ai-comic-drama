@@ -35,6 +35,7 @@ import {
   LEGACY_V6_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   LEGACY_V7_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   LEGACY_V8_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
+  LEGACY_V9_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   MAX_ACADEMY_UPLOAD_BYTES,
   ensureAcademySeeded,
   normalizeCaseList,
@@ -1453,19 +1454,109 @@ async function main() {
         )
       }
 
+      // P0 专项断言：第 1 章 3 张高清成品图 + 第 2 章 2.3 LipSync 视频 + 第 5 章 5.2 搞笑台词专属截图 + 第 6 章 6.3 深度驱动成品视频
+      const ch1 = defaultChapters.find((c) => c.id === 'ch-01-visual-consistency')
+      assert.ok(ch1, '必须存在第 1 章 ch-01-visual-consistency')
+      const ch1Parts = ch1.contentMd.split(/(?=^##\s+)/m)
+      for (const [secKey, imgUrl] of [
+        ['1.1', '/academy-media/ch1-1-char-turnaround.png'],
+        ['1.2', '/academy-media/ch1-2-scene-panorama.png'],
+        ['1.3', '/academy-media/ch1-3-prop-turnaround.png'],
+      ]) {
+        const sec = ch1Parts.find((p) => new RegExp(`^##\\s+${secKey.replace('.', '\\.')}\\b`).test(p))
+        assert.ok(sec, `第 1 章必须包含二级小节 ${secKey}`)
+        const { images } = extractRichMediaFromMarkdown(sec)
+        assert.ok(
+          images.some((i) => i.url === imgUrl),
+          `第 1 章小节 ${secKey} 必须嵌入真实成品图 ${imgUrl}`,
+        )
+        if (secKey !== '1.1') {
+          assert.ok(
+            !sec.includes('/academy-media/ch1-assets-consistency.png'),
+            `第 1 章小节 ${secKey} 不得再重复使用旧界面图 ch1-assets-consistency.png`,
+          )
+        }
+        const st = fs.statSync(path.join(publicDir, imgUrl.replace(/^\/+/, '')))
+        assert.ok(
+          st.size >= 100 * 1024 && st.size <= 280 * 1024,
+          `${imgUrl} 必须压缩至 100–280KB，实际 ${st.size} bytes`,
+        )
+      }
+
+      const ch2 = defaultChapters.find((c) => c.id === 'ch-02-dialogue-audio')
+      assert.ok(ch2, '必须存在第 2 章 ch-02-dialogue-audio')
+      const ch2Sec23 = ch2.contentMd.split(/(?=^##\s+)/m).find((p) => /^##\s+2\.3\b/.test(p))
+      assert.ok(ch2Sec23, '第 2 章必须包含小节 2.3')
+      assert.ok(
+        extractRichMediaFromMarkdown(ch2Sec23).videos.some((v) => v.url === '/academy-media/ch2-3-lipsync.mp4'),
+        '第 2 章小节 2.3 必须嵌入 [video:...](/academy-media/ch2-3-lipsync.mp4)',
+      )
+      assert.ok(!ch2Sec23.includes('/academy-media/ch3-video-gen.png'), '第 2 章 2.3 不得残留无关旧图 ch3-video-gen.png')
+      assert.ok(/```text\n[\s\S]+?\n```/.test(ch2Sec23), '第 2 章 2.3 必须附带对应视频/口型提示词代码块')
+      {
+        const st = fs.statSync(path.join(publicDir, 'academy-media/ch2-3-lipsync.mp4'))
+        assert.ok(st.size >= 300 * 1024 && st.size <= 2.5 * 1024 * 1024, `ch2-3-lipsync.mp4 体积应为 300KB–2.5MB，实际 ${st.size}`)
+      }
+
+      const ch5 = defaultChapters.find((c) => c.id === 'ch-05-scriptwriting')
+      assert.ok(ch5, '必须存在第 5 章 ch-05-scriptwriting')
+      const ch5Sec52 = ch5.contentMd.split(/(?=^##\s+)/m).find((p) => /^##\s+5\.2\b/.test(p))
+      assert.ok(ch5Sec52, '第 5 章必须包含小节 5.2')
+      const ch5Sec52Imgs = extractRichMediaFromMarkdown(ch5Sec52).images
+      assert.ok(
+        ch5Sec52Imgs.some((i) => i.url === '/academy-media/ch5-2-funny-dialogue.png'),
+        '第 5 章小节 5.2 必须嵌入专属截图 /academy-media/ch5-2-funny-dialogue.png',
+      )
+      assert.equal(
+        ch5Sec52Imgs.filter((i) => i.url === '/academy-media/ch5-script-bots.png').length,
+        1,
+        '第 5 章小节 5.2 不得重复两次引用 ch5-script-bots.png',
+      )
+      {
+        const st = fs.statSync(path.join(publicDir, 'academy-media/ch5-2-funny-dialogue.png'))
+        assert.ok(st.size >= 50 * 1024 && st.size <= 350 * 1024, `ch5-2-funny-dialogue.png 体积应为 50–350KB，实际 ${st.size}`)
+      }
+
+      const ch6 = defaultChapters.find((c) => c.id === 'ch-06-depth-motion-ref')
+      assert.ok(ch6, '必须存在第 6 章 ch-06-depth-motion-ref')
+      const ch6Parts = ch6.contentMd.split(/(?=^##\s+)/m)
+      for (const [secKey, vidUrl] of [
+        ['6.1', '/academy-media/ch6-origin.mp4'],
+        ['6.2', '/academy-media/ch6-depth.mp4'],
+        ['6.3', '/academy-media/ch6-3-driven-result.mp4'],
+      ]) {
+        const sec = ch6Parts.find((p) => new RegExp(`^##\\s+${secKey.replace('.', '\\.')}\\b`).test(p))
+        assert.ok(sec, `第 6 章必须包含小节 ${secKey}`)
+        assert.ok(
+          extractRichMediaFromMarkdown(sec).videos.some((v) => v.url === vidUrl),
+          `第 6 章小节 ${secKey} 必须嵌入 ${vidUrl} 构成三联闭环`,
+        )
+      }
+      const ch6Sec63 = ch6Parts.find((p) => /^##\s+6\.3\b/.test(p))
+      assert.ok(!ch6Sec63.includes('/academy-media/ch3-video-gen.png'), '第 6 章 6.3 不得残留无关旧图 ch3-video-gen.png')
+      assert.ok(/```text\n[\s\S]+?\n```/.test(ch6Sec63), '第 6 章 6.3 必须附带对应深度反哺提示词代码块')
+      {
+        const st = fs.statSync(path.join(publicDir, 'academy-media/ch6-3-driven-result.mp4'))
+        assert.ok(st.size >= 300 * 1024 && st.size <= 2.5 * 1024 * 1024, `ch6-3-driven-result.mp4 体积应为 300KB–2.5MB，实际 ${st.size}`)
+      }
+
       assert.ok(totalImages >= 16, `7 大章节图片内嵌总数应 >= 16（第 4 章 0 图片），实际 ${totalImages}`)
       assert.ok(totalAudios >= 6, `7 大章节音频内嵌总数应 >= 6，实际 ${totalAudios}`)
-      assert.ok(totalVideos >= 10, `7 大章节视频内嵌总数应 >= 10（含第 3 章 4 段 + 第 4 章 4 段），实际 ${totalVideos}`)
+      assert.ok(totalVideos >= 11, `7 大章节视频内嵌总数应 >= 11（含 ch2-3-lipsync、ch3 四段、ch4 四段、ch6 三联），实际 ${totalVideos}`)
       assert.ok(totalCodeBlocks >= 24, `7 大章节 Prompt 代码块总数应 >= 24，实际 ${totalCodeBlocks}`)
 
       const requiredFiles = [
         '/academy-media/ch1-assets-consistency.png',
+        '/academy-media/ch1-1-char-turnaround.png',
         '/academy-media/ch1-2-scene-assets.png',
+        '/academy-media/ch1-2-scene-panorama.png',
         '/academy-media/ch1-3-prop-assets.png',
+        '/academy-media/ch1-3-prop-turnaround.png',
         '/academy-media/ch2-voice-timeline.png',
         '/academy-media/ch2-pos.mp3',
         '/academy-media/ch2-neg.mp3',
         '/academy-media/ch2-3-audio-analysis.png',
+        '/academy-media/ch2-3-lipsync.mp4',
         '/academy-media/ch3-1-canvas-t2i.png',
         '/academy-media/ch3-2-canvas-t2v.png',
         '/academy-media/ch3-3-canvas-i2v.png',
@@ -1480,11 +1571,13 @@ async function main() {
         '/academy-media/ch4-4-action-vfx.mp4',
         '/academy-media/ch5-1-creative-studio.png',
         '/academy-media/ch5-script-bots.png',
+        '/academy-media/ch5-2-funny-dialogue.png',
         '/academy-media/ch5-3-project-overview.png',
         '/academy-media/ch6-1-video-import.png',
         '/academy-media/ch6-depth-capture.png',
         '/academy-media/ch6-origin.mp4',
         '/academy-media/ch6-depth.mp4',
+        '/academy-media/ch6-3-driven-result.mp4',
         '/academy-media/ch7-1-studio3d-assets.png',
         '/academy-media/ch7-studio3d.png',
         '/academy-media/ch7-3-studio3d-camera.png',
@@ -2398,6 +2491,105 @@ async function main() {
       assert.equal(v8Db.prepare('SELECT content_md FROM academy_chapters WHERE id = ?').get('ch-04-director-camera').content_md, customCh4Md)
     })
 
+    // 10.12 存量 v9 单源章节（第 1/2/5/6 章未补齐 P0 成品图/LipSync/搞笑台词截图/深度驱动成品视频）自动幂等升级为 v10 + 管理员手改保护
+    await test('存量 v9 默认第 1/2/5/6 章自动幂等升级为 v10（回填全部 P0 新素材），管理员手改严格受保护', async () => {
+      const v9DbPath = path.join(tmpDir, 'v9-to-v10-upgrade', 'billing.sqlite')
+      const v9Db = openBillingDbFile(v9DbPath)
+      const tsOld = '2026-12-25T10:00:00.000Z'
+      const tsV9 = '2026-12-26T05:55:00.000Z'
+      const tsAdmin = '2026-12-26T06:10:00.000Z'
+
+      v9Db
+        .prepare(
+          `INSERT INTO academy_courses
+           (id, title, subtitle, description, cover_url, reward_credits, duration_days, sort_order, published, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 1, 30, 1, 1, ?, ?)`,
+        )
+        .run(
+          DEFAULT_ACADEMY_COURSE.id,
+          DEFAULT_ACADEMY_COURSE.title,
+          DEFAULT_ACADEMY_COURSE.subtitle,
+          DEFAULT_ACADEMY_COURSE.description,
+          DEFAULT_ACADEMY_COURSE.cover_url,
+          tsOld,
+          tsV9,
+        )
+
+      const insertV9 = v9Db.prepare(
+        `INSERT INTO academy_chapters
+         (id, course_id, sort_order, title, summary, content_md, prompt_text, prompts_json,
+          media_json, showcase_media_json, good_example_json, bad_example_json,
+          positive_examples_json, negative_examples_json, cases_json, published, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, '', '[]', '[]', '[]', 'null', 'null', '[]', '[]', '[]', 1, ?, ?)`,
+      )
+
+      const v9TargetIds = [
+        'ch-01-visual-consistency',
+        'ch-02-dialogue-audio',
+        'ch-05-scriptwriting',
+        'ch-06-depth-motion-ref',
+      ]
+      for (const id of v9TargetIds) {
+        assert.ok(LEGACY_V9_SINGLE_SOURCE_CHAPTER_CONTENT_MD[id], `必须保留 v9 默认正文指纹：${id}`)
+      }
+
+      // 模拟第 5 章被管理员手工编辑过 -> 严禁覆盖；其余 1/2/6 章为未编辑 v9 默认内容 -> 自动升级
+      const customCh5Md = `${LEGACY_V9_SINGLE_SOURCE_CHAPTER_CONTENT_MD['ch-05-scriptwriting']}\n\n## 5.4 管理员自定义喜剧补充\n- 禁止覆盖`
+
+      for (const ch of DEFAULT_ACADEMY_CHAPTERS) {
+        const isAdminEdited = ch.id === 'ch-05-scriptwriting'
+        const md = isAdminEdited
+          ? customCh5Md
+          : LEGACY_V9_SINGLE_SOURCE_CHAPTER_CONTENT_MD[ch.id] || ch.content_md
+        insertV9.run(ch.id, ch.course_id, ch.sort_order, ch.title, ch.summary, md, tsOld, isAdminEdited ? tsAdmin : tsV9)
+      }
+
+      const first = upgradeLegacyDefaultChapters(v9Db)
+      assert.equal(first.upgradedCount, 3, '存量 v9 未手改的第 1/2/6 章应精确触发 3 条升级')
+      assert.deepEqual([...first.upgradedIds].sort(), [
+        'ch-01-visual-consistency',
+        'ch-02-dialogue-audio',
+        'ch-06-depth-motion-ref',
+      ])
+
+      const ch1Row = v9Db.prepare('SELECT content_md FROM academy_chapters WHERE id = ?').get('ch-01-visual-consistency')
+      for (const url of [
+        '/academy-media/ch1-1-char-turnaround.png',
+        '/academy-media/ch1-2-scene-panorama.png',
+        '/academy-media/ch1-3-prop-turnaround.png',
+      ]) {
+        assert.ok(ch1Row.content_md.includes(url), `v9->v10 升级后第 1 章必须包含 ${url}`)
+      }
+      const ch2Row = v9Db.prepare('SELECT content_md FROM academy_chapters WHERE id = ?').get('ch-02-dialogue-audio')
+      assert.ok(ch2Row.content_md.includes('/academy-media/ch2-3-lipsync.mp4'), 'v9->v10 升级后第 2 章必须包含 ch2-3-lipsync.mp4')
+      const ch6Row = v9Db.prepare('SELECT content_md FROM academy_chapters WHERE id = ?').get('ch-06-depth-motion-ref')
+      assert.ok(ch6Row.content_md.includes('/academy-media/ch6-3-driven-result.mp4'), 'v9->v10 升级后第 6 章必须包含 ch6-3-driven-result.mp4')
+
+      // 管理员手改第 5 章严格受保护
+      const ch5Row = v9Db.prepare('SELECT content_md, updated_at FROM academy_chapters WHERE id = ?').get('ch-05-scriptwriting')
+      assert.equal(ch5Row.content_md, customCh5Md, '管理员手改过的 v9 第 5 章绝不可被覆盖')
+      assert.equal(ch5Row.updated_at, tsAdmin)
+
+      // 二次升级严格幂等
+      const second = upgradeLegacyDefaultChapters(v9Db)
+      assert.equal(second.upgradedCount, 0, 'v9->v10 升级后二次调用必须严格幂等（0 条更新）')
+
+      // 将第 5 章还原为未手改 v9 指纹后，再跑一次升级应精确补齐 ch5-2-funny-dialogue.png
+      v9Db
+        .prepare('UPDATE academy_chapters SET content_md = ?, updated_at = ? WHERE id = ?')
+        .run(LEGACY_V9_SINGLE_SOURCE_CHAPTER_CONTENT_MD['ch-05-scriptwriting'], tsV9, 'ch-05-scriptwriting')
+      const third = upgradeLegacyDefaultChapters(v9Db)
+      assert.equal(third.upgradedCount, 1)
+      assert.deepEqual(third.upgradedIds, ['ch-05-scriptwriting'])
+      assert.ok(
+        v9Db
+          .prepare('SELECT content_md FROM academy_chapters WHERE id = ?')
+          .get('ch-05-scriptwriting')
+          .content_md.includes('/academy-media/ch5-2-funny-dialogue.png'),
+        '未手改 v9 第 5 章升级后必须包含 ch5-2-funny-dialogue.png',
+      )
+    })
+
     // 11. 静态资源服务验证：/academy-media/* 正确返回 PNG/MP4/MP3、缓存头与 HTTP 206 Range 拖动播放
     await test('static-serve 正确托管 /academy-media/*（PNG/MP4/MP3、Cache-Control、Range 206 与 404 防回退）', async () => {
       const emptyDist = path.join(tmpDir, 'empty-dist')
@@ -2414,13 +2606,17 @@ async function main() {
         void staticHandler(req, res)
       })
       try {
-        // PNG（含第 3 章 4 张画布案例截图）
+        // PNG（含第 1 章 3 张成品图、第 3 章 4 张画布案例截图、第 5 章搞笑台词专属截图）
         for (const pngName of [
           'ch1-assets-consistency.png',
+          'ch1-1-char-turnaround.png',
+          'ch1-2-scene-panorama.png',
+          'ch1-3-prop-turnaround.png',
           'ch3-1-canvas-t2i.png',
           'ch3-2-canvas-t2v.png',
           'ch3-3-canvas-i2v.png',
           'ch3-4-canvas-multimodal.png',
+          'ch5-2-funny-dialogue.png',
         ]) {
           const pngRes = await fetch(`${staticSrv.base}/academy-media/${pngName}`)
           assert.equal(pngRes.status, 200, `${pngName} 应返回 200`)
@@ -2434,9 +2630,11 @@ async function main() {
           )
         }
 
-        // MP4 full + 206 Range（含第 3 章 4 段 ch3-*.mp4 与第 4 章 4 段 ch4-*.mp4 示范视频）
+        // MP4 full + 206 Range（含第 2 章 LipSync、第 3 章 4 段、第 4 章 4 段与第 6 章深度驱动成品视频）
         for (const mp4Name of [
+          'ch2-3-lipsync.mp4',
           'ch6-depth.mp4',
+          'ch6-3-driven-result.mp4',
           'ch3-1-t2i.mp4',
           'ch3-2-t2v.mp4',
           'ch3-3-i2v.mp4',
