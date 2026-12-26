@@ -39,6 +39,7 @@ import {
   LEGACY_V10_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   LEGACY_V11_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   LEGACY_V12_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
+  LEGACY_V13_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   MAX_ACADEMY_UPLOAD_BYTES,
   ensureAcademySeeded,
   normalizeCaseList,
@@ -3261,6 +3262,96 @@ async function main() {
       assert.equal(third.insertedCount, 0)
     })
 
+    // 10.6 v13 存量默认第 1 章自动幂等升级（补齐 1.1 林小橘面部真实感微调教程与 2 张实拍图，严格保护管理员手改）
+    await test('v13 存量默认第 1 章自动幂等升级（1.1 角色脸部真实感微调 + 2 张新图 + 0 音频），且管理员手改绝对不受覆盖', async () => {
+      const v13Db = openBillingDbFile(path.join(tmpDir, 'state', 'data', 'billing-v13-upgrade.sqlite'))
+      const tsOld = '2026-12-26T10:00:00.000Z'
+      const tsV13 = '2026-12-26T16:52:00.000Z'
+      const tsAdmin = '2026-12-26T22:00:00.000Z'
+
+      v13Db
+        .prepare(
+          `INSERT INTO academy_courses
+           (id, title, subtitle, description, cover_url, reward_credits, duration_days, sort_order, published, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+        )
+        .run(
+          DEFAULT_ACADEMY_COURSE.id,
+          DEFAULT_ACADEMY_COURSE.title,
+          DEFAULT_ACADEMY_COURSE.subtitle,
+          DEFAULT_ACADEMY_COURSE.description,
+          DEFAULT_ACADEMY_COURSE.cover_url,
+          DEFAULT_ACADEMY_COURSE.reward_credits,
+          DEFAULT_ACADEMY_COURSE.duration_days,
+          DEFAULT_ACADEMY_COURSE.sort_order,
+          tsOld,
+          tsV13,
+        )
+
+      const insertV13 = v13Db.prepare(
+        `INSERT INTO academy_chapters
+         (id, course_id, sort_order, title, summary, content_md, prompt_text, prompts_json,
+          media_json, showcase_media_json, good_example_json, bad_example_json,
+          positive_examples_json, negative_examples_json, cases_json, published, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, '', '[]', '[]', '[]', 'null', 'null', '[]', '[]', '[]', 1, ?, ?)`,
+      )
+
+      const legacyV13Ch1 = LEGACY_V13_SINGLE_SOURCE_CHAPTER_CONTENT_MD['ch-01-visual-consistency']
+      assert.ok(legacyV13Ch1, '必须保留 v13 第 1 章默认正文指纹')
+      assert.ok(!legacyV13Ch1.includes('/academy-media/ch1-1-face-refine-ui.png'), 'v13 指纹应为增补面部微调图前的版本')
+
+      for (const ch of DEFAULT_ACADEMY_CHAPTERS) {
+        const md = ch.id === 'ch-01-visual-consistency' ? legacyV13Ch1 : ch.content_md
+        insertV13.run(ch.id, ch.course_id, ch.sort_order, ch.title, ch.summary, md, tsOld, tsV13)
+      }
+
+      const first = upgradeLegacyDefaultChapters(v13Db)
+      assert.equal(first.upgradedCount, 1)
+      assert.deepEqual(first.upgradedIds, ['ch-01-visual-consistency'])
+
+      const ch1After = v13Db
+        .prepare('SELECT content_md FROM academy_chapters WHERE id = ?')
+        .get('ch-01-visual-consistency')
+      assert.deepEqual(extractNumberedH2Headings(ch1After.content_md), EXPECTED_CHAPTER_SUBHEADINGS['ch-01-visual-consistency'])
+      assert.ok(
+        ch1After.content_md.includes('### 角色脸部真实感微调（去 AI 塑料脸 + 局部涂抹精修 + 回写四视图）'),
+        '第 1 章 1.1 应含角色脸部真实感微调小节',
+      )
+      assert.ok(
+        ch1After.content_md.includes('![林小橘面部真实感微调界面与卷帘对比](/academy-media/ch1-1-face-refine-ui.png)'),
+        '第 1 章 1.1 应嵌入 ch1-1-face-refine-ui.png',
+      )
+      assert.ok(
+        ch1After.content_md.includes('![林小橘微调前 vs 微调后真实肤质对比](/academy-media/ch1-1-face-before-after.png)'),
+        '第 1 章 1.1 应嵌入 ch1-1-face-before-after.png',
+      )
+      assert.equal(extractRichMediaFromMarkdown(ch1After.content_md).audios.length, 0, '第 1 章必须严守 0 音频')
+
+      // 确认 2 张新图磁盘存在且落在合理体积范围
+      const uiStat = fs.statSync(path.resolve(process.cwd(), 'public/academy-media/ch1-1-face-refine-ui.png'))
+      const baStat = fs.statSync(path.resolve(process.cwd(), 'public/academy-media/ch1-1-face-before-after.png'))
+      assert.ok(uiStat.size >= 120 * 1024 && uiStat.size <= 260 * 1024, `UI 图应在 120-260KB，实际 ${uiStat.size}`)
+      assert.ok(baStat.size >= 150 * 1024 && baStat.size <= 300 * 1024, `对比图应在 150-300KB，实际 ${baStat.size}`)
+
+      // 再次调用严格幂等（0 更新）
+      const second = upgradeLegacyDefaultChapters(v13Db)
+      assert.equal(second.upgradedCount, 0)
+      assert.equal(second.insertedCount, 0)
+
+      // 管理员手改第 1 章正文后再次运行 -> 严格受保护不被覆盖
+      const customCh1Md = `${legacyV13Ch1}\n\n## 1.9 管理员自定义角色微调规范\n- 严禁覆盖`
+      v13Db
+        .prepare('UPDATE academy_chapters SET content_md = ?, updated_at = ? WHERE id = ?')
+        .run(customCh1Md, tsAdmin, 'ch-01-visual-consistency')
+      const protectedRes = upgradeLegacyDefaultChapters(v13Db)
+      assert.equal(protectedRes.upgradedCount, 0)
+      assert.equal(
+        v13Db.prepare('SELECT content_md FROM academy_chapters WHERE id = ?').get('ch-01-visual-consistency').content_md,
+        customCh1Md,
+        '管理员手改过的第 1 章正文绝不可被覆盖',
+      )
+    })
+
     // 11. 静态资源服务验证：/academy-media/* 正确返回 PNG/MP4/MP3、缓存头与 HTTP 206 Range 拖动播放
     await test('static-serve 正确托管 /academy-media/*（PNG/MP4/MP3、Cache-Control、Range 206 与 404 防回退）', async () => {
       const emptyDist = path.join(tmpDir, 'empty-dist')
@@ -3281,6 +3372,8 @@ async function main() {
         for (const pngName of [
           'ch1-assets-consistency.png',
           'ch1-1-char-turnaround.png',
+          'ch1-1-face-refine-ui.png',
+          'ch1-1-face-before-after.png',
           'ch1-2-scene-panorama.png',
           'ch1-3-prop-turnaround.png',
           'ch1-5-art-style.png',
