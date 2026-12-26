@@ -1,7 +1,7 @@
 import type { SettingsWorkbench } from '../../useSettingsWorkbench'
 import { AGENT_LIMIT_DEFAULTS, AGENT_LIMIT_RANGES, normalizeAgentLimits } from '../../../agent/agentLimits'
 import { normalizeAgentHostMode } from '../../../agent/agentHostMode'
-import { SecretInput, SettingRow, SettingsSectionCard } from '../../SettingsPrimitives'
+import { SettingRow, SettingsSectionCard } from '../../SettingsPrimitives'
 
 type Props = { wb: SettingsWorkbench }
 
@@ -65,22 +65,6 @@ export function AgentPane({ wb }: Props) {
             <option value="full_host">full_host（默认：沙箱 bash/文件 + adopt）</option>
             <option value="restricted">restricted（仅 set_scene_code，无 shell）</option>
           </select>
-        }
-      />
-
-      <SettingRow
-        id="row-agent-legacy-key"
-        highlighted={wb.highlightedId === 'row-agent-legacy-key'}
-        title="ARK API Key（旧兼容字段）"
-        subtitle="建议改在「模型与渠道 → 渠道与 API Key」中配置；留空沿用 ~/.canghe-skills/.env。"
-        control={
-          <SecretInput
-            className="st-control-w"
-            value={wb.apiKey}
-            placeholder="留空 = 沿用 ~/.canghe-skills/.env"
-            onCopied={() => wb.toast('已复制 ARK API Key')}
-            onChange={(e) => wb.setApiKey(e.target.value)}
-          />
         }
       />
     </SettingsSectionCard>

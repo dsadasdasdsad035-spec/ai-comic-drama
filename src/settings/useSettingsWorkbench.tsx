@@ -16,10 +16,6 @@ import {
   type VoiceList,
   type RulePack,
   type Stage,
-  type KnowledgeSettingsView,
-  type KnowledgeTestResult,
-  getKnowledgeSettings,
-  testKnowledge,
 } from '../api'
 import { CAP_ORDER, isRunnableModel, modelCaps, modelHasCap } from '../modelCaps'
 import { normalizeRules } from '../skills/legacyPrompts'
@@ -39,7 +35,6 @@ import { getReverseHealth } from '../reverseApi'
 import type { ReaHealth } from '../reverseApi'
 import { findToolCapability } from '../agent/toolCapabilities'
 import { resolveStageModel } from '../ModelSelect'
-import { DEFAULT_PRICING, normalizePricing, type Pricing } from '../pricing'
 import { type CatalogEntry } from './CatalogDialog'
 import { fetchStockProviders } from '../stock/api'
 import type { StockProviderId, StockSettings } from '../stock/types'
@@ -78,15 +73,12 @@ type DraftSnapshot = {
   defaults: Partial<Record<Cap, string>>
   stageModels: Partial<Record<Stage, string>>
   stageMaxTokens: Partial<Record<Stage, number>>
-  pricing: Pricing
   agentLimits: Required<AgentLimitSettings>
   agentHostMode: AgentHostMode
   creative: CreativeSettings
   stock: StockSettings
-  knowledge: KnowledgeSettingsView
   lipSync: LipSyncSettings
   customVoices: CustomVoice[]
-  apiKey: string
   rules: Record<string, RulePack>
 }
 
@@ -94,48 +86,20 @@ function cloneSnapshot<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T
 }
 
-function computeDraftHash(snap: {
-  providers: Provider[]
-  models: ModelEntry[]
-  defaults: Partial<Record<Cap, string>>
-  stageModels: Partial<Record<Stage, string>>
-  stageMaxTokens: Partial<Record<Stage, number>>
-  pricing: Pricing
-  agentLimits: Required<AgentLimitSettings>
-  agentHostMode: AgentHostMode
-  creative: CreativeSettings
-  stock: StockSettings
-  knowledge: KnowledgeSettingsView
-  knowledgeKeyInput: string
-  lipSync: LipSyncSettings
-  customVoices: CustomVoice[]
-  apiKey: string
-  rules: Record<string, RulePack>
-}): string {
-  const base = cleanHash({
+function computeDraftHash(snap: DraftSnapshot): string {
+  return cleanHash({
     providers: snap.providers,
     models: snap.models,
     defaults: snap.defaults,
     stageModels: snap.stageModels,
     stageMaxTokens: snap.stageMaxTokens,
-    pricing: snap.pricing,
     agentLimits: snap.agentLimits,
     agentHostMode: snap.agentHostMode,
     creative: snap.creative,
     stock: snap.stock,
     lipSync: snap.lipSync,
     customVoices: snap.customVoices,
-    apiKey: snap.apiKey,
     rules: snap.rules,
-  })
-  return JSON.stringify({
-    base,
-    kb: {
-      baseUrl: snap.knowledge.baseUrl || '',
-      llmModel: snap.knowledge.llmModel || '',
-      enabled: Boolean(snap.knowledge.enabled),
-      keyInput: snap.knowledgeKeyInput || '',
-    },
   })
 }
 
@@ -151,7 +115,6 @@ export function useSettingsWorkbench({
   const [defaults, setDefaults] = useState<Partial<Record<Cap, string>>>({})
   const [stageModels, setStageModels] = useState<Partial<Record<Stage, string>>>({})
   const [stageMaxTokens, setStageMaxTokens] = useState<Partial<Record<Stage, number>>>({})
-  const [pricing, setPricing] = useState<Pricing>(DEFAULT_PRICING)
   const [agentLimits, setAgentLimits] = useState<Required<AgentLimitSettings>>(() => normalizeAgentLimits(undefined))
   const [agentHostMode, setAgentHostMode] = useState<AgentHostMode>('full_host')
   const [creative, setCreative] = useState<CreativeSettings>(() => normalizeCreativeSettings(undefined))
@@ -160,17 +123,6 @@ export function useSettingsWorkbench({
   const [stock, setStock] = useState<StockSettings>({ providers: {} })
   const [stockStatus, setStockStatus] = useState<Record<string, { ok: boolean; reason?: string; keyFromEnv?: boolean }>>({})
   const [stockTesting, setStockTesting] = useState(false)
-  const [knowledge, setKnowledge] = useState<KnowledgeSettingsView>({
-    baseUrl: '',
-    enabled: false,
-    hasApiKey: false,
-    llmModel: '',
-    builtin: false,
-  })
-  const [knowledgeKeyInput, setKnowledgeKeyInput] = useState('')
-  const [knowledgeTesting, setKnowledgeTesting] = useState(false)
-  const [knowledgeTestResult, setKnowledgeTestResult] = useState<KnowledgeTestResult | null>(null)
-  const [knowledgeTestError, setKnowledgeTestError] = useState('')
   const [adapters, setAdapters] = useState<AdapterInfo[] | null>(null)
   const [reverseHealth, setReverseHealth] = useState<ReaHealth | null>(null)
   const [reverseProbing, setReverseProbing] = useState(false)
@@ -183,7 +135,6 @@ export function useSettingsWorkbench({
   const [voiceError, setVoiceError] = useState('')
   const [voicePreview, setVoicePreview] = useState('')
   const [voiceForm, setVoiceForm] = useState({ label: '', voiceId: '', note: '' })
-  const [apiKey, setApiKey] = useState('')
   const [rules, setRules] = useState<Record<string, RulePack>>(() => normalizeRules())
   const [skillRows, setSkillRows] = useState<SkillRow[]>([])
   const [skillEdits, setSkillEdits] = useState<Record<string, { role: string; task: string }>>({})
@@ -323,16 +274,12 @@ export function useSettingsWorkbench({
     defaults,
     stageModels,
     stageMaxTokens,
-    pricing,
     agentLimits,
     agentHostMode,
     creative,
     stock,
-    knowledge,
-    knowledgeKeyInput,
     lipSync,
     customVoices,
-    apiKey,
     rules,
   })
   const dirty = Boolean(baseline) && hash !== baseline
@@ -344,16 +291,12 @@ export function useSettingsWorkbench({
     setDefaults(copy.defaults)
     setStageModels(copy.stageModels)
     setStageMaxTokens(copy.stageMaxTokens)
-    setPricing(copy.pricing)
     setAgentLimits(copy.agentLimits)
     setAgentHostMode(copy.agentHostMode)
     setCreative(copy.creative)
     setStock(copy.stock)
-    setKnowledge(copy.knowledge)
-    setKnowledgeKeyInput('')
     setLipSync(copy.lipSync)
     setCustomVoices(copy.customVoices)
-    setApiKey(copy.apiKey)
     setRules(copy.rules)
   }, [])
 
@@ -393,23 +336,12 @@ export function useSettingsWorkbench({
           defaults: s.defaults || {},
           stageModels: s.stageModels || {},
           stageMaxTokens: s.stageMaxTokens || {},
-          pricing: normalizePricing(s.pricing),
           agentLimits: normalizeAgentLimits(s.agentLimits),
           agentHostMode: normalizeAgentHostMode(s.agentHostMode),
           creative: normalizeCreativeSettings(s.creative),
           stock: { providers: { ...((s.stock?.providers || {}) as StockSettings['providers']) } },
-          knowledge: {
-            baseUrl: s.knowledge?.baseUrl || '',
-            enabled: Boolean(s.knowledge?.enabled),
-            hasApiKey: Boolean(s.knowledge?.hasApiKey),
-            llmModel: s.knowledge?.llmModel || '',
-            builtin: Boolean(s.knowledge?.builtin),
-            compact: s.knowledge?.compact,
-            defaultBaseUrl: s.knowledge?.defaultBaseUrl,
-          },
           lipSync: normalizeLipSyncSettings(s.lipSync),
           customVoices: Array.isArray(s.customVoices) ? s.customVoices : [],
-          apiKey: s.apiKey || '',
           rules: normalizeRules(s.rules),
         }
         savedSnapshotRef.current = cloneSnapshot(snap)
@@ -417,7 +349,7 @@ export function useSettingsWorkbench({
         setCreativeFromEnv(s.creativeFromEnv || {})
         setVoiceModelKey(s.defaults?.audio || '')
         setDbFile(db || '')
-        setBaseline(computeDraftHash({ ...snap, knowledgeKeyInput: '' }))
+        setBaseline(computeDraftHash(snap))
       })
       .catch((e) => toast(e.message || '读取设置失败'))
       .finally(() => setLoading(false))
@@ -527,52 +459,32 @@ export function useSettingsWorkbench({
         defaults,
         stageModels,
         stageMaxTokens,
-        pricing,
         agentLimits,
         agentHostMode,
         creative,
         stock,
-        knowledge: {
-          baseUrl: knowledge.baseUrl,
-          enabled: knowledge.enabled,
-          ...(knowledge.llmModel ? { llmModel: knowledge.llmModel } : {}),
-          ...(knowledgeKeyInput.trim() ? { apiKey: knowledgeKeyInput.trim() } : {}),
-        },
         lipSync,
         customVoices,
-        apiKey,
         rules,
       } as Partial<AppSettings>)
-      const nextKnowledge: KnowledgeSettingsView = {
-        baseUrl: saved.knowledge?.baseUrl || '',
-        enabled: Boolean(saved.knowledge?.enabled),
-        hasApiKey: Boolean(saved.knowledge?.hasApiKey),
-        llmModel: saved.knowledge?.llmModel || '',
-        builtin: Boolean(saved.knowledge?.builtin),
-        compact: saved.knowledge?.compact,
-        defaultBaseUrl: saved.knowledge?.defaultBaseUrl,
-      }
       const snap: DraftSnapshot = {
         providers: saved.providers || providers,
         models: saved.models || models,
         defaults: saved.defaults || defaults,
         stageModels: saved.stageModels || stageModels,
         stageMaxTokens: saved.stageMaxTokens || stageMaxTokens,
-        pricing: normalizePricing(saved.pricing),
         agentLimits: normalizeAgentLimits(saved.agentLimits),
         agentHostMode: normalizeAgentHostMode(saved.agentHostMode),
         creative: normalizeCreativeSettings(saved.creative),
         stock: { providers: { ...((saved.stock?.providers || {}) as StockSettings['providers']) } },
-        knowledge: nextKnowledge,
         lipSync: normalizeLipSyncSettings(saved.lipSync),
         customVoices: Array.isArray(saved.customVoices) ? saved.customVoices : customVoices,
-        apiKey: saved.apiKey || apiKey,
         rules: normalizeRules(saved.rules),
       }
       savedSnapshotRef.current = cloneSnapshot(snap)
       applySnapshot(snap)
       setCreativeFromEnv((saved as AppSettings).creativeFromEnv || {})
-      setBaseline(computeDraftHash({ ...snap, knowledgeKeyInput: '' }))
+      setBaseline(computeDraftHash(snap))
       toast('设置已保存')
       onSaved?.()
     } catch (e: any) {
@@ -889,100 +801,6 @@ export function useSettingsWorkbench({
     }
   }
 
-  const testKnowledgeConnection = async () => {
-    setKnowledgeTesting(true)
-    setKnowledgeTestResult(null)
-    setKnowledgeTestError('')
-    try {
-      const saved = await saveSettings({
-        knowledge: {
-          baseUrl: knowledge.baseUrl,
-          enabled: knowledge.enabled,
-          ...(knowledge.llmModel ? { llmModel: knowledge.llmModel } : {}),
-          ...(knowledgeKeyInput.trim() ? { apiKey: knowledgeKeyInput.trim() } : {}),
-        },
-      } as Partial<AppSettings>)
-      const nextKnowledge: KnowledgeSettingsView = {
-        baseUrl: saved.knowledge?.baseUrl || '',
-        enabled: Boolean(saved.knowledge?.enabled),
-        hasApiKey: Boolean(saved.knowledge?.hasApiKey),
-        llmModel: saved.knowledge?.llmModel || '',
-        builtin: Boolean(saved.knowledge?.builtin),
-        compact: saved.knowledge?.compact,
-        defaultBaseUrl: saved.knowledge?.defaultBaseUrl,
-      }
-      setKnowledge(nextKnowledge)
-      setKnowledgeKeyInput('')
-      if (savedSnapshotRef.current) {
-        savedSnapshotRef.current = {
-          ...savedSnapshotRef.current,
-          knowledge: cloneSnapshot(nextKnowledge),
-        }
-        setBaseline(
-          computeDraftHash({
-            ...savedSnapshotRef.current,
-            knowledgeKeyInput: '',
-          }),
-        )
-      }
-      const r = await testKnowledge()
-      setKnowledgeTestResult(r)
-      toast(`连接成功：上游有 ${r.workspaceCount} 个知识库`)
-    } catch (e) {
-      setKnowledgeTestError((e as Error).message || '检测失败')
-    } finally {
-      setKnowledgeTesting(false)
-    }
-  }
-
-  const refreshKnowledgeSettings = async () => {
-    try {
-      const view = await getKnowledgeSettings()
-      setKnowledge(view)
-      if (savedSnapshotRef.current && !dirty) {
-        savedSnapshotRef.current = {
-          ...savedSnapshotRef.current,
-          knowledge: cloneSnapshot(view),
-        }
-        setBaseline(computeDraftHash({ ...savedSnapshotRef.current, knowledgeKeyInput: '' }))
-      }
-    } catch {
-      /* 读取失败不阻塞面板；保存时会再报一次 */
-    }
-  }
-
-  const saveWithKnowledge = async (patch: {
-    baseUrl?: string
-    apiKey?: string
-    clearApiKey?: boolean
-    enabled?: boolean
-  }) => {
-    try {
-      const saved = await saveSettings({ knowledge: patch } as Partial<AppSettings>)
-      const nextKnowledge: KnowledgeSettingsView = {
-        baseUrl: saved.knowledge?.baseUrl || '',
-        enabled: Boolean(saved.knowledge?.enabled),
-        hasApiKey: Boolean(saved.knowledge?.hasApiKey),
-        llmModel: saved.knowledge?.llmModel || '',
-        builtin: Boolean(saved.knowledge?.builtin),
-        compact: saved.knowledge?.compact,
-        defaultBaseUrl: saved.knowledge?.defaultBaseUrl,
-      }
-      setKnowledge(nextKnowledge)
-      setKnowledgeKeyInput('')
-      if (savedSnapshotRef.current) {
-        savedSnapshotRef.current = {
-          ...savedSnapshotRef.current,
-          knowledge: cloneSnapshot(nextKnowledge),
-        }
-        setBaseline(computeDraftHash({ ...savedSnapshotRef.current, knowledgeKeyInput: '' }))
-      }
-      onSaved?.()
-    } catch (e) {
-      toast((e as Error).message || '知识库设置保存失败')
-    }
-  }
-
   const skillSourceLabel = (source: SkillTextRecord['source']) => {
     if (source === 'override') return '用户覆盖'
     if (source === 'skillhub') return 'SkillHub'
@@ -1001,8 +819,6 @@ export function useSettingsWorkbench({
     setStageModels,
     stageMaxTokens,
     setStageMaxTokens,
-    pricing,
-    setPricing,
     agentLimits,
     setAgentLimits,
     agentHostMode,
@@ -1016,16 +832,6 @@ export function useSettingsWorkbench({
     setStockStatus,
     stockTesting,
     setStockTesting,
-    knowledge,
-    setKnowledge,
-    knowledgeKeyInput,
-    setKnowledgeKeyInput,
-    knowledgeTesting,
-    knowledgeTestResult,
-    knowledgeTestError,
-    testKnowledgeConnection,
-    refreshKnowledgeSettings,
-    saveWithKnowledge,
     adapters,
     setAdapters,
     adapterError,
@@ -1046,8 +852,6 @@ export function useSettingsWorkbench({
     setVoicePreview,
     voiceForm,
     setVoiceForm,
-    apiKey,
-    setApiKey,
     rules,
     setRules,
     skillRows,

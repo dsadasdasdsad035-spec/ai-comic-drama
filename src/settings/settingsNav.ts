@@ -1,6 +1,6 @@
-/** 设置页信息架构（v4 扁平化：5 个一级分组 + 锚点直达 + 跨分组全局搜索） */
+/** 设置页信息架构（v5 极简收口：4 个一级分组 + 锚点直达 + 跨分组全局搜索） */
 
-export type SettingsHub = 'models' | 'media' | 'extensions' | 'knowledge' | 'data'
+export type SettingsHub = 'models' | 'media' | 'extensions' | 'data'
 
 export type SettingsAnchor =
   | 'providers'
@@ -13,19 +13,16 @@ export type SettingsAnchor =
   | 'creative'
   | 'skills'
   | 'mcp'
-  | 'experts'
-  | 'knowledge'
-  | 'pricing'
   | 'data'
 
-export type SettingsLegacySection = SettingsAnchor | 'billing'
+export type SettingsLegacySection = SettingsAnchor | 'billing' | 'pricing' | 'knowledge' | 'experts'
 
 export type SettingsPane = SettingsLegacySection
 
 /** 深链与历史 API 仍使用 legacy section id */
 export type SettingsInitialSection = SettingsLegacySection
 
-export type SettingsHubIcon = 'Cpu' | 'Clapperboard' | 'Blocks' | 'Database' | 'HardDrive'
+export type SettingsHubIcon = 'Cpu' | 'Clapperboard' | 'Blocks' | 'HardDrive'
 
 export const ALL_LEGACY_SECTIONS: SettingsLegacySection[] = [
   'providers',
@@ -62,13 +59,13 @@ export const LEGACY_SECTION_TO_NAV: Record<
   creative: { hub: 'extensions', anchor: 'creative', pane: 'creative' },
   skills: { hub: 'extensions', anchor: 'skills', pane: 'skills' },
   mcp: { hub: 'extensions', anchor: 'mcp', pane: 'mcp' },
-  experts: { hub: 'extensions', anchor: 'experts', pane: 'experts' },
-  // 4. 知识库连接
-  knowledge: { hub: 'knowledge', anchor: 'knowledge', pane: 'knowledge' },
-  // 5. 费用与数据
-  pricing: { hub: 'data', anchor: 'pricing', pane: 'pricing' },
-  // 账户与充值已提升为顶层「账户」视图；旧深链继续落到估算单价区块
-  billing: { hub: 'data', anchor: 'pricing', pane: 'pricing' },
+  // 创意专家已统一收口至顶层 #/bots；旧深链安全回落到「AI 与扩展」
+  experts: { hub: 'extensions', anchor: 'agent', pane: 'agent' },
+  // 知识库连接分组已移除；旧深链安全回落到默认分组「模型与渠道」
+  knowledge: { hub: 'models', anchor: 'providers', pane: 'providers' },
+  // 4. 数据与存储（本地估算单价与账户充值均已移除/提升，旧深链安全回落到数据与存储）
+  pricing: { hub: 'data', anchor: 'data', pane: 'data' },
+  billing: { hub: 'data', anchor: 'data', pane: 'data' },
   data: { hub: 'data', anchor: 'data', pane: 'data' },
 }
 
@@ -80,9 +77,8 @@ export const HUB_NAV: {
 }[] = [
   { id: 'models', label: '模型与渠道', icon: 'Cpu', anchors: ['providers', 'routing', 'models'] },
   { id: 'media', label: '创作与媒体', icon: 'Clapperboard', anchors: ['voices', 'lipsync', 'stock'] },
-  { id: 'extensions', label: 'AI 与扩展', icon: 'Blocks', anchors: ['agent', 'creative', 'skills', 'mcp', 'experts'] },
-  { id: 'knowledge', label: '知识库连接', icon: 'Database', anchors: ['knowledge'] },
-  { id: 'data', label: '费用与数据', icon: 'HardDrive', anchors: ['pricing', 'data'] },
+  { id: 'extensions', label: 'AI 与扩展', icon: 'Blocks', anchors: ['agent', 'creative', 'skills', 'mcp'] },
+  { id: 'data', label: '数据与存储', icon: 'HardDrive', anchors: ['data'] },
 ]
 
 export const HUB_COPY: Record<SettingsHub, { title: string; subtitle: string }> = {
@@ -96,15 +92,11 @@ export const HUB_COPY: Record<SettingsHub, { title: string; subtitle: string }> 
   },
   extensions: {
     title: 'AI 与扩展',
-    subtitle: 'Agent 限制、创意助手、技能管理、MCP 服务与创意专家',
-  },
-  knowledge: {
-    title: '知识库连接',
-    subtitle: '外部/内置文档知识服务地址、开关与连通性检测',
+    subtitle: 'Agent 限制、创意助手、技能管理与 MCP 服务',
   },
   data: {
-    title: '费用与数据',
-    subtitle: '本地估算单价、数据库路径与项目清理危险区',
+    title: '数据与存储',
+    subtitle: '数据库路径与项目清理危险区',
   },
 }
 
@@ -357,7 +349,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     anchor: 'agent',
     sectionLabel: 'Agent 限制',
     title: 'Agent 运行上限与宿主权限',
-    subtitle: '配置聊天总运行时长、白模工作台宿主权限（full_host / restricted）及兼容 Key',
+    subtitle: '配置聊天总运行时长与白模工作台宿主权限（full_host / restricted）',
     keywords: ['agent', '限制', '超时', '时长', '宿主', '沙箱', 'blender', 'full_host', 'restricted', '工具能力'],
   },
   {
@@ -379,16 +371,6 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     title: '白模工作台 Agent 宿主权限',
     subtitle: '切换 full_host（沙箱 bash/文件）与 restricted（仅 set_scene_code）',
     keywords: ['宿主', '权限', 'full_host', 'restricted', '沙箱', '白模'],
-  },
-  {
-    targetId: 'row-agent-legacy-key',
-    hub: 'extensions',
-    hubLabel: 'AI 与扩展',
-    anchor: 'agent',
-    sectionLabel: 'Agent 限制',
-    title: 'ARK API Key（旧兼容字段）',
-    subtitle: '历史兼容字段，留空沿用 ~/.canghe-skills/.env',
-    keywords: ['ark', 'key', '兼容', 'api key'],
   },
   {
     targetId: 'creative',
@@ -430,64 +412,12 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     subtitle: '从市场添加 MCP 服务、配置认证凭据并接入创意聊天循环',
     keywords: ['mcp', '服务', '市场', '凭据', '工具', '创意聊天', 'http', 'bearer', 'github'],
   },
-  {
-    targetId: 'experts',
-    hub: 'extensions',
-    hubLabel: 'AI 与扩展',
-    anchor: 'experts',
-    sectionLabel: '创意专家',
-    title: '创意专家 / 自定义 Bot 管理',
-    subtitle: '编辑 Soul、专属模型、默认知识库、技能与工具白名单，支持 JSON / zip 导入导出',
-    keywords: ['专家', 'experts', 'bot', 'bots', 'soul', '模板', '白名单', '导入', '导出'],
-  },
 
-  // 4. 知识库连接
-  {
-    targetId: 'knowledge',
-    hub: 'knowledge',
-    hubLabel: '知识库连接',
-    anchor: 'knowledge',
-    sectionLabel: '知识库连接',
-    title: '知识库连接与连通性检测',
-    subtitle: '配置 AnythingLLM 服务地址、启用开关、上游对话模型、API Key 与连接测试',
-    keywords: ['知识库', 'knowledge', 'anythingllm', '服务地址', '连通性', '检测', '测试', 'key', '上游模型', 'embedder'],
-  },
-  {
-    targetId: 'row-knowledge-url',
-    hub: 'knowledge',
-    hubLabel: '知识库连接',
-    anchor: 'knowledge',
-    sectionLabel: '知识库连接',
-    title: '知识库服务地址与开关',
-    subtitle: '查看内置状态或配置外部 AnythingLLM 地址（不带 /api）',
-    keywords: ['知识库', '地址', 'url', '端口', '开关', '内置'],
-  },
-  {
-    targetId: 'row-knowledge-key',
-    hub: 'knowledge',
-    hubLabel: '知识库连接',
-    anchor: 'knowledge',
-    sectionLabel: '知识库连接',
-    title: '知识库 API Key 与清除',
-    subtitle: '配置或清除服务端保存的知识库 API Key',
-    keywords: ['知识库', 'key', 'api key', '清除', '密钥'],
-  },
-
-  // 5. 费用与数据
-  {
-    targetId: 'pricing',
-    hub: 'data',
-    hubLabel: '费用与数据',
-    anchor: 'pricing',
-    sectionLabel: '本地估算单价',
-    title: '本地估算单价（图片 / 视频 / 配音）',
-    subtitle: '设置图片每张、视频 480p/720p 每秒及配音每次的本地预估单价',
-    keywords: ['费用', '计价', '单价', 'pricing', 'billing', '成本', '估算', '图片', '视频', '480p', '720p', '配音'],
-  },
+  // 4. 数据与存储
   {
     targetId: 'data',
     hub: 'data',
-    hubLabel: '费用与数据',
+    hubLabel: '数据与存储',
     anchor: 'data',
     sectionLabel: '数据库路径',
     title: '存储目录与 SQLite 数据库路径',
@@ -497,7 +427,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
   {
     targetId: 'row-data-cleanup',
     hub: 'data',
-    hubLabel: '费用与数据',
+    hubLabel: '数据与存储',
     anchor: 'data',
     sectionLabel: '项目清理（危险区）',
     title: '项目清理与释放磁盘空间',

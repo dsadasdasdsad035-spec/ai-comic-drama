@@ -12,7 +12,6 @@ import type {
 import type { AgentHostMode } from '../agent/agentHostMode'
 import type { AgentLimitSettings } from '../agent/agentLimits'
 import type { CreativeSettings } from '../creative/settings'
-import type { Pricing } from '../pricing'
 import type { StockSettings } from '../stock/types'
 import { tryAgentPackSkill } from '../skills/agentPack'
 import { parseSkillText } from '../skills/parse'
@@ -221,14 +220,12 @@ export function cleanHash(input: {
   stageModels: Partial<Record<Stage, string>>
   /** 环节输出上限；缺省项 = 不带 max_tokens */
   stageMaxTokens?: Partial<Record<Stage, number>>
-  pricing: Pricing
   agentLimits: Required<AgentLimitSettings>
   agentHostMode: AgentHostMode
   creative?: CreativeSettings
   stock?: StockSettings
   lipSync: LipSyncSettings
   customVoices: CustomVoice[]
-  apiKey: string
   rules: Record<string, RulePack>
 }) {
   return JSON.stringify({

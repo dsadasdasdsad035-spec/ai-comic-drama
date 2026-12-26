@@ -6,7 +6,6 @@ import {
   ChevronRight,
   Clapperboard,
   Cpu,
-  Database,
   HardDrive,
   LogIn,
   Search,
@@ -54,8 +53,6 @@ function HubIcon({ name }: { name: SettingsHubIcon }) {
       return <Clapperboard {...props} />
     case 'Blocks':
       return <Blocks {...props} />
-    case 'Database':
-      return <Database {...props} />
     case 'HardDrive':
       return <HardDrive {...props} />
   }

@@ -33,6 +33,7 @@ import {
   LEGACY_V2_TO_V5_CHAPTER_CONTENT_MD,
   LEGACY_V5_DEFAULT_SNAPSHOTS,
   LEGACY_V6_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
+  LEGACY_V7_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   MAX_ACADEMY_UPLOAD_BYTES,
   ensureAcademySeeded,
   normalizeCaseList,
@@ -311,11 +312,12 @@ async function main() {
         )
 
         const allH2 = extractH2Headings(ch.contentMd)
-        assert.ok(allH2.includes('## 标准提示词示范'), `第 ${i + 1} 章应包含「## 标准提示词示范」`)
-        assert.ok(allH2.includes('## 正例 vs 反例对比'), `第 ${i + 1} 章应包含「## 正例 vs 反例对比」`)
-        assert.ok(/```text\n[\s\S]+?\n```/.test(ch.contentMd), `第 ${i + 1} 章应包含标准提示词代码块`)
-        assert.ok(/^###\s+正例：/m.test(ch.contentMd), `第 ${i + 1} 章应包含正例小节`)
-        assert.ok(/^###\s+反例：/m.test(ch.contentMd), `第 ${i + 1} 章应包含反例小节`)
+        assert.ok(!allH2.includes('## 标准提示词示范'), `第 ${i + 1} 章不得包含「## 标准提示词示范」`)
+        assert.ok(!allH2.includes('## 正例 vs 反例对比'), `第 ${i + 1} 章不得包含「## 正例 vs 反例对比」`)
+        assert.ok(/```text\n[\s\S]+?\n```/.test(ch.contentMd), `第 ${i + 1} 章应包含提示词代码块`)
+        assert.ok(!/^###\s+正例：/m.test(ch.contentMd), `第 ${i + 1} 章不得包含正例小节`)
+        assert.ok(!/^###\s+反例：/m.test(ch.contentMd), `第 ${i + 1} 章不得包含反例小节`)
+        assert.ok(!/标准提示词示范|正例\s*vs\s*反例/.test(ch.contentMd), `第 ${i + 1} 章不得残留标准提示词示范或正反例区块`)
       }
     })
 
@@ -1296,8 +1298,8 @@ async function main() {
           media.images.length + media.audios.length + media.videos.length >= 1,
           `存量旧版章节 ${upgradedId} 升级后 content_md 应内嵌真实 /academy-media/* 媒体`,
         )
-        assert.ok(row.content_md.includes('## 标准提示词示范'), `存量旧版章节 ${upgradedId} 应包含标准提示词示范`)
-        assert.ok(row.content_md.includes('## 正例 vs 反例对比'), `存量旧版章节 ${upgradedId} 应包含正反例对比`)
+        assert.ok(!row.content_md.includes('## 标准提示词示范'), `存量旧版章节 ${upgradedId} 升级后不得包含标准提示词示范`)
+        assert.ok(!row.content_md.includes('## 正例 vs 反例对比'), `存量旧版章节 ${upgradedId} 升级后不得包含正反例对比`)
         assertClearedLegacyDbRow(row, `v1 升级章节 ${upgradedId}`)
       }
 
@@ -1320,7 +1322,7 @@ async function main() {
     })
 
     // 9. 7 大章节单源 Markdown 富媒体语法（图片 ![]()、音频 [audio:]()、视频 [video:]()）与磁盘文件全量存在性断言
-    await test('7 大章节 content_md 内嵌真实 /academy-media/* 富媒体语法（图/音/视频）、提示词代码块与正反例对比且磁盘文件全量存在', async () => {
+    await test('7 大章节 content_md 内嵌真实 /academy-media/* 富媒体语法、第 4 章含 4 段 ch4-*.mp4 且全 7 章不含标准提示词示范与正反例区块', async () => {
       const publicDir = path.resolve(process.cwd(), 'public')
       const referencedUrls = new Set()
       let totalImages = 0
@@ -1341,7 +1343,10 @@ async function main() {
       for (const ch of defaultChapters) {
         const { images, audios, videos } = extractRichMediaFromMarkdown(ch.contentMd)
         assert.ok(images.length >= 1, `${ch.id} content_md 必须内嵌真实图片语法 ![]()`)
-        assert.ok(audios.length >= 1, `${ch.id} content_md 必须内嵌真实音频语法 [audio:]()`)
+        assert.ok(
+          audios.length + videos.length >= 1,
+          `${ch.id} content_md 必须内嵌真实音频 [audio:]() 或有声视频 [video:]()`,
+        )
         for (const [idx, m] of images.entries()) {
           assertValidAcademyUrl(m.url, `${ch.id}.md.images[${idx}]`)
         }
@@ -1356,22 +1361,48 @@ async function main() {
         totalVideos += videos.length
 
         const codeBlocks = [...ch.contentMd.matchAll(/```text\n[\s\S]+?\n```/g)]
-        assert.ok(codeBlocks.length >= 5, `${ch.id} content_md 应包含实战案例与标准提示词代码块`)
+        assert.ok(codeBlocks.length >= 3, `${ch.id} content_md 应包含各小节实战提示词代码块`)
         totalCodeBlocks += codeBlocks.length
 
-        assert.ok(ch.contentMd.includes('## 标准提示词示范'), `${ch.id} 必须包含 ## 标准提示词示范`)
-        assert.ok(ch.contentMd.includes('## 正例 vs 反例对比'), `${ch.id} 必须包含 ## 正例 vs 反例对比`)
-        assert.ok(/^###\s+正例：/m.test(ch.contentMd), `${ch.id} 必须包含 ### 正例：`)
-        assert.ok(/^###\s+反例：/m.test(ch.contentMd), `${ch.id} 必须包含 ### 反例：`)
-        assert.ok(ch.contentMd.includes('> **正例解析**：'), `${ch.id} 必须包含正例解析引用块`)
-        assert.ok(ch.contentMd.includes('> **反例剖析**：'), `${ch.id} 必须包含反例剖析引用块`)
-        assert.ok(ch.contentMd.includes('> **改进建议**：'), `${ch.id} 必须包含反例改进建议引用块`)
+        assert.ok(!ch.contentMd.includes('## 标准提示词示范'), `${ch.id} 不得包含 ## 标准提示词示范`)
+        assert.ok(!ch.contentMd.includes('## 正例 vs 反例对比'), `${ch.id} 不得包含 ## 正例 vs 反例对比`)
+        assert.ok(!/^###\s+正例：/m.test(ch.contentMd), `${ch.id} 不得包含 ### 正例：`)
+        assert.ok(!/^###\s+反例：/m.test(ch.contentMd), `${ch.id} 不得包含 ### 反例：`)
+        assert.ok(!ch.contentMd.includes('> **正例解析**：'), `${ch.id} 不得包含正例解析引用块`)
+        assert.ok(!ch.contentMd.includes('> **反例剖析**：'), `${ch.id} 不得包含反例剖析引用块`)
       }
 
-      assert.ok(totalImages >= 20, `7 大章节图片内嵌总数应 >= 20，实际 ${totalImages}`)
-      assert.ok(totalAudios >= 7, `7 大章节音频内嵌总数应 >= 7，实际 ${totalAudios}`)
-      assert.ok(totalVideos >= 4, `7 大章节视频内嵌总数应 >= 4，实际 ${totalVideos}`)
-      assert.ok(totalCodeBlocks >= 40, `7 大章节 Prompt 代码块总数应 >= 40，实际 ${totalCodeBlocks}`)
+      // 第 4 章 4.1–4.4 专属 4 段 ch4-*.mp4 真实示范视频及轻量体积（<= 2MB）专项断言
+      const ch4 = defaultChapters.find((c) => c.id === 'ch-04-director-camera')
+      assert.ok(ch4, '必须存在第 4 章 ch-04-director-camera')
+      const expectedCh4Videos = [
+        ['4.1', '/academy-media/ch4-1-shot-sizes.mp4'],
+        ['4.2', '/academy-media/ch4-2-camera-movement.mp4'],
+        ['4.3', '/academy-media/ch4-3-transitions.mp4'],
+        ['4.4', '/academy-media/ch4-4-action-vfx.mp4'],
+      ]
+      const ch4Parts = ch4.contentMd.split(/(?=^##\s+)/m)
+      for (const [secKey, videoUrl] of expectedCh4Videos) {
+        const sec = ch4Parts.find((p) => new RegExp(`^##\\s+${secKey.replace('.', '\\.')}\\b`).test(p))
+        assert.ok(sec, `第 4 章必须包含二级小节 ${secKey}`)
+        const { videos } = extractRichMediaFromMarkdown(sec)
+        assert.ok(
+          videos.some((v) => v.url === videoUrl),
+          `第 4 章小节 ${secKey} 必须以 [video:标题](${videoUrl}) 嵌入真实示范视频`,
+        )
+        assert.ok(/```text\n[\s\S]+?\n```/.test(sec), `第 4 章小节 ${secKey} 视频下方必须附带视频生成提示词代码块`)
+        const absMp4 = path.join(publicDir, videoUrl.replace(/^\/+/, ''))
+        const stat = fs.statSync(absMp4)
+        assert.ok(
+          stat.size >= 300 * 1024 && stat.size <= 2 * 1024 * 1024,
+          `${videoUrl} 必须为 Web 轻量 MP4（300KB–2MB），实际 ${stat.size} bytes`,
+        )
+      }
+
+      assert.ok(totalImages >= 18, `7 大章节图片内嵌总数应 >= 18，实际 ${totalImages}`)
+      assert.ok(totalAudios >= 6, `7 大章节音频内嵌总数应 >= 6，实际 ${totalAudios}`)
+      assert.ok(totalVideos >= 8, `7 大章节视频内嵌总数应 >= 8（含第 4 章 4 段 ch4-*.mp4），实际 ${totalVideos}`)
+      assert.ok(totalCodeBlocks >= 24, `7 大章节 Prompt 代码块总数应 >= 24，实际 ${totalCodeBlocks}`)
 
       const requiredFiles = [
         '/academy-media/ch1-assets-consistency.png',
@@ -1386,6 +1417,10 @@ async function main() {
         '/academy-media/ch4-camera-lens.png',
         '/academy-media/ch4-2-video-breakdown.png',
         '/academy-media/ch4-3-video-edit.png',
+        '/academy-media/ch4-1-shot-sizes.mp4',
+        '/academy-media/ch4-2-camera-movement.mp4',
+        '/academy-media/ch4-3-transitions.mp4',
+        '/academy-media/ch4-4-action-vfx.mp4',
         '/academy-media/ch5-1-creative-studio.png',
         '/academy-media/ch5-script-bots.png',
         '/academy-media/ch5-3-project-overview.png',
@@ -1546,8 +1581,8 @@ async function main() {
         .get('ch-06-depth-motion-ref')
       assert.ok(ch6Row.content_md.includes('[video:') && ch6Row.content_md.includes('/academy-media/ch6-origin.mp4'))
       assert.ok(ch6Row.content_md.includes('/academy-media/ch6-depth.mp4'))
-      assert.ok(ch6Row.content_md.includes('## 标准提示词示范'))
-      assert.ok(ch6Row.content_md.includes('## 正例 vs 反例对比'))
+      assert.ok(!ch6Row.content_md.includes('## 标准提示词示范'))
+      assert.ok(!ch6Row.content_md.includes('## 正例 vs 反例对比'))
       assertClearedLegacyDbRow(ch6Row, 'v2 升级后 ch-06')
 
       // 二次升级严格幂等
@@ -1744,8 +1779,8 @@ async function main() {
           )
           .get(upId)
         assert.deepEqual(extractNumberedH2Headings(row.content_md), EXPECTED_CHAPTER_SUBHEADINGS[upId])
-        assert.ok(row.content_md.includes('## 标准提示词示范'))
-        assert.ok(row.content_md.includes('## 正例 vs 反例对比'))
+        assert.ok(!row.content_md.includes('## 标准提示词示范'))
+        assert.ok(!row.content_md.includes('## 正例 vs 反例对比'))
         assertClearedLegacyDbRow(row, `v3 升级后 ${upId}`)
       }
 
@@ -2121,6 +2156,95 @@ async function main() {
       assert.equal(adminRow.updated_at, tsAdmin)
     })
 
+    // 10.10 存量 v7 单源 7 章（含旧「标准提示词示范」「正例 vs 反例对比」及旧第 4 章）幂等升级为 v8 + 管理员手改保护
+    await test('存量 v7 单源 7 章自动幂等去除标准提示词/正反例区块并回填第 4 章 4 段视频，管理员手改正文严格受保护', async () => {
+      const v7DbPath = path.join(tmpDir, 'v7-to-v8-upgrade', 'billing.sqlite')
+      const v7Db = openBillingDbFile(v7DbPath)
+      const tsOld = '2026-12-25T10:00:00.000Z'
+      const tsPrevUpgrade = '2026-12-25T18:05:00.000Z'
+      const tsAdmin = '2026-12-26T09:00:00.000Z'
+
+      v7Db
+        .prepare(
+          `INSERT INTO academy_courses
+           (id, title, subtitle, description, cover_url, reward_credits, duration_days, sort_order, published, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 1, 30, 1, 1, ?, ?)`,
+        )
+        .run(
+          DEFAULT_ACADEMY_COURSE.id,
+          DEFAULT_ACADEMY_COURSE.title,
+          DEFAULT_ACADEMY_COURSE.subtitle,
+          DEFAULT_ACADEMY_COURSE.description,
+          DEFAULT_ACADEMY_COURSE.cover_url,
+          tsOld,
+          tsPrevUpgrade,
+        )
+
+      const insertV7 = v7Db.prepare(
+        `INSERT INTO academy_chapters
+         (id, course_id, sort_order, title, summary, content_md, prompt_text, prompts_json,
+          media_json, showcase_media_json, good_example_json, bad_example_json,
+          positive_examples_json, negative_examples_json, cases_json, published, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, '', '[]', '[]', '[]', 'null', 'null', '[]', '[]', '[]', 1, ?, ?)`,
+      )
+
+      const adminEditedCh1Md = `${LEGACY_V7_SINGLE_SOURCE_CHAPTER_CONTENT_MD['ch-01-visual-consistency']}\n\n## 1.5 管理员手工追加补充\n- 严禁被 v8 升级覆盖`
+
+      for (const ch of DEFAULT_ACADEMY_CHAPTERS) {
+        const legacyV7Md = LEGACY_V7_SINGLE_SOURCE_CHAPTER_CONTENT_MD[ch.id]
+        assert.ok(legacyV7Md && legacyV7Md.includes('## 标准提示词示范'), `${ch.id} 必须保留 v7 单源正文指纹`)
+        const isEdited = ch.id === 'ch-01-visual-consistency'
+        insertV7.run(
+          ch.id,
+          ch.course_id,
+          ch.sort_order,
+          ch.title,
+          ch.summary,
+          isEdited ? adminEditedCh1Md : legacyV7Md,
+          tsOld,
+          isEdited ? tsAdmin : tsPrevUpgrade,
+        )
+      }
+
+      const first = upgradeLegacyDefaultChapters(v7Db)
+      assert.equal(first.upgradedCount, 6, '未手改的 6 个 v7 默认章节（2–7）应全部自动幂等升级为 v8')
+      assert.ok(!first.upgradedIds.includes('ch-01-visual-consistency'), '管理员手改过的第 1 章绝不可被覆盖')
+      assert.ok(first.upgradedIds.includes('ch-04-director-camera'), '未手改的 v7 第 4 章必须自动升级并回填 4 段 ch4-*.mp4')
+
+      // 管理员手改第 1 章保持原样
+      const ch1After = v7Db.prepare('SELECT content_md, updated_at FROM academy_chapters WHERE id = ?').get('ch-01-visual-consistency')
+      assert.equal(ch1After.content_md, adminEditedCh1Md)
+      assert.equal(ch1After.updated_at, tsAdmin)
+
+      // 升级后的 6 章全部去除标准提示词示范与正反例区块，且第 4 章含 4 段 ch4-*.mp4
+      for (const upId of first.upgradedIds) {
+        const row = v7Db
+          .prepare(
+            `SELECT content_md, prompt_text, prompts_json, media_json, showcase_media_json,
+                    good_example_json, bad_example_json, positive_examples_json, negative_examples_json, cases_json
+             FROM academy_chapters WHERE id = ?`,
+          )
+          .get(upId)
+        assert.ok(!row.content_md.includes('## 标准提示词示范'), `${upId} v8 升级后不得含标准提示词示范`)
+        assert.ok(!row.content_md.includes('## 正例 vs 反例对比'), `${upId} v8 升级后不得含正反例对比`)
+        assertClearedLegacyDbRow(row, `v7->v8 升级后 ${upId}`)
+      }
+      const ch4After = v7Db.prepare('SELECT content_md FROM academy_chapters WHERE id = ?').get('ch-04-director-camera')
+      for (const mp4 of [
+        '/academy-media/ch4-1-shot-sizes.mp4',
+        '/academy-media/ch4-2-camera-movement.mp4',
+        '/academy-media/ch4-3-transitions.mp4',
+        '/academy-media/ch4-4-action-vfx.mp4',
+      ]) {
+        assert.ok(ch4After.content_md.includes(mp4), `v7->v8 升级后第 4 章必须引用 ${mp4}`)
+      }
+
+      // 二次升级严格幂等（0 条更新）
+      const second = upgradeLegacyDefaultChapters(v7Db)
+      assert.equal(second.upgradedCount, 0, 'v7->v8 升级后二次调用必须严格幂等（0 条更新）')
+      assert.deepEqual(second.upgradedIds, [])
+    })
+
     // 11. 静态资源服务验证：/academy-media/* 正确返回 PNG/MP4/MP3、缓存头与 HTTP 206 Range 拖动播放
     await test('static-serve 正确托管 /academy-media/*（PNG/MP4/MP3、Cache-Control、Range 206 与 404 防回退）', async () => {
       const emptyDist = path.join(tmpDir, 'empty-dist')
@@ -2149,15 +2273,26 @@ async function main() {
           fs.statSync(path.resolve(process.cwd(), 'public/academy-media/ch1-assets-consistency.png')).size,
         )
 
-        // MP4 full + 206 Range
-        const mp4Size = fs.statSync(path.resolve(process.cwd(), 'public/academy-media/ch6-depth.mp4')).size
-        const mp4RangeRes = await fetch(`${staticSrv.base}/academy-media/ch6-depth.mp4`, {
-          headers: { Range: 'bytes=0-1023' },
-        })
-        assert.equal(mp4RangeRes.status, 206)
-        assert.equal(mp4RangeRes.headers.get('content-type'), 'video/mp4')
-        assert.equal(mp4RangeRes.headers.get('content-range'), `bytes 0-1023/${mp4Size}`)
-        assert.equal((await mp4RangeRes.arrayBuffer()).byteLength, 1024)
+        // MP4 full + 206 Range（含第 4 章 4 段 ch4-*.mp4 示范视频）
+        for (const mp4Name of [
+          'ch6-depth.mp4',
+          'ch4-1-shot-sizes.mp4',
+          'ch4-2-camera-movement.mp4',
+          'ch4-3-transitions.mp4',
+          'ch4-4-action-vfx.mp4',
+        ]) {
+          const mp4Size = fs.statSync(path.resolve(process.cwd(), 'public/academy-media', mp4Name)).size
+          const mp4Head = await fetch(`${staticSrv.base}/academy-media/${mp4Name}`, { method: 'HEAD' })
+          assert.equal(mp4Head.status, 200, `${mp4Name} HEAD 应返回 200`)
+          assert.equal(mp4Head.headers.get('content-type'), 'video/mp4')
+          const mp4RangeRes = await fetch(`${staticSrv.base}/academy-media/${mp4Name}`, {
+            headers: { Range: 'bytes=0-1023' },
+          })
+          assert.equal(mp4RangeRes.status, 206, `${mp4Name} Range 应返回 206`)
+          assert.equal(mp4RangeRes.headers.get('content-type'), 'video/mp4')
+          assert.equal(mp4RangeRes.headers.get('content-range'), `bytes 0-1023/${mp4Size}`)
+          assert.equal((await mp4RangeRes.arrayBuffer()).byteLength, 1024)
+        }
 
         // MP3 206 Range + suffix Range
         const mp3Size = fs.statSync(path.resolve(process.cwd(), 'public/academy-media/ch2-pos.mp3')).size
