@@ -34,6 +34,7 @@ import {
   LEGACY_V5_DEFAULT_SNAPSHOTS,
   LEGACY_V6_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   LEGACY_V7_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
+  LEGACY_V8_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   MAX_ACADEMY_UPLOAD_BYTES,
   ensureAcademySeeded,
   normalizeCaseList,
@@ -1342,7 +1343,11 @@ async function main() {
 
       for (const ch of defaultChapters) {
         const { images, audios, videos } = extractRichMediaFromMarkdown(ch.contentMd)
-        assert.ok(images.length >= 1, `${ch.id} content_md 必须内嵌真实图片语法 ![]()`)
+        if (ch.id === 'ch-04-director-camera') {
+          assert.equal(images.length, 0, `${ch.id} 必须为 0 图片引用，清爽聚焦视频讲解与提示词`)
+        } else {
+          assert.ok(images.length >= 1, `${ch.id} content_md 必须内嵌真实图片语法 ![]()`)
+        }
         assert.ok(
           audios.length + videos.length >= 1,
           `${ch.id} content_md 必须内嵌真实音频 [audio:]() 或有声视频 [video:]()`,
@@ -1372,9 +1377,57 @@ async function main() {
         assert.ok(!ch.contentMd.includes('> **反例剖析**：'), `${ch.id} 不得包含反例剖析引用块`)
       }
 
-      // 第 4 章 4.1–4.4 专属 4 段 ch4-*.mp4 真实示范视频及轻量体积（<= 2MB）专项断言
+      // 第 3 章 3.1–3.4 专属 4 张画布案例截图 + 4 段 ch3-*.mp4 真实示范视频专项断言
+      const ch3 = defaultChapters.find((c) => c.id === 'ch-03-video-pipeline')
+      assert.ok(ch3, '必须存在第 3 章 ch-03-video-pipeline')
+      const expectedCh3Assets = [
+        ['3.1', '/academy-media/ch3-1-canvas-t2i.png', '/academy-media/ch3-1-t2i.mp4'],
+        ['3.2', '/academy-media/ch3-2-canvas-t2v.png', '/academy-media/ch3-2-t2v.mp4'],
+        ['3.3', '/academy-media/ch3-3-canvas-i2v.png', '/academy-media/ch3-3-i2v.mp4'],
+        ['3.4', '/academy-media/ch3-4-canvas-multimodal.png', '/academy-media/ch3-4-multimodal.mp4'],
+      ]
+      const ch3AllImages = extractRichMediaFromMarkdown(ch3.contentMd).images
+      assert.equal(ch3AllImages.length, 4, '第 3 章应精确包含 4 张紧扣 3.1–3.4 的画布实战截图，无多余旧图')
+      for (const staleImg of [
+        '/academy-media/ch3-1-storyboard-hub.png',
+        '/academy-media/ch3-video-gen.png',
+        '/academy-media/ch1-2-scene-assets.png',
+        '/academy-media/ch1-assets-consistency.png',
+      ]) {
+        assert.ok(!ch3.contentMd.includes(staleImg), `第 3 章不得残留不搭边旧截图：${staleImg}`)
+      }
+      const ch3Parts = ch3.contentMd.split(/(?=^##\s+)/m)
+      for (const [secKey, imgUrl, videoUrl] of expectedCh3Assets) {
+        const sec = ch3Parts.find((p) => new RegExp(`^##\\s+${secKey.replace('.', '\\.')}\\b`).test(p))
+        assert.ok(sec, `第 3 章必须包含二级小节 ${secKey}`)
+        const { images, videos } = extractRichMediaFromMarkdown(sec)
+        assert.ok(
+          images.some((i) => i.url === imgUrl),
+          `第 3 章小节 ${secKey} 必须嵌入对应画布实战截图 ${imgUrl}`,
+        )
+        assert.ok(
+          videos.some((v) => v.url === videoUrl),
+          `第 3 章小节 ${secKey} 必须以 [video:标题](${videoUrl}) 嵌入真实示范视频`,
+        )
+        assert.ok(/```text\n[\s\S]+?\n```/.test(sec), `第 3 章小节 ${secKey} 必须附带真实生成提示词代码块`)
+        const absPng = path.join(publicDir, imgUrl.replace(/^\/+/, ''))
+        const pngStat = fs.statSync(absPng)
+        assert.ok(
+          pngStat.size >= 50 * 1024 && pngStat.size <= 350 * 1024,
+          `${imgUrl} 必须为轻量清晰 PNG（50KB–350KB），实际 ${pngStat.size} bytes`,
+        )
+        const absMp4 = path.join(publicDir, videoUrl.replace(/^\/+/, ''))
+        const mp4Stat = fs.statSync(absMp4)
+        assert.ok(
+          mp4Stat.size >= 300 * 1024 && mp4Stat.size <= 2 * 1024 * 1024,
+          `${videoUrl} 必须为 Web 轻量 MP4（300KB–2MB），实际 ${mp4Stat.size} bytes`,
+        )
+      }
+
+      // 第 4 章 4.1–4.4 专属 0 图片引用 + 4 段 ch4-*.mp4 真实示范视频及轻量体积（<= 2MB）专项断言
       const ch4 = defaultChapters.find((c) => c.id === 'ch-04-director-camera')
       assert.ok(ch4, '必须存在第 4 章 ch-04-director-camera')
+      assert.equal(extractRichMediaFromMarkdown(ch4.contentMd).images.length, 0, '第 4 章必须为 0 图片引用')
       const expectedCh4Videos = [
         ['4.1', '/academy-media/ch4-1-shot-sizes.mp4'],
         ['4.2', '/academy-media/ch4-2-camera-movement.mp4'],
@@ -1385,7 +1438,8 @@ async function main() {
       for (const [secKey, videoUrl] of expectedCh4Videos) {
         const sec = ch4Parts.find((p) => new RegExp(`^##\\s+${secKey.replace('.', '\\.')}\\b`).test(p))
         assert.ok(sec, `第 4 章必须包含二级小节 ${secKey}`)
-        const { videos } = extractRichMediaFromMarkdown(sec)
+        const { images, videos } = extractRichMediaFromMarkdown(sec)
+        assert.equal(images.length, 0, `第 4 章小节 ${secKey} 不得包含任何静态图片引用`)
         assert.ok(
           videos.some((v) => v.url === videoUrl),
           `第 4 章小节 ${secKey} 必须以 [video:标题](${videoUrl}) 嵌入真实示范视频`,
@@ -1399,9 +1453,9 @@ async function main() {
         )
       }
 
-      assert.ok(totalImages >= 18, `7 大章节图片内嵌总数应 >= 18，实际 ${totalImages}`)
+      assert.ok(totalImages >= 16, `7 大章节图片内嵌总数应 >= 16（第 4 章 0 图片），实际 ${totalImages}`)
       assert.ok(totalAudios >= 6, `7 大章节音频内嵌总数应 >= 6，实际 ${totalAudios}`)
-      assert.ok(totalVideos >= 8, `7 大章节视频内嵌总数应 >= 8（含第 4 章 4 段 ch4-*.mp4），实际 ${totalVideos}`)
+      assert.ok(totalVideos >= 10, `7 大章节视频内嵌总数应 >= 10（含第 3 章 4 段 + 第 4 章 4 段），实际 ${totalVideos}`)
       assert.ok(totalCodeBlocks >= 24, `7 大章节 Prompt 代码块总数应 >= 24，实际 ${totalCodeBlocks}`)
 
       const requiredFiles = [
@@ -1412,11 +1466,14 @@ async function main() {
         '/academy-media/ch2-pos.mp3',
         '/academy-media/ch2-neg.mp3',
         '/academy-media/ch2-3-audio-analysis.png',
-        '/academy-media/ch3-1-storyboard-hub.png',
-        '/academy-media/ch3-video-gen.png',
-        '/academy-media/ch4-camera-lens.png',
-        '/academy-media/ch4-2-video-breakdown.png',
-        '/academy-media/ch4-3-video-edit.png',
+        '/academy-media/ch3-1-canvas-t2i.png',
+        '/academy-media/ch3-2-canvas-t2v.png',
+        '/academy-media/ch3-3-canvas-i2v.png',
+        '/academy-media/ch3-4-canvas-multimodal.png',
+        '/academy-media/ch3-1-t2i.mp4',
+        '/academy-media/ch3-2-t2v.mp4',
+        '/academy-media/ch3-3-i2v.mp4',
+        '/academy-media/ch3-4-multimodal.mp4',
         '/academy-media/ch4-1-shot-sizes.mp4',
         '/academy-media/ch4-2-camera-movement.mp4',
         '/academy-media/ch4-3-transitions.mp4',
@@ -2229,20 +2286,116 @@ async function main() {
         assert.ok(!row.content_md.includes('## 正例 vs 反例对比'), `${upId} v8 升级后不得含正反例对比`)
         assertClearedLegacyDbRow(row, `v7->v8 升级后 ${upId}`)
       }
+      const ch3After = v7Db.prepare('SELECT content_md FROM academy_chapters WHERE id = ?').get('ch-03-video-pipeline')
+      for (const asset of [
+        '/academy-media/ch3-1-canvas-t2i.png',
+        '/academy-media/ch3-2-canvas-t2v.png',
+        '/academy-media/ch3-3-canvas-i2v.png',
+        '/academy-media/ch3-4-canvas-multimodal.png',
+        '/academy-media/ch3-1-t2i.mp4',
+        '/academy-media/ch3-2-t2v.mp4',
+        '/academy-media/ch3-3-i2v.mp4',
+        '/academy-media/ch3-4-multimodal.mp4',
+      ]) {
+        assert.ok(ch3After.content_md.includes(asset), `v7 升级后第 3 章必须引用 ${asset}`)
+      }
       const ch4After = v7Db.prepare('SELECT content_md FROM academy_chapters WHERE id = ?').get('ch-04-director-camera')
+      assert.equal(extractRichMediaFromMarkdown(ch4After.content_md).images.length, 0, 'v7 升级后第 4 章必须为 0 图片')
       for (const mp4 of [
         '/academy-media/ch4-1-shot-sizes.mp4',
         '/academy-media/ch4-2-camera-movement.mp4',
         '/academy-media/ch4-3-transitions.mp4',
         '/academy-media/ch4-4-action-vfx.mp4',
       ]) {
-        assert.ok(ch4After.content_md.includes(mp4), `v7->v8 升级后第 4 章必须引用 ${mp4}`)
+        assert.ok(ch4After.content_md.includes(mp4), `v7 升级后第 4 章必须引用 ${mp4}`)
       }
 
       // 二次升级严格幂等（0 条更新）
       const second = upgradeLegacyDefaultChapters(v7Db)
-      assert.equal(second.upgradedCount, 0, 'v7->v8 升级后二次调用必须严格幂等（0 条更新）')
+      assert.equal(second.upgradedCount, 0, 'v7 升级后二次调用必须严格幂等（0 条更新）')
       assert.deepEqual(second.upgradedIds, [])
+    })
+
+    // 10.11 存量 v8 单源章节（第 3 章无 ch3-*.mp4/新画布图，第 4 章仍含静态图）自动幂等升级 + 管理员手改保护
+    await test('存量 v8 默认第 3 章与第 4 章自动幂等升级（第 3 章回填四图四视频、第 4 章清零静态图），管理员手改严格受保护', async () => {
+      const v8DbPath = path.join(tmpDir, 'v8-to-v9-upgrade', 'billing.sqlite')
+      const v8Db = openBillingDbFile(v8DbPath)
+      const tsOld = '2026-12-25T10:00:00.000Z'
+      const tsV8 = '2026-12-26T05:00:00.000Z'
+      const tsAdmin = '2026-12-26T05:20:00.000Z'
+
+      v8Db
+        .prepare(
+          `INSERT INTO academy_courses
+           (id, title, subtitle, description, cover_url, reward_credits, duration_days, sort_order, published, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 1, 30, 1, 1, ?, ?)`,
+        )
+        .run(
+          DEFAULT_ACADEMY_COURSE.id,
+          DEFAULT_ACADEMY_COURSE.title,
+          DEFAULT_ACADEMY_COURSE.subtitle,
+          DEFAULT_ACADEMY_COURSE.description,
+          DEFAULT_ACADEMY_COURSE.cover_url,
+          tsOld,
+          tsV8,
+        )
+
+      const insertV8 = v8Db.prepare(
+        `INSERT INTO academy_chapters
+         (id, course_id, sort_order, title, summary, content_md, prompt_text, prompts_json,
+          media_json, showcase_media_json, good_example_json, bad_example_json,
+          positive_examples_json, negative_examples_json, cases_json, published, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, '', '[]', '[]', '[]', 'null', 'null', '[]', '[]', '[]', 1, ?, ?)`,
+      )
+
+      const legacyV8Ch3 = LEGACY_V8_SINGLE_SOURCE_CHAPTER_CONTENT_MD['ch-03-video-pipeline']
+      const legacyV8Ch4 = LEGACY_V8_SINGLE_SOURCE_CHAPTER_CONTENT_MD['ch-04-director-camera']
+      assert.ok(legacyV8Ch3 && !legacyV8Ch3.includes('/academy-media/ch3-1-t2i.mp4'), '必须保留 v8 第 3 章指纹')
+      assert.ok(legacyV8Ch4 && legacyV8Ch4.includes('/academy-media/ch4-camera-lens.png'), '必须保留 v8 第 4 章指纹')
+
+      for (const ch of DEFAULT_ACADEMY_CHAPTERS) {
+        const md =
+          ch.id === 'ch-03-video-pipeline'
+            ? legacyV8Ch3
+            : ch.id === 'ch-04-director-camera'
+              ? legacyV8Ch4
+              : ch.content_md
+        insertV8.run(ch.id, ch.course_id, ch.sort_order, ch.title, ch.summary, md, tsOld, tsV8)
+      }
+
+      const first = upgradeLegacyDefaultChapters(v8Db)
+      assert.equal(first.upgradedCount, 2, '存量 v8 未编辑的第 3 章与第 4 章应精确触发 2 条升级')
+      assert.deepEqual([...first.upgradedIds].sort(), ['ch-03-video-pipeline', 'ch-04-director-camera'])
+
+      const ch3Row = v8Db.prepare('SELECT content_md FROM academy_chapters WHERE id = ?').get('ch-03-video-pipeline')
+      for (const url of [
+        '/academy-media/ch3-1-canvas-t2i.png',
+        '/academy-media/ch3-2-canvas-t2v.png',
+        '/academy-media/ch3-3-canvas-i2v.png',
+        '/academy-media/ch3-4-canvas-multimodal.png',
+        '/academy-media/ch3-1-t2i.mp4',
+        '/academy-media/ch3-2-t2v.mp4',
+        '/academy-media/ch3-3-i2v.mp4',
+        '/academy-media/ch3-4-multimodal.mp4',
+      ]) {
+        assert.ok(ch3Row.content_md.includes(url), `v8 升级后第 3 章必须包含 ${url}`)
+      }
+      const ch4Row = v8Db.prepare('SELECT content_md FROM academy_chapters WHERE id = ?').get('ch-04-director-camera')
+      assert.equal(extractRichMediaFromMarkdown(ch4Row.content_md).images.length, 0, 'v8 升级后第 4 章必须清零全部静态图')
+
+      // 二次升级严格幂等
+      const second = upgradeLegacyDefaultChapters(v8Db)
+      assert.equal(second.upgradedCount, 0, 'v8 升级后二次调用必须严格幂等')
+
+      // 管理员手改保护：手改 v8 第 3 章或第 4 章绝不被覆盖
+      const customCh3Md = `${legacyV8Ch3}\n\n## 3.5 管理员手工追加补充\n- 严禁覆盖`
+      const customCh4Md = `${legacyV8Ch4}\n\n## 4.5 管理员手工追加运镜规范\n- 严禁覆盖`
+      v8Db.prepare('UPDATE academy_chapters SET content_md = ?, updated_at = ? WHERE id = ?').run(customCh3Md, tsAdmin, 'ch-03-video-pipeline')
+      v8Db.prepare('UPDATE academy_chapters SET content_md = ?, updated_at = ? WHERE id = ?').run(customCh4Md, tsAdmin, 'ch-04-director-camera')
+      const protectedRes = upgradeLegacyDefaultChapters(v8Db)
+      assert.equal(protectedRes.upgradedCount, 0, '管理员手改过的 v8 第 3/4 章绝不可被覆盖')
+      assert.equal(v8Db.prepare('SELECT content_md FROM academy_chapters WHERE id = ?').get('ch-03-video-pipeline').content_md, customCh3Md)
+      assert.equal(v8Db.prepare('SELECT content_md FROM academy_chapters WHERE id = ?').get('ch-04-director-camera').content_md, customCh4Md)
     })
 
     // 11. 静态资源服务验证：/academy-media/* 正确返回 PNG/MP4/MP3、缓存头与 HTTP 206 Range 拖动播放
@@ -2261,21 +2414,33 @@ async function main() {
         void staticHandler(req, res)
       })
       try {
-        // PNG
-        const pngRes = await fetch(`${staticSrv.base}/academy-media/ch1-assets-consistency.png`)
-        assert.equal(pngRes.status, 200)
-        assert.equal(pngRes.headers.get('content-type'), 'image/png')
-        assert.ok((pngRes.headers.get('cache-control') || '').includes('max-age='))
-        assert.equal(pngRes.headers.get('accept-ranges'), 'bytes')
-        const pngBuf = Buffer.from(await pngRes.arrayBuffer())
-        assert.equal(
-          pngBuf.length,
-          fs.statSync(path.resolve(process.cwd(), 'public/academy-media/ch1-assets-consistency.png')).size,
-        )
+        // PNG（含第 3 章 4 张画布案例截图）
+        for (const pngName of [
+          'ch1-assets-consistency.png',
+          'ch3-1-canvas-t2i.png',
+          'ch3-2-canvas-t2v.png',
+          'ch3-3-canvas-i2v.png',
+          'ch3-4-canvas-multimodal.png',
+        ]) {
+          const pngRes = await fetch(`${staticSrv.base}/academy-media/${pngName}`)
+          assert.equal(pngRes.status, 200, `${pngName} 应返回 200`)
+          assert.equal(pngRes.headers.get('content-type'), 'image/png')
+          assert.ok((pngRes.headers.get('cache-control') || '').includes('max-age='))
+          assert.equal(pngRes.headers.get('accept-ranges'), 'bytes')
+          const pngBuf = Buffer.from(await pngRes.arrayBuffer())
+          assert.equal(
+            pngBuf.length,
+            fs.statSync(path.resolve(process.cwd(), 'public/academy-media', pngName)).size,
+          )
+        }
 
-        // MP4 full + 206 Range（含第 4 章 4 段 ch4-*.mp4 示范视频）
+        // MP4 full + 206 Range（含第 3 章 4 段 ch3-*.mp4 与第 4 章 4 段 ch4-*.mp4 示范视频）
         for (const mp4Name of [
           'ch6-depth.mp4',
+          'ch3-1-t2i.mp4',
+          'ch3-2-t2v.mp4',
+          'ch3-3-i2v.mp4',
+          'ch3-4-multimodal.mp4',
           'ch4-1-shot-sizes.mp4',
           'ch4-2-camera-movement.mp4',
           'ch4-3-transitions.mp4',
