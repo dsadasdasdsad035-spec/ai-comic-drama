@@ -7,6 +7,7 @@ import type {
   BotMemoryOverview,
   BotMemorySearchHit,
   BotModelOption,
+  BotModelPricingInfo,
   BotOptionsResponse,
   BotProfile,
   BotProviderOption,
@@ -335,6 +336,59 @@ export function resolveBotModelProvider(
   }
 }
 
+function normalizeBotModelPricingInfo(raw: unknown): BotModelPricingInfo | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const obj = raw as Record<string, unknown>
+
+  const label = typeof obj.label === 'string' ? obj.label.trim() : ''
+
+  const rawPrice = obj.unitPriceCredits ?? obj.unit_price_credits
+  let unitPriceCredits: number | undefined
+  if (typeof rawPrice === 'number' && Number.isFinite(rawPrice) && rawPrice >= 0) {
+    unitPriceCredits = rawPrice
+  } else if (typeof rawPrice === 'string' && rawPrice.trim() !== '') {
+    const parsed = Number(rawPrice.trim())
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      unitPriceCredits = parsed
+    }
+  }
+
+  const unit = typeof obj.unit === 'string' && obj.unit.trim() ? obj.unit.trim() : undefined
+
+  const rawBillingMode = obj.billingMode ?? obj.billing_mode
+  const billingMode =
+    typeof rawBillingMode === 'string' && rawBillingMode.trim() ? rawBillingMode.trim() : undefined
+
+  if (!label && (unitPriceCredits === undefined || !unit)) {
+    return undefined
+  }
+
+  return {
+    label,
+    ...(unitPriceCredits !== undefined ? { unitPriceCredits } : {}),
+    ...(unit ? { unit } : {}),
+    ...(billingMode ? { billingMode } : {}),
+  }
+}
+
+function normalizeBotModelPricingByCap(
+  raw: unknown,
+): Record<string, BotModelPricingInfo> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const entries = Object.entries(raw as Record<string, unknown>)
+  const out: Record<string, BotModelPricingInfo> = {}
+  let count = 0
+  for (const [rawCap, rawInfo] of entries) {
+    const cap = rawCap.trim()
+    if (!cap) continue
+    const normalized = normalizeBotModelPricingInfo(rawInfo)
+    if (!normalized) continue
+    out[cap] = normalized
+    count += 1
+  }
+  return count > 0 ? out : undefined
+}
+
 export function normalizeBotModelOption(
   raw: unknown,
   providerCatalog?: Map<string, BotProviderOption>,
@@ -401,6 +455,9 @@ export function normalizeBotModelOption(
         ? obj.is_default
         : undefined
 
+  const pricing = normalizeBotModelPricingInfo(obj.pricing)
+  const pricingByCap = normalizeBotModelPricingByCap(obj.pricingByCap ?? obj.pricing_by_cap)
+
   return {
     id,
     ...(value && value !== id ? { value } : {}),
@@ -413,6 +470,8 @@ export function normalizeBotModelOption(
     ...(caps ? { caps } : {}),
     ...(rawAvailable !== undefined ? { isAvailable: rawAvailable } : {}),
     ...(rawDefault !== undefined ? { isDefault: rawDefault } : {}),
+    ...(pricing ? { pricing } : {}),
+    ...(pricingByCap ? { pricingByCap } : {}),
   }
 }
 

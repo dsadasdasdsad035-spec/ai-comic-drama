@@ -1640,6 +1640,13 @@ export type ModelFeatureSet = {
   music?: boolean
   tools?: boolean
 }
+export interface ModelPricingMeta {
+  label?: string
+  unitPriceCredits?: number
+  unit?: string
+  billingMode?: string
+}
+
 export type ModelEntry = {
   key: string
   label: string
@@ -1669,6 +1676,10 @@ export type ModelEntry = {
   providerKind?: ProviderKind | string
   /** 渠道密钥/运行态是否可用（后端派生；false 时下拉灰显提示） */
   isAvailable?: boolean
+  /** 标准化实时费率元数据（后端按渠道注入，缺省时前端优雅隐藏） */
+  pricing?: ModelPricingMeta
+  /** 按能力维度细分的实时费率（后端按渠道注入，优先于 pricing） */
+  pricingByCap?: Record<string, ModelPricingMeta>
 }
 
 export type LipSyncSettings = {

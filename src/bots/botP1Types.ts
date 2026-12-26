@@ -12,6 +12,13 @@ export interface BotProviderOption {
   isAvailable?: boolean
 }
 
+export interface BotModelPricingInfo {
+  label: string
+  unitPriceCredits?: number
+  unit?: string
+  billingMode?: string
+}
+
 export interface BotModelOption {
   id: string
   value?: string
@@ -24,6 +31,8 @@ export interface BotModelOption {
   caps?: string[]
   isAvailable?: boolean
   isDefault?: boolean
+  pricing?: BotModelPricingInfo
+  pricingByCap?: Record<string, BotModelPricingInfo>
 }
 
 export interface BotToolOption {

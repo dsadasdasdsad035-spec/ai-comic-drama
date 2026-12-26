@@ -995,7 +995,7 @@ export default function AssetBoard({
       ) : tab === 'hotspot' ? (
         <HotspotTab projectName={projectName} toast={toast} />
       ) : tab === 'voices' ? (
-        <VoiceLibraryTab projectName={projectName} toast={toast} />
+        <VoiceLibraryTab projectName={projectName} settings={settings} toast={toast} />
       ) : tab === 'depth' ? (
         <DepthCapturePanel
           projectName={projectName}
@@ -1006,6 +1006,7 @@ export default function AssetBoard({
         <Suspense fallback={<div className="char-empty-board">正在加载三维引擎…</div>}>
           <LazyMaterial3dStudio
             projectName={projectName}
+            settings={settings}
             designs={designs}
             missing={missing}
             onScenesCountChange={setStudio3dCount}

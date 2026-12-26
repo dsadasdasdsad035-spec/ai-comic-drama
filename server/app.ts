@@ -1464,6 +1464,7 @@ type EnrichedModelEntry = Omit<ModelEntry, 'caps'> & StandardModelMeta
 /** 计算单条模型的标准化元数据字段（只读派生，零明文密钥） */
 function enrichModelEntry(m: ModelEntry, providers: Provider[]): EnrichedModelEntry {
   const provider = providers.find((p) => p.id === m.provider)
+  const hasOwnKey = Boolean(String(provider?.apiKey || '').trim())
   const hasCredential = Boolean(provider && (providerKey(provider) || isPlatformManagedProvider(provider)))
   const isRemoteHosted = Boolean(provider && remoteBillingBase() && provider.kind === 'apimart')
   const isLocalFree = Boolean(
@@ -1473,6 +1474,7 @@ function enrichModelEntry(m: ModelEntry, providers: Provider[]): EnrichedModelEn
         (provider as any).free === true ||
         isMockTextProvider(provider, m)),
   )
+  const billingMode = isLocalFree ? 'free' : hasOwnKey ? 'byok' : 'platform'
   return {
     ...m,
     ...buildStandardModelMeta(m, provider, {
@@ -1480,6 +1482,8 @@ function enrichModelEntry(m: ModelEntry, providers: Provider[]): EnrichedModelEn
       hasCredential,
       isRemoteHosted,
       isLocalFree,
+      isByok: hasOwnKey,
+      billingMode,
     }),
   }
 }
@@ -1626,7 +1630,9 @@ function saveAppSettings(patch: Partial<AppSettings>): AppSettings {
   const cur = getAppSettings()
   const next: AppSettings = {
     providers: Array.isArray(patch.providers) ? patch.providers.map(stripKeyState) : cur.providers,
-    models: Array.isArray(patch.models) ? patch.models.map((m) => stripDerivedModelMeta(m)) : cur.models,
+    models: Array.isArray(patch.models)
+      ? patch.models.map((m) => stripDerivedModelMeta(m))
+      : cur.models.map((m) => stripDerivedModelMeta(m)),
     defaults: { ...cur.defaults, ...(patch.defaults || {}) },
     // 设置页提交完整映射：整体替换才能清空某个环节；patch 省略时保留原值
     stageModels:
@@ -1888,6 +1894,8 @@ function listVisionModelOptions() {
       providerKind: enriched.providerKind,
       caps: enriched.caps,
       isAvailable: enriched.isAvailable,
+      ...(enriched.pricing ? { pricing: enriched.pricing } : {}),
+      ...(enriched.pricingByCap ? { pricingByCap: enriched.pricingByCap } : {}),
       isDefault: m.key === def,
     }
   })
@@ -6644,6 +6652,8 @@ export function createAppHandler({ root }: { root: string }) {
                 providerKind: enriched.providerKind,
                 caps: enriched.caps,
                 isAvailable: enriched.isAvailable,
+                ...(enriched.pricing ? { pricing: enriched.pricing } : {}),
+                ...(enriched.pricingByCap ? { pricingByCap: enriched.pricingByCap } : {}),
                 isDefault: m.key === defaultKey,
               }
             })
@@ -8798,12 +8808,22 @@ export function createAppHandler({ root }: { root: string }) {
               const reqModelKey = String(body.modelKey || '').trim()
               const reqModel = String(body.model || '').trim()
               const picked = pickTextModelByRequest(reqModelKey, reqModel, body.tier)
-              if (picked.error === 'model-key-not-found') {
-                throw new Error(`模型表里找不到可用的文本模型「${reqModelKey || reqModel}」`)
+              if (picked.error || !picked.entry || !picked.provider) {
+                res.statusCode = 400
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    kind: picked.error || 'no-text-model',
+                    message:
+                      picked.error === 'model-key-not-found'
+                        ? `模型表里找不到可用的文本模型「${reqModelKey || reqModel}」`
+                        : '没有可用的文本模型，请在设置页配置模型',
+                  }),
+                )
+                return
               }
               const entry = picked.entry
               const provider = picked.provider
-              if (!entry || !provider) throw new Error('没有可用的文本模型，请在设置页配置模型')
               const key = providerKey(provider)
               if (!key) throw new Error('所选文本模型缺少 API Key')
               const base =
@@ -8938,6 +8958,8 @@ export function createAppHandler({ root }: { root: string }) {
                   res.end(JSON.stringify({
                     ok: true,
                     assetId,
+                    modelKey: entry.key,
+                    model: entry.model,
                     ...(assetUrl ? { url: assetUrl, file: fname } : {}),
                     code: lastCode,
                     explanation: lastExplanation || '已生成并编译 Sculta 静态模型。',

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Cc0PropEntry, DesignSheet, ItchPropEntry, ProjectAsset } from '../api'
+import type { AppSettings, Cc0PropEntry, DesignSheet, ItchPropEntry, ProjectAsset } from '../api'
 import {
   fetchCc0PropsManifest,
   fetchItchPropsManifest,
@@ -49,6 +49,7 @@ export type Material3dRailTab = 'library' | 'compose' | 'shot' | 'debug'
 
 type Props = {
   projectName: string
+  settings?: AppSettings | null
   sceneDoc: Material3dScene
   designs: DesignSheet[]
   assets: ProjectAsset[]
@@ -81,6 +82,7 @@ function applyBookmark(host: BabylonHost, b: Material3dBookmark) {
 
 export default function Material3dWorkbench({
   projectName,
+  settings = null,
   sceneDoc,
   designs,
   assets,
@@ -897,6 +899,7 @@ export default function Material3dWorkbench({
                 onImportCc0={(p) => void importCc0ToAssets(p)}
                 onImportItch={(p) => void importItchToAssets(p)}
                 projectName={projectName}
+                settings={settings}
                 toast={toast}
                 onScultaModelReady={(m) => {
                   const bust = m.meta?.codeHash || String(Date.now())

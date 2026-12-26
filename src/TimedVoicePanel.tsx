@@ -40,6 +40,7 @@ type TimedVoiceMeta = {
  * 与较长的报告区，混在素材卡主面板里会让那条已经很长的手写分支更难读。
  */
 const TIMED_VOICE_MODEL_STORAGE_KEY = 'sb-model-timed-voice'
+const CUE_EMOTION_MODEL_STORAGE_KEY = 'sb-model-cue-emotion'
 
 export default function TimedVoicePanel({
   node,
@@ -67,6 +68,9 @@ export default function TimedVoicePanel({
   }
   const [voiceModelKey, setVoiceModelKey] = useState(
     () => readStoredModelKey(TIMED_VOICE_MODEL_STORAGE_KEY) || pick.audio || '',
+  )
+  const [emotionModelKey, setEmotionModelKey] = useState(
+    () => readStoredModelKey(CUE_EMOTION_MODEL_STORAGE_KEY) || pick.text || pick.textPro || '',
   )
   const [voices, setVoices] = useState<VoiceOption[]>([])
   const [voiceErr, setVoiceErr] = useState('')
@@ -127,7 +131,7 @@ export default function TimedVoicePanel({
       setDirErr('请先从含有效 SRT 正文的字幕卡连线到本卡，再分析逐句情绪')
       return
     }
-    const textPickKey = pick.text || pick.textPro || ''
+    const textPickKey = emotionModelKey || pick.text || pick.textPro || ''
     const key = resolveTextModelKey(textPickKey, settings)
     const ready = textModelReady(key, settings?.models ?? [])
     if (!ready.ok) {
@@ -154,7 +158,7 @@ export default function TimedVoicePanel({
     } finally {
       setDirBusy(false)
     }
-  }, [subtitle, cues, pick.text, pick.textPro, settings, directorNote, patch, node.id])
+  }, [subtitle, cues, emotionModelKey, pick.text, pick.textPro, settings, directorNote, patch, node.id])
 
   const updateCuePerf = useCallback(
     (idx: number, partial: Partial<CueVoicePerformance>) => {
@@ -243,6 +247,17 @@ export default function TimedVoicePanel({
           onChange={(e) => patch(node.id, { directorNote: e.target.value })}
           placeholder="导演说明：如「前两句压低声音，最后一句突然爆发」"
           data-timed-voice-director-note
+        />
+        <CapModelSelect
+          cap="text"
+          caps={['text', 'textPro']}
+          label="情绪分析模型"
+          settings={settings}
+          value={emotionModelKey}
+          onChange={setEmotionModelKey}
+          storageKey={CUE_EMOTION_MODEL_STORAGE_KEY}
+          compact
+          disabled={dirBusy || running}
         />
         <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
           <button

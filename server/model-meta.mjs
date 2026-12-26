@@ -1,10 +1,22 @@
 /**
- * 统一标准化模型与渠道元数据（纯函数层）。
+ * 统一标准化模型与渠道元数据（纯函数 + 计费价目表内存缓存只读联动）。
  *
  * 供 GET /api/settings（含普通会员脱敏只读视图）、GET /api/models、
- * GET /api/bots/options 及视觉候选列表共用，保证各入口返回一致的渠道与能力字段，
+ * GET /api/bots/options 及视觉候选列表共用，保证各入口返回一致的渠道、能力与实时费率字段，
  * 且绝不携带任何明文 apiKey / secret。
  */
+import { isBillingDbOpen } from './billing/db.mjs'
+import { microFromCredits } from './billing/constants.mjs'
+import {
+  FALLBACK_MARKUP_RATE,
+  RECOMMENDED_MARKUP_RATE,
+  SEED_ROWS,
+  calculateRuleCharge,
+  listPriceRules,
+  modelKeyFromId,
+  normalizeProviderKind,
+  seedPriceCatalogIfEmpty,
+} from './billing/price-catalog.mjs'
 
 /** 渠道 kind -> 友好中文显示名兜底映射 */
 export const PROVIDER_KIND_LABELS = Object.freeze({
@@ -31,6 +43,17 @@ const KNOWN_PROVIDER_KINDS = new Set([
   'volc-tts',
 ])
 
+const LOCAL_FREE_PROVIDER_KINDS = new Set([
+  'local',
+  'macos-say',
+  'say',
+  'edge-tts',
+  'ollama',
+  'lmstudio',
+  'free',
+  'none',
+])
+
 const PERSISTABLE_CAPS = new Set([
   'text',
   'textPro',
@@ -43,6 +66,281 @@ const PERSISTABLE_CAPS = new Set([
   'audio',
   'music',
 ])
+
+let fallbackSeedRulesCache = null
+
+function getFallbackSeedRules() {
+  if (fallbackSeedRulesCache) return fallbackSeedRulesCache
+  fallbackSeedRulesCache = SEED_ROWS.map((r) => ({
+    provider_kind: normalizeProviderKind(r.provider_kind ?? r.providerKind, '*'),
+    capability: String(r.capability || 'text'),
+    model_key: String(r.model_key || '*'),
+    metric: String(r.metric || 'request'),
+    spec_key: String(r.spec_key || 'default') || 'default',
+    upstream_unit_micro: microFromCredits(r.credits_per_unit),
+    markup_mode: r.markup_mode || 'rate_add',
+    markup_rate: r.markup_rate ?? (r.model_key === '*' ? FALLBACK_MARKUP_RATE : RECOMMENDED_MARKUP_RATE),
+    markup_fixed_micro: 0,
+    enabled: true,
+  }))
+  return fallbackSeedRulesCache
+}
+
+/** 复用 price-catalog.mjs 内存缓存获取启用规则；账本未打开或异常时静默降级至 SEED_ROWS */
+function getEnabledPriceRulesSafe() {
+  try {
+    if (isBillingDbOpen()) {
+      seedPriceCatalogIfEmpty()
+      const live = listPriceRules({ enabled: true })
+      if (Array.isArray(live) && live.length > 0) return live
+    }
+  } catch {
+    /* 单次读取异常时静默降级至内置种子规则 */
+  }
+  return getFallbackSeedRules()
+}
+
+function buildCandidateModelKeys(model) {
+  const out = []
+  const push = (v) => {
+    const s = String(v || '').trim().toLowerCase()
+    if (!s || s === '*' || out.includes(s)) return
+    out.push(s)
+  }
+  const rawModel = String(model?.model || '').trim()
+  if (rawModel) {
+    push(rawModel)
+    const slug = rawModel.toLowerCase().split('/').pop().split(':')[0]
+    push(slug)
+    push(modelKeyFromId(rawModel))
+  }
+  const rawKey = String(model?.key || '').trim()
+  if (rawKey) {
+    push(rawKey)
+    push(modelKeyFromId(rawKey))
+  }
+  return out
+}
+
+/**
+ * 严格按 price-catalog.mjs 的 4 级优先级匹配费率规则（每级内先精确 spec_key 再回退 'default'）：
+ * 1. 精确 provider_kind + 精确 model_key
+ * 2. 精确 provider_kind + 通配符 '*'
+ * 3. 通用 '*' + 精确 model_key
+ * 4. 通用 '*' + 通配符 '*'
+ */
+function matchRule4Level(rules, capability, modelKeys, metrics, specKey, providerKind) {
+  const cap = String(capability || '')
+  const sk = String(specKey || 'default') || 'default'
+  const pk = normalizeProviderKind(providerKind, '*')
+  const capRules = rules.filter((r) => r && r.enabled !== false && r.capability === cap)
+  if (!capRules.length) return null
+
+  const findMatch = (tierPk, tierMk) => {
+    for (const metric of metrics) {
+      const exact = capRules.find(
+        (r) =>
+          r.provider_kind === tierPk &&
+          r.model_key === tierMk &&
+          r.metric === metric &&
+          r.spec_key === sk,
+      )
+      if (exact) return exact
+      if (sk !== 'default') {
+        const def = capRules.find(
+          (r) =>
+            r.provider_kind === tierPk &&
+            r.model_key === tierMk &&
+            r.metric === metric &&
+            r.spec_key === 'default',
+        )
+        if (def) return def
+      }
+    }
+    return null
+  }
+
+  if (pk !== '*') {
+    for (const mk of modelKeys) {
+      const hit = findMatch(pk, mk)
+      if (hit) return hit
+    }
+    const hitPkWildcard = findMatch(pk, '*')
+    if (hitPkWildcard) return hitPkWildcard
+  }
+
+  for (const mk of modelKeys) {
+    const hit = findMatch('*', mk)
+    if (hit) return hit
+  }
+
+  return findMatch('*', '*')
+}
+
+function formatCreditsAmount(value) {
+  const n = Number(value)
+  if (!Number.isFinite(n) || n <= 0) return '0'
+  if (n >= 100) return String(Math.round(n * 10) / 10)
+  if (n >= 0.1) return n.toFixed(2)
+  if (n >= 0.01) {
+    const s = n.toFixed(3)
+    return s.endsWith('0') ? s.slice(0, -1) : s
+  }
+  if (n >= 0.001) {
+    return n.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')
+  }
+  return n.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')
+}
+
+function describeCapPricingTarget(cap, musicOnly) {
+  switch (cap) {
+    case 'text':
+    case 'textPro':
+      return { billingCap: 'text', metrics: ['text_out', 'text_in'], specKey: 'default', unit: '1K tok' }
+    case 'vision':
+    case 'videoVision':
+      return { billingCap: 'vision', fallbackCap: 'text', metrics: ['text_out', 'text_in'], specKey: 'default', unit: '1K tok' }
+    case 'image':
+    case 'view':
+      return { billingCap: 'image', metrics: ['image'], specKey: 'default', unit: '张' }
+    case 'video':
+    case 'videoRef':
+      return { billingCap: 'video', metrics: ['video_second'], specKey: '720p', unit: '秒' }
+    case 'music':
+      return { billingCap: 'audio', metrics: ['request'], specKey: 'default', unit: '首' }
+    case 'voice':
+      return { billingCap: 'audio', metrics: ['audio_char', 'audio_kchar'], specKey: 'default', unit: '千字' }
+    case 'audio':
+      return musicOnly
+        ? { billingCap: 'audio', metrics: ['request'], specKey: 'default', unit: '首' }
+        : { billingCap: 'audio', metrics: ['audio_char', 'audio_kchar'], specKey: 'default', unit: '千字' }
+    default:
+      return null
+  }
+}
+
+function resolveCapPricingEntry(cap, { modelKeys, musicOnly, providerKind, billingMode, rules }) {
+  const target = describeCapPricingTarget(cap, musicOnly)
+  if (!target) return null
+  const pk = normalizeProviderKind(providerKind, '*')
+
+  if (billingMode === 'free') {
+    return {
+      label: '免费',
+      unitPriceCredits: 0,
+      unit: target.unit,
+      billingMode: 'free',
+      providerKind: pk,
+    }
+  }
+
+  let rule = matchRule4Level(rules, target.billingCap, modelKeys, target.metrics, target.specKey, pk)
+  if (!rule && target.fallbackCap) {
+    rule = matchRule4Level(rules, target.fallbackCap, modelKeys, target.metrics, target.specKey, pk)
+  }
+
+  if (!rule) {
+    return {
+      label: billingMode === 'byok' ? 'BYOK' : '按实扣计费',
+      unitPriceCredits: 0,
+      unit: target.unit,
+      billingMode,
+      providerKind: pk,
+    }
+  }
+
+  const qty =
+    rule.metric === 'text_out' || rule.metric === 'text_in' || rule.metric === 'audio_char'
+      ? 1000
+      : 1
+  const charge = calculateRuleCharge(rule, qty)
+  const unitPriceCredits = Math.round(charge.total_charged * 1_000_000) / 1_000_000
+  const baseLabel = `${formatCreditsAmount(unitPriceCredits)} 积分/${target.unit}`
+  const label = billingMode === 'byok' ? `BYOK · ${baseLabel}` : baseLabel
+
+  return {
+    label,
+    unitPriceCredits,
+    unit: target.unit,
+    billingMode,
+    providerKind: pk,
+  }
+}
+
+/** 推断单条模型的计费模式：'free'（本地免费）| 'byok'（自填 Key）| 'platform'（平台托管） */
+export function resolveModelBillingMode(model, provider, opts = {}) {
+  const explicit = String(opts?.billingMode || '').trim().toLowerCase()
+  if (explicit) return explicit
+  const pk = normalizeProviderKind(opts?.providerKind || resolveProviderKind(provider, model?.provider), '')
+  if (
+    opts?.isLocalFree === true ||
+    provider?.local === true ||
+    provider?.isFree === true ||
+    provider?.free === true ||
+    (pk && LOCAL_FREE_PROVIDER_KINDS.has(pk))
+  ) {
+    return 'free'
+  }
+  if (opts?.isByok === true || Boolean(String(provider?.apiKey || '').trim())) {
+    return 'byok'
+  }
+  return 'platform'
+}
+
+/**
+ * 联动 price-catalog.mjs 4 级匹配计算单条模型的标准化费率（主费率 pricing 与分能力 pricingByCap）。
+ * 单条异常时静默降级为 null，不拖垮设置/模型接口。
+ */
+export function resolveModelPricing(model, provider, opts = {}) {
+  try {
+    if (!model || typeof model !== 'object') return null
+    const providerKind = normalizeProviderKind(
+      opts?.providerKind || resolveProviderKind(provider, model?.provider),
+      '*',
+    )
+    const caps = Array.isArray(opts?.caps) ? opts.caps : normalizeStandardModelCaps(model)
+    if (!caps.length) return null
+
+    const billingMode = resolveModelBillingMode(model, provider, { ...opts, providerKind })
+    const musicOnly = isMusicOnlyModel(model)
+    const modelKeys = buildCandidateModelKeys(model)
+    const rules = Array.isArray(opts?.priceRules) ? opts.priceRules : getEnabledPriceRulesSafe()
+
+    const pricingByCap = {}
+    for (const cap of caps) {
+      try {
+        const entry = resolveCapPricingEntry(cap, {
+          modelKeys,
+          musicOnly,
+          providerKind,
+          billingMode,
+          rules,
+        })
+        if (entry) pricingByCap[cap] = entry
+      } catch {
+        /* 单个能力解析失败不影响其它能力 */
+      }
+    }
+
+    const capKeys = Object.keys(pricingByCap)
+    if (!capKeys.length) return null
+
+    const declaredCap = String(model.cap || '').trim()
+    let primaryCap = capKeys[0]
+    if (musicOnly && pricingByCap.music) {
+      primaryCap = 'music'
+    } else if (declaredCap === 'audio' && pricingByCap.voice) {
+      primaryCap = 'voice'
+    } else if (declaredCap && pricingByCap[declaredCap]) {
+      primaryCap = declaredCap
+    }
+
+    const pricing = { ...pricingByCap[primaryCap] }
+    return { pricing, pricingByCap }
+  } catch {
+    return null
+  }
+}
 
 /** 是否为纯音乐生成模型（如 Flow Music），避免误标为 voice 配音能力 */
 export function isMusicOnlyModel(model) {
@@ -125,12 +423,29 @@ export function buildStandardModelMeta(model, provider, opts = {}) {
   const enabled = isProviderEnabled(provider)
   const hasAccess = Boolean(opts.hasCredential || opts.isRemoteHosted || opts.isLocalFree)
   const isAvailable = Boolean(runnable && enabled && hasAccess)
+  let pricing
+  let pricingByCap
+  try {
+    const resolved = resolveModelPricing(model, provider, {
+      ...opts,
+      providerKind,
+      caps,
+    })
+    if (resolved) {
+      pricing = resolved.pricing
+      pricingByCap = resolved.pricingByCap
+    }
+  } catch {
+    /* 单条模型费率解析异常时静默降级，不拖垮接口 */
+  }
   return {
     providerId,
     providerLabel,
     providerKind,
     caps,
     isAvailable,
+    ...(pricing ? { pricing } : {}),
+    ...(pricingByCap ? { pricingByCap } : {}),
   }
 }
 
@@ -145,6 +460,8 @@ export function stripDerivedModelMeta(model) {
     providerLabel: _providerLabel,
     providerKind: _providerKind,
     isAvailable: _isAvailable,
+    pricing: _pricing,
+    pricingByCap: _pricingByCap,
     ...rest
   } = model
   if (Array.isArray(rest.caps)) {

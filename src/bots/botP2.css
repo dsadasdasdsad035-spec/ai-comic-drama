@@ -10472,6 +10472,50 @@
   white-space: nowrap;
 }
 
+.bot-ms-option-aside {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+  margin-left: 4px;
+}
+
+.bot-ms-price-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.bot-ms-option:hover .bot-ms-price-badge,
+.bot-ms-option.is-focused .bot-ms-price-badge {
+  background: var(--panel);
+  border-color: var(--line-2);
+  color: var(--text);
+}
+
+.bot-ms-option.is-selected .bot-ms-price-badge {
+  background: var(--panel);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
 .bot-ms-option-check {
   color: var(--accent);
   flex-shrink: 0;

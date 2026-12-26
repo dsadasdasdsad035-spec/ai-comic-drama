@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { AppSettings, Cap, ModelEntry, Provider, Stage } from './api'
+import type { AppSettings, Cap, ModelEntry, ModelPricingMeta, Provider, Stage } from './api'
 import { isRunnableModel, modelHasCap } from './modelCaps'
 import './modelSelect.css'
+
+export type { ModelPricingMeta }
 
 /** 环节手选：只存模型表键；空串/缺省 = 用环节默认 */
 export type StagePick = Partial<Record<Stage, string>>
@@ -227,12 +229,136 @@ export function capModelEntries(
   return [...byModel.values()]
 }
 
+const PRICING_UNIT_LABELS: Record<string, string> = {
+  '1k_tokens': '1K tok',
+  '1k_token': '1K tok',
+  '1k_tok': '1K tok',
+  ktok: '1K tok',
+  token: 'tok',
+  tokens: 'tok',
+  text_in: 'tok',
+  text_out: 'tok',
+  image: '张',
+  per_image: '张',
+  img: '张',
+  video_second: '秒',
+  second: '秒',
+  sec: '秒',
+  s: '秒',
+  audio_kchar: '1K 字符',
+  '1k_chars': '1K 字符',
+  kchar: '1K 字符',
+  audio_char: '字符',
+  char: '字符',
+  request: '次',
+  req: '次',
+  call: '次',
+}
+
+function pricingCapCandidates(cap?: ModelSelectCap): string[] {
+  if (!cap) return []
+  switch (cap) {
+    case 'voice':
+      return ['voice', 'audio']
+    case 'view':
+      return ['view', 'image']
+    case 'videoRef':
+      return ['videoRef', 'video']
+    case 'textPro':
+      return ['textPro', 'text']
+    case 'videoVision':
+      return ['videoVision', 'vision', 'text']
+    case 'vision':
+      return ['vision', 'text']
+    case 'music':
+      return ['music', 'audio']
+    default:
+      return [cap]
+  }
+}
+
+function stageToPricingCap(stage: Stage): ModelSelectCap {
+  if (stage === 'vision') return 'vision'
+  if (stage === 'videoVision') return 'videoVision'
+  return 'text'
+}
+
+function formatCreditAmount(value: number): string {
+  if (!Number.isFinite(value) || value < 0) return ''
+  if (value === 0) return '0'
+  if (value >= 100) return String(Number(value.toFixed(2)))
+  if (value >= 0.1) {
+    const fixed2 = value.toFixed(2)
+    // 若第 3 位非 0（如 0.125），最多保留 3 位；否则整齐展示 2 位小数（如 0.24 / 1.20）
+    const rounded2 = Number(fixed2)
+    return Math.abs(value - rounded2) < 1e-6 ? fixed2 : String(Number(value.toFixed(3)))
+  }
+  if (value >= 0.001) return String(Number(value.toFixed(4)))
+  return value.toFixed(6).replace(/\.?0+$/, '')
+}
+
+function formatPricingMeta(meta?: ModelPricingMeta | null): string {
+  if (!meta || typeof meta !== 'object') return ''
+  if (typeof meta.label === 'string' && meta.label.trim()) {
+    return meta.label.trim()
+  }
+  if (
+    typeof meta.unitPriceCredits === 'number' &&
+    Number.isFinite(meta.unitPriceCredits) &&
+    meta.unitPriceCredits >= 0
+  ) {
+    const numStr = formatCreditAmount(meta.unitPriceCredits)
+    if (!numStr) return ''
+    const rawUnit = typeof meta.unit === 'string' ? meta.unit.trim() : ''
+    if (!rawUnit) return `${numStr} 积分`
+    const unitLabel = PRICING_UNIT_LABELS[rawUnit.toLowerCase()] || rawUnit
+    return `${numStr} 积分/${unitLabel}`
+  }
+  return ''
+}
+
+/**
+ * 解析模型的实时渠道费率元数据：
+ * 优先按当前选择器的能力 cap 查找 pricingByCap[cap]（含语义别名与能力回退），
+ * 再按模型主能力查找 pricingByCap[entry.cap]，最终兜底 entry.pricing。
+ */
+export function resolveModelPricingMeta(
+  m: ModelEntry | null | undefined,
+  cap?: ModelSelectCap,
+): ModelPricingMeta | undefined {
+  if (!m) return undefined
+  const byCap = m.pricingByCap
+  if (byCap && typeof byCap === 'object') {
+    const candidates = pricingCapCandidates(cap)
+    for (const key of candidates) {
+      const hit = byCap[key]
+      if (hit && formatPricingMeta(hit)) return hit
+    }
+    if (m.cap && byCap[m.cap] && formatPricingMeta(byCap[m.cap])) {
+      return byCap[m.cap]
+    }
+  }
+  if (m.pricing && formatPricingMeta(m.pricing)) {
+    return m.pricing
+  }
+  return undefined
+}
+
+/** 格式化模型在当前能力下的渠道费率文案；无费率字段时返回空串 */
+export function formatModelPricingLabel(
+  m: ModelEntry | null | undefined,
+  cap?: ModelSelectCap,
+): string {
+  return formatPricingMeta(resolveModelPricingMeta(m, cap))
+}
+
 type EnrichedModel = {
   entry: ModelEntry
   providerId: string
   providerLabel: string
   providerKind: string
   isAvailable: boolean
+  pricingLabel: string
   tags: { text: string; tone?: 'accent' | 'warn' }[]
 }
 
@@ -272,6 +398,7 @@ function ModelPickerPopover({
   defaultEntry,
   defaultHint,
   defaultWarn,
+  pricingCap,
   label,
   compact,
   disabled,
@@ -283,6 +410,7 @@ function ModelPickerPopover({
   defaultEntry?: ModelEntry
   defaultHint: string
   defaultWarn?: boolean
+  pricingCap?: ModelSelectCap
   label: string
   compact?: boolean
   disabled?: boolean
@@ -300,14 +428,16 @@ function ModelPickerPopover({
     return list.map((entry) => {
       const meta = resolveModelProviderMeta(entry, settings)
       const isAvailable = resolveModelAvailability(entry, settings)
+      const pricingLabel = formatModelPricingLabel(entry, pricingCap)
       return {
         entry,
         ...meta,
         isAvailable,
+        pricingLabel,
         tags: buildModelTags(entry, isAvailable),
       }
     })
-  }, [list, settings])
+  }, [list, settings, pricingCap])
 
   const selectedItem = useMemo(
     () => (value ? enriched.find((x) => x.entry.key === value) : undefined),
@@ -317,6 +447,11 @@ function ModelPickerPopover({
   const defaultProviderMeta = useMemo(
     () => (defaultEntry ? resolveModelProviderMeta(defaultEntry, settings) : null),
     [defaultEntry, settings],
+  )
+
+  const defaultPricingLabel = useMemo(
+    () => formatModelPricingLabel(defaultEntry, pricingCap),
+    [defaultEntry, pricingCap],
   )
 
   const defaultHitText = useMemo(() => {
@@ -401,7 +536,7 @@ function ModelPickerPopover({
     const vw = window.innerWidth
     const vh = window.innerHeight
     const margin = 8
-    const popWidth = Math.min(368, Math.max(288, rect.width), vw - margin * 2)
+    const popWidth = Math.min(392, Math.max(304, rect.width), vw - margin * 2)
     const spaceBelow = vh - rect.bottom - margin
     const spaceAbove = rect.top - margin
     const preferredMaxH = 430
@@ -492,11 +627,13 @@ function ModelPickerPopover({
 
   const triggerTitle = selectedItem
     ? `${label}：${selectedItem.providerLabel} · ${selectedItem.entry.label}（${selectedItem.entry.model}）${
-        !selectedItem.isAvailable ? '（当前渠道不可用）' : ''
-      }`
+        selectedItem.pricingLabel ? ` · ${selectedItem.pricingLabel}` : ''
+      }${!selectedItem.isAvailable ? '（当前渠道不可用）' : ''}`
     : value
       ? `${label}：模型不可用（${value}）`
-      : `${label}：跟随全局默认 → ${defaultHitText}`
+      : `${label}：跟随全局默认 → ${defaultHitText}${
+          defaultPricingLabel ? ` · ${defaultPricingLabel}` : ''
+        }`
 
   return (
     <div className="ms-root">
@@ -640,7 +777,19 @@ function ModelPickerPopover({
                       当前命中：{defaultHitText}
                     </span>
                   </span>
-                  {isDefaultSelected ? <span className="ms-check" aria-hidden="true">✓</span> : null}
+                  {defaultPricingLabel || isDefaultSelected ? (
+                    <span className="ms-option-right">
+                      {defaultPricingLabel ? (
+                        <span
+                          className="ms-price-badge is-default"
+                          title={`默认模型费率：${defaultPricingLabel}`}
+                        >
+                          {defaultPricingLabel}
+                        </span>
+                      ) : null}
+                      {isDefaultSelected ? <span className="ms-check" aria-hidden="true">✓</span> : null}
+                    </span>
+                  ) : null}
                 </button>
               </div>
 
@@ -694,7 +843,9 @@ function ModelPickerPopover({
                             title={
                               unavailable
                                 ? `${item.providerLabel} · ${item.entry.label}（渠道未配置密钥，暂不可用）`
-                                : `${item.providerLabel} · ${item.entry.label} · ${item.entry.model}`
+                                : `${item.providerLabel} · ${item.entry.label} · ${item.entry.model}${
+                                    item.pricingLabel ? ` · ${item.pricingLabel}` : ''
+                                  }`
                             }
                             onClick={() => {
                               if (unavailable) return
@@ -721,7 +872,19 @@ function ModelPickerPopover({
                                 <span className="ms-option-id">{item.entry.model}</span>
                               </span>
                             </span>
-                            {isSelected ? <span className="ms-check" aria-hidden="true">✓</span> : null}
+                            {item.pricingLabel || isSelected ? (
+                              <span className="ms-option-right">
+                                {item.pricingLabel ? (
+                                  <span
+                                    className="ms-price-badge"
+                                    title={`当前渠道费率：${item.pricingLabel}`}
+                                  >
+                                    {item.pricingLabel}
+                                  </span>
+                                ) : null}
+                                {isSelected ? <span className="ms-check" aria-hidden="true">✓</span> : null}
+                              </span>
+                            ) : null}
                           </button>
                         )
                       })}
@@ -825,6 +988,7 @@ export function CapModelSelect({
         defaultEntry={def}
         defaultHint={def ? `${def.label}（${def.model}）` : '未配置默认模型'}
         defaultWarn={!def}
+        pricingCap={defaultCap ?? cap}
         label={label}
         compact={compact}
         disabled={disabled}
@@ -909,6 +1073,7 @@ export function StageModelSelect({
         defaultEntry={defEntry}
         defaultHint={defHint}
         defaultWarn={defWarn}
+        pricingCap={stageToPricingCap(stage)}
         label={label}
         compact={compact}
         disabled={disabled || list.length === 0}

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from 'react-dom'
 import { Check, ChevronDown, Cpu, Plus, Search, X } from 'lucide-react'
 import { resolveBotModelProvider } from './botP1Api'
-import type { BotModelOption } from './botP1Types'
+import type { BotModelOption, BotModelPricingInfo } from './botP1Types'
 
 export interface BotModelSelectProps {
   options: BotModelOption[]
@@ -41,6 +41,7 @@ interface EnrichedModelItem {
   caps: string[]
   isAvailable: boolean
   isDefault: boolean
+  pricingLabel: string
   searchText: string
 }
 
@@ -74,6 +75,61 @@ function formatCapTag(cap: string): string | null {
   const norm = cap.trim().toLowerCase()
   if (!norm || norm === 'text') return null
   return CAP_LABEL_MAP[norm] || cap
+}
+
+const PRICING_UNIT_LABEL_MAP: Record<string, string> = {
+  '1k_tokens': '1K tok',
+  '1k_token': '1K tok',
+  ktok: '1K tok',
+  token: 'tok',
+  tokens: 'tok',
+  text_in: 'tok',
+  text_out: 'tok',
+  image: '张',
+  video_second: '秒',
+  second: '秒',
+  audio_kchar: '1K 字符',
+  audio_char: '字符',
+  request: '次',
+}
+
+function formatCreditNumber(value: number): string {
+  if (!Number.isFinite(value) || value < 0) return ''
+  if (value === 0) return '0'
+  if (value >= 100) return String(Number(value.toFixed(2)))
+  if (value >= 1) return String(Number(value.toFixed(3)))
+  if (value >= 0.001) return String(Number(value.toFixed(4)))
+  return value.toFixed(6).replace(/\.?0+$/, '')
+}
+
+function formatPricingInfoLabel(info?: BotModelPricingInfo | null): string {
+  if (!info || typeof info !== 'object') return ''
+  if (typeof info.label === 'string' && info.label.trim()) {
+    return info.label.trim()
+  }
+  if (
+    typeof info.unitPriceCredits === 'number' &&
+    Number.isFinite(info.unitPriceCredits) &&
+    info.unitPriceCredits >= 0 &&
+    typeof info.unit === 'string' &&
+    info.unit.trim()
+  ) {
+    const numStr = formatCreditNumber(info.unitPriceCredits)
+    if (!numStr) return ''
+    const rawUnit = info.unit.trim()
+    const mappedUnit = PRICING_UNIT_LABEL_MAP[rawUnit.toLowerCase()] || rawUnit
+    return `${numStr} 积分/${mappedUnit}`
+  }
+  return ''
+}
+
+export function resolveBotModelPricingLabel(opt?: BotModelOption | null): string {
+  if (!opt || typeof opt !== 'object') return ''
+  return (
+    formatPricingInfoLabel(opt.pricingByCap?.text) ||
+    formatPricingInfoLabel(opt.pricingByCap?.textPro) ||
+    formatPricingInfoLabel(opt.pricing)
+  )
 }
 
 function optionValueOf(opt: BotModelOption): string {
@@ -129,6 +185,7 @@ export const BotModelSelect: React.FC<BotModelSelectProps> = ({
         : []
       const isAvailable = opt.isAvailable !== false
       const isDefault = Boolean(opt.isDefault)
+      const pricingLabel = resolveBotModelPricingLabel(opt)
       const searchText = [
         label,
         opt.id,
@@ -139,6 +196,7 @@ export const BotModelSelect: React.FC<BotModelSelectProps> = ({
         resolved.providerLabel,
         resolved.providerKind || '',
         caps.join(' '),
+        pricingLabel,
       ]
         .join(' ')
         .toLowerCase()
@@ -154,6 +212,7 @@ export const BotModelSelect: React.FC<BotModelSelectProps> = ({
         caps,
         isAvailable,
         isDefault,
+        pricingLabel,
         searchText,
       })
     }
@@ -300,8 +359,8 @@ export const BotModelSelect: React.FC<BotModelSelectProps> = ({
 
     const desiredWidth =
       variant === 'form'
-        ? Math.min(Math.max(rect.width, 320), viewportW - margin * 2)
-        : Math.min(368, viewportW - margin * 2)
+        ? Math.min(Math.max(rect.width, 360), viewportW - margin * 2)
+        : Math.min(396, viewportW - margin * 2)
 
     const left = Math.max(margin, Math.min(rect.left, viewportW - desiredWidth - margin))
     const spaceAbove = rect.top - margin - gap
@@ -468,11 +527,16 @@ export const BotModelSelect: React.FC<BotModelSelectProps> = ({
     const parts: string[] = []
     if (title) parts.push(title)
     if (selectedItem) {
-      parts.push(`${selectedItem.label} · ${selectedItem.providerLabel} (${selectedItem.modelCode})`)
+      const metaParts = [selectedItem.label, selectedItem.providerLabel]
+      if (selectedItem.pricingLabel) metaParts.push(selectedItem.pricingLabel)
+      parts.push(`${metaParts.join(' · ')} (${selectedItem.modelCode})`)
     } else if (hasFallbackCustomValue) {
       parts.push(`当前模型：${normalizedValue}`)
     } else if (systemDefaultItem) {
-      parts.push(`${defaultLabel}（当前系统默认：${systemDefaultItem.label}）`)
+      const defSummary = systemDefaultItem.pricingLabel
+        ? `${systemDefaultItem.label} · ${systemDefaultItem.pricingLabel}`
+        : systemDefaultItem.label
+      parts.push(`${defaultLabel}（当前系统默认：${defSummary}）`)
     } else {
       parts.push(defaultLabel)
     }
@@ -695,8 +759,24 @@ export const BotModelSelect: React.FC<BotModelSelectProps> = ({
                               </div>
                             )}
                           </div>
-                          {isSelected && (
-                            <Check size={14} className="bot-ms-option-check" aria-hidden="true" />
+                          {(item.pricingLabel || isSelected) && (
+                            <div className="bot-ms-option-aside">
+                              {item.pricingLabel && (
+                                <span
+                                  className="bot-ms-price-badge"
+                                  title={`渠道费率：${item.pricingLabel}`}
+                                >
+                                  {item.pricingLabel}
+                                </span>
+                              )}
+                              {isSelected && (
+                                <Check
+                                  size={14}
+                                  className="bot-ms-option-check"
+                                  aria-hidden="true"
+                                />
+                              )}
+                            </div>
                           )}
                         </button>
                       )

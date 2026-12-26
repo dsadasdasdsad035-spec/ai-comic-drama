@@ -45,14 +45,18 @@ for (const k of [
   'VOLC_TTS_TOKEN',
   'VOLC_TTS_ACCESS_TOKEN',
   'SB_BILLING_BASE',
+  'BILLING_ADMIN_EMAIL',
 ]) {
   SAVED_ENV[k] = process.env[k]
   delete process.env[k]
 }
+const ADMIN_EMAIL = 'admin-pricing@example.com'
+process.env.BILLING_ADMIN_EMAIL = ADMIN_EMAIL
 
 const {
   buildStandardModelMeta,
   normalizeStandardModelCaps,
+  resolveModelPricing,
   resolveProviderKind,
   resolveProviderLabel,
   stripDerivedModelMeta,
@@ -60,7 +64,7 @@ const {
 const { normalizeTimedCues } = await import('./server/voice-timeline.mjs')
 const { resolveModelId } = await import('./server/openai-gateway.mjs')
 const { createAppHandler } = await import('./server-build/app.mjs')
-const { dbPath, setSetting } = await import('./server/db.mjs')
+const { dbPath, getSetting, setSetting } = await import('./server/db.mjs')
 
 let passed = 0
 function pass(label) {
@@ -127,12 +131,66 @@ console.log('=== verify-model-options.mjs 开始验收 ===')
     providerLabel: 'MiniMax',
     providerKind: 'minimax',
     isAvailable: true,
+    pricing: { label: '0.06 积分/千字', unitPriceCredits: 0.06, unit: '千字', billingMode: 'platform', providerKind: 'minimax' },
+    pricingByCap: {
+      voice: { label: '0.06 积分/千字', unitPriceCredits: 0.06, unit: '千字', billingMode: 'platform', providerKind: 'minimax' },
+    },
   })
   assert.equal('providerId' in stripped, false)
   assert.equal('providerLabel' in stripped, false)
   assert.equal('providerKind' in stripped, false)
   assert.equal('isAvailable' in stripped, false)
+  assert.equal('pricing' in stripped, false)
+  assert.equal('pricingByCap' in stripped, false)
   assert.deepEqual(stripped.caps, ['audio'])
+
+  // pricing / pricingByCap 纯函数费率断言（含种子兜底、BYOK、音乐/视频/语音单位）
+  const seedanceMeta = buildStandardModelMeta(
+    { key: 'vid-25', cap: 'video', caps: ['video'], provider: 'apimart', model: 'seedance-2.5' },
+    { id: 'apimart', kind: 'apimart', apiKey: '' },
+    { isRunnable: true, hasCredential: true },
+  )
+  assert.equal(seedanceMeta.pricing?.billingMode, 'platform')
+  assert.equal(seedanceMeta.pricing?.unit, '秒')
+  assert.equal(seedanceMeta.pricing?.unitPriceCredits, 4.056)
+  assert.equal(seedanceMeta.pricing?.label, '4.06 积分/秒')
+  assert.equal(seedanceMeta.pricingByCap?.video?.label, '4.06 积分/秒')
+
+  const ttsMeta = buildStandardModelMeta(
+    { key: 'tts-gpt', cap: 'audio', provider: 'apimart', model: 'gpt-4o-mini-tts' },
+    { id: 'apimart', kind: 'apimart', apiKey: '' },
+    { isRunnable: true, hasCredential: true },
+  )
+  assert.equal(ttsMeta.pricing?.label, '0.06 积分/千字')
+  assert.equal(ttsMeta.pricingByCap?.voice?.label, '0.06 积分/千字')
+  assert.equal(ttsMeta.pricingByCap?.audio?.label, '0.06 积分/千字')
+
+  const musicMeta = buildStandardModelMeta(
+    { key: 'music-1', cap: 'audio', caps: ['audio'], provider: 'apimart', model: 'flowmusic', features: { music: true } },
+    { id: 'apimart', kind: 'apimart', apiKey: '' },
+    { isRunnable: true, hasCredential: true },
+  )
+  assert.equal(musicMeta.pricing?.unit, '首')
+  assert.equal(musicMeta.pricing?.label, '0.24 积分/首')
+  assert.equal(musicMeta.pricingByCap?.music?.label, '0.24 积分/首')
+
+  const byokMeta = buildStandardModelMeta(
+    { key: 'txt-byok', cap: 'text', caps: ['text'], provider: 'openai', model: 'nano-banana-2-lite' },
+    { id: 'openai', kind: 'openai', apiKey: 'sk-user-byok' },
+    { isRunnable: true, hasCredential: true },
+  )
+  assert.equal(byokMeta.pricing?.billingMode, 'byok')
+  assert.match(byokMeta.pricing?.label || '', /^BYOK/)
+  assert.equal(byokMeta.pricing?.unitPriceCredits, 0.0144)
+
+  const multiPure = resolveModelPricing(
+    { key: 'mm-1', cap: 'text', caps: ['text', 'vision', 'image'], provider: 'apimart', model: 'gpt-5.1' },
+    { id: 'apimart', kind: 'apimart', apiKey: '' },
+  )
+  assert.ok(multiPure && multiPure.pricingByCap.text && multiPure.pricingByCap.vision && multiPure.pricingByCap.image)
+  assert.equal(multiPure.pricingByCap.text.unit, '1K tok')
+  assert.equal(multiPure.pricingByCap.image.unit, '张')
+  assert.notEqual(multiPure.pricingByCap.text.label, multiPure.pricingByCap.image.label)
 
   // voice-timeline normalizeTimedCues 保留单句 modelKey / voiceKey / model
   const cuesNorm = normalizeTimedCues([
@@ -190,6 +248,10 @@ const mockUpstream = http.createServer(async (req, res) => {
     return
   }
   if (req.url?.endsWith('/chat/completions')) {
+    const isSculta = Array.isArray(json.messages) && json.messages.some((m) => String(m?.content || '').includes('Sculta'))
+    const content = isSculta
+      ? `模型：${json.model}\n\`\`\`sculta\nbox1 = box(1, 1, 1)\n\`\`\``
+      : `ECHO:${json.model}`
     res.end(
       JSON.stringify({
         id: 'mock-cmpl-1',
@@ -198,7 +260,7 @@ const mockUpstream = http.createServer(async (req, res) => {
         choices: [
           {
             index: 0,
-            message: { role: 'assistant', content: `ECHO:${json.model}` },
+            message: { role: 'assistant', content },
             finish_reason: 'stop',
           },
         ],
@@ -285,6 +347,14 @@ setSetting('app', {
       apiKey: '',
       caps: ['text', 'image', 'video', 'audio'],
     },
+    {
+      id: 'ark-hosted',
+      label: '火山方舟托管',
+      kind: 'ark',
+      baseUrl: mockBase,
+      apiKey: '',
+      caps: ['text', 'image', 'video'],
+    },
   ],
   models: [
     { key: 'txt-default', label: '默认文本', cap: 'text', caps: ['text'], provider: 'openai-primary', model: 'mock-text-default' },
@@ -300,6 +370,8 @@ setSetting('app', {
       model: 'mock-catalog-only',
       runtime: 'catalog-only',
     },
+    { key: 'gpt51-apimart', label: 'GPT-5.1 (APIMart)', cap: 'text', caps: ['text', 'vision', 'image'], provider: 'apimart-hosted', model: 'gpt-5.1' },
+    { key: 'gpt51-ark', label: 'GPT-5.1 (方舟)', cap: 'text', caps: ['text', 'vision', 'image'], provider: 'ark-hosted', model: 'gpt-5.1' },
     { key: 'vis-default', label: '默认视觉', cap: 'vision', caps: ['vision'], provider: 'openai-primary', model: 'mock-vision-default' },
     { key: 'vis-alt', label: '备用视觉', cap: 'vision', caps: ['vision'], provider: 'openai-alt', model: 'mock-vision-alt' },
     { key: 'vvis-default', label: '默认视频理解', cap: 'videoVision', caps: ['videoVision'], provider: 'openai-primary', model: 'mock-vvis-default' },
@@ -345,7 +417,7 @@ async function reqJson(method, urlPath, body, headers = {}) {
   } catch {
     data = { raw: text }
   }
-  return { status: res.status, text, data }
+  return { status: res.status, text, data, headers: res.headers }
 }
 
 const ALL_SECRETS = [
@@ -375,7 +447,15 @@ try {
     assert.ok(typeof m.providerKind === 'string' && m.providerKind.length > 0, `缺少 providerKind: ${m.key}`)
     assert.ok(Array.isArray(m.caps) && m.caps.length > 0, `缺少 caps: ${m.key}`)
     assert.equal(typeof m.isAvailable, 'boolean', `缺少 isAvailable: ${m.key}`)
-    for (const c of m.caps) seenCaps.add(c)
+    assert.ok(m.pricing && typeof m.pricing.label === 'string' && m.pricing.label.length > 0, `缺少 pricing.label: ${m.key}`)
+    assert.equal(typeof m.pricing.unitPriceCredits, 'number', `缺少 pricing.unitPriceCredits: ${m.key}`)
+    assert.ok(typeof m.pricing.unit === 'string' && m.pricing.unit.length > 0, `缺少 pricing.unit: ${m.key}`)
+    assert.ok(typeof m.pricing.billingMode === 'string' && m.pricing.billingMode.length > 0, `缺少 pricing.billingMode: ${m.key}`)
+    assert.ok(m.pricingByCap && typeof m.pricingByCap === 'object', `缺少 pricingByCap: ${m.key}`)
+    for (const c of m.caps) {
+      seenCaps.add(c)
+      assert.ok(m.pricingByCap[c] && typeof m.pricingByCap[c].label === 'string', `缺少 pricingByCap[${c}]: ${m.key}`)
+    }
   }
   for (const requiredCap of ['text', 'textPro', 'image', 'view', 'video', 'voice', 'vision', 'videoVision']) {
     assert.ok(seenCaps.has(requiredCap), `settings.models caps 应覆盖标准能力: ${requiredCap}`)
@@ -427,8 +507,159 @@ try {
   assert.deepEqual(botModelMap.get('txt-default').caps, ['text'])
   assert.equal(botModelMap.get('txt-default').isAvailable, true)
   assert.equal(botModelMap.get('txt-default').isDefault, true)
+  assert.ok(botModelMap.get('txt-default').pricing && typeof botModelMap.get('txt-default').pricing.label === 'string')
+  assert.ok(botModelMap.get('txt-default').pricingByCap?.text?.label)
   assert.equal(botModelMap.get('txt-disabled').isAvailable, false)
-  pass('GET /api/bots/options models[] 标准化元数据与向下兼容校验通过')
+  pass('GET /api/bots/options models[] 标准化元数据、费率字段与向下兼容校验通过')
+
+  // ---------------------------------------------------------------- 5b. 按渠道 4 级费率差异化、pricingByCap 多能力区分与落库剥离校验
+  {
+    const reg = await reqJson('POST', '/api/auth/register', { email: ADMIN_EMAIL, password: 'Password123!' })
+    assert.ok(reg.status === 200 || reg.status === 201, `注册管理员账号应成功，实际: ${reg.status} ${reg.text}`)
+    const login = await reqJson('POST', '/api/auth/login', { email: ADMIN_EMAIL, password: 'Password123!' })
+    assert.equal(login.status, 200, `登录管理员账号应成功，实际: ${login.status} ${login.text}`)
+    const setCookie = login.headers.get('set-cookie') || ''
+    const cookieMatch = setCookie.match(/sb_session=[^;]+/)
+    assert.ok(cookieMatch, `管理员登录应返回 sb_session cookie，实际: ${setCookie}`)
+    const adminHdr = { Cookie: cookieMatch[0] }
+
+    // 同一模型 gpt-5.1 在 apimart 与 ark 下配置不同的渠道费率，同时为 vision / image 配差异化费率
+    const rApimartText = await reqJson(
+      'POST',
+      '/api/billing/admin/prices',
+      {
+        provider_kind: 'apimart',
+        capability: 'text',
+        model_key: 'gpt-5.1',
+        metric: 'text_out',
+        spec_key: 'default',
+        upstream_unit_credits: 0.00001,
+        markup_mode: 'rate_add',
+        markup_rate: 0.2,
+        note: 'verify apimart gpt-5.1 text_out',
+      },
+      adminHdr,
+    )
+    assert.equal(rApimartText.status, 201, `新增 apimart text 费率失败: ${rApimartText.text}`)
+
+    const rArkText = await reqJson(
+      'POST',
+      '/api/billing/admin/prices',
+      {
+        provider_kind: 'ark',
+        capability: 'text',
+        model_key: 'gpt-5.1',
+        metric: 'text_out',
+        spec_key: 'default',
+        upstream_unit_credits: 0.00002,
+        markup_mode: 'rate_add',
+        markup_rate: 0.2,
+        note: 'verify ark gpt-5.1 text_out',
+      },
+      adminHdr,
+    )
+    assert.equal(rArkText.status, 201, `新增 ark text 费率失败: ${rArkText.text}`)
+
+    const rApimartVision = await reqJson(
+      'POST',
+      '/api/billing/admin/prices',
+      {
+        provider_kind: 'apimart',
+        capability: 'vision',
+        model_key: 'gpt-5.1',
+        metric: 'text_out',
+        spec_key: 'default',
+        upstream_unit_credits: 0.00003,
+        markup_mode: 'rate_add',
+        markup_rate: 0.2,
+        note: 'verify apimart gpt-5.1 vision',
+      },
+      adminHdr,
+    )
+    assert.equal(rApimartVision.status, 201, `新增 apimart vision 费率失败: ${rApimartVision.text}`)
+
+    const rApimartImage = await reqJson(
+      'POST',
+      '/api/billing/admin/prices',
+      {
+        provider_kind: 'apimart',
+        capability: 'image',
+        model_key: 'gpt-5.1',
+        metric: 'image',
+        spec_key: 'default',
+        upstream_unit_credits: 0.2,
+        markup_mode: 'rate_add',
+        markup_rate: 0.2,
+        note: 'verify apimart gpt-5.1 image',
+      },
+      adminHdr,
+    )
+    assert.equal(rApimartImage.status, 201, `新增 apimart image 费率失败: ${rApimartImage.text}`)
+
+    // 校验 GET /api/settings（普通会员脱敏只读）、GET /api/models、GET /api/bots/options 三入口热生效且一致
+    const memberSettings = await reqJson('GET', '/api/settings')
+    assert.equal(memberSettings.status, 200)
+    assert.equal(memberSettings.data.redacted, true)
+    const msMap = new Map(memberSettings.data.settings.models.map((m) => [m.key, m]))
+    const mApimart = msMap.get('gpt51-apimart')
+    const mArk = msMap.get('gpt51-ark')
+    assert.equal(mApimart.pricing.billingMode, 'platform')
+    assert.equal(mApimart.pricing.providerKind, 'apimart')
+    assert.equal(mApimart.pricing.unitPriceCredits, 0.012)
+    assert.equal(mApimart.pricing.label, '0.012 积分/1K tok')
+    assert.equal(mArk.pricing.billingMode, 'platform')
+    assert.equal(mArk.pricing.providerKind, 'ark')
+    assert.equal(mArk.pricing.unitPriceCredits, 0.024)
+    assert.equal(mArk.pricing.label, '0.024 积分/1K tok')
+    assert.notEqual(mApimart.pricing.unitPriceCredits, mArk.pricing.unitPriceCredits, '同一模型在不同 providerKind 下必须返回不同渠道费率')
+
+    // pricingByCap 多能力精准区分（text / vision / image 各自不同单价与单位）
+    assert.equal(mApimart.pricingByCap.text.label, '0.012 积分/1K tok')
+    assert.equal(mApimart.pricingByCap.vision.label, '0.036 积分/1K tok')
+    assert.equal(mApimart.pricingByCap.image.label, '0.24 积分/张')
+    assert.equal(mApimart.pricingByCap.image.unit, '张')
+    assert.equal(msMap.get('txt-default').pricing.billingMode, 'byok', '自填 apiKey 的渠道应标注 billingMode=byok')
+
+    const modelsLive = await reqJson('GET', '/api/models')
+    assert.equal(modelsLive.status, 200)
+    const mlMap = new Map(modelsLive.data.models.map((m) => [m.key, m]))
+    assert.equal(mlMap.get('gpt51-apimart').pricing.label, '0.012 积分/1K tok')
+    assert.equal(mlMap.get('gpt51-ark').pricing.label, '0.024 积分/1K tok')
+    assert.equal(mlMap.get('gpt51-apimart').pricingByCap.image.label, '0.24 积分/张')
+
+    const botsLive = await reqJson('GET', '/api/bots/options')
+    assert.equal(botsLive.status, 200)
+    const blMap = new Map(botsLive.data.models.map((m) => [m.id, m]))
+    assert.equal(blMap.get('gpt51-apimart').pricing.label, '0.012 积分/1K tok')
+    assert.equal(blMap.get('gpt51-ark').pricing.label, '0.024 积分/1K tok')
+    assert.equal(blMap.get('gpt51-apimart').pricingByCap.vision.label, '0.036 积分/1K tok')
+
+    // 落库保存 settings（把带 pricing / pricingByCap 的 models 原样 PUT 回去），验证 SQLite 原始记录已彻底剥离派生字段
+    const adminSettings = await reqJson('GET', '/api/settings', undefined, adminHdr)
+    assert.equal(adminSettings.status, 200)
+    assert.ok(adminSettings.data.settings.models.every((m) => m.pricing && m.pricingByCap))
+    const putRes = await reqJson(
+      'PUT',
+      '/api/settings',
+      { models: adminSettings.data.settings.models },
+      adminHdr,
+    )
+    assert.equal(putRes.status, 200, `PUT /api/settings 保存应成功，实际: ${putRes.text}`)
+    // 返回值仍实时注入 pricing / pricingByCap
+    assert.ok(putRes.data.settings.models.every((m) => m.pricing && m.pricingByCap))
+    // 读取 SQLite 原始持久化数据，确认 pricing / pricingByCap 等派生字段均已被剥离
+    const persisted = getSetting('app')
+    assert.ok(Array.isArray(persisted?.models) && persisted.models.length > 0)
+    for (const pm of persisted.models) {
+      assert.equal('pricing' in pm, false, `落库模型不得包含 pricing: ${pm.key}`)
+      assert.equal('pricingByCap' in pm, false, `落库模型不得包含 pricingByCap: ${pm.key}`)
+      assert.equal('providerId' in pm, false, `落库模型不得包含 providerId: ${pm.key}`)
+      assert.equal('providerLabel' in pm, false, `落库模型不得包含 providerLabel: ${pm.key}`)
+      assert.equal('providerKind' in pm, false, `落库模型不得包含 providerKind: ${pm.key}`)
+      assert.equal('isAvailable' in pm, false, `落库模型不得包含 isAvailable: ${pm.key}`)
+    }
+  }
+  pass('按渠道 4 级费率差异化、pricingByCap 多能力区分及落库自动剥离 pricing/pricingByCap 校验通过')
 
   // ---------------------------------------------------------------- 6. VLM 视觉理解显式 modelKey / model 覆盖
   const TINY_PNG =
@@ -636,6 +867,38 @@ try {
     assert.equal(defCalls[0].model, 'speech-mock-a')
   }
   pass('/api/voice-timeline 顶层 modelKey/voiceKey、单句 lines[].modelKey 覆盖与计费守卫一致性通过')
+
+  // ---------------------------------------------------------------- 9. /api/sculta/generate 显式 modelKey 覆盖与默认回落校验
+  {
+    const rAlt = await reqJson('POST', '/api/sculta/generate', {
+      modelKey: 'txt-alt',
+      engine: 'wasm',
+      messages: [{ role: 'user', content: '生成一个 1 米立方体' }],
+    })
+    assert.equal(rAlt.status, 200, `/api/sculta/generate 显式 modelKey 应返回 200，实际: ${rAlt.text}`)
+    assert.equal(rAlt.data.ok, true)
+    assert.equal(rAlt.data.modelKey, 'txt-alt')
+    assert.equal(rAlt.data.model, 'mock-text-alt')
+    assert.match(rAlt.data.explanation || '', /mock-text-alt/)
+
+    const rDef = await reqJson('POST', '/api/sculta/generate', {
+      engine: 'wasm',
+      messages: [{ role: 'user', content: '生成一个默认模型立方体' }],
+    })
+    assert.equal(rDef.status, 200, `/api/sculta/generate 默认回落应返回 200，实际: ${rDef.text}`)
+    assert.equal(rDef.data.ok, true)
+    assert.equal(rDef.data.modelKey, 'txt-default')
+    assert.equal(rDef.data.model, 'mock-text-default')
+
+    const rBad = await reqJson('POST', '/api/sculta/generate', {
+      modelKey: 'sculta-nonexistent-key',
+      engine: 'wasm',
+      messages: [{ role: 'user', content: '无效模型测试' }],
+    })
+    assert.equal(rBad.status, 400)
+    assert.equal(rBad.data.kind, 'model-key-not-found')
+  }
+  pass('/api/sculta/generate 显式 modelKey 覆盖、默认回落与非法 key 拦截通过')
 
   console.log(`\n=== verify-model-options.mjs 全部通过（${passed} 项）===`)
 } finally {

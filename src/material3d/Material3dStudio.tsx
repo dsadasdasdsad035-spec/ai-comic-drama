@@ -1,11 +1,12 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { getProject, patchProject, type DesignSheet, type ProjectAsset, type ProjectData } from '../api'
+import { getProject, patchProject, type AppSettings, type DesignSheet, type ProjectAsset, type ProjectData } from '../api'
 import { newMaterial3dScene, type Material3dScene } from './material3dTypes'
 
 const LazyMaterial3dWorkbench = lazy(() => import('./Material3dWorkbench'))
 
 type Props = {
   projectName: string
+  settings?: AppSettings | null
   designs: DesignSheet[]
   missing: Set<string>
   onScenesCountChange?: (count: number) => void
@@ -19,7 +20,7 @@ function formatUpdated(iso: string | undefined): string {
   return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
-export default function Material3dStudio({ projectName, designs, missing, onScenesCountChange, toast }: Props) {
+export default function Material3dStudio({ projectName, settings = null, designs, missing, onScenesCountChange, toast }: Props) {
   const [scenes, setScenes] = useState<Material3dScene[]>([])
   const [assets, setAssets] = useState<ProjectAsset[]>([])
   const [ready, setReady] = useState(false)
@@ -115,6 +116,7 @@ export default function Material3dStudio({ projectName, designs, missing, onScen
         <LazyMaterial3dWorkbench
           key={openScene.id}
           projectName={projectName}
+          settings={settings}
           sceneDoc={openScene}
           designs={designs}
           assets={assets}

@@ -1,6 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import type { AppSettings } from '../api'
+import { CapModelSelect, readStoredModelKey } from '../ModelSelect'
 import type { ScultaGeometryMeta } from '../scultaSceneContext'
+
+const SCULTA_MODEL_STORAGE_KEY = 'sculta-generate-model'
 
 export type ScultaChatMessage = {
   role: 'user' | 'assistant'
@@ -27,24 +30,13 @@ type Props = {
 
 export default function Material3dScultaPanel({
   projectName,
-  settings,
+  settings = null,
   editingAsset,
   onModelReady,
   onCancelEdit,
   toast,
 }: Props) {
-  const textModels = useMemo(() => {
-    const list = Array.isArray((settings as any)?.models) ? (settings as any).models : []
-    return list
-      .filter((m: any) => m && m.enabled !== false && (m.kind === 'text' || !m.kind))
-      .map((m: any) => ({
-        key: String(m.key || m.id || m.model || ''),
-        label: String(m.label || m.name || m.model || m.key || ''),
-      }))
-      .filter((m: { key: string }) => Boolean(m.key))
-  }, [settings])
-
-  const [modelKey, setModelKey] = useState<string>('')
+  const [modelKey, setModelKey] = useState<string>(() => readStoredModelKey(SCULTA_MODEL_STORAGE_KEY))
   const [name, setName] = useState<string>(editingAsset?.name || 'Sculta 静态模型')
   const [assetId, setAssetId] = useState<string>(editingAsset?.id || '')
   const [prompt, setPrompt] = useState<string>('')
@@ -164,19 +156,17 @@ export default function Material3dScultaPanel({
         )}
       </div>
 
-      <select
+      <CapModelSelect
+        cap="text"
+        caps={['text', 'textPro']}
+        label="建模模型"
+        settings={settings}
         value={modelKey}
-        onChange={(e) => setModelKey(e.target.value)}
-        style={{ fontSize: 12, padding: '4px 6px' }}
-        title="选择生成 Sculta 代码的文本模型"
-      >
-        <option value="">默认文本模型</option>
-        {textModels.map((m: { key: string; label: string }) => (
-          <option key={m.key} value={m.key}>
-            {m.label}
-          </option>
-        ))}
-      </select>
+        onChange={setModelKey}
+        storageKey={SCULTA_MODEL_STORAGE_KEY}
+        compact
+        disabled={busy}
+      />
 
       {messages.length > 0 && (
         <div
@@ -248,7 +238,16 @@ export default function Material3dScultaPanel({
       )}
 
       {error && (
-        <div style={{ fontSize: 11, color: '#fca5a5', background: 'rgba(127,29,29,0.35)', padding: '4px 6px', borderRadius: 4 }}>
+        <div
+          style={{
+            fontSize: 11,
+            color: 'var(--danger)',
+            background: 'var(--danger-dim)',
+            border: '1px solid var(--danger)',
+            padding: '4px 6px',
+            borderRadius: 'var(--r-sm)',
+          }}
+        >
           {error}
         </div>
       )}

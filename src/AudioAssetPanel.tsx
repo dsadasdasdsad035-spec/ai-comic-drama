@@ -460,6 +460,17 @@ export default function AudioAssetPanel({
               placeholder="可直接粘贴多行 [台词与情绪指令]，或写导演说明（如：前两句压低气声，最后一句爆发）"
               data-timed-voice-director-note
             />
+            <CapModelSelect
+              cap="text"
+              caps={['text', 'textPro']}
+              label="情绪分析模型"
+              settings={settings}
+              value={pick.text || pick.textPro || ''}
+              onChange={(key) => onPick('text', key)}
+              storageKey="sb-model-cue-emotion"
+              compact
+              disabled={dirBusy || running}
+            />
             <button
               type="button"
               className="btn aud-ai-btn"

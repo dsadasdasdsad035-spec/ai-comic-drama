@@ -1,5 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Download, Mic, Plus, Trash2, Upload, Volume2 } from 'lucide-react'
+import { listVoicesCached, type AppSettings, type VoiceOption } from '../api'
+import { CapModelSelect, readStoredModelKey } from '../ModelSelect'
+
+const VOICE_LIBRARY_MODEL_STORAGE_KEY = 'sb-model-voice-library'
+
+const FALLBACK_VOICES: VoiceOption[] = [
+  { id: 'male-qn-qingse', label: '青涩青年男声' },
+  { id: 'cute_boy', label: '小朋友（童声）' },
+  { id: 'female-yujie', label: '30岁成熟女性' },
+  { id: 'female-shaonv', label: '元气少女' },
+]
 
 export type ProjectVoice = {
   id: string
@@ -12,20 +23,52 @@ export type ProjectVoice = {
 
 type Props = {
   projectName: string
+  settings?: AppSettings | null
   toast: (msg: string) => void
 }
 
-export default function VoiceLibraryTab({ projectName, toast }: Props) {
+export default function VoiceLibraryTab({ projectName, settings = null, toast }: Props) {
   const [voices, setVoices] = useState<ProjectVoice[]>([])
   const [name, setName] = useState('')
   const [prompt, setPrompt] = useState('')
   const [sampleText, setSampleText] = useState('你好，这是固定音色参考样本。')
-  const [model, setModel] = useState('speech-02-hd')
+  const [modelKey, setModelKey] = useState(() => readStoredModelKey(VOICE_LIBRARY_MODEL_STORAGE_KEY))
+  const [voiceOptions, setVoiceOptions] = useState<VoiceOption[]>(FALLBACK_VOICES)
   const [voiceId, setVoiceId] = useState('male-qn-qingse')
   const [dataUrl, setDataUrl] = useState('')
   const [generatedUrl, setGeneratedUrl] = useState('')
   const [generating, setGenerating] = useState(false)
   const [saving, setSaving] = useState(false)
+
+  const effectiveAudioKey = useMemo(
+    () => modelKey || settings?.defaults?.audio || '',
+    [modelKey, settings?.defaults?.audio],
+  )
+
+  useEffect(() => {
+    let alive = true
+    if (!effectiveAudioKey) {
+      setVoiceOptions(FALLBACK_VOICES)
+      return () => {
+        alive = false
+      }
+    }
+    listVoicesCached(effectiveAudioKey)
+      .then((res) => {
+        if (!alive) return
+        const list = Array.isArray(res.voices) && res.voices.length > 0 ? res.voices : FALLBACK_VOICES
+        setVoiceOptions(list)
+        if (!list.some((v) => v.id === voiceId)) {
+          setVoiceId(list[0].id)
+        }
+      })
+      .catch(() => {
+        if (alive) setVoiceOptions(FALLBACK_VOICES)
+      })
+    return () => {
+      alive = false
+    }
+  }, [effectiveAudioKey])
 
   const loadVoices = () => {
     if (!projectName) return
@@ -66,7 +109,7 @@ export default function VoiceLibraryTab({ projectName, toast }: Props) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           projectName,
-          model,
+          modelKey: modelKey || undefined,
           voiceId,
           prompt: prompt.trim(),
           sampleText: sampleText.trim() || '你好，这是固定音色参考样本。',
@@ -178,25 +221,25 @@ export default function VoiceLibraryTab({ projectName, toast }: Props) {
           />
         </label>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-          <label style={{ fontSize: 12, color: 'var(--muted)' }}>
-            TTS 模型
-            <select value={model} onChange={(e) => setModel(e.target.value)} style={{ width: '100%', marginTop: 4 }}>
-              <option value="speech-02-hd">MiniMax speech-02-hd</option>
-              <option value="speech-02-turbo">MiniMax speech-02-turbo</option>
-              <option value="speech-01-hd">MiniMax speech-01-hd</option>
-            </select>
-          </label>
-          <label style={{ fontSize: 12, color: 'var(--muted)' }}>
-            基础音色
-            <select value={voiceId} onChange={(e) => setVoiceId(e.target.value)} style={{ width: '100%', marginTop: 4 }}>
-              <option value="male-qn-qingse">青涩青年男声</option>
-              <option value="cute_boy">小朋友（童声）</option>
-              <option value="female-yujie">30岁成熟女性</option>
-              <option value="female-shaonv">元气少女</option>
-            </select>
-          </label>
-        </div>
+        <CapModelSelect
+          cap="voice"
+          label="TTS 模型"
+          settings={settings}
+          value={modelKey}
+          onChange={setModelKey}
+          storageKey={VOICE_LIBRARY_MODEL_STORAGE_KEY}
+        />
+
+        <label style={{ fontSize: 12, color: 'var(--muted)' }}>
+          基础音色
+          <select value={voiceId} onChange={(e) => setVoiceId(e.target.value)} style={{ width: '100%', marginTop: 4 }}>
+            {voiceOptions.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.label || v.id}
+              </option>
+            ))}
+          </select>
+        </label>
 
         <label style={{ fontSize: 12, color: 'var(--muted)' }}>
           试听台词
