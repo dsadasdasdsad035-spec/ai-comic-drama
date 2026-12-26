@@ -19,12 +19,20 @@ const CREATION_REQUIRED_MSG = '请先在平台真实生成至少 1 张图片或 
 /** 按 DatabaseSync 实例记忆已执行过幂等预置，避免管理端手动删库后同进程意外复活 */
 const seededDbs = new WeakSet()
 
+const LEGACY_COURSE_SUBTITLES = new Set([
+  '7 大核心模块：一致性规范、台词音频、多模态视频、导演运镜、剧本打磨、深度捕捉与场景三维',
+])
+
+const LEGACY_COURSE_DESCRIPTIONS = new Set([
+  '专为 AI 漫剧创作者打造的免费体系化实战课程。涵盖角色/场景/道具/音色四维一致性、台词与字幕时间轴对齐、文生图/图生视频/多模态参考全链路、导演级转场与运镜、喜剧与强钩子剧本创作、DKT/yt-dlp 下载加深度捕捉动作参考、以及场景三维导演台站位出片。完全免费报名，30 天内动手完成平台真实创作并打勾全章节即可自动领取 1 积分奖励。',
+])
+
 export const DEFAULT_ACADEMY_COURSE = {
   id: DEFAULT_ACADEMY_COURSE_ID,
   title: 'AI 漫剧创作全流程实战课',
-  subtitle: '7 大核心模块：一致性规范、台词音频、多模态视频、导演运镜、剧本打磨、深度捕捉与场景三维',
+  subtitle: '8 大核心模块：一致性规范、台词音频、多模态视频、导演运镜、剧本打磨、深度捕捉、场景三维与 Blender 白模',
   description:
-    '专为 AI 漫剧创作者打造的免费体系化实战课程。涵盖角色/场景/道具/音色四维一致性、台词与字幕时间轴对齐、文生图/图生视频/多模态参考全链路、导演级转场与运镜、喜剧与强钩子剧本创作、DKT/yt-dlp 下载加深度捕捉动作参考、以及场景三维导演台站位出片。完全免费报名，30 天内动手完成平台真实创作并打勾全章节即可自动领取 1 积分奖励。',
+    '专为 AI 漫剧创作者打造的免费体系化实战课程。涵盖角色/场景/道具/音色四维一致性、台词与字幕时间轴对齐、文生图/图生视频/多模态参考全链路、导演级转场与运镜、喜剧与强钩子剧本创作、DKT/yt-dlp 下载加深度捕捉动作参考、场景三维导演台站位出片、以及 Blender 白模动作与摄像机运镜参考出片。完全免费报名，30 天内动手完成平台真实创作并打勾全章节即可自动领取 1 积分奖励。',
   cover_url: '/academy-media/ch1-assets-consistency.png',
   reward_credits: DEFAULT_REWARD_CREDITS,
   duration_days: DEFAULT_DURATION_DAYS,
@@ -718,6 +726,149 @@ export const DEFAULT_ACADEMY_CHAPTERS = [
 > 1. **导出纯净视口去 Gizmo**：在「③ 分镜」导出机位参考图前，务必先点「取消选中」隐藏红绿蓝坐标轴，只保留干净的 3D 视口构图，避免把软件按钮或辅助线带进参考图；
 > 2. **50mm 平视单主慢推（slow dolly-in）**：5 秒建筑空间展示镜头只安排单一平稳的缓慢前推运镜，既能体现前景单椅、茶几与背景格栅墙之间的立体纵深，又能让所有家具与硬装结构 100% 稳固零漂移；
 > 3. **自然斜阳主光 + 局部暖灯辅光**：提示词里明确写出右侧落地窗投下的柔和午后斜影，并用边几台灯与落地灯的温润暖光提亮真皮拉扣和胡桃木纹细节，彻底褪去三维预览的平光塑料感。`,
+    prompt_text: '',
+    prompts: [],
+    prompt_templates: [],
+    showcase_media: [],
+    positive_example: null,
+    negative_example: null,
+    positive_examples: [],
+    negative_examples: [],
+    cases: [],
+  },
+  {
+    id: "ch-08-blender-whitebox",
+    course_id: DEFAULT_ACADEMY_COURSE_ID,
+    sort_order: 8,
+    title: "8. Blender 白模参考视频",
+    summary: "用 Blender 搭建白模动画与摄像机轨迹，精准驱动人物动作与运镜出片",
+    content_md: `> **核心目标**：当你想拍**原创新动作 + 复杂三维运镜**（如背身转身、精准举起关键道具、同步推进并 30° 弧线环绕），现实中往往找不到现成实拍参考片。用 **Blender 快速搭建 1:1 场景白模与人偶动作预演**，导出纯净 5 秒白模参考视频，再回到分镜画布结合角色/道具锚点一键生成高精漫剧成片——彻底掌握导演级的**空间、动作与镜头运动三重控制权**。
+
+## 8.1 Blender 人物白模与场景 Blockout
+
+- **为什么只搭「白模 Blockout」不做精模贴图**：给视频模型做动作与运镜参考时，AI 只需要读取**真实透视纵深、角色肢体轮廓、道具空间位置与摄影机轨迹**。精雕材质和贴图反而耗时且容易串色；用 Blender 默认基础几何体 + 哑光中性灰粘土材质，**10 分钟即可搭出工业级赛博长廊与 1.66m 关节人偶白模**。
+- **场景 Blockout 4 项必备元素**：
+  1. **真实米制地面网格（0.5m 间距）**：让镜头推进时的地面透视流速与角色站位落脚点一目了然；
+  2. **左右对称建筑肋拱与墙体**：用重复立柱、斜角横梁与侧壁凹槽确立强烈纵深透视与视差反馈；
+  3. **尽头视觉锚点门框**：在长廊远端设置标志性斜角机械门框，锁定画面中心消失点；
+  4. **比例准确的关节人偶白模（1.66m）**：以头、胸、骨盆、四肢胶囊体配深色球形关节，并在头部加简洁朝向/猫耳提示块、右手挂载扁平怀表道具，让 AI 一眼区分人偶正背面与关键道具位置。
+- **借助平台 \`expert-blender\` 专家一键搭建**：不必手工逐块建模，在平台「Bot 协作」或「创意会话」中直接向 **\`expert-blender\`** 下达真实米制尺寸与构图描述，自动通过 Blender Bridge 搭建并落盘可复用的 \`.blend\` 白模工程。
+
+![8.1 Blender 人物白模与场景 Blockout：赛博长廊网格、肋拱门框与 1.66m 关节人偶](/academy-media/ch8-1-blender-blockout.png)
+
+> **说明**：在 Blender 4.5 中以 1:1 真实米制尺寸搭建赛博长廊（宽 4.2m、高 3.4m、0.5m 地面网格、对称肋拱与尽头机械门框）与 1.66m 关节人偶白模，配猫耳与怀表轮廓锚点
+
+### 实战案例：调用 \`expert-blender\` 一键生成《赛博猫咖大劫案》长廊白模工程
+
+直接向 \`expert-blender\` 下发赛博长廊尺寸、0.5m 地面网格、尽头双层门框与 1.66m 关节人偶白模需求，1 分钟完成可驱动的 Blockout 基础舞台。
+
+\`\`\`text
+@expert-blender 请在 Blender 4.5 中按真实米制尺寸搭建《赛博猫咖大劫案》白模预演场景：
+1. 赛博长廊：沿 Y 轴长 18m、净宽 4.2m、净高 3.4m，铺设 0.5m 清晰地面网格线，两侧每隔 2.2m 设斜角肋拱立柱与装甲壁板，尽头 Y=12.6m 放置双层斜角机械门框；
+2. 人物白模：在 (0, 3.2, 0) 建立身高 1.66m 的关节人偶白模（浅灰粘土躯干 + 深灰球形关节），头部加护目镜与猫耳耳机轮廓块方便辨别正背面，右手挂载直径 11cm 的开盖怀表道具；
+3. 导出 1280×720 3/4 透视灰模确认图，确保人物贴地无穿模、空间纵深清晰可读。
+\`\`\`
+
+> **实操提示**：人偶白模务必给面部加简洁朝向指示块（如护目镜或鼻梁块），并将关节球体调深一档灰度，这样无论正面还是背身，视频模型都能准确识别四肢前后遮挡关系。
+
+## 8.2 人物骨骼动作与摄像机运镜预演
+
+- **5 秒 120 帧（24fps）三拍关键帧设计**：单镜控制在 **5 秒（120 帧）** 与平台视频生成黄金时长 1:1 对齐，用平滑贝塞尔曲线（Auto Clamped）做好起幅—发力—定格三拍节奏：
+  - **F1–F20（背身起幅与回眸蓄势）**：人物背对镜头站立，重心微倾、头部先向右侧回眸预告转身方向；
+  - **F20–F80（165° 流畅转身 + 抬手举起怀表）**：骨盆带动胸腔与头部自然转正面向镜头，同时右臂划弧稳步抬起，将发光怀表高举至右肩前方清晰留白区，左臂自然微展平衡重心；
+  - **F80–F120（举表定格与呼吸微动）**：人物站稳展示怀表，保留轻微呼吸起伏，避免最后 1 秒动作急停僵硬。
+- **摄像机中景推进 + 30° 弧线环绕轨道**：给主摄像机（38mm 中景焦段）挂载 \`Track To\` 约束锁定人物胸口目标点，从 **F1 距人物 4.25m、方位角 -18°** 平滑推进并沿贝塞尔弧线向右环绕 **30°** 至 **F120 距人物 2.45m、方位角 +12°**，确保单镜只有一种顺滑主运镜轨迹。
+- **清晰三点轮廓光（3-Point Rim Lighting）布光铁律**：
+  - **暖白主光（Key）**：右前上方 45° 打出清晰明暗交界线与地面柔影；
+  - **冷灰辅光（Fill）**：左侧低强度补光，保留暗部层次不死黑；
+  - **冷青轮廓光（Rim）**：人物后上方高能量聚光勾出头肩、手臂与怀表的锐利亮边，把白模主体与深灰长廊背景彻底剥离。
+
+![8.2 摄像机运动轨迹与关键帧预演：30° 弧线轨道、当前视锥与 120 帧时间轴](/academy-media/ch8-2-blender-camera-rig.png)
+
+> **说明**：高位导演视角检视橙色 30° 推进环绕轨道、F1/F60/F120 三处关键机位与青色当前视锥，确认人物与举起的怀表全程稳居画框黄金区域
+
+[video:8.2 Blender 真机渲染白模参考视频：5 秒 24fps 背身转身举怀表 + 30° 环绕推进](/academy-media/ch8-2-whitebox-motion.mp4)
+
+> **白模视频质检要点**：成片输出为 **1248×704、24fps、5 秒、H.264（yuv420p + faststart）** 轻量 MP4，转身节奏连贯、三点轮廓光分明、怀表高举轮廓无遮挡，可直接作为画布视频参考或关键帧母本。
+
+### 实战案例：5 秒 24fps 转身举怀表与 30° 弧线推进白模预演渲染
+
+在 Blender 4.5 EEVEE Next 下配置三点轮廓光与 120 帧平滑贝塞尔动画，28 秒即可真机渲染出纯净 5 秒白模参考视频（\`ch8-2-whitebox-motion.mp4\`）。
+
+\`\`\`text
+@expert-blender 为当前赛博长廊人偶白模写入 5 秒（120 帧 @ 24fps）动作与运镜动画并渲染：
+1. 人物关键帧：F1 背对镜头站立 → F20 微侧回眸蓄势 → F50 半转身右臂划弧上扬 → F80 完全转正面向镜头、右手高举开盖怀表至右肩前上方 → F120 稳健定格伴轻微呼吸起伏；全部曲线设为 Bezier Auto Clamped；
+2. 摄像机运镜：38mm 焦段 Track To 锁定人物胸口，F1 从 (-1.31, -0.84, 1.48) 平滑推进并向右 30° 弧线环绕至 F120 (0.51, 0.80, 1.36)；
+3. 灯光与导出：布置右前暖白主光 + 左侧弱冷辅光 + 后上高强度冷青轮廓光（Rim Light），以 1248×704 24fps 渲染输出 H.264 yuv420p + faststart 轻量 MP4。
+\`\`\`
+
+> **实操提示**：导出白模视频务必控制在 **4–8 秒、24fps、H.264 \`yuv420p\`**，并在渲染前隐藏所有视锥辅助线和轨迹曲线，只保留纯净白模画面，防止把辅助框画进最终漫剧。
+
+## 8.3 白模视频导入画布参考生成成片
+
+- **四槽位精准挂载，把白模变成漫剧大片**：回到项目分镜画布，将渲染好的 \`ch8-2-whitebox-motion.mp4\` 上传至项目素材库（自动校验 **2–30 秒** 合法时长），选中目标出片镜并配齐右侧四个槽位：
+  1. **图片槽位**：连线主角「林小橘」角色四视图（锁脸锁装）+「发光猫爪怀表」三视图（锁道具纹理）；
+  2. **视频槽位**：点击「添加视频」挂载 **\`Blender 白模参考 · 转身举怀表 30° 环绕\`**（或抽取白模起幅/落幅关键帧先精绘首尾帧再锁帧生成）；
+  3. **音频槽位（可选）**：绑定林小橘固定角色干声，或成片后搭配 **MiniMax \`speech-2.8-hd\`** 合成清晰中文台词/解说音轨；
+  4. **提示词槽位（唯一必填）**：显式分工——写明「复刻白模的背身转身、高举怀表动作与 30° 弧线推进运镜，主体替换为林小橘，背景渲染为冷蓝霓虹赛博长廊，**彻底去除白模灰模质感**」。
+- **两种高性价比出片路径自由切换**：
+  - **路径 A · 多模态视频直驱（Seedance 2.5）**：直接把白模 MP4 连进视频槽位（系统自动注入 \`omni_reference_task_type: "reference"\` 防误判编辑），一步复刻全段微动作；
+  - **路径 B · 白模关键帧锁首尾帧（Seedance 1.0 Pro Fast，低成本首选）**：先用 Seedream 5.0 Pro 参考白模 F1 起幅与 F95 落幅生成对齐首尾帧，再调用 **\`seedance-1-0-pro-fast\`** 首尾帧锁定生成 5 秒 720p 成片，成本低、速度快且首尾构图与白模 100% 严丝合缝。
+
+![8.3 白模参考视频导入画布实操：视频槽位挂载 ch8-2-whitebox-motion.mp4 与四槽位提示词配置](/academy-media/ch8-3-canvas-ref-setup.png)
+
+> **画布配置说明**：左侧画布中 Blender 白模参考视频素材卡通过「参考」连线直连 S03 出片镜，右侧检查器清晰呈现图片（角色+场景+怀表）、视频（Blender 白模参考）、音频（林小橘音色）与 153 字分工提示词。
+
+### 实战案例：《赛博猫咖大劫案》林小橘白模转身举怀表 → 最终漫剧成片
+
+以 \`ch8-2-whitebox-motion.mp4\` 白模动作与起落幅构图为参考，结合林小橘四视图与发光猫爪怀表三视图，真实调用平台低成本稳定模型 **Seedance 1.0 Pro Fast**（5s · 720p · 16:9）生成最终漫剧成片，并合入 **MiniMax \`speech-2.8-hd\`** 中文解说音轨。
+
+[video:8.3 白模参考生成最终漫剧成片：林小橘赛博长廊转身举起发光猫爪怀表（带语音解说）](/academy-media/ch8-3-whitebox-to-final.mp4)
+
+**该成片真实使用的生成提示词（Seedance 1.0 Pro Fast · 5s · 720p · 16:9，一键可复制）**：
+
+\`\`\`text
+严格延续《赛博猫咖大劫案》林小橘外观与赛博长廊纵深空间，复刻白模转身举表动作与运镜节奏：起幅背身站立的明黄冲锋衣猫耳少女林小橘流畅转身面向镜头，同时右手划弧抬起高举掌心发光古铜猫爪怀表，表盘绽放清透青蓝全息猫爪微光；摄影机同步执行平滑中景前推并向右完成 30 度弧线环绕落幅，冲锋衣下摆与橘棕短发随转身惯性自然摆动，长廊冷蓝霓虹立柱与尽头门框形成清晰空间视差，三点轮廓光锐利稳定，彻底无白模灰模残留，动作连贯流畅零穿模，24fps 电影级二次元动画质感
+\`\`\`
+
+> **实操提示**：无论走视频直驱还是白模关键帧锁首尾帧，提示词里务必写清「**彻底无白模灰模残留**」以及布料/发丝的次级物理动态（冲锋衣下摆与短发随转身摆动），成片才能彻底告别塑料灰模感。
+
+## 8.4 实拍避坑与选型指南
+
+- **白模参考最容易翻车的 4 个坑**：
+  1. **纯环境平光、无轮廓光**：整幅画面灰蒙蒙糊成一片，AI 分不清人物四肢前后层次与背景墙边界，极易把白模人物误认成灰雾或柱子；
+  2. **广角拉太远、人物占比过小（< 25%）**：小人偶在 720p 画面里只有几十像素高，手部举表与转头细节全部丢失，生成时极易手部融化或动作漂移；
+  3. **忘记隐藏 Blender 辅助线/视锥/坐标轴**：把橙色轨迹线或红绿蓝 Gizmo 一起渲染进 MP4，会被视频模型当成激光束或悬浮道具画进成片；
+  4. **单镜动作塞太多或时长超限**：5 秒里同时安排「跑步 + 翻跟头 + 转身 + 掏道具 + 切景」，导致动态模糊严重；单镜坚持 **1 个核心动作 + 1 条主运镜**，时长保持 **4–8 秒**。
+
+![8.4 白模渲染避坑对比：左侧清晰三点轮廓光与合理人物占比 vs 右侧无光扁平过小反例](/academy-media/ch8-4-whitebox-pitfall.png)
+
+> **对照说明**：左侧三点轮廓光与 55%–65% 人物画面占比让模型精准读取每处关节和怀表朝向；右侧纯平光无阴影且人物仅占 18%，极易引发动作丢失与穿模。
+
+- **选型对照：第 6 章「深度捕捉」 vs 第 8 章「Blender 白模」怎么选？**
+
+| 对比维度 | 第 6 章 · 深度捕捉（Depth Anything V2） | 第 8 章 · Blender 白模参考视频 |
+| --- | --- | --- |
+| **最佳适用场景** | 已有现成真人武术/舞蹈/街拍动作原片，想快速复刻复杂人体韵律 | **无现成原片**的原创剧情调度、精准道具交互、自定义 3D 环绕/穿行运镜 |
+| **动作与运镜可控性** | 受限于原视频机位与节奏，无法临时改焦段或增删道具 | **100% 导演可控**：任意修改转身角度、焦段、30°/90° 环绕轨迹与构图占比 |
+| **空间透视与穿帮控制** | 依赖原片场景结构，换全新空间偶发透视不贴合 | 1:1 真实米制硬装与地面网格，长廊/室内多镜头空间拓扑严丝合缝 |
+| **前期制作耗时** | 极快（粘贴链接下载 + 1 分钟深度提取） | 约 5–10 分钟（配合 \`expert-blender\` 对话生成可复用模板更快） |
+| **核心防翻车口诀** | 选 2–30s 一镜到底原片、无快切无遮挡 | 必打三点轮廓光、人物占高 50%–65%、渲染前隐藏所有辅助线 |
+
+### 实战案例：开拍前 30 秒白模质检清单与选型决策模板
+
+在将白模视频拖入画布消耗视频生成积分前，先对照以下质检清单跑一遍预检，能把废片率直接压低 80%。
+
+\`\`\`text
+【白模出片前 5 项必检清单】
+1. 光影对比：已开启暖白主光 + 弱辅光 + 高亮冷青轮廓光（Rim Light），人物与背景明暗分离清晰；
+2. 主体占比：中景/近景人物占画面高度 50%–65%，关键道具（怀表/武器）轮廓无躯干遮挡；
+3. 画面纯净：已关闭网格坐标 Gizmo、摄像机视锥框与运动轨迹线，无 UI 弹窗遮挡；
+4. 节奏时长：24fps、时长严格落在 4–8 秒（合规区间 2–30 秒），单镜仅含 1 个核心动作 + 1 条主运镜；
+5. 选型复核：有现成真人动作片优先走第 6 章深度捕捉；原创复杂运镜与精准空间走位坚决走第 8 章 Blender 白模。
+\`\`\`
+
+> **实操提示**：同一套赛博长廊或室内 \`.blend\` 白模工程可以反复复用——只需移动人物站位和摄像机书签，1 分钟就能批量渲染整场戏的 5–8 个连续分镜白模，效率远超逐镜抽卡。`,
     prompt_text: '',
     prompts: [],
     prompt_templates: [],
@@ -4483,14 +4634,17 @@ function isUneditedLegacyChapterSummary(row, defaultChapter) {
 }
 
 /**
- * 存量默认 7 大章节幂等升级：
+ * 存量默认 8 大章节幂等升级与新增章节自动补齐：
  * 1) 标题与一句话描述升级：若 title / summary 仍为未手工编辑过的历史默认长文案，自动幂等升级为精简标题与描述；
- * 2) 单源 Markdown 化升级：检测未手工编辑过的旧版默认章节（v1/v2/v3/v4/v5，即使用旧版 content_md 或旧独立 JSON 字段），
+ * 2) 单源 Markdown 化升级：检测未手工编辑过的旧版默认章节（v1–v10，即使用旧版 content_md 或旧独立 JSON 字段），
  *    自动幂等升级为最新单源富媒体 Markdown 正文，并同步清空旧独立 JSON 字段与 prompt_text，避免阅读页重复渲染；
- * 3) 管理员手工编辑过的标题、描述、正文或任意 JSON 块绝不被覆盖，且重复调用严格幂等（0 条更新）。
+ * 3) 存量 7 章主课程自动补齐第 8 章：若默认主课程已包含既有 7 章核心骨架（ch-01 与 ch-07 均存在）但缺少新增默认章节
+ *    （如 ch-08-blender-whitebox），自动幂等插入补齐，并同步更新未手工编辑的旧版课程副标题/简介；
+ * 4) 管理员手工编辑过的课程文案、章节标题、描述、正文或任意 JSON 块绝不被覆盖，且重复调用严格幂等（0 条更新）。
  */
 export function upgradeLegacyDefaultChapters(d = getBillingDb()) {
   const upgradedIds = []
+  const insertedIds = []
   runInDbTxn(d, (tx) => {
     const sel = tx.prepare(
       `SELECT id, course_id, sort_order, title, summary, content_md,
@@ -4502,26 +4656,83 @@ export function upgradeLegacyDefaultChapters(d = getBillingDb()) {
     )
     const ts = nowIso()
 
-    // 若默认主课程封面仍为空且标题未人工修改，幂等补齐默认封面图
+    // 若默认主课程封面仍为空或副标题/简介仍为旧版 7 模块默认文案且标题未人工修改，幂等更新
     const courseRow = tx
-      .prepare('SELECT id, title, cover_url FROM academy_courses WHERE id = ?')
+      .prepare('SELECT id, title, subtitle, description, cover_url FROM academy_courses WHERE id = ?')
       .get(DEFAULT_ACADEMY_COURSE_ID)
-    if (
-      courseRow &&
-      !String(courseRow.cover_url || '').trim() &&
-      String(courseRow.title || '').trim() === DEFAULT_ACADEMY_COURSE.title &&
-      DEFAULT_ACADEMY_COURSE.cover_url
-    ) {
-      tx.prepare('UPDATE academy_courses SET cover_url = ?, updated_at = ? WHERE id = ?').run(
-        DEFAULT_ACADEMY_COURSE.cover_url,
-        ts,
-        DEFAULT_ACADEMY_COURSE_ID,
-      )
+    if (courseRow && String(courseRow.title || '').trim() === DEFAULT_ACADEMY_COURSE.title) {
+      const cSets = []
+      const cParams = []
+      if (!String(courseRow.cover_url || '').trim() && DEFAULT_ACADEMY_COURSE.cover_url) {
+        cSets.push('cover_url = ?')
+        cParams.push(DEFAULT_ACADEMY_COURSE.cover_url)
+      }
+      if (LEGACY_COURSE_SUBTITLES.has(String(courseRow.subtitle || '').trim())) {
+        cSets.push('subtitle = ?')
+        cParams.push(DEFAULT_ACADEMY_COURSE.subtitle)
+      }
+      if (LEGACY_COURSE_DESCRIPTIONS.has(String(courseRow.description || '').trim())) {
+        cSets.push('description = ?')
+        cParams.push(DEFAULT_ACADEMY_COURSE.description)
+      }
+      if (cSets.length > 0) {
+        cSets.push('updated_at = ?')
+        cParams.push(ts, DEFAULT_ACADEMY_COURSE_ID)
+        tx.prepare(`UPDATE academy_courses SET ${cSets.join(', ')} WHERE id = ?`).run(...cParams)
+      }
     }
+
+    // 检查默认主课程是否具备存量 7 章核心骨架（同时含 ch-01 与 ch-07），用于幂等补齐新增的第 8 章（避免误伤单章测试夹具）
+    const hasCoreSevenSkeleton = Boolean(
+      courseRow &&
+        sel.get('ch-01-visual-consistency') &&
+        sel.get('ch-07-scene-3d-director'),
+    )
+    const insertCh = tx.prepare(
+      `INSERT OR IGNORE INTO academy_chapters
+       (id, course_id, sort_order, title, summary, content_md, prompt_text, prompts_json,
+        media_json, showcase_media_json, good_example_json, bad_example_json,
+        positive_examples_json, negative_examples_json, cases_json, published, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+    )
 
     for (const ch of DEFAULT_ACADEMY_CHAPTERS) {
       const existing = sel.get(ch.id)
-      if (!existing) continue
+      if (!existing) {
+        if (hasCoreSevenSkeleton && ch.sort_order >= 8) {
+          const promptsArr = ch.prompt_templates || ch.prompts || []
+          const promptsJson = JSON.stringify(promptsArr)
+          const mediaJson = JSON.stringify(ch.showcase_media || [])
+          const posArr = ch.positive_examples || []
+          const negArr = ch.negative_examples || []
+          const goodObj = normalizeExampleOrNull(ch.positive_example ?? posArr[0] ?? null, null)
+          const badObj = normalizeExampleOrNull(ch.negative_example ?? negArr[0] ?? null, null)
+          const casesJson = JSON.stringify(ch.cases || [])
+          const info = insertCh.run(
+            ch.id,
+            ch.course_id,
+            ch.sort_order,
+            ch.title,
+            ch.summary,
+            ch.content_md,
+            String(ch.prompt_text || ''),
+            promptsJson,
+            mediaJson,
+            mediaJson,
+            JSON.stringify(goodObj),
+            JSON.stringify(badObj),
+            JSON.stringify(posArr),
+            JSON.stringify(negArr),
+            casesJson,
+            ts,
+            ts,
+          )
+          if (info.changes === 1) {
+            insertedIds.push(ch.id)
+          }
+        }
+        continue
+      }
       const needsTitle = isUneditedLegacyChapterTitle(existing, ch)
       const needsSummary = isUneditedLegacyChapterSummary(existing, ch)
       const needsSingleSource = isUneditedLegacySingleSourceTarget(existing, ch)
@@ -4569,17 +4780,22 @@ export function upgradeLegacyDefaultChapters(d = getBillingDb()) {
       upgradedIds.push(ch.id)
     }
   })
-  return { upgradedCount: upgradedIds.length, upgradedIds }
+  return {
+    upgradedCount: upgradedIds.length,
+    upgradedIds,
+    insertedCount: insertedIds.length,
+    insertedIds,
+  }
 }
 
-/** 幂等预置默认主课程与 7 大核心章节，并对存量未人工改动的旧版默认章节自动升级为单源 Markdown */
+/** 幂等预置默认主课程与 8 大核心章节，并对存量未人工改动的旧版默认章节自动升级与补齐新增章节 */
 export function ensureAcademySeeded(d = getBillingDb()) {
   if (seededDbs.has(d)) return false
   const row = d.prepare('SELECT COUNT(*) AS cnt FROM academy_courses').get()
   if (Number(row?.cnt || 0) > 0) {
-    const { upgradedCount } = upgradeLegacyDefaultChapters(d)
+    const { upgradedCount, insertedCount } = upgradeLegacyDefaultChapters(d)
     seededDbs.add(d)
-    return upgradedCount > 0
+    return upgradedCount > 0 || insertedCount > 0
   }
   runInDbTxn(d, (tx) => {
     const again = tx.prepare('SELECT COUNT(*) AS cnt FROM academy_courses').get()
