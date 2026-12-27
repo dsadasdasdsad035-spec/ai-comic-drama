@@ -1,11 +1,4 @@
 import type { ShotData } from './types'
-import {
-  CAMERA_LEXICON_ATTRIBUTION,
-  getCameraLexiconEntry,
-  listCameraLexicon,
-  resolveShotLexiconRef,
-} from './cameraLexicon'
-import { importCameraLexiconPreset } from './api'
 import { CANDIDATE_COUNTS, effectiveSeconds, MOVES, RATIOS, SHOT_SIZES } from './types'
 import { hasNeighborReference } from './shotReferences'
 import { imageCost, money, videoCost, type Pricing } from './pricing'
@@ -618,46 +611,25 @@ function ImageSlot({
 }
 
 /**
- * 视频槽位：连线视频素材 + 镜头语言库运镜参照 + 素材选择器。
+ * 视频槽位：连线视频素材 + 素材选择器。
  *
  * 首期只提交第一条，其余在槽位内列出被忽略原因。
  */
 function VideoSlot({
   request,
-  data,
-  onPatch,
   projectName,
   onAddAsset,
 }: {
   request: ShotVideoRequest | null
-  data: ShotData
-  onPatch: (p: Partial<ShotData>) => void
   projectName: string
   onAddAsset: (kind: 'image' | 'video' | 'audio', url: string, title: string) => void
 }) {
   const [pickerOpen, setPickerOpen] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const lexicon = useMemo(() => resolveShotLexiconRef(data), [data])
-  const options = useMemo(() => listCameraLexicon({ limit: 132 }), [])
-
-  const bindLexicon = async (key: string) => {
-    if (!key) {
-      onPatch({ lexiconRefKey: undefined, lexiconRefUrl: undefined, motionLexiconAsRef: false })
-      return
-    }
-    setBusy(true)
-    try {
-      const r = await importCameraLexiconPreset(projectName, key)
-      onPatch({ lexiconRefKey: key, lexiconRefUrl: r.url, motionLexiconAsRef: true })
-    } finally {
-      setBusy(false)
-    }
-  }
 
   const video = request?.video ?? null
   return (
     <section className="si-slot" data-slot="video">
-      <SlotHead label="视频" count={video ? 1 : 0} hint="连线素材 / 运镜参照 / 素材库" />
+      <SlotHead label="视频" count={video ? 1 : 0} hint="连线素材 / 素材库" />
       {video ? (
         <ul className="si-slot-list">
           <li>
@@ -670,7 +642,7 @@ function VideoSlot({
           </li>
         </ul>
       ) : (
-        <p className="refx-empty">还没有视频参考。连线视频素材、选一条运镜参照，或从素材库添加。</p>
+        <p className="refx-empty">还没有视频参考。连线视频素材，或从素材库添加。</p>
       )}
       {request?.omittedVideos.length ? (
         <p className="gen-note">
@@ -686,31 +658,6 @@ function VideoSlot({
           添加视频
         </button>
       </div>
-      <label className="field si-slot-lexicon">
-        <span>运镜参照</span>
-        <select
-          value={data.lexiconRefKey || lexicon?.key || ''}
-          disabled={busy}
-          onChange={(e) => void bindLexicon(e.target.value)}
-        >
-          <option value="">默认（随景别/运镜）</option>
-          {options.map((e) => (
-            <option key={e.key} value={e.key}>
-              {e.cn} · {e.en}
-            </option>
-          ))}
-        </select>
-        {data.lexiconRefKey || lexicon ? (
-          <label className="chk">
-            <input
-              type="checkbox"
-              checked={Boolean(data.motionLexiconAsRef)}
-              onChange={(e) => onPatch({ motionLexiconAsRef: e.target.checked })}
-            />
-            作为运镜 reference_video
-          </label>
-        ) : null}
-      </label>
       {pickerOpen ? (
         <MediaPicker
           projectName={projectName}
@@ -882,95 +829,6 @@ type Props = {
   /** 当前集可见分镜节点（字幕/音频引用分镜文案） */
   shotNodes?: ShotNodeType[]
   canvasNodes?: { id: string; data: unknown }[]
-}
-
-function ShotLexiconRefBlock({
-  data,
-  projectName,
-  onPatch,
-  onAddAssetCard,
-}: {
-  data: ShotData
-  projectName: string
-  onPatch: (p: Partial<ShotData>) => void
-  onAddAssetCard?: (input: { title: string; kind: string; url: string }) => void
-}) {
-  const ref = useMemo(() => resolveShotLexiconRef(data), [data])
-  const previewUrl = data.lexiconRefUrl || ref?.url || ''
-  const [busy, setBusy] = useState(false)
-  const options = useMemo(() => listCameraLexicon({ limit: 132 }), [])
-
-  const bindKey = async (key: string) => {
-    if (!key) {
-      onPatch({ lexiconRefKey: undefined, lexiconRefUrl: undefined, motionLexiconAsRef: false })
-      return
-    }
-    setBusy(true)
-    try {
-      const r = await importCameraLexiconPreset(projectName, key)
-      onPatch({ lexiconRefKey: key, lexiconRefUrl: r.url, motionLexiconAsRef: true })
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const publish = async () => {
-    const key = data.lexiconRefKey || ref?.key
-    if (!key || !onAddAssetCard) return
-    setBusy(true)
-    try {
-      const r = await importCameraLexiconPreset(projectName, key)
-      onPatch({ lexiconRefUrl: r.url })
-      onAddAssetCard({ title: r.title, kind: 'video', url: r.url })
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return null
-  /* removed camera lexicon UI:
-  return (
-    <div className="field si-lexicon" data-shot-lexicon>
-      <span>
-        运镜参照
-        <i className="hint-inline" title={`内置白膜库 · ${CAMERA_LEXICON_ATTRIBUTION}`}>
-          镜头语言库
-        </i>
-      </span>
-      <select
-        value={data.lexiconRefKey || ref?.key || ''}
-        disabled={busy}
-        onChange={(e) => void bindKey(e.target.value)}
-      >
-        <option value="">默认（随景别/运镜）</option>
-        {options.map((e) => (
-          <option key={e.key} value={e.key}>
-            {e.cn} · {e.en}
-          </option>
-        ))}
-      </select>
-      {previewUrl ? (
-        <video className="si-lexicon-vid" src={previewUrl} muted loop playsInline controls preload="metadata" />
-      ) : null}
-      <label className="chk">
-        <input
-          type="checkbox"
-          checked={Boolean(data.motionLexiconAsRef)}
-          onChange={(e) => onPatch({ motionLexiconAsRef: e.target.checked })}
-        />
-        作为运镜 reference_video（不占画布连线）
-      </label>
-      {onAddAssetCard && (
-        <button type="button" className="btn-ghost" disabled={busy || !(data.lexiconRefKey || ref?.key)} onClick={() => void publish()}>
-          发布参照到画布
-        </button>
-      )}
-      {data.lexiconRefKey && (
-        <span className="muted">{getCameraLexiconEntry(data.lexiconRefKey)?.en ?? data.lexiconRefKey}</span>
-      )}
-    </div>
-  )
-  */
 }
 
 function AudioVoiceRefSelect({
@@ -1475,8 +1333,6 @@ function InspectorBody({
         />
         <VideoSlot
           request={videoRequest}
-          data={d}
-          onPatch={set}
           projectName={projectName}
           onAddAsset={addAssetFromSlot}
         />

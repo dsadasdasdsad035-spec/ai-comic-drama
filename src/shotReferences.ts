@@ -3,7 +3,6 @@ import { assetMediaType } from './mediaPick'
 import { selectExpressionReference } from './expressionSheet'
 import { PERFORMANCE_EMOTION_LABELS, type ShotData } from './types'
 import type { ShotNodeType } from './data'
-import { resolveMotionLexiconVideoRef } from './cameraLexicon'
 import { effectiveProdKind } from './shotProdKind'
 
 export const SHOT_PREV = 'shot-prev'
@@ -342,22 +341,6 @@ export function collectVideoReferences(input: {
   const refs: ResolvedVideoReference[] = []
   const missing: MissingShotReference[] = []
   const seen = new Set<string>()
-
-  const lexiconVideo = resolveMotionLexiconVideoRef(data)
-  if (lexiconVideo) {
-    const { url, label, key } = lexiconVideo
-    if (missingMedia.has(url)) {
-      addMissing(missing, 'lexicon-motion-ref', label, '运镜库视频文件缺失，请重新选择条目或导入项目副本')
-    } else if (!seen.has(url)) {
-      seen.add(url)
-      refs.push({
-        token: 'lexicon-motion-ref',
-        url,
-        label,
-        ...(key ? { title: key } : {}),
-      })
-    }
-  }
 
   for (const rid of refIds) {
     if (!rid.startsWith('asset-')) continue

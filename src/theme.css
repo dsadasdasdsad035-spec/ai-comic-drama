@@ -3184,17 +3184,6 @@ body.si-resizing {
   }
 }
 
-.si-lexicon-vid {
-  width: 100%;
-  max-height: 220px;
-  border-radius: 8px;
-  background: #000;
-}
-
-.si-lexicon {
-  margin-top: 8px;
-}
-
 .asset-tabs-hint {
   margin-left: auto;
   color: var(--muted);
@@ -23534,10 +23523,6 @@ button.crumb:hover {
 .si-slot-manual {
   width: 100%;
   margin-top: 6px;
-}
-
-.si-slot-lexicon {
-  margin-top: 8px;
 }
 
 .vp-slot-head {

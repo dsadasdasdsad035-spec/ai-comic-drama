@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   ArrowRight,
   ArrowUpRight,
-  BookOpen,
   Bot,
   Box,
+  Check,
   Clapperboard,
   FilePlus2,
   Film,
@@ -13,6 +13,7 @@ import {
   Layers,
   Library,
   Mic,
+  Play,
   Users,
   type LucideIcon,
 } from 'lucide-react'
@@ -70,60 +71,53 @@ type AcademyLink = {
   id: string
   tag: string
   title: string
-  desc: string
-  chipLabel: string
   hash: string
 }
 
 const ACADEMY_CATALOG: Record<string, AcademyLink> = {
   scriptKb: {
     id: 'scriptKb',
-    tag: '推荐 · 第 5 章 5.4',
+    tag: '5.4 节',
     title: '知识库托管剧本（MD 上传、动态修改与大模型检索）',
-    desc: '把剧本大纲、人物小传与分集台本托管到知识库，驱动拆镜与改稿零幻觉。',
-    chipLabel: '5.4 知识库剧本',
     hash: academyChapterHash('ch-05-scriptwriting', '5.4'),
   },
   visualConsistency: {
     id: 'visualConsistency',
-    tag: '推荐 · 第 1 章',
-    title: '视觉一致性：角色四视图、面部真实感微调与场景道具锁死',
-    desc: '建立统一角色设定卡与外观锚点，避免跨镜变脸、换装与画风漂移。',
-    chipLabel: '第 1 章 视觉一致性',
+    tag: '第 1 章',
+    title: '视觉一致性：角色四视图、面部微调与场景锁死',
     hash: academyChapterHash('ch-01-visual-consistency'),
   },
   dialogueAudio: {
     id: 'dialogueAudio',
-    tag: '推荐 · 第 2 章',
+    tag: '第 2 章',
     title: '配音与字幕：角色音色母本绑定与时间轴对齐',
-    desc: '掌握 5 秒黄金台词字数配比、情绪曲线与批量配音口型同步。',
-    chipLabel: '第 2 章 配音字幕',
     hash: academyChapterHash('ch-02-dialogue-audio'),
   },
   videoPipeline: {
     id: 'videoPipeline',
-    tag: '推荐 · 第 3 章',
+    tag: '第 3 章',
     title: '视频生成流水线：首尾帧锁定与四槽位多模态出片',
-    desc: '区分文生图、图生视频与多模态参考链路，兼顾画面稳定与积分成本。',
-    chipLabel: '第 3 章 视频出片',
     hash: academyChapterHash('ch-03-video-pipeline'),
   },
   directorCamera: {
     id: 'directorCamera',
-    tag: '推荐 · 第 4 章',
+    tag: '第 4 章',
     title: '运镜与转场：景别阶梯、动势转场与成片节奏精修',
-    desc: '把静帧升级为影视段落，打磨情绪节拍与高燃衔接转场。',
-    chipLabel: '第 4 章 运镜转场',
     hash: academyChapterHash('ch-04-director-camera'),
   },
   botsOrchestration: {
     id: 'botsOrchestration',
-    tag: '推荐 · 第 9 章',
+    tag: '第 9 章',
     title: '多智能体协作（Bots）：@Bot 群聊流水线与自动化编排',
-    desc: '在工坊群用 @Bot 分工写剧本、洗台词、跑预演并自动复检。',
-    chipLabel: '第 9 章 Bots 协作',
     hash: academyChapterHash('ch-09-bots-orchestration'),
   },
+}
+
+function formatDuration(totalSeconds: number): string {
+  const s = Math.max(0, Math.round(totalSeconds))
+  const m = Math.floor(s / 60)
+  const rem = s % 60
+  return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`
 }
 
 function formatUpdatedAt(value?: string): string {
@@ -139,11 +133,11 @@ function formatUpdatedAt(value?: string): string {
 }
 
 /**
- * 项目概览页（4 层创作指挥台）：
- * 1. 顶部 Hero 指挥台（实时进度摘要 + 双色进度条 + 唯一主 CTA）
- * 2. 6 张可点击核心资产与进度指标卡
- * 3. 标准化 6 步漫剧制作工作流导航（3×2）
- * 4. 底部双栏：分集进度列表 + 智能「下一步」与学院实战速查卡
+ * 项目概览页（AI 影视创作指挥台）：
+ * 1. 顶部 Hero 指挥台（状态徽标、24px 标题、等宽元数据、高对比主次 CTA、6px 双层进度条）
+ * 2. 6 张核心资产进度卡（24px 等宽数字张力、缺项轻提示、hover 上浮显露 ↗）
+ * 3. 标准化 6 步漫剧制作工作流（3×2，无重框文字链、active 步高亮引导）
+ * 4. 底部双栏（1.35fr 扁平分集进度列表 + 1fr 智能下一步与学院实战速查）
  */
 export default function OverviewPage({
   project,
@@ -221,6 +215,8 @@ export default function OverviewPage({
     const totalShots = shots.length
     const keyframePct = totalShots > 0 ? Math.round((keyframeDone / totalShots) * 100) : 0
     const videoPct = totalShots > 0 ? Math.round((videoDone / totalShots) * 100) : 0
+    const overallPct =
+      totalShots > 0 ? Math.round(((keyframeDone + videoDone) / (totalShots * 2)) * 100) : 0
     return {
       episodes: Math.max(eps.size, episodes.length),
       shots: totalShots,
@@ -229,6 +225,7 @@ export default function OverviewPage({
       videoDone,
       keyframePct,
       videoPct,
+      overallPct,
       audioConfigured,
       motionRefConfigured,
     }
@@ -261,6 +258,8 @@ export default function OverviewPage({
       const agg = map.get(no) ?? { shots: 0, keyframeDone: 0, videoDone: 0, seconds: 0 }
       const kfPct = agg.shots > 0 ? Math.round((agg.keyframeDone / agg.shots) * 100) : 0
       const vidPct = agg.shots > 0 ? Math.round((agg.videoDone / agg.shots) * 100) : 0
+      const pct =
+        agg.shots > 0 ? Math.round(((agg.keyframeDone + agg.videoDone) / (agg.shots * 2)) * 100) : 0
       return {
         no,
         title: meta?.title || '',
@@ -270,6 +269,7 @@ export default function OverviewPage({
         videoDone: agg.videoDone,
         kfPct,
         vidPct,
+        pct,
       }
     })
   }, [shots, episodes])
@@ -292,6 +292,12 @@ export default function OverviewPage({
     }
   }, [continueEpisodeNo, onOpenEpisode, onNavigate])
 
+  const projectStatus = useMemo(() => {
+    if (stats.shots === 0) return { label: '未开始', tone: 'idle' as const }
+    if (stats.videoDone === stats.shots) return { label: '已就绪', tone: 'ok' as const }
+    return { label: '进行中', tone: 'active' as const }
+  }, [stats.shots, stats.videoDone])
+
   const workflowSteps: WorkflowStep[] = useMemo(
     () => [
       {
@@ -308,14 +314,9 @@ export default function OverviewPage({
         num: '02',
         title: '角色与视觉资产',
         desc: '生成角色四视图、面部真实感微调、场景全景图与道具三视图',
-        entryLabel: '进入角色板',
+        entryLabel: '进入角色库',
         icon: Users,
-        status:
-          charactersCount > 0
-            ? 'done'
-            : stats.shots > 0
-              ? 'warn'
-              : 'idle',
+        status: charactersCount > 0 ? 'done' : stats.shots > 0 ? 'warn' : 'idle',
         statusText: charactersCount > 0 ? `${charactersCount} 个角色` : '待建卡',
         run: () => openMaterial('character'),
       },
@@ -341,8 +342,7 @@ export default function OverviewPage({
             : stats.shots > 0
               ? 'active'
               : 'idle',
-        statusText:
-          stats.shots > 0 ? `成片 ${stats.videoPct}%` : '待拆镜',
+        statusText: stats.shots > 0 ? `成片 ${stats.videoPct}%` : '待拆镜',
         run: openBoard,
       },
       {
@@ -374,7 +374,7 @@ export default function OverviewPage({
       if (kbStats.docs === 0) {
         return {
           title: '上传剧本或导入分镜表',
-          detail: '项目还没有镜头与知识库文档。先上传剧本至知识库供大模型检索，或直接导入分镜表开拍。',
+          detail: '当前尚无分镜与知识库文档，建议先托管剧本供大模型检索，或直接导入分镜开拍。',
           label: '导入分镜表',
           run: onIntake,
           secondaryLabel: '去知识库上传',
@@ -383,7 +383,7 @@ export default function OverviewPage({
       }
       return {
         title: '导入分镜表或拆解镜头',
-        detail: `知识库已托管 ${kbStats.docs} 篇文档，可直接导入分镜表，或前往 Bots 工坊基于知识库自动拆镜。`,
+        detail: `知识库已托管 ${kbStats.docs} 篇文档，可直接导入分镜表或前往 Bots 工坊自动拆镜。`,
         label: '导入分镜表',
         run: onIntake,
         secondaryLabel: '去 Bots 拆镜',
@@ -393,23 +393,23 @@ export default function OverviewPage({
     if (charactersCount === 0) {
       return {
         title: '补齐角色与视觉资产',
-        detail: '角色卡决定首帧提示词里的外观锚点与跨镜一致性，先去角色板完成建卡与面部微调。',
-        label: '去角色板建卡',
+        detail: '角色卡决定首帧提示词的外观锚点与跨镜一致性，建议先完成建卡与面部微调。',
+        label: '去角色库建卡',
         run: () => openMaterial('character'),
       }
     }
     if (missingKeyframe > 0) {
       return {
-        title: `还有 ${missingKeyframe} 镜没有首帧`,
-        detail: '在分镜画布按集批量出首帧，锁定构图与人物造型后再进入视频生成。',
+        title: `还有 ${missingKeyframe} 镜待出首帧`,
+        detail: '在分镜画布按集批量生成首帧，锁定构图与人物造型后再推进成片。',
         label: '去画布出首帧',
         run: openBoard,
       }
     }
     if (missingAnchor > 0) {
       return {
-        title: `还有 ${missingAnchor} 镜的首帧提示词缺锚点`,
-        detail: '画布工具条上的「补齐锚点」可以一次性修复当前集的角色外观描述。',
+        title: `还有 ${missingAnchor} 镜首帧提示词缺锚点`,
+        detail: '使用画布工具条「补齐锚点」一次性修复当前集的角色外观描述。',
         label: '去画布补齐锚点',
         run: openBoard,
       }
@@ -424,7 +424,7 @@ export default function OverviewPage({
       }
     }
     return {
-      title: '画面与成片齐了，可以预览交付',
+      title: '画面与成片已就绪，可预览交付',
       detail: `全部 ${stats.shots} 镜已完成首帧与成片，前往画布审片或导出交付。`,
       label: '打开画布预览',
       run: openBoard,
@@ -442,7 +442,7 @@ export default function OverviewPage({
     openBoard,
   ])
 
-  const academyAdvice = useMemo(() => {
+  const academyList = useMemo(() => {
     let primary: AcademyLink
     if (stats.shots === 0) {
       primary = ACADEMY_CATALOG.scriptKb
@@ -461,86 +461,101 @@ export default function OverviewPage({
       ACADEMY_CATALOG.dialogueAudio,
       ACADEMY_CATALOG.botsOrchestration,
     ]
-    const chips = secondaryOrder.filter((item) => item.id !== primary.id).slice(0, 4)
-    return { primary, chips }
+    const rest = secondaryOrder.filter((item) => item.id !== primary.id).slice(0, 2)
+    return [primary, ...rest]
   }, [stats.shots, stats.videoDone, charactersCount, missingKeyframe, missingAnchor])
 
   const keyframeWarn = missingKeyframe > 0 || missingAnchor > 0
+  const keyframeOk = stats.shots > 0 && !keyframeWarn
+  const videoOk = stats.shots > 0 && stats.videoDone === stats.shots
   const characterWarn = stats.shots > 0 && charactersCount === 0
+  const characterOk = charactersCount > 0
+
+  const primaryCtaLabel =
+    continueEpisodeNo !== null ? `进入第 ${continueEpisodeNo} 集画布` : '进入分镜画布'
+
+  const metaSegments = [
+    `共 ${stats.episodes} 集`,
+    `${stats.shots} 镜`,
+    `预计总时长 ${formatDuration(stats.seconds)}`,
+    project.aspect || '16:9',
+    project.style || null,
+    formatUpdatedAt(project.updated_at),
+  ].filter(Boolean)
 
   return (
     <div className="ov" data-ov-root>
       <div className="ov-shell">
-        {/* Layer 1: 项目指挥台 Hero 区 */}
+        {/* Layer 1: 顶部 Hero 指挥台 */}
         <header className="ov-hero" data-ov-hero>
-          <div className="ov-hero-main">
-            <div className="ov-hero-top">
-              <span className="ov-eyebrow">项目指挥台</span>
-              <div className="ov-pills">
-                <span className="ov-pill">{project.style || '未设定风格'}</span>
-                <span className="ov-pill ov-pill--mono">{project.aspect || '16:9'}</span>
-                <span className="ov-pill">{formatUpdatedAt(project.updated_at)}</span>
+          <div className="ov-hero-head">
+            <div className="ov-hero-identity">
+              <div className="ov-title">
+                <span className={`ov-status-badge is-${projectStatus.tone}`}>
+                  {projectStatus.label}
+                </span>
+                <h1>{project.title || project.name}</h1>
               </div>
+              <p className="ov-hero-meta">{metaSegments.join(' · ')}</p>
             </div>
 
-            <div className="ov-title">
-              <h1>{project.title || project.name}</h1>
-            </div>
-
-            <p className="ov-hero-summary">
-              共 <strong>{stats.episodes}</strong> 集 <strong>{stats.shots}</strong> 镜 · 首帧完成{' '}
-              <strong>{stats.keyframePct}%</strong> · 成片完成 <strong>{stats.videoPct}%</strong>
-            </p>
-
-            <div className="ov-progress-wrap">
-              <div
-                className="ov-dual-bar"
-                role="progressbar"
-                aria-label="项目首帧与成片制作进度"
-                aria-valuenow={stats.videoPct}
-                aria-valuemin={0}
-                aria-valuemax={100}
+            <div className="ov-hero-actions">
+              <button
+                type="button"
+                className="ov-btn-secondary"
+                data-ov-intake
+                onClick={onIntake}
               >
-                <div className="ov-dual-bar-kf" style={{ width: `${stats.keyframePct}%` }} />
-                <div className="ov-dual-bar-vid" style={{ width: `${stats.videoPct}%` }} />
+                <FilePlus2 size={14} aria-hidden />
+                导入剧本
+              </button>
+              <button
+                type="button"
+                className="ov-btn-primary"
+                data-ov-continue-board
+                onClick={openBoard}
+              >
+                <Play size={13} fill="currentColor" aria-hidden />
+                {primaryCtaLabel}
+              </button>
+            </div>
+          </div>
+
+          <div className="ov-hero-progress">
+            <div className="ov-progress-head">
+              <div className="ov-progress-title">
+                <span>制作总进度</span>
+                <strong className="ov-progress-pct">{stats.overallPct}%</strong>
               </div>
               <div className="ov-progress-legend">
                 <span className="ov-legend-item">
                   <span className="ov-legend-dot ov-legend-dot--kf" aria-hidden />
-                  首帧 {stats.keyframeDone}/{stats.shots} ({stats.keyframePct}%)
+                  出图 {stats.keyframeDone}/{stats.shots}
+                </span>
+                <span className="ov-legend-sep" aria-hidden>
+                  ·
                 </span>
                 <span className="ov-legend-item">
                   <span className="ov-legend-dot ov-legend-dot--vid" aria-hidden />
-                  成片 {stats.videoDone}/{stats.shots} ({stats.videoPct}%)
+                  视频 {stats.videoDone}/{stats.shots}
                 </span>
               </div>
             </div>
-          </div>
-
-          <div className="ov-hero-actions">
-            <button
-              type="button"
-              className="ov-btn-secondary"
-              data-ov-intake
-              onClick={onIntake}
+            <div
+              className="ov-dual-bar"
+              role="progressbar"
+              aria-label="项目出图与视频制作进度"
+              aria-valuenow={stats.overallPct}
+              aria-valuemin={0}
+              aria-valuemax={100}
             >
-              <FilePlus2 size={15} aria-hidden />
-              导入 / 新建分镜
-            </button>
-            <button
-              type="button"
-              className="ov-btn-primary"
-              data-ov-continue-board
-              onClick={openBoard}
-            >
-              <Clapperboard size={15} aria-hidden />
-              继续编辑分镜画布
-              <ArrowRight size={14} aria-hidden />
-            </button>
+              <div className="ov-dual-bar-kf" style={{ width: `${stats.keyframePct}%` }} />
+              <div className="ov-dual-bar-vid" style={{ width: `${stats.videoPct}%` }} />
+            </div>
           </div>
         </header>
 
-        {/* Layer 2: 6 张可点击核心资产与进度指标卡 */}
+        {/* Layer 2: 6 张核心资产进度卡 */}
         <section aria-label="核心资产与进度指标">
           <div className="ov-kpi-grid">
             <button
@@ -551,15 +566,18 @@ export default function OverviewPage({
             >
               <div className="ov-kpi-head">
                 <span className="ov-kpi-label">
-                  <Layers size={13} className="ov-kpi-icon" aria-hidden />
+                  <Layers size={12} className="ov-kpi-icon" aria-hidden />
                   分集与镜头
                 </span>
                 <ArrowUpRight size={13} className="ov-kpi-arrow" aria-hidden />
               </div>
               <b className="ov-kpi-value">
-                {stats.episodes} 集 · {stats.shots} 镜
+                {stats.shots}
+                <span className="ov-kpi-unit">镜</span>
               </b>
-              <span className="ov-kpi-sub">总时长 {Math.round(stats.seconds)}s</span>
+              <span className="ov-kpi-sub">
+                {stats.episodes} 集 · {formatDuration(stats.seconds)}
+              </span>
             </button>
 
             <button
@@ -570,15 +588,18 @@ export default function OverviewPage({
             >
               <div className="ov-kpi-head">
                 <span className="ov-kpi-label">
-                  <ImageIcon size={13} className="ov-kpi-icon" aria-hidden />
+                  <ImageIcon size={12} className="ov-kpi-icon" aria-hidden />
                   首帧进度
                 </span>
                 <ArrowUpRight size={13} className="ov-kpi-arrow" aria-hidden />
               </div>
               <b className="ov-kpi-value">
-                {stats.keyframeDone} / {stats.shots}
+                {stats.keyframeDone}
+                <span className="ov-kpi-unit">/{stats.shots}</span>
               </b>
-              <span className="ov-kpi-sub">
+              <span
+                className={`ov-kpi-sub ${keyframeWarn ? 'is-warn' : keyframeOk ? 'is-ok' : ''}`}
+              >
                 缺首帧 <span data-ov-missing-keyframe>{missingKeyframe}</span> · 缺锚点{' '}
                 <span data-ov-missing-anchor>{missingAnchor}</span>
               </span>
@@ -592,15 +613,18 @@ export default function OverviewPage({
             >
               <div className="ov-kpi-head">
                 <span className="ov-kpi-label">
-                  <Film size={13} className="ov-kpi-icon" aria-hidden />
+                  <Film size={12} className="ov-kpi-icon" aria-hidden />
                   成片视频
                 </span>
                 <ArrowUpRight size={13} className="ov-kpi-arrow" aria-hidden />
               </div>
               <b className="ov-kpi-value">
-                {stats.videoDone} / {stats.shots}
+                {stats.videoDone}
+                <span className="ov-kpi-unit">/{stats.shots}</span>
               </b>
-              <span className="ov-kpi-sub">成片完成度 {stats.videoPct}%</span>
+              <span className={`ov-kpi-sub ${videoOk ? 'is-ok' : ''}`}>
+                {videoOk ? '全部成片已就绪' : `成片完成 ${stats.videoPct}%`}
+              </span>
             </button>
 
             <button
@@ -611,13 +635,26 @@ export default function OverviewPage({
             >
               <div className="ov-kpi-head">
                 <span className="ov-kpi-label">
-                  <Users size={13} className="ov-kpi-icon" aria-hidden />
+                  <Users size={12} className="ov-kpi-icon" aria-hidden />
                   角色与资产
                 </span>
                 <ArrowUpRight size={13} className="ov-kpi-arrow" aria-hidden />
               </div>
-              <b className="ov-kpi-value">{charactersCount} 个角色卡</b>
-              <span className="ov-kpi-sub ov-kpi-sub--sans">支持面部真实感微调</span>
+              <b className="ov-kpi-value">
+                {charactersCount}
+                <span className="ov-kpi-unit">位</span>
+              </b>
+              <span
+                className={`ov-kpi-sub ov-kpi-sub--sans ${
+                  characterWarn ? 'is-warn' : characterOk ? 'is-ok' : ''
+                }`}
+              >
+                {characterWarn
+                  ? '缺角色设定卡'
+                  : characterOk
+                    ? '角色锚点已建卡'
+                    : '支持面部真实感微调'}
+              </span>
             </button>
 
             <button
@@ -628,14 +665,19 @@ export default function OverviewPage({
             >
               <div className="ov-kpi-head">
                 <span className="ov-kpi-label">
-                  <Library size={13} className="ov-kpi-icon" aria-hidden />
+                  <Library size={12} className="ov-kpi-icon" aria-hidden />
                   知识库剧本
                 </span>
                 <ArrowUpRight size={13} className="ov-kpi-arrow" aria-hidden />
               </div>
-              <b className="ov-kpi-value">{kbStats.docs} 篇文档</b>
-              <span className="ov-kpi-sub ov-kpi-sub--sans">
-                {kbStats.bases > 0 ? `${kbStats.bases} 个知识库 · 实时检索` : '点击托管剧本与设定'}
+              <b className="ov-kpi-value">
+                {kbStats.docs}
+                <span className="ov-kpi-unit">篇</span>
+              </b>
+              <span
+                className={`ov-kpi-sub ov-kpi-sub--sans ${kbStats.docs > 0 ? 'is-ok' : ''}`}
+              >
+                {kbStats.bases > 0 ? `${kbStats.bases} 个知识库 · 实时检索` : '托管剧本与设定'}
               </span>
             </button>
 
@@ -647,24 +689,27 @@ export default function OverviewPage({
             >
               <div className="ov-kpi-head">
                 <span className="ov-kpi-label">
-                  <Bot size={13} className="ov-kpi-icon" aria-hidden />
+                  <Bot size={12} className="ov-kpi-icon" aria-hidden />
                   智能体协作
                 </span>
                 <ArrowUpRight size={13} className="ov-kpi-arrow" aria-hidden />
               </div>
-              <b className="ov-kpi-value ov-kpi-value--text">Bots 工坊</b>
-              <span className="ov-kpi-sub ov-kpi-sub--sans">Bots 群聊与任务编排</span>
+              <b className="ov-kpi-value ov-kpi-value--brand">
+                Bots
+                <span className="ov-kpi-unit">工坊</span>
+              </b>
+              <span className="ov-kpi-sub ov-kpi-sub--sans">群聊分工与任务编排</span>
             </button>
           </div>
         </section>
 
-        {/* Layer 3: 标准化 6 步漫剧制作工作流导航（3×2） */}
+        {/* Layer 3: 标准化 6 步漫剧制作工作流（3×2） */}
         <section aria-labelledby="ov-wf-heading">
           <div className="ov-section-head">
             <h2 id="ov-wf-heading" className="ov-section-title">
-              标准化漫剧制作工作流
+              漫剧制作工作流
             </h2>
-            <p className="ov-section-hint">按 01–06 阶段推进，点击卡片直达对应工作台</p>
+            <p className="ov-section-hint">按 01–06 阶段推进，点击直达对应工作台</p>
           </div>
           <div className="ov-wf-grid">
             {workflowSteps.map((step) => {
@@ -673,17 +718,17 @@ export default function OverviewPage({
                 <button
                   key={step.num}
                   type="button"
-                  className="ov-wf-card"
+                  className={`ov-wf-card is-${step.status}`}
                   data-ov-step={step.num}
                   onClick={step.run}
                 >
                   <div className="ov-wf-top">
                     <div className="ov-wf-step">
                       <span className="ov-wf-num">{step.num}</span>
-                      <span className="ov-wf-status">
-                        <span className={`ov-wf-dot is-${step.status}`} aria-hidden />
-                        {step.statusText}
-                      </span>
+                      {step.status === 'done' ? (
+                        <Check size={12} className="ov-wf-check" aria-hidden />
+                      ) : null}
+                      <span className={`ov-wf-status is-${step.status}`}>{step.statusText}</span>
                     </div>
                     <Icon size={15} className="ov-wf-icon" aria-hidden />
                   </div>
@@ -694,7 +739,7 @@ export default function OverviewPage({
                   <div className="ov-wf-foot">
                     <span className="ov-wf-entry">
                       {step.entryLabel}
-                      <ArrowRight size={12} aria-hidden />
+                      <ArrowRight size={13} className="ov-wf-entry-arrow" aria-hidden />
                     </span>
                   </div>
                 </button>
@@ -705,23 +750,23 @@ export default function OverviewPage({
 
         {/* Layer 4: 底部双栏（分集进度列表 + 智能下一步 & 学院实战速查） */}
         <div className="ov-bottom">
-          {/* 左栏：分集进度列表 */}
-          <section className="ov-panel" aria-labelledby="ov-eps-title">
+          {/* 左栏：统一单容器扁平分集进度列表 */}
+          <section className="ov-panel ov-panel--list" aria-labelledby="ov-eps-title">
             <div className="ov-panel-head">
               <h3 id="ov-eps-title" className="ov-panel-title">
                 分集进度
               </h3>
-              <span className="ov-panel-badge">{perEpisode.length} 集</span>
+              <span className="ov-panel-count">{perEpisode.length} 集</span>
             </div>
 
             {perEpisode.length === 0 ? (
               <div className="ov-eps-empty">
                 <p className="ov-muted">
-                  还没有分集。导入分镜表或前往知识库/Bots 拆解剧本后会自动生成分集列表。
+                  还没有分集。导入剧本分镜或前往知识库 / Bots 拆解后将自动生成分集列表。
                 </p>
                 <button type="button" className="ov-btn-secondary" onClick={onIntake}>
                   <FilePlus2 size={14} aria-hidden />
-                  立即导入分镜表
+                  导入剧本
                 </button>
               </div>
             ) : (
@@ -733,23 +778,22 @@ export default function OverviewPage({
                       className="ov-ep-open"
                       data-ov-ep={e.no}
                       onClick={() => (onOpenEpisode ? onOpenEpisode(e.no) : onNavigate('board'))}
-                      title={`打开第 ${e.no} 集画布`}
+                      title={`打开第 ${e.no} 集画布 · 出图 ${e.keyframeDone}/${e.shots} · 视频 ${e.videoDone}/${e.shots}`}
                     >
-                      <div className="ov-ep-row-top">
-                        <span className="ov-ep-no">E{String(e.no).padStart(2, '0')}</span>
+                      <div className="ov-ep-left">
+                        <span className="ov-ep-no">EP {String(e.no).padStart(2, '0')}</span>
                         <span className="ov-ep-title">{e.title || '未命名'}</span>
                         <span className="ov-ep-count">
                           {e.shots} 镜{e.target ? ` · 目标 ${e.target}s` : ''}
                         </span>
                       </div>
-                      <div className="ov-ep-row-progress">
+                      <div className="ov-ep-right">
                         <div className="ov-ep-mini-bar" aria-hidden>
                           <div className="ov-ep-mini-kf" style={{ width: `${e.kfPct}%` }} />
                           <div className="ov-ep-mini-vid" style={{ width: `${e.vidPct}%` }} />
                         </div>
-                        <span className="ov-ep-mini-nums">
-                          首帧 {e.keyframeDone}/{e.shots} · 成片 {e.videoDone}/{e.shots}
-                        </span>
+                        <span className="ov-ep-pct">{e.pct}%</span>
+                        <ArrowRight size={13} className="ov-ep-arrow" aria-hidden />
                       </div>
                     </button>
                   </li>
@@ -758,7 +802,7 @@ export default function OverviewPage({
             )}
           </section>
 
-          {/* 右栏：智能「下一步」+ 学院实战速查卡 */}
+          {/* 右栏：智能「下一步」+ 学院实战速查 */}
           <div className="ov-side-stack">
             <section
               className={`ov-panel ov-next-card ${health?.empty ? 'is-empty' : ''}`}
@@ -789,13 +833,13 @@ export default function OverviewPage({
             </section>
 
             <section
-              className="ov-panel ov-academy-card"
+              className="ov-panel ov-panel--list ov-academy-card"
               aria-labelledby="ov-academy-title"
               data-ov-academy
             >
               <div className="ov-panel-head">
                 <h3 id="ov-academy-title" className="ov-panel-title">
-                  <GraduationCap size={15} aria-hidden />
+                  <GraduationCap size={14} aria-hidden />
                   学院实战速查
                 </h3>
                 <button
@@ -808,32 +852,23 @@ export default function OverviewPage({
                 </button>
               </div>
 
-              <button
-                type="button"
-                className="ov-ac-primary"
-                onClick={() => openGlobal(academyAdvice.primary.hash)}
-              >
-                <div className="ov-ac-primary-head">
-                  <span className="ov-ac-tag">{academyAdvice.primary.tag}</span>
-                  <ArrowUpRight size={14} className="ov-kpi-arrow" aria-hidden />
-                </div>
-                <p className="ov-ac-primary-title">{academyAdvice.primary.title}</p>
-                <p className="ov-ac-primary-desc">{academyAdvice.primary.desc}</p>
-              </button>
-
-              <div className="ov-ac-chips" aria-label="快捷章节入口">
-                {academyAdvice.chips.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className="ov-ac-chip"
-                    onClick={() => openGlobal(item.hash)}
-                  >
-                    <BookOpen size={11} aria-hidden />
-                    {item.chipLabel}
-                  </button>
+              <ul className="ov-ac-list" aria-label="推荐学院章节">
+                {academyList.map((item, idx) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      className="ov-ac-row"
+                      onClick={() => openGlobal(item.hash)}
+                    >
+                      <span className={`ov-ac-tag ${idx === 0 ? 'is-primary' : ''}`}>
+                        {item.tag}
+                      </span>
+                      <span className="ov-ac-title">{item.title}</span>
+                      <ArrowUpRight size={13} className="ov-ac-arrow" aria-hidden />
+                    </button>
+                  </li>
                 ))}
-              </div>
+              </ul>
             </section>
           </div>
         </div>

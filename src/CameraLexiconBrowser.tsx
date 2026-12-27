@@ -12,7 +12,6 @@ type Props = {
   projectName: string
   category?: LexiconCategory
   onPublishAsset?: (input: { title: string; kind: string; url: string }) => void
-  onPickShotRef?: (entry: CameraLexiconEntry, projectUrl: string) => void
   toast: (m: string) => void
 }
 
@@ -142,7 +141,6 @@ export default function CameraLexiconBrowser({
   projectName,
   category: scopeLock,
   onPublishAsset,
-  onPickShotRef,
   toast,
 }: Props) {
   const catalog = getCameraLexiconCatalog()
@@ -221,21 +219,17 @@ export default function CameraLexiconBrowser({
     setDockPlaying(false)
   }, [selected?.key])
 
-  const importEntry = async (entry: CameraLexiconEntry, mode: 'asset' | 'shot') => {
+  const importEntry = async (entry: CameraLexiconEntry) => {
     if (!projectName) {
       toast('请先选择项目')
       return
     }
+    if (!onPublishAsset) return
     setBusy(entry.key)
     try {
       const r = await importCameraLexiconPreset(projectName, entry.key)
-      if (mode === 'asset' && onPublishAsset) {
-        onPublishAsset({ title: r.title, kind: 'video', url: r.url })
-        toast('已发布运镜参照素材卡')
-      } else if (mode === 'shot' && onPickShotRef) {
-        onPickShotRef(entry, r.url)
-        toast('已绑定镜头运镜参照')
-      }
+      onPublishAsset({ title: r.title, kind: 'video', url: r.url })
+      toast('已发布运镜参照素材卡')
     } catch (e) {
       toast((e as Error).message || '导入失败')
     } finally {
@@ -442,19 +436,9 @@ export default function CameraLexiconBrowser({
                       type="button"
                       className="btn primary"
                       disabled={!projectName || busy === selected.key}
-                      onClick={() => void importEntry(selected, 'asset')}
+                      onClick={() => void importEntry(selected)}
                     >
                       {busy === selected.key ? '导入中…' : '发布素材卡'}
-                    </button>
-                  )}
-                  {onPickShotRef && (
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      disabled={!projectName || busy === selected.key}
-                      onClick={() => void importEntry(selected, 'shot')}
-                    >
-                      绑定当前镜头
                     </button>
                   )}
                 </div>
