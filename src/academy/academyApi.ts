@@ -806,3 +806,136 @@ export async function deleteAdminChapter(courseId: string, chapterId: string): P
     { method: 'DELETE' },
   )
 }
+
+/* ==========================================================================
+   管理员导出接口（单章 Markdown + 资源 ZIP / 整套课程 ZIP）
+   ========================================================================== */
+
+function sanitizeExportFilename(rawName: string, defaultBase: string): string {
+  const leaf = rawName.split(/[\\/]/).pop() ?? ''
+  const cleaned = leaf
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_')
+    .replace(/\s+/g, ' ')
+    .replace(/^[.\s]+|[.\s]+$/g, '')
+  const base = cleaned || defaultBase
+  return /\.zip$/i.test(base) ? base : `${base}.zip`
+}
+
+function parseContentDispositionFilename(disposition: string | null): string | null {
+  if (!disposition) return null
+
+  const extMatch = disposition.match(/filename\*\s*=\s*(?:"([^"]*)"|([^;\r\n]+))/i)
+  if (extMatch) {
+    const rawExt = (extMatch[1] ?? extMatch[2] ?? '').trim()
+    const charsetMatch = rawExt.match(/^[a-z0-9_-]*'[^']*'(.*)$/i)
+    const encoded = (charsetMatch ? charsetMatch[1] : rawExt).trim()
+    if (encoded) {
+      try {
+        const decoded = decodeURIComponent(encoded).trim()
+        if (decoded) return decoded
+      } catch {
+        return encoded
+      }
+    }
+  }
+
+  const quotedMatch = disposition.match(/filename\s*=\s*"((?:\\.|[^"\\])*)"/i)
+  if (quotedMatch) {
+    const unescaped = quotedMatch[1].replace(/\\(.)/g, '$1').trim()
+    if (unescaped) return unescaped
+  }
+
+  const bareMatch = disposition.match(/filename\s*=\s*([^;\r\n]+)/i)
+  if (bareMatch) {
+    const bare = bareMatch[1].trim()
+    if (bare) return bare
+  }
+
+  return null
+}
+
+async function downloadAcademyZip(
+  url: string,
+  fallbackName: string | undefined,
+  defaultBase: string,
+): Promise<{ filename: string }> {
+  const res = await fetch(url, {
+    method: 'GET',
+    credentials: 'include',
+    headers: {
+      Accept: 'application/zip, application/octet-stream, application/json',
+    },
+  })
+
+  if (!res.ok) {
+    const text = await res.text()
+    let data: unknown = null
+    if (text) {
+      try {
+        data = JSON.parse(text)
+      } catch {
+        data = { message: text }
+      }
+    }
+    const rec = asRecord(data)
+    const msg =
+      (typeof rec.message === 'string' && rec.message) ||
+      (typeof rec.error === 'string' && rec.error) ||
+      `导出失败 (${res.status})`
+    const code =
+      (typeof rec.code === 'string' && rec.code) ||
+      (typeof rec.errorCode === 'string' && rec.errorCode) ||
+      (typeof rec.error_code === 'string' && rec.error_code) ||
+      `HTTP_${res.status}`
+    throw new AcademyApiError(msg, res.status, code, rec)
+  }
+
+  const headerFilename = parseContentDispositionFilename(res.headers.get('content-disposition'))
+  const filename = sanitizeExportFilename(headerFilename || fallbackName || '', defaultBase)
+  const blob = await res.blob()
+
+  if (typeof document !== 'undefined' && typeof URL !== 'undefined') {
+    const objectUrl = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = objectUrl
+    anchor.download = filename
+    anchor.style.display = 'none'
+    document.body.appendChild(anchor)
+    try {
+      anchor.click()
+    } finally {
+      document.body.removeChild(anchor)
+      if (typeof window !== 'undefined') {
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+      } else {
+        URL.revokeObjectURL(objectUrl)
+      }
+    }
+  }
+
+  return { filename }
+}
+
+export async function exportAcademyChapterZip(
+  chapterId: string,
+  fallbackName?: string,
+): Promise<{ filename: string }> {
+  const encChapter = encodeURIComponent(chapterId)
+  return downloadAcademyZip(
+    `/api/academy/chapters/${encChapter}/export`,
+    fallbackName,
+    `chapter-${chapterId}`,
+  )
+}
+
+export async function exportAcademyCourseZip(
+  courseId: string,
+  fallbackName?: string,
+): Promise<{ filename: string }> {
+  const encCourse = encodeURIComponent(courseId)
+  return downloadAcademyZip(
+    `/api/academy/courses/${encCourse}/export`,
+    fallbackName,
+    `course-${courseId}`,
+  )
+}

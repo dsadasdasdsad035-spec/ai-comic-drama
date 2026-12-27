@@ -20,6 +20,7 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { unzipSync } from 'fflate'
 
 import { openBillingDbFile, getBillingDb } from './server/billing/db.mjs'
 import { registerUser } from './server/billing/auth.mjs'
@@ -42,11 +43,14 @@ import {
   LEGACY_V13_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   LEGACY_V14_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   MAX_ACADEMY_UPLOAD_BYTES,
+  buildExportContentDisposition,
   ensureAcademySeeded,
   normalizeCaseList,
   normalizeMediaList,
   normalizeSectionKey,
+  resolveAcademyLocalMediaFile,
   resolveAcademyUploadsDir,
+  sanitizeExportFileName,
   upgradeLegacyDefaultChapters,
 } from './server/academy.mjs'
 import { createStaticHandler } from './server/static-serve.mjs'
@@ -3748,6 +3752,313 @@ async function main() {
         assert.equal(missNoExt.status, 404)
       } finally {
         await closeServer(staticSrv.server)
+      }
+    })
+
+    // 12. 导出接口权限校验（未登录 401、普通会员 403、管理员 200）与 404 校验
+    await test('教程导出接口强制管理员鉴权：未登录返回 401，普通会员返回 403，不存在 ID 返回 404', async () => {
+      const chId = defaultChapters[0].id
+      const exportPaths = [
+        `/api/academy/chapters/${chId}/export`,
+        `/api/academy/courses/${DEFAULT_ACADEMY_COURSE_ID}/export`,
+      ]
+
+      for (const ep of exportPaths) {
+        const r401 = await fetch(`${appSrv.base}${ep}`)
+        assert.equal(r401.status, 401, `未登录 GET ${ep} 应返回 401`)
+        const j401 = await r401.json()
+        assert.equal(j401.ok, false)
+        assert.equal(j401.code, 'login_required')
+
+        const r403 = await fetch(`${appSrv.base}${ep}`, {
+          headers: { cookie: cookieA },
+        })
+        assert.equal(r403.status, 403, `普通会员 GET ${ep} 应返回 403`)
+        const j403 = await r403.json()
+        assert.equal(j403.ok, false)
+        assert.equal(j403.code, 'admin_required')
+      }
+
+      // 不存在的 chapterId / courseId 返回 404
+      const missChRes = await fetch(`${appSrv.base}/api/academy/chapters/ch-does-not-exist/export`, {
+        headers: { cookie: adminCookie },
+      })
+      assert.equal(missChRes.status, 404)
+      assert.equal((await missChRes.json()).code, 'chapter_not_found')
+
+      const missCourseRes = await fetch(`${appSrv.base}/api/academy/courses/course-does-not-exist/export`, {
+        headers: { cookie: adminCookie },
+      })
+      assert.equal(missCourseRes.status, 404)
+      assert.equal((await missCourseRes.json()).code, 'course_not_found')
+    })
+
+    // 13. 单章导出 ZIP 验证：Markdown + HTML 资源改写、上传/静态资产打包、外部链接保留、缺失文件与路径穿越防护
+    await test('单章导出 ZIP：Markdown/HTML 资源路径改写为 ./assets/、实文件字节完整、外部链接保留、路径穿越与缺失文件安全处理', async () => {
+      // 纯函数文件名清洗与防路径穿越（含符号链接越界）校验
+      assert.equal(sanitizeExportFileName('  ../危险:名称?*<script>  '), '危险-名称-script')
+      const cdHeader = buildExportContentDisposition('第1章 视觉一致性.zip')
+      assert.ok(cdHeader.startsWith('attachment; filename="'))
+      assert.ok(cdHeader.includes("filename*=UTF-8''"))
+      assert.ok(cdHeader.includes(encodeURIComponent('第1章-视觉一致性.zip')))
+
+      const symBase = path.join(tmpDir, 'sym-media-test')
+      fs.mkdirSync(symBase, { recursive: true })
+      const outsideSecret = path.join(tmpDir, 'outside-secret.txt')
+      fs.writeFileSync(outsideSecret, 'TOP_SECRET')
+      const symLinkFile = path.join(symBase, 'escape.png')
+      fs.symlinkSync(outsideSecret, symLinkFile)
+      assert.equal(resolveAcademyLocalMediaFile('/academy-media/escape.png', { mediaDir: symBase }).kind, 'invalid')
+      assert.equal(resolveAcademyLocalMediaFile('/academy-media/../../package.json', { mediaDir: symBase }).kind, 'invalid')
+      assert.equal(resolveAcademyLocalMediaFile('/academy-media/%2e%2e/outside-secret.txt', { mediaDir: symBase }).kind, 'invalid')
+      assert.equal(resolveAcademyLocalMediaFile('/api/academy/uploads/..%2Fbilling.sqlite', { appRoot: tmpDir }).kind, 'invalid')
+      assert.equal(resolveAcademyLocalMediaFile('https://example.com/academy-media/a.png', { mediaDir: symBase }).kind, 'external')
+
+      // 通过管理员上传真实图片、音频、视频到 /api/academy/uploads/
+      const fakePngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4, 5, 6, 7, 8])
+      const fakeMp3Bytes = Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x11, 0x22, 0x33, 0x44])
+      const fakeMp4Bytes = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 9, 8, 7, 6])
+
+      const uploadAsset = async (fileName, mimeType, buf) => {
+        const upRes = await fetch(`${appSrv.base}/api/academy/admin/upload`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', cookie: adminCookie },
+          body: JSON.stringify({ fileName, mimeType, dataBase64: buf.toString('base64') }),
+        })
+        assert.equal(upRes.status, 201, `上传 ${fileName} 应返回 201`)
+        return upRes.json()
+      }
+
+      const upPng = await uploadAsset('export-demo.png', 'image/png', fakePngBytes)
+      const upMp3 = await uploadAsset('export-voice.mp3', 'audio/mpeg', fakeMp3Bytes)
+      const upMp4 = await uploadAsset('export-clip.mp4', 'video/mp4', fakeMp4Bytes)
+
+      // 新建定制测试课程与章节（包含 Markdown 图片/音视频链接、HTML img/audio/video/source、外部 URL、缺失文件与路径穿越攻击向量）
+      const expCourseRes = await fetch(`${appSrv.base}/api/academy/courses`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: adminCookie },
+        body: JSON.stringify({
+          title: '导出专项测试课：中文/符号?测试',
+          subtitle: '验证单章与整课 ZIP 导出',
+          description: '用于验证 Markdown 改写与本地多媒体打包的课程简介。',
+          coverUrl: '/academy-media/ch1-assets-consistency.png',
+        }),
+      })
+      assert.equal(expCourseRes.status, 201)
+      const expCourse = (await expCourseRes.json()).course
+
+      const customMd = [
+        '## 1.1 Markdown 静态与上传资源',
+        '![静态示例图](/academy-media/ch1-assets-consistency.png?v=2)',
+        `![上传示例图](${upPng.url} "上传图片标题")`,
+        '[audio:静态音频](/academy-media/ch2-pos.mp3)',
+        '[video:静态视频](/academy-media/ch3-1-t2i.mp4#t=1)',
+        '',
+        '## 1.2 HTML 多媒体标签',
+        `<img src="${upPng.url}" alt="HTML图" />`,
+        `<audio controls src='${upMp3.url}'></audio>`,
+        `<video controls poster="/academy-media/ch1-1-char-turnaround.png"><source src="${upMp4.url}" type="video/mp4"></video>`,
+        '',
+        '## 1.3 外部链接与异常路径保护',
+        '![外链图片](https://example.com/external-banner.png)',
+        '[外链站点](http://example.com/academy-media/not-local.png)',
+        '<img src="https://cdn.example.com/ext-photo.jpg" />',
+        '![缺失静态](/academy-media/missing-not-found-999.png)',
+        '![缺失上传](/api/academy/uploads/missing-upload-999.mp4)',
+        '![穿越1](/academy-media/../../package.json)',
+        '![穿越2](/api/academy/uploads/..%2F..%2Fetc%2Fpasswd)',
+      ].join('\n')
+
+      const expCh1Res = await fetch(`${appSrv.base}/api/academy/courses/${expCourse.id}/chapters`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: adminCookie },
+        body: JSON.stringify({
+          title: '1. 导出实战：图音视/混合',
+          summary: '测试单章与整课导出资产改写',
+          contentMd: customMd,
+          showcaseMedia: [
+            {
+              id: 'sm-export-1',
+              type: 'image',
+              title: '结构化展示图',
+              url: '/academy-media/ch1-2-scene-assets.png',
+              caption: '验证结构化媒体字段一并导出',
+            },
+          ],
+        }),
+      })
+      assert.equal(expCh1Res.status, 201)
+      const expCh1 = (await expCh1Res.json()).chapter
+
+      // 显式携带 Accept-Encoding: gzip, br 验证压缩/ETag 中间件不破坏 ZIP 二进制流
+      const zipRes = await fetch(`${appSrv.base}/api/academy/chapters/${expCh1.id}/export`, {
+        headers: { cookie: adminCookie, 'Accept-Encoding': 'gzip, br' },
+      })
+      assert.equal(zipRes.status, 200)
+      assert.equal(zipRes.headers.get('content-type'), 'application/zip')
+      assert.equal(zipRes.headers.get('content-encoding'), null, 'ZIP 二进制流不应被二次压缩')
+      const disp = zipRes.headers.get('content-disposition') || ''
+      assert.ok(disp.startsWith('attachment; filename="'), `Content-Disposition 应含 attachment filename，实际：${disp}`)
+      assert.ok(disp.includes("filename*=UTF-8''"), `Content-Disposition 应含 RFC 5987 UTF-8 filename*，实际：${disp}`)
+      assert.ok(disp.includes(encodeURIComponent('导出实战')), 'filename* 应包含编码后的中文章节名')
+
+      const zipBuf = Buffer.from(await zipRes.arrayBuffer())
+      assert.ok(zipBuf.length > 100)
+      assert.equal(zipBuf[0], 0x50, 'ZIP 魔数首字节应为 P')
+      assert.equal(zipBuf[1], 0x4b, 'ZIP 魔数次字节应为 K')
+
+      const unzipped = unzipSync(new Uint8Array(zipBuf))
+      const entryNames = Object.keys(unzipped).sort()
+      const mdEntries = entryNames.filter((k) => k.endsWith('.md'))
+      assert.equal(mdEntries.length, 1, `单章导出应仅含 1 个 Markdown 文件，实际：${mdEntries.join(', ')}`)
+      assert.ok(!mdEntries[0].includes('/') && !mdEntries[0].includes('..'), '章节 Markdown 文件名必须安全清洗')
+
+      const mdOut = new TextDecoder('utf-8').decode(unzipped[mdEntries[0]])
+      // 所有有效本地资源（静态 + 上传 + HTML + 结构化展示）均已改写为 ./assets/<file>
+      assert.ok(mdOut.includes('![静态示例图](./assets/ch1-assets-consistency.png)'))
+      assert.ok(mdOut.includes(`![上传示例图](./assets/${upPng.filename} "上传图片标题")`))
+      assert.ok(mdOut.includes('[audio:静态音频](./assets/ch2-pos.mp3)'))
+      assert.ok(mdOut.includes('[video:静态视频](./assets/ch3-1-t2i.mp4#t=1)'))
+      assert.ok(mdOut.includes(`<img src="./assets/${upPng.filename}" alt="HTML图" />`))
+      assert.ok(mdOut.includes(`<audio controls src='./assets/${upMp3.filename}'></audio>`))
+      assert.ok(
+        mdOut.includes(
+          `<video controls poster="./assets/ch1-1-char-turnaround.png"><source src="./assets/${upMp4.filename}" type="video/mp4"></video>`,
+        ),
+      )
+      assert.ok(mdOut.includes('![结构化展示图](./assets/ch1-2-scene-assets.png)'))
+
+      // 外部 HTTP/HTTPS URL 原样保留
+      assert.ok(mdOut.includes('![外链图片](https://example.com/external-banner.png)'))
+      assert.ok(mdOut.includes('[外链站点](http://example.com/academy-media/not-local.png)'))
+      assert.ok(mdOut.includes('<img src="https://cdn.example.com/ext-photo.jpg" />'))
+
+      // 路径穿越文件绝不可被打包进 ZIP
+      assert.ok(!entryNames.some((n) => n.includes('package.json') || n.includes('passwd') || n.includes('..')))
+
+      // 校验 assets/ 实文件存在且字节精确一致
+      const expectedAssets = [
+        ['assets/ch1-assets-consistency.png', fs.readFileSync(path.resolve(process.cwd(), 'public/academy-media/ch1-assets-consistency.png'))],
+        ['assets/ch1-1-char-turnaround.png', fs.readFileSync(path.resolve(process.cwd(), 'public/academy-media/ch1-1-char-turnaround.png'))],
+        ['assets/ch1-2-scene-assets.png', fs.readFileSync(path.resolve(process.cwd(), 'public/academy-media/ch1-2-scene-assets.png'))],
+        ['assets/ch2-pos.mp3', fs.readFileSync(path.resolve(process.cwd(), 'public/academy-media/ch2-pos.mp3'))],
+        ['assets/ch3-1-t2i.mp4', fs.readFileSync(path.resolve(process.cwd(), 'public/academy-media/ch3-1-t2i.mp4'))],
+        [`assets/${upPng.filename}`, fakePngBytes],
+        [`assets/${upMp3.filename}`, fakeMp3Bytes],
+        [`assets/${upMp4.filename}`, fakeMp4Bytes],
+      ]
+      for (const [assetPath, expectedBuf] of expectedAssets) {
+        assert.ok(unzipped[assetPath], `ZIP 应包含 ${assetPath}`)
+        assert.ok(unzipped[assetPath].byteLength > 0, `${assetPath} 字节不得为空`)
+        assert.equal(Buffer.compare(Buffer.from(unzipped[assetPath]), expectedBuf), 0, `${assetPath} 字节应与磁盘实文件完全一致`)
+      }
+
+      // 再追加第 2 章复用同一批静态与上传资源，测试自定义课程整套导出去重
+      const expCh2Res = await fetch(`${appSrv.base}/api/academy/courses/${expCourse.id}/chapters`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: adminCookie },
+        body: JSON.stringify({
+          title: '2. 复用资源验证章',
+          summary: '跨章复用同一资源测试去重',
+          contentMd: `![复用静态](/academy-media/ch1-assets-consistency.png)\n![复用上传](${upPng.url})`,
+        }),
+      })
+      assert.equal(expCh2Res.status, 201)
+
+      const customCourseZipRes = await fetch(`${appSrv.base}/api/academy/courses/${expCourse.id}/export`, {
+        headers: { cookie: adminCookie, 'Accept-Encoding': 'gzip, br' },
+      })
+      assert.equal(customCourseZipRes.status, 200)
+      assert.equal(customCourseZipRes.headers.get('content-type'), 'application/zip')
+      const customCourseUnzipped = unzipSync(new Uint8Array(await customCourseZipRes.arrayBuffer()))
+      assert.ok(customCourseUnzipped['README.md'], '定制课程 ZIP 应包含 README.md')
+      const customReadme = new TextDecoder('utf-8').decode(customCourseUnzipped['README.md'])
+      assert.ok(customReadme.includes(expCourse.title))
+      assert.ok(customReadme.includes(expCourse.description))
+      assert.ok(customReadme.includes('./assets/ch1-assets-consistency.png'))
+      const customChapterMds = Object.keys(customCourseUnzipped)
+        .filter((k) => /^\d{2}-.+\.md$/.test(k))
+        .sort()
+      assert.equal(customChapterMds.length, 2)
+      for (const chMdName of customChapterMds) {
+        assert.ok(customReadme.includes(`./${chMdName}`), `README.md 应链接到 ./${chMdName}`)
+      }
+      // 去重：复用资源只存在 1 份
+      assert.equal(
+        Object.keys(customCourseUnzipped).filter((k) => k === 'assets/ch1-assets-consistency.png').length,
+        1,
+      )
+      assert.equal(
+        Object.keys(customCourseUnzipped).filter((k) => k === `assets/${upPng.filename}`).length,
+        1,
+      )
+
+      // 清理临时测试课程
+      const delExpCourse = await fetch(`${appSrv.base}/api/academy/courses/${expCourse.id}`, {
+        method: 'DELETE',
+        headers: { cookie: adminCookie },
+      })
+      assert.equal(delExpCourse.status, 200)
+    })
+
+    // 14. 整套默认课程导出 ZIP 验证（11 章 + README.md 目录索引 + 全量去重 assets/）
+    await test('整套默认课程导出 ZIP：包含 README.md 目录索引、01..11 全部章节 Markdown 与去重后的真实媒体资产', async () => {
+      const res = await fetch(`${appSrv.base}/api/academy/courses/${DEFAULT_ACADEMY_COURSE_ID}/export`, {
+        headers: { cookie: adminCookie, 'Accept-Encoding': 'gzip, br' },
+      })
+      assert.equal(res.status, 200)
+      assert.equal(res.headers.get('content-type'), 'application/zip')
+      assert.equal(res.headers.get('content-encoding'), null)
+      const disp = res.headers.get('content-disposition') || ''
+      assert.ok(disp.startsWith('attachment; filename="'))
+      assert.ok(disp.includes("filename*=UTF-8''"))
+      assert.ok(disp.includes(encodeURIComponent('AI-漫剧创作全流程实战课.zip')))
+
+      const zipBuf = Buffer.from(await res.arrayBuffer())
+      assert.equal(zipBuf[0], 0x50)
+      assert.equal(zipBuf[1], 0x4b)
+
+      const unzipped = unzipSync(new Uint8Array(zipBuf))
+      const allKeys = Object.keys(unzipped)
+      assert.ok(unzipped['README.md'], '整课 ZIP 必须包含 README.md')
+
+      const readmeText = new TextDecoder('utf-8').decode(unzipped['README.md'])
+      assert.ok(readmeText.includes(`# ${DEFAULT_ACADEMY_COURSE.title}`))
+      assert.ok(readmeText.includes(DEFAULT_ACADEMY_COURSE.description))
+      assert.ok(readmeText.includes('./assets/ch1-assets-consistency.png'))
+      assert.ok(!readmeText.includes('/academy-media/'), 'README.md 不得残留未改写的 /academy-media/')
+
+      const chapterMdFiles = allKeys.filter((k) => /^\d{2}-.+\.md$/.test(k)).sort()
+      assert.equal(chapterMdFiles.length, 11, `默认课程应导出 11 个章节 Markdown，实际：${chapterMdFiles.length}`)
+      assert.ok(chapterMdFiles[0].startsWith('01-'))
+      assert.ok(chapterMdFiles[10].startsWith('11-'))
+
+      const referencedAssets = new Set()
+      for (const chFile of chapterMdFiles) {
+        assert.ok(readmeText.includes(`./${chFile}`), `README.md 必须包含相对链接 ./${chFile}`)
+        const chText = new TextDecoder('utf-8').decode(unzipped[chFile])
+        assert.ok(chText.length > 500, `${chFile} 内容不应为空`)
+        assert.ok(!chText.includes('](/academy-media/'), `${chFile} 不得残留未改写的 /academy-media/ 链接`)
+        assert.ok(!chText.includes('](/api/academy/uploads/'), `${chFile} 不得残留未改写的 /api/academy/uploads/ 链接`)
+        for (const m of chText.matchAll(/\.\/assets\/([A-Za-z0-9._-]+)/g)) {
+          referencedAssets.add(`assets/${m[1]}`)
+        }
+      }
+
+      const assetEntries = allKeys.filter((k) => k.startsWith('assets/'))
+      assert.ok(assetEntries.length >= 60, `整课应打包至少 60 个去重后的媒体资产，实际：${assetEntries.length}`)
+      for (const refAsset of referencedAssets) {
+        assert.ok(unzipped[refAsset], `章节引用的 ${refAsset} 必须存在于 ZIP 中`)
+        assert.ok(unzipped[refAsset].byteLength > 0, `${refAsset} 字节必须非空`)
+      }
+      // 核对代表性图/音/视频与磁盘字节完全一致
+      for (const sample of ['ch1-assets-consistency.png', 'ch2-pos.mp3', 'ch3-1-t2i.mp4', 'ch11-3-skill-video.mp4']) {
+        const diskBuf = fs.readFileSync(path.resolve(process.cwd(), 'public/academy-media', sample))
+        assert.equal(
+          Buffer.compare(Buffer.from(unzipped[`assets/${sample}`]), diskBuf),
+          0,
+          `assets/${sample} 字节必须与磁盘原文件完全一致`,
+        )
       }
     })
 

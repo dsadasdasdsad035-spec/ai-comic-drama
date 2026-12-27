@@ -11,11 +11,13 @@ import {
   ChevronUp,
   Clapperboard,
   Copy,
+  Download,
   Edit3,
   Film,
   Image as ImageIcon,
   ImageOff,
   Link2,
+  Loader2,
   Music,
   Share2,
   Sparkles,
@@ -47,6 +49,7 @@ import {
   type LightboxImage,
 } from './AcademyRichMarkdown'
 import { copyAcademyShareUrl, getSubsectionShareKey } from './academyShareLink'
+import { AcademyApiError, exportAcademyChapterZip } from './academyApi'
 
 export interface SectionJumpRequest {
   chapterId: string
@@ -760,10 +763,20 @@ export const AcademyChapterDetail: React.FC<AcademyChapterDetailProps> = ({
   const [lightbox, setLightbox] = useState<LightboxImage | null>(null)
   const [highlightedSectionId, setHighlightedSectionId] = useState<string | null>(null)
   const [chapterShareCopied, setChapterShareCopied] = useState(false)
+  const [exportingChapter, setExportingChapter] = useState(false)
   const highlightTimerRef = useRef<number | null>(null)
   const highlightFrameRef = useRef<number | null>(null)
   const jumpFrameRef = useRef<number | null>(null)
   const chapterShareTimerRef = useRef<number | null>(null)
+  const exportingChapterRef = useRef(false)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const parsedContent = useMemo(
     () => parseChapterContent(chapter.id, chapter.contentMd),
@@ -982,6 +995,31 @@ export const AcademyChapterDetail: React.FC<AcademyChapterDetailProps> = ({
     }
   }, [courseId, chapter.id, currentShareSectionKey, onNotify])
 
+  const handleExportChapter = useCallback(async () => {
+    if (!isAdmin || exportingChapterRef.current) return
+    exportingChapterRef.current = true
+    setExportingChapter(true)
+    try {
+      const fallbackName = `${formatSectionNo(chapterIndex + 1)}-${chapter.title}`
+      const { filename } = await exportAcademyChapterZip(chapter.id, fallbackName)
+      onNotify?.('ok', `已开始下载「${filename}」`)
+    } catch (err) {
+      if (err instanceof AcademyApiError && err.isAuthRequired) {
+        onNotify?.('danger', '无导出权限：请先登录管理员账号')
+      } else if (err instanceof AcademyApiError && err.isAdminRequired) {
+        onNotify?.('danger', '无导出权限：仅管理员可导出课程内容')
+      } else {
+        const msg = err instanceof Error && err.message ? err.message : '导出章节失败，请稍后重试'
+        onNotify?.('danger', msg)
+      }
+    } finally {
+      exportingChapterRef.current = false
+      if (mountedRef.current) {
+        setExportingChapter(false)
+      }
+    }
+  }, [isAdmin, chapter.id, chapter.title, chapterIndex, onNotify])
+
   const canCheckIn = isLoggedIn && (enrollmentStatus === 'active' || enrollmentStatus === 'completed')
 
   const checkInDisabledReason = !isLoggedIn
@@ -1051,6 +1089,30 @@ export const AcademyChapterDetail: React.FC<AcademyChapterDetailProps> = ({
               )}
               <span>{chapterShareCopied ? '链接已复制' : '分享链接'}</span>
             </button>
+
+            {isAdmin && (
+              <button
+                type="button"
+                className="ac-btn ac-export-btn"
+                data-academy-export-chapter-btn
+                disabled={exportingChapter}
+                aria-busy={exportingChapter}
+                onClick={() => void handleExportChapter()}
+                title="导出本章 Markdown 及资源文件 (.zip)"
+                aria-label={
+                  exportingChapter
+                    ? '正在导出本章 Markdown 及资源文件'
+                    : '导出本章 Markdown 及资源文件 (.zip)'
+                }
+              >
+                {exportingChapter ? (
+                  <Loader2 size={14} aria-hidden className="ac-spin" />
+                ) : (
+                  <Download size={14} aria-hidden />
+                )}
+                <span>{exportingChapter ? '导出中...' : '导出 MD'}</span>
+              </button>
+            )}
 
             {chapter.completed ? (
               <span className="ac-completed-badge" role="status" aria-label="本节已完成">

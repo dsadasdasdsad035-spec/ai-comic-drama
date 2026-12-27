@@ -7,9 +7,11 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  Download,
   Edit3,
   GraduationCap,
   ListChecks,
+  Loader2,
   LogIn,
   PartyPopper,
   Plus,
@@ -27,6 +29,7 @@ import {
   deleteAdminChapter,
   deleteAdminCourse,
   enrollAcademyCourse,
+  exportAcademyCourseZip,
   getAcademyCourseDetail,
   listAcademyCourses,
   updateAdminChapter,
@@ -295,6 +298,9 @@ export default function AcademyPage({
   } | null>(null)
 
   const [adminBusy, setAdminBusy] = useState(false)
+  const [exportingCourse, setExportingCourse] = useState(false)
+  const exportingCourseRef = useRef(false)
+  const mountedRef = useRef(true)
 
   // 站内 Toast
   const [toast, setToast] = useState<ToastState | null>(null)
@@ -326,7 +332,9 @@ export default function AcademyPage({
   }, [])
 
   useEffect(() => {
+    mountedRef.current = true
     return () => {
+      mountedRef.current = false
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
     }
   }, [])
@@ -1079,6 +1087,31 @@ export default function AcademyPage({
     }
   }, [isAdmin, confirmDelete, loadCourses, loadCourseDetail, showToast])
 
+  const handleExportCourse = useCallback(async () => {
+    if (!isAdmin || !courseDetail || exportingCourseRef.current) return
+    exportingCourseRef.current = true
+    setExportingCourse(true)
+    try {
+      const { filename } = await exportAcademyCourseZip(courseDetail.id, courseDetail.title)
+      showToast('ok', `已开始下载「${filename}」`)
+    } catch (err) {
+      if (err instanceof AcademyApiError && err.isAuthRequired) {
+        showToast('danger', '无导出权限：请先登录管理员账号')
+      } else if (err instanceof AcademyApiError && err.isAdminRequired) {
+        showToast('danger', '无导出权限：仅管理员可导出整套课程')
+      } else {
+        const msg =
+          err instanceof Error && err.message ? err.message : '导出整套课程失败，请稍后重试'
+        showToast('danger', msg)
+      }
+    } finally {
+      exportingCourseRef.current = false
+      if (mountedRef.current) {
+        setExportingCourse(false)
+      }
+    }
+  }, [isAdmin, courseDetail, showToast])
+
   /* ------------------ 渲染 ------------------ */
 
   const showColdSkeleton = (loadingCourses || loadingDetail) && !courseDetail
@@ -1361,9 +1394,34 @@ export default function AcademyPage({
                 <ListChecks size={15} aria-hidden />
                 <span>章节目录</span>
               </span>
-              <span className="ac-sidebar-count">
-                {completedCount}/{totalChapters}
-              </span>
+              <div className="ac-sidebar-head-right">
+                <span className="ac-sidebar-count">
+                  {completedCount}/{totalChapters}
+                </span>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    className="ac-sidebar-export-btn"
+                    data-academy-export-course-btn
+                    disabled={exportingCourse || chapters.length === 0}
+                    aria-busy={exportingCourse}
+                    onClick={() => void handleExportCourse()}
+                    title="导出整套课程 Markdown 及全部资源文件 (.zip)"
+                    aria-label={
+                      exportingCourse
+                        ? '正在导出整套课程 Markdown 及全部资源文件'
+                        : '导出整套课程 Markdown 及全部资源文件 (.zip)'
+                    }
+                  >
+                    {exportingCourse ? (
+                      <Loader2 size={12} aria-hidden className="ac-spin" />
+                    ) : (
+                      <Download size={12} aria-hidden />
+                    )}
+                    <span>{exportingCourse ? '导出中...' : '导出全部'}</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="ac-sidebar-list" role="navigation" aria-label="章节与小节目录树">

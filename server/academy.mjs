@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
+import { strToU8, zipSync } from 'fflate'
 import { billingDbPath, getBillingDb, withBillingTxn } from './billing/db.mjs'
 import { ensureBillingInit } from './billing/http.mjs'
 import { getSessionFromRequest, requireAdmin, resolveUserRole } from './billing/auth.mjs'
@@ -7738,6 +7739,599 @@ async function handleAcademyUploadRead(req, res, url, appRoot) {
   fs.createReadStream(fullPath).pipe(res)
 }
 
+// ==================== 学院教程 Markdown + 资源文件 ZIP 导出 ====================
+
+const EXPORT_COMPRESSIBLE_ASSET_EXTS = new Set(['.svg', '.txt', '.md', '.json', '.csv', '.gltf'])
+
+/** 学院静态媒体目录：优先 <appRoot>/public/academy-media，若不存在则回退 cwd 下的 public/academy-media */
+export function resolveAcademyMediaDir(appRoot = process.cwd()) {
+  const fromRoot = path.resolve(appRoot || process.cwd(), 'public', 'academy-media')
+  if (fs.existsSync(fromRoot)) return fromRoot
+  const fromCwd = path.resolve(process.cwd(), 'public', 'academy-media')
+  if (fs.existsSync(fromCwd)) return fromCwd
+  return fromRoot
+}
+
+/** 清洗导出文件名：剔除非法字符、路径分隔符、控制符与 ..，保留中文/字母/数字安全可读 */
+export function sanitizeExportFileName(raw, fallback = 'untitled', maxLen = 80) {
+  const cleaned = String(raw || '')
+    .replace(/[\x00-\x1f\x7f]/g, '')
+    .replace(/[<>:"/\\|?*#%()[\]{}`]+/g, '-')
+    .replace(/\.{2,}/g, '.')
+    .replace(/\s+/g, '-')
+    .replace(/\.-+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^[-.]+|[-.]+$/g, '')
+    .slice(0, maxLen)
+    .replace(/[-.]+$/g, '')
+  return cleaned || fallback
+}
+
+/** 生成兼容中文（RFC 5987 filename*=UTF-8''...）与旧客户端（ASCII filename）的 Content-Disposition 头 */
+export function buildExportContentDisposition(rawFileName, fallbackBase = 'academy-export') {
+  const withoutZip = String(rawFileName || '').replace(/\.zip$/i, '')
+  const safeBase = sanitizeExportFileName(withoutZip, fallbackBase, 100)
+  const utf8Name = `${safeBase}.zip`
+  const asciiBase = safeBase
+    .replace(/[^A-Za-z0-9._-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^[-.]+|[-.]+$/g, '')
+  const asciiName = `${asciiBase || fallbackBase}.zip`
+  const encodedUtf8 = encodeURIComponent(utf8Name).replace(
+    /[!'()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+  )
+  return `attachment; filename="${asciiName}"; filename*=UTF-8''${encodedUtf8}`
+}
+
+/**
+ * 严格解析学院本地资源 URL（仅允许 public/academy-media/ 与学院上传目录），
+ * 拒绝 ../、绝对路径、URL 编码穿越与符号链接逃逸；外部 HTTP/HTTPS 链接返回 external 原样保留。
+ */
+export function resolveAcademyLocalMediaFile(
+  rawUrl,
+  { appRoot = process.cwd(), mediaDir = '', uploadsDir = '' } = {},
+) {
+  const trimmed = String(rawUrl || '').trim()
+  if (!trimmed) return { kind: 'external' }
+
+  let pathPart = trimmed
+  let hashPart = ''
+  const hashIdx = pathPart.indexOf('#')
+  if (hashIdx >= 0) {
+    hashPart = pathPart.slice(hashIdx)
+    pathPart = pathPart.slice(0, hashIdx)
+  }
+  const queryIdx = pathPart.indexOf('?')
+  if (queryIdx >= 0) {
+    pathPart = pathPart.slice(0, queryIdx)
+  }
+
+  let source = ''
+  let rawRel = ''
+  let baseDir = ''
+
+  if (pathPart.startsWith('/academy-media/')) {
+    source = 'media'
+    rawRel = pathPart.slice('/academy-media/'.length)
+    baseDir = path.resolve(mediaDir || resolveAcademyMediaDir(appRoot))
+  } else if (pathPart.startsWith('/api/academy/uploads/')) {
+    source = 'upload'
+    rawRel = pathPart.slice('/api/academy/uploads/'.length)
+    baseDir = path.resolve(uploadsDir || resolveAcademyUploadsDir(appRoot))
+  } else {
+    return { kind: 'external' }
+  }
+
+  if (!rawRel) {
+    return { kind: 'invalid', reason: '空的本地媒体路径', rawUrl: trimmed }
+  }
+
+  let decodedRel = ''
+  try {
+    decodedRel = decodeURIComponent(rawRel)
+  } catch {
+    return { kind: 'invalid', reason: '非法 URL 编码路径', rawUrl: trimmed }
+  }
+
+  if (
+    !decodedRel ||
+    decodedRel.includes('\0') ||
+    decodedRel.includes('\\') ||
+    decodedRel.startsWith('/') ||
+    decodedRel.startsWith('~') ||
+    /^[a-zA-Z]:/.test(decodedRel)
+  ) {
+    return { kind: 'invalid', reason: '非法路径字符或绝对路径', rawUrl: trimmed }
+  }
+
+  const segments = decodedRel.split('/')
+  if (segments.some((seg) => !seg || seg === '.' || seg === '..' || seg.includes('..'))) {
+    return { kind: 'invalid', reason: '拒绝路径穿越', rawUrl: trimmed }
+  }
+
+  if (source === 'upload' && (segments.length !== 1 || !/^[A-Za-z0-9._-]+$/.test(segments[0]))) {
+    return { kind: 'invalid', reason: '非法上传文件名', rawUrl: trimmed }
+  }
+
+  const resolvedPath = path.resolve(baseDir, decodedRel)
+  const relBack = path.relative(baseDir, resolvedPath)
+  if (!relBack || relBack.startsWith('..') || path.isAbsolute(relBack)) {
+    return { kind: 'invalid', reason: '解析路径越界', rawUrl: trimmed }
+  }
+
+  try {
+    const stat = fs.statSync(resolvedPath)
+    if (!stat.isFile()) {
+      return { kind: 'missing', reason: '目标不是普通文件', rawUrl: trimmed }
+    }
+    const realBase = fs.realpathSync(baseDir)
+    const realTarget = fs.realpathSync(resolvedPath)
+    const realRel = path.relative(realBase, realTarget)
+    if (!realRel || realRel.startsWith('..') || path.isAbsolute(realRel)) {
+      return { kind: 'invalid', reason: '符号链接路径越界', rawUrl: trimmed }
+    }
+    return {
+      kind: 'local',
+      source,
+      fullPath: realTarget,
+      preferredName: path.basename(decodedRel),
+      hashPart,
+      rawUrl: trimmed,
+    }
+  } catch {
+    return { kind: 'missing', reason: '本地资源文件不存在', rawUrl: trimmed }
+  }
+}
+
+function createExportAssetState() {
+  return {
+    zipNameByFullPath: new Map(),
+    fullPathByZipName: new Map(),
+    warnings: [],
+  }
+}
+
+function allocateExportAssetName(preferredName, source, fullPath, state) {
+  const existing = state.zipNameByFullPath.get(fullPath)
+  if (existing) return existing
+
+  const ext = path.extname(preferredName)
+  const rawStem = ext ? preferredName.slice(0, -ext.length) : preferredName
+  const safeExt = ext.replace(/[^A-Za-z0-9.]/g, '').toLowerCase()
+  const baseCandidate =
+    /^[A-Za-z0-9._\u4e00-\u9fa5-]+$/.test(preferredName) && !preferredName.includes('..')
+      ? preferredName
+      : `${sanitizeExportFileName(rawStem, 'asset', 80)}${safeExt}`
+
+  let candidate = baseCandidate
+  if (state.fullPathByZipName.has(candidate) && state.fullPathByZipName.get(candidate) !== fullPath) {
+    const prefix = source === 'upload' ? 'upload-' : 'media-'
+    const stemPart = safeExt && baseCandidate.endsWith(safeExt)
+      ? baseCandidate.slice(0, -safeExt.length)
+      : sanitizeExportFileName(rawStem, 'asset', 80)
+    candidate = `${prefix}${stemPart}${safeExt}`
+    let seq = 2
+    while (state.fullPathByZipName.has(candidate) && state.fullPathByZipName.get(candidate) !== fullPath) {
+      candidate = `${prefix}${stemPart}-${seq}${safeExt}`
+      seq += 1
+    }
+  }
+
+  state.zipNameByFullPath.set(fullPath, candidate)
+  state.fullPathByZipName.set(candidate, fullPath)
+  return candidate
+}
+
+function splitMarkdownByCodeFences(markdown) {
+  const parts = String(markdown || '').split(/(\r?\n)/)
+  const segments = []
+  let inFence = false
+  let fenceChar = ''
+  let fenceLen = 0
+  let buf = []
+
+  const flush = (isFence) => {
+    if (buf.length > 0) {
+      segments.push({ isFence, text: buf.join('') })
+      buf = []
+    }
+  }
+
+  for (let i = 0; i < parts.length; i += 2) {
+    const line = parts[i] ?? ''
+    const eol = parts[i + 1] ?? ''
+    const trimmed = line.trimStart()
+    const openMatch = trimmed.match(/^(`{3,}|~{3,})/)
+    if (!inFence && openMatch) {
+      flush(false)
+      inFence = true
+      fenceChar = openMatch[1][0]
+      fenceLen = openMatch[1].length
+      buf.push(line, eol)
+    } else if (
+      inFence &&
+      trimmed.startsWith(fenceChar.repeat(fenceLen)) &&
+      new RegExp(`^${fenceChar}{${fenceLen},}\\s*$`).test(trimmed)
+    ) {
+      buf.push(line, eol)
+      flush(true)
+      inFence = false
+      fenceChar = ''
+      fenceLen = 0
+    } else {
+      buf.push(line, eol)
+    }
+  }
+  flush(inFence)
+  return segments
+}
+
+/**
+ * 将 Markdown 正文与内嵌 HTML 中的 /academy-media/<file>、/api/academy/uploads/<file>
+ * 改写为相对路径 ./assets/<file>，同时登记对应本地文件到 state 中（去重）。
+ */
+export function rewriteAcademyMarkdownAssets(
+  markdown,
+  { appRoot = process.cwd(), mediaDir = '', uploadsDir = '', state = createExportAssetState() } = {},
+) {
+  const resolveOpts = { appRoot, mediaDir, uploadsDir }
+
+  const tryRewriteUrl = (rawUrl) => {
+    const resolved = resolveAcademyLocalMediaFile(rawUrl, resolveOpts)
+    if (resolved.kind === 'external') return rawUrl
+    if (resolved.kind !== 'local') {
+      state.warnings.push(`${resolved.reason}: ${resolved.rawUrl}`)
+      return rawUrl
+    }
+    const assetName = allocateExportAssetName(resolved.preferredName, resolved.source, resolved.fullPath, state)
+    return `./assets/${assetName}${resolved.hashPart}`
+  }
+
+  const segments = splitMarkdownByCodeFences(markdown)
+  const rewritten = segments
+    .map((seg) => {
+      if (seg.isFence) return seg.text
+      let text = seg.text
+
+      // 1. Markdown 图片/链接/自定义 [audio:...](...) / [video:...](...)
+      text = text.replace(
+        /(!?\[(?:[^\]\\]|\\.|\[[^\]]*\])*\])\((<[^>\r\n]+>|[^)\s]+)((?:\s+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\([^)\r\n]*\)))?\s*)\)/g,
+        (full, label, rawDest, tail) => {
+          const wrapped = rawDest.startsWith('<') && rawDest.endsWith('>')
+          const inner = wrapped ? rawDest.slice(1, -1) : rawDest
+          const next = tryRewriteUrl(inner)
+          if (next === inner) return full
+          return `${label}(${wrapped ? `<${next}>` : next}${tail})`
+        },
+      )
+
+      // 2. Markdown 引用式链接定义 [ref]: /academy-media/...
+      text = text.replace(
+        /^([ \t]{0,3}\[(?:[^\]\\]|\\.)+\]:[ \t]*)(<[^>\r\n]+>|[^\s]+)/gm,
+        (full, prefix, rawDest) => {
+          const wrapped = rawDest.startsWith('<') && rawDest.endsWith('>')
+          const inner = wrapped ? rawDest.slice(1, -1) : rawDest
+          const next = tryRewriteUrl(inner)
+          if (next === inner) return full
+          return `${prefix}${wrapped ? `<${next}>` : next}`
+        },
+      )
+
+      // 3. HTML <img/video/audio/source/a src|poster|href=...>
+      text = text.replace(/<(img|video|audio|source|a)\b([^>]*)>/gi, (fullTag, tagName, attrs) => {
+        const nextAttrs = attrs.replace(
+          /\b(src|poster|href)(\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi,
+          (attrFull, attrName, eq, dq, sq, uq) => {
+            const rawVal = dq ?? sq ?? uq ?? ''
+            const next = tryRewriteUrl(rawVal)
+            if (next === rawVal) return attrFull
+            if (dq !== undefined) return `${attrName}${eq}"${next}"`
+            if (sq !== undefined) return `${attrName}${eq}'${next}'`
+            return `${attrName}${eq}${next}`
+          },
+        )
+        return `<${tagName}${nextAttrs}>`
+      })
+
+      return text
+    })
+    .join('')
+
+  return { markdown: rewritten, state }
+}
+
+function renderMediaLineForExport(item) {
+  if (!item || !item.url) return ''
+  const title = String(item.title || item.name || '资源').trim()
+  const url = String(item.url).trim()
+  const type = String(item.type || inferMediaTypeFromUrl(url)).toLowerCase()
+  const lines = []
+  if (type === 'image') lines.push(`![${title}](${url})`)
+  else if (type === 'video') lines.push(`[video:${title}](${url})`)
+  else if (type === 'audio') lines.push(`[audio:${title}](${url})`)
+  else lines.push(`[${title}](${url})`)
+  if (item.caption) lines.push('', `> ${String(item.caption).trim()}`)
+  return lines.join('\n')
+}
+
+/** 渲染单章完整导出 Markdown（包含标题、简介、正文及非空结构化扩展内容） */
+export function renderChapterExportMarkdown(chapter) {
+  const title = String(chapter?.title || '未命名章节').trim()
+  const summary = String(chapter?.summary || '').trim()
+  const contentMd = String(chapter?.contentMd ?? chapter?.content_md ?? '').trim()
+
+  const parts = []
+  if (!/^#\s+/.test(contentMd)) {
+    parts.push(`# ${title}`)
+    if (summary && !contentMd.startsWith(`> ${summary}`)) {
+      parts.push(`> ${summary}`)
+    }
+  }
+  if (contentMd) {
+    parts.push(contentMd)
+  }
+
+  const promptText = String(chapter?.promptText ?? chapter?.prompt_text ?? '').trim()
+  if (promptText) {
+    parts.push(`## 提示词\n\n\`\`\`text\n${promptText}\n\`\`\``)
+  }
+
+  const prompts = Array.isArray(chapter?.prompts) ? chapter.prompts : []
+  if (prompts.length > 0) {
+    const blocks = ['## 提示词模板']
+    for (const p of prompts) {
+      const pTitle = String(p?.title || p?.name || '提示词').trim()
+      const pBody = String(p?.prompt || p?.text || p?.content || '').trim()
+      if (!pBody) continue
+      blocks.push(`### ${pTitle}\n\n\`\`\`text\n${pBody}\n\`\`\``)
+    }
+    if (blocks.length > 1) parts.push(blocks.join('\n\n'))
+  }
+
+  const showcaseMedia = Array.isArray(chapter?.showcaseMedia) ? chapter.showcaseMedia : []
+  if (showcaseMedia.length > 0) {
+    const blocks = ['## 展示素材']
+    for (const m of showcaseMedia) {
+      const rendered = renderMediaLineForExport(m)
+      if (rendered) blocks.push(rendered)
+    }
+    if (blocks.length > 1) parts.push(blocks.join('\n\n'))
+  }
+
+  const cases = Array.isArray(chapter?.cases) ? chapter.cases : []
+  if (cases.length > 0) {
+    const blocks = ['## 实战案例']
+    for (const c of cases) {
+      const cTitle = String(c?.title || '案例').trim()
+      const cLines = [`### ${cTitle}`]
+      if (c?.description) cLines.push(String(c.description).trim())
+      if (c?.mediaUrl) {
+        const rendered = renderMediaLineForExport({ title: cTitle, url: c.mediaUrl, type: c.mediaType })
+        if (rendered) cLines.push(rendered)
+      }
+      if (c?.prompt) cLines.push(`\`\`\`text\n${String(c.prompt).trim()}\n\`\`\``)
+      if (c?.tip) cLines.push(`> ${String(c.tip).trim()}`)
+      blocks.push(cLines.join('\n\n'))
+    }
+    if (blocks.length > 1) parts.push(blocks.join('\n\n'))
+  }
+
+  const posList =
+    Array.isArray(chapter?.positiveExamples) && chapter.positiveExamples.length > 0
+      ? chapter.positiveExamples
+      : chapter?.goodExample
+        ? [chapter.goodExample]
+        : []
+  if (posList.length > 0) {
+    const blocks = ['## 正例参考']
+    for (const ex of posList) {
+      const exTitle = String(ex?.title || '正例').trim()
+      const exLines = [`### ${exTitle}`]
+      if (ex?.description) exLines.push(String(ex.description).trim())
+      if (ex?.mediaUrl) {
+        const rendered = renderMediaLineForExport({ title: exTitle, url: ex.mediaUrl, type: ex.mediaType })
+        if (rendered) exLines.push(rendered)
+      }
+      if (ex?.prompt) exLines.push(`\`\`\`text\n${String(ex.prompt).trim()}\n\`\`\``)
+      blocks.push(exLines.join('\n\n'))
+    }
+    if (blocks.length > 1) parts.push(blocks.join('\n\n'))
+  }
+
+  const negList =
+    Array.isArray(chapter?.negativeExamples) && chapter.negativeExamples.length > 0
+      ? chapter.negativeExamples
+      : chapter?.badExample
+        ? [chapter.badExample]
+        : []
+  if (negList.length > 0) {
+    const blocks = ['## 反例对照']
+    for (const ex of negList) {
+      const exTitle = String(ex?.title || '反例').trim()
+      const exLines = [`### ${exTitle}`]
+      if (ex?.description) exLines.push(String(ex.description).trim())
+      if (ex?.mediaUrl) {
+        const rendered = renderMediaLineForExport({ title: exTitle, url: ex.mediaUrl, type: ex.mediaType })
+        if (rendered) exLines.push(rendered)
+      }
+      if (ex?.prompt) exLines.push(`\`\`\`text\n${String(ex.prompt).trim()}\n\`\`\``)
+      blocks.push(exLines.join('\n\n'))
+    }
+    if (blocks.length > 1) parts.push(blocks.join('\n\n'))
+  }
+
+  return `${parts.join('\n\n')}\n`
+}
+
+async function packAcademyZipEntries(markdownFiles, assetState) {
+  const entries = {}
+  for (const [zipPath, mdText] of Object.entries(markdownFiles)) {
+    entries[zipPath] = [strToU8(String(mdText || '')), { level: 6 }]
+  }
+
+  const assetFiles = []
+  for (const [zipAssetName, fullPath] of assetState.fullPathByZipName.entries()) {
+    try {
+      const buf = await fsp.readFile(fullPath)
+      const u8 = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
+      const ext = path.extname(zipAssetName).toLowerCase()
+      const level = EXPORT_COMPRESSIBLE_ASSET_EXTS.has(ext) ? 6 : 0
+      const entryPath = `assets/${zipAssetName}`
+      entries[entryPath] = [u8, { level }]
+      assetFiles.push({ zipPath: entryPath, fullPath, bytes: u8.byteLength })
+    } catch (err) {
+      assetState.warnings.push(`读取本地资源失败: ${zipAssetName} (${err?.message || err})`)
+    }
+  }
+
+  const zipped = zipSync(entries)
+  return {
+    zipBuffer: Buffer.from(zipped.buffer, zipped.byteOffset, zipped.byteLength),
+    assetFiles,
+  }
+}
+
+/** 单章导出 ZIP：<安全章节名>.md + assets/<file> */
+export async function exportChapterZip(
+  chapterId,
+  { appRoot = process.cwd(), mediaDir = '', uploadsDir = '', includeUnpublished = true, d = getBillingDb() } = {},
+) {
+  ensureAcademySeeded(d)
+  const chRow = d.prepare('SELECT * FROM academy_chapters WHERE id = ?').get(chapterId)
+  if (!chRow || (!includeUnpublished && Number(chRow.published ?? 1) !== 1)) {
+    throw academyError('章节不存在', 404, 'chapter_not_found')
+  }
+  if (!includeUnpublished) {
+    const cRow = d.prepare('SELECT published FROM academy_courses WHERE id = ?').get(chRow.course_id)
+    if (!cRow || Number(cRow.published ?? 1) !== 1) {
+      throw academyError('章节不存在', 404, 'chapter_not_found')
+    }
+  }
+
+  const chapter = formatChapter(chRow)
+  const rawMd = renderChapterExportMarkdown(chapter)
+  const state = createExportAssetState()
+  const { markdown: rewrittenMd } = rewriteAcademyMarkdownAssets(rawMd, {
+    appRoot,
+    mediaDir,
+    uploadsDir,
+    state,
+  })
+
+  const baseName = sanitizeExportFileName(chapter.title, chapter.id || 'chapter', 80)
+  const markdownFileName = `${baseName}.md`
+  const zipFileName = `${baseName}.zip`
+
+  const { zipBuffer, assetFiles } = await packAcademyZipEntries({ [markdownFileName]: rewrittenMd }, state)
+  return {
+    zipBuffer,
+    fileName: zipFileName,
+    contentDisposition: buildExportContentDisposition(zipFileName, chapter.id || 'chapter'),
+    markdownFileName,
+    assetFiles,
+    warnings: state.warnings,
+    chapter,
+  }
+}
+
+/** 整套课程导出 ZIP：README.md + 01-<安全章节名>.md ... NN-<安全章节名>.md + 去重后的 assets/<file> */
+export async function exportCourseZip(
+  courseId,
+  { appRoot = process.cwd(), mediaDir = '', uploadsDir = '', includeUnpublished = true, d = getBillingDb() } = {},
+) {
+  ensureAcademySeeded(d)
+  const cRow = d.prepare('SELECT * FROM academy_courses WHERE id = ?').get(courseId)
+  if (!cRow || (!includeUnpublished && Number(cRow.published ?? 1) !== 1)) {
+    throw academyError('课程不存在', 404, 'course_not_found')
+  }
+
+  const chRows = d
+    .prepare(
+      `SELECT * FROM academy_chapters
+       WHERE course_id = ? ${includeUnpublished ? '' : 'AND published = 1'}
+       ORDER BY sort_order ASC, created_at ASC, id ASC`,
+    )
+    .all(cRow.id)
+
+  const course = formatCourseBase(cRow)
+  const chapters = chRows.map((row) => formatChapter(row))
+  const padWidth = Math.max(2, String(chapters.length).length)
+  const usedNames = new Set(['README.md'])
+  const chapterEntries = chapters.map((ch, idx) => {
+    const prefix = String(idx + 1).padStart(padWidth, '0')
+    const strippedTitle = String(ch.title || '').replace(/^\d+\s*[.．、]\s*/, '').trim()
+    const safeTitle = sanitizeExportFileName(strippedTitle || ch.title, ch.id || `chapter-${prefix}`, 72)
+    let fileName = `${prefix}-${safeTitle}.md`
+    let seq = 2
+    while (usedNames.has(fileName)) {
+      fileName = `${prefix}-${safeTitle}-${seq}.md`
+      seq += 1
+    }
+    usedNames.add(fileName)
+    return { index: idx + 1, chapter: ch, fileName }
+  })
+
+  const readmeLines = [`# ${course.title}`]
+  if (course.subtitle) readmeLines.push('', `> ${course.subtitle}`)
+  if (course.coverUrl) readmeLines.push('', `![${course.title}](${course.coverUrl})`)
+  if (course.description) readmeLines.push('', course.description)
+  readmeLines.push('', '## 章节目录', '')
+  if (chapterEntries.length === 0) {
+    readmeLines.push('（暂无章节）')
+  } else {
+    for (const item of chapterEntries) {
+      const summaryPart = item.chapter.summary ? ` — ${item.chapter.summary}` : ''
+      readmeLines.push(`${item.index}. [${item.chapter.title}](./${item.fileName})${summaryPart}`)
+    }
+  }
+  const rawReadme = `${readmeLines.join('\n')}\n`
+
+  const state = createExportAssetState()
+  const markdownFiles = {}
+  markdownFiles['README.md'] = rewriteAcademyMarkdownAssets(rawReadme, {
+    appRoot,
+    mediaDir,
+    uploadsDir,
+    state,
+  }).markdown
+
+  for (const item of chapterEntries) {
+    const rawChMd = renderChapterExportMarkdown(item.chapter)
+    markdownFiles[item.fileName] = rewriteAcademyMarkdownAssets(rawChMd, {
+      appRoot,
+      mediaDir,
+      uploadsDir,
+      state,
+    }).markdown
+  }
+
+  const { zipBuffer, assetFiles } = await packAcademyZipEntries(markdownFiles, state)
+  const zipBase = sanitizeExportFileName(course.title, course.id || 'course', 80)
+  const zipFileName = `${zipBase}.zip`
+  return {
+    zipBuffer,
+    fileName: zipFileName,
+    contentDisposition: buildExportContentDisposition(zipFileName, course.id || 'course'),
+    chapterFileNames: chapterEntries.map((item) => item.fileName),
+    assetFiles,
+    warnings: state.warnings,
+    course,
+  }
+}
+
+/** 统一输出 ZIP 二进制下载响应 */
+export function sendAcademyZipResponse(res, exported) {
+  const buf = Buffer.isBuffer(exported.zipBuffer) ? exported.zipBuffer : Buffer.from(exported.zipBuffer)
+  res.statusCode = 200
+  res.setHeader('Content-Type', 'application/zip')
+  res.setHeader('Content-Disposition', exported.contentDisposition)
+  res.setHeader('Content-Length', String(buf.length))
+  res.setHeader('Cache-Control', 'no-store')
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.end(buf)
+}
+
 export async function handleAcademyHttp(req, res, url, readJson, appRoot) {
   const isPublicPrefix = url === '/api/academy' || url.startsWith('/api/academy/')
   const isAdminPrefix = url === '/api/admin/academy' || url.startsWith('/api/admin/academy/')
@@ -7958,6 +8552,34 @@ export async function handleAcademyHttp(req, res, url, readJson, appRoot) {
       if (!requireAdmin(req, res)) return true
       const body = (await readJson(req)) || {}
       json(res, 201, createCourse(body))
+      return true
+    }
+
+    // GET /api/academy/chapters/:chapterId/export (Admin)
+    const chapterExportMatch = url.match(/^\/api\/academy\/chapters\/([^/]+)\/export$/)
+    if (chapterExportMatch) {
+      if (method !== 'GET') {
+        json(res, 405, { ok: false, code: 'method_not_allowed', message: '仅支持 GET 请求' })
+        return true
+      }
+      if (!requireAdmin(req, res)) return true
+      const chId = decodeSeg(chapterExportMatch[1])
+      const exported = await exportChapterZip(chId, { appRoot, includeUnpublished: true })
+      sendAcademyZipResponse(res, exported)
+      return true
+    }
+
+    // GET /api/academy/courses/:courseId/export (Admin)
+    const courseExportMatch = url.match(/^\/api\/academy\/courses\/([^/]+)\/export$/)
+    if (courseExportMatch) {
+      if (method !== 'GET') {
+        json(res, 405, { ok: false, code: 'method_not_allowed', message: '仅支持 GET 请求' })
+        return true
+      }
+      if (!requireAdmin(req, res)) return true
+      const cId = decodeSeg(courseExportMatch[1])
+      const exported = await exportCourseZip(cId, { appRoot, includeUnpublished: true })
+      sendAcademyZipResponse(res, exported)
       return true
     }
 

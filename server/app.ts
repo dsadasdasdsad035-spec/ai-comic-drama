@@ -215,7 +215,7 @@ import {
 import { getApimartFetch, getExternalFetch } from './apimart-network.mjs'
 import { ensureBillingInit, handleBillingHttp, initBilling } from './billing/http.mjs'
 // @ts-ignore 学院模块 .mjs
-import { ensureAcademySeeded, handleAcademyHttp } from './academy.mjs'
+import { ensureAcademySeeded, exportChapterZip, exportCourseZip, handleAcademyHttp, sendAcademyZipResponse } from './academy.mjs'
 // @ts-ignore 复用静态层协商编码与 ETag 匹配工具
 import { matchesIfNoneMatch, pickEncoding } from './static-serve.mjs'
 import { handleDownloadsHttp } from './downloads.mjs'
@@ -3900,7 +3900,7 @@ function appendVaryHeader(res: any, token: string) {
 }
 
 /**
- * 为 GET /api/academy/*（不含 /api/academy/uploads/* 二进制流）的 200 JSON 响应
+ * 为 GET /api/academy/*（不含 /api/academy/uploads/* 与 /export 二进制流）的 200 JSON 响应
  * 统一附加弱 ETag（基于响应体 SHA-256 前 16 位）、Cache-Control、Vary、
  * If-None-Match → 304 协商缓存，以及基于 Accept-Encoding 的实时 br / gzip 压缩（> 512B 生效）。
  */
@@ -3912,10 +3912,13 @@ async function handleAcademyWithCompressionAndEtag(
   root: string,
 ): Promise<boolean> {
   const method = String(req.method || 'GET').toUpperCase()
+  const isBinaryAcademyRoute =
+    url.startsWith('/api/academy/uploads/') ||
+    url.endsWith('/export')
   const enableCacheAndCompress =
     method === 'GET' &&
     url.startsWith('/api/academy/') &&
-    !url.startsWith('/api/academy/uploads/')
+    !isBinaryAcademyRoute
 
   if (!enableCacheAndCompress) {
     return handleAcademyHttp(req, res, url, readJson, root)
@@ -4167,6 +4170,81 @@ export function createAppHandler({ root }: { root: string }) {
 
         if (url.startsWith('/api/auth/') || url.startsWith('/api/billing/')) {
           if (await handleBillingHttp(req, res, url, readJson, root)) return
+        }
+
+        // 学院教程导出接口：单章 / 整套课程 ZIP（强制管理员鉴权，直接输出二进制流，绕过 JSON 压缩/ETag）
+        const academyChapterExportMatch = url.match(/^\/api\/academy\/chapters\/([^/]+)\/export$/)
+        if (academyChapterExportMatch) {
+          if (String(req.method || 'GET').toUpperCase() !== 'GET') {
+            res.statusCode = 405
+            res.setHeader('Content-Type', 'application/json; charset=utf-8')
+            res.end(JSON.stringify({ ok: false, code: 'method_not_allowed', message: '仅支持 GET 请求' }))
+            return
+          }
+          try {
+            ensureBillingInit(root)
+            ensureAcademySeeded()
+            const admin = requireAdmin(req, res)
+            if (!admin) return
+            let chId = academyChapterExportMatch[1]
+            try {
+              chId = decodeURIComponent(chId)
+            } catch {
+              /* 保留原始段，交由业务返回 404 */
+            }
+            const exported = await exportChapterZip(chId, { appRoot: root, includeUnpublished: true })
+            sendAcademyZipResponse(res, exported)
+          } catch (e: any) {
+            const status = Number(e?.status) || 500
+            res.statusCode = status
+            res.setHeader('Content-Type', 'application/json; charset=utf-8')
+            res.end(
+              JSON.stringify({
+                ok: false,
+                kind: e?.kind || 'academy',
+                ...(e?.code ? { code: e.code } : {}),
+                message: e?.message || String(e),
+              }),
+            )
+          }
+          return
+        }
+
+        const academyCourseExportMatch = url.match(/^\/api\/academy\/courses\/([^/]+)\/export$/)
+        if (academyCourseExportMatch) {
+          if (String(req.method || 'GET').toUpperCase() !== 'GET') {
+            res.statusCode = 405
+            res.setHeader('Content-Type', 'application/json; charset=utf-8')
+            res.end(JSON.stringify({ ok: false, code: 'method_not_allowed', message: '仅支持 GET 请求' }))
+            return
+          }
+          try {
+            ensureBillingInit(root)
+            ensureAcademySeeded()
+            const admin = requireAdmin(req, res)
+            if (!admin) return
+            let cId = academyCourseExportMatch[1]
+            try {
+              cId = decodeURIComponent(cId)
+            } catch {
+              /* 保留原始段，交由业务返回 404 */
+            }
+            const exported = await exportCourseZip(cId, { appRoot: root, includeUnpublished: true })
+            sendAcademyZipResponse(res, exported)
+          } catch (e: any) {
+            const status = Number(e?.status) || 500
+            res.statusCode = status
+            res.setHeader('Content-Type', 'application/json; charset=utf-8')
+            res.end(
+              JSON.stringify({
+                ok: false,
+                kind: e?.kind || 'academy',
+                ...(e?.code ? { code: e.code } : {}),
+                message: e?.message || String(e),
+              }),
+            )
+          }
+          return
         }
 
         if (
