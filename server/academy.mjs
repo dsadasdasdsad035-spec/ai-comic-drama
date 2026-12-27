@@ -22,19 +22,21 @@ const seededDbs = new WeakSet()
 const LEGACY_COURSE_SUBTITLES = new Set([
   '7 大核心模块：一致性规范、台词音频、多模态视频、导演运镜、剧本打磨、深度捕捉与场景三维',
   '8 大核心模块：一致性规范、台词音频、多模态视频、导演运镜、剧本打磨、深度捕捉、场景三维与 Blender 白模',
+  '10 大核心模块：一致性规范、配音字幕、多模态视频、运镜反推、剧本打磨、深度捕捉、三维与 Sculta、Blender 白模、多智能体协作与渠道费率省钱',
 ])
 
 const LEGACY_COURSE_DESCRIPTIONS = new Set([
   '专为 AI 漫剧创作者打造的免费体系化实战课程。涵盖角色/场景/道具/音色四维一致性、台词与字幕时间轴对齐、文生图/图生视频/多模态参考全链路、导演级转场与运镜、喜剧与强钩子剧本创作、DKT/yt-dlp 下载加深度捕捉动作参考、以及场景三维导演台站位出片。完全免费报名，30 天内动手完成平台真实创作并打勾全章节即可自动领取 1 积分奖励。',
   '专为 AI 漫剧创作者打造的免费体系化实战课程。涵盖角色/场景/道具/音色四维一致性、台词与字幕时间轴对齐、文生图/图生视频/多模态参考全链路、导演级转场与运镜、喜剧与强钩子剧本创作、DKT/yt-dlp 下载加深度捕捉动作参考、场景三维导演台站位出片、以及 Blender 白模动作与摄像机运镜参考出片。完全免费报名，30 天内动手完成平台真实创作并打勾全章节即可自动领取 1 积分奖励。',
+  '专为 AI 漫剧创作者打造的免费体系化实战课程。涵盖角色/场景/道具/音色四维一致性、素材音色库与画布逐句情绪配音及字幕对齐、文生图/图生视频/多模态参考全链路、导演级转场运镜与 Prompt Lens 视频反推、喜剧与强钩子剧本创作、DKT/yt-dlp 下载加深度捕捉动作参考、场景三维导演台与 Sculta 3D 道具建模、Blender 白模动作与摄像机运镜参考出片、多智能体 Bot 群聊协作编排、以及多渠道模型选型与积分省钱账单控制。完全免费报名，30 天内动手完成平台真实创作并打勾全章节即可自动领取 1 积分奖励。',
 ])
 
 export const DEFAULT_ACADEMY_COURSE = {
   id: DEFAULT_ACADEMY_COURSE_ID,
   title: 'AI 漫剧创作全流程实战课',
-  subtitle: '10 大核心模块：一致性规范、配音字幕、多模态视频、运镜反推、剧本打磨、深度捕捉、三维与 Sculta、Blender 白模、多智能体协作与渠道费率省钱',
+  subtitle: '11 大核心模块：一致性规范、配音字幕、多模态视频、运镜反推、剧本打磨、深度捕捉、三维与 Sculta、Blender 白模、多智能体协作、渠道费率省钱与内置专家技能工具实战',
   description:
-    '专为 AI 漫剧创作者打造的免费体系化实战课程。涵盖角色/场景/道具/音色四维一致性、素材音色库与画布逐句情绪配音及字幕对齐、文生图/图生视频/多模态参考全链路、导演级转场运镜与 Prompt Lens 视频反推、喜剧与强钩子剧本创作、DKT/yt-dlp 下载加深度捕捉动作参考、场景三维导演台与 Sculta 3D 道具建模、Blender 白模动作与摄像机运镜参考出片、多智能体 Bot 群聊协作编排、以及多渠道模型选型与积分省钱账单控制。完全免费报名，30 天内动手完成平台真实创作并打勾全章节即可自动领取 1 积分奖励。',
+    '专为 AI 漫剧创作者打造的免费体系化实战课程。涵盖角色/场景/道具/音色四维一致性、素材音色库与画布逐句情绪配音及字幕对齐、文生图/图生视频/多模态参考全链路、导演级转场运镜与 Prompt Lens 视频反推、喜剧与强钩子剧本创作、DKT/yt-dlp 下载加深度捕捉动作参考、场景三维导演台与 Sculta 3D 道具建模、Blender 白模动作与摄像机运镜参考出片、多智能体 Bot 群聊协作编排、多渠道模型选型与积分省钱账单控制、以及内置专家、12 大内置技能与 79 项平台内置工具全景实战。完全免费报名，30 天内动手完成平台真实创作并打勾全章节即可自动领取 1 积分奖励。',
   cover_url: '/academy-media/ch1-assets-consistency.png',
   reward_credits: DEFAULT_REWARD_CREDITS,
   duration_days: DEFAULT_DURATION_DAYS,
@@ -1187,6 +1189,160 @@ export const DEFAULT_ACADEMY_CHAPTERS = [
 \`\`\`
 
 > **实操提示**：养成**「先抽图定帧、再低价试动效、最后只给王牌镜升规格、每集杀青看账单」**的四步成本习惯，既能做出大片级质感，又能把长期创作预算稳稳握在手里。`,
+    prompt_text: '',
+    prompts: [],
+    prompt_templates: [],
+    showcase_media: [],
+    positive_example: null,
+    negative_example: null,
+    positive_examples: [],
+    negative_examples: [],
+    cases: [],
+  },
+  {
+    id: "ch-11-experts-skills-tools",
+    course_id: DEFAULT_ACADEMY_COURSE_ID,
+    sort_order: 11,
+    title: "11. 内置专家、技能与工具实战",
+    summary: "内置专家能力边界、12 大技能详解、提示词技能真机出片与内置工具全景",
+    content_md: `> **核心目标**：摸清平台开箱即用的**「2 位内置专家 + 12 大内置技能 + 79 项平台内置工具」**能力版图，学会按需点名加载专业技能产出电影级视频提示词并落地出片，让 AI 真正成为能读项目、写分镜、控运镜、调工具的影视制片搭档。
+
+## 11.1 内置专家全景（expert-omni 与 expert-blender）
+
+进入顶栏 **「Bot 协作（\`#/bots\`）→ 机器人管理 → 内置 2」**，即可看到平台预置的 2 位核心内置专家。二者底层标识受保护不可删除，参数编辑后保存即动态生效；如需深度改造角色设定或拆分专用岗，可基于二者定位再新建自定义 Bot：
+
+| 专家 ID | 名称 | 默认挂载技能 | 默认授权工具 | 核心定位与能力边界 |
+| --- | --- | --- | --- | --- |
+| \`expert-omni\` | **全能专家** | 全部技能（\`*\`） | **46 项** | 创意全流程总控：读项目原著、分集、分镜、角色、场景/道具与物料地图；按技能产出剧本（\`submit_episodes\`）、分镜（\`submit_shots\`）、角色与设定卡（\`submit_characters\` / \`submit_designs\` / \`submit_assets\`）、首帧与视频提示词（\`submit_prompts\`）、镜间接缝（\`submit_joins\`）；管理画布参考连线（\`link_shot_refs\`），并在用户确认成本后调用出图、出片与配音。 |
+| \`expert-blender\` | **Blender 三维** | **5 项**（\`blender-modeling\`、\`scenario-blender-blockout\`、\`scenario-blender-previs-storyboard\`、\`whitebox-to-video-pipeline\`、\`sculta\`） | **20 项** | 真实三维预演与白模专家：通过本机 **Blender 4.2+ 与 DSH Blender Bridge 插件**（GUI 优先、无头批处理备用）搭建米制白模块面、分色代理人物与锁时间轴机位；支持从内置运镜库挂载参照（\`set_shot_camera_lexicon\`），并将白模转台视频或预演参考图经 \`submit_assets\` 发布回分镜画布。 |
+
+- **能力边界与防呆铁律**：
+  - **画布连线优先于纯文字外貌描述**：\`expert-omni\` 触发出图或出片只认目标镜 \`refIds\` 连上的角色三视图、场景图、道具图与邻镜，因此会先通过 \`link_shot_refs\` 补齐连线再生成；
+  - **写操作与有成本操作必经确认**：建项目（\`create_project\`）、改项目设定（\`update_project_meta\`）、删镜（\`delete_shots\`）以及出图/出片/配音（\`generate_*\`）均会弹出确认卡，用户取消即绝不扣费；
+  - **三维专家前置验收**：\`expert-blender\` 动手建模前必先调用 \`blender_session\` 做连通性体检，未连 GUI 时自动切换 \`blender_run\` 无头渲染队列。
+
+![11.1 内置专家全景：机器人管理中 expert-omni 全能专家与 expert-blender Blender 三维配置](/academy-media/ch11-1-builtin-experts.png)
+
+> **说明**：实拍 \`#/bots\`「机器人管理 → 内置 2」界面，直观呈现 \`expert-omni\`（工具 46 / 技能 \`*\`）与 \`expert-blender\`（工具 20 / 技能 5）的定位、默认模型、工作区模式与分层记忆配置
+
+### 实战案例：用 expert-omni 与 expert-blender 在《赛博猫咖大劫案》双专家接力分工
+
+在多 Bot 群聊或创意会话中，先让 \`@全能专家\` 读取项目分镜并锁定参考连线，再由 \`@Blender 三维\` 为高难度环绕镜搭建白模预演并回传画布，各司其职互不越权。
+
+\`\`\`text
+【双内置专家协作分工指令】
+1. @全能专家 先调用 read_shots 与 read_asset_inventory 盘点《赛博猫咖大劫案》E01 全部镜号与缺失参考连线，使用 shot-by-shot-visualization 补齐 S03 环绕镜的机位说明并调用 link_shot_refs 绑定林小橘与霓虹雨夜猫咖参考图（本次暂不触发出片）。
+2. @Blender 三维 读取 S03 分镜描述后，加载 scenario-blender-blockout 技能在 Blender 中搭建吧台与雨夜落地窗 1:1 块面，渲染 5 秒 30° 缓慢推轨白模 MP4，并用 submit_assets 发布到当前项目画布。
+\`\`\`
+
+> **实操提示**：日常剧本、分镜、提示词与画布调度优先点名 **全能专家**；只要涉及复杂三维空间站位、精确焦段预演或白模导片，直接切给 **Blender 三维**，避免通用对话反复盲猜空间坐标。
+
+## 11.2 12 大内置技能详解
+
+平台当前通过 \`/api/skills\` 提供 **12 项专业技能**（11 项内置 \`builtin\` + 1 项 SkillHub 预装 \`seedance-prompt-expert\`）。内置专家采用**两段式懒加载**：先用 \`list_installed_skills\` 查目录，仅在任务命中时才调用 \`read_skill\` / \`read_skill_text\` 与 \`read_skill_file\` 读取 \`SKILL.md\` 正文和 \`references/\` 子手册，绝不浪费上下文窗口：
+
+| 序号 | 技能 ID | 是什么（定位） | 干什么（核心能力） | 什么时候用（最佳触发场景） |
+| --- | --- | --- | --- | --- |
+| 1 | \`addictive-story-hooks\` | 高完播剧情与留存节奏引擎 | 融合 8 条成瘾算法、H1–H16 母题库、WATCH 双轨法、But/Therefore 因果链与单镜 \`1+3+1\` 时间切片 | 策划爆款短剧选题、改写平淡初稿、对现有剧本或白模分镜做逐镜防划走审计打分时 |
+| 2 | \`shot-by-shot-visualization\` | 《Shot by Shot》经典镜头语言手册 | 体系化落地景别情绪距离、180° 轴线与三角机位、A/I/L 双人调度、移动镜头七式与转场画幅 | 分镜之间总接不上、双人对话易越轴翻面、不知如何用专业影视术语写机位调度时 |
+| 3 | \`hell-grind-ai-cinema-suite\` | HELL GRIND 电影级全链路提示词套件 | 集成 Lira 图像提示词、Acting System 真实表演与声线锁定、CINEDANCE V4 视频导演、15 段式制片流水线 | 撰写/精修影视级图像或视频提示词、构建角色表演主档与 \`GEO SPATIAL LAYOUT\` 空间布局时 |
+| 4 | \`seedance-prompt-expert\` | Seedance 2.0 提示词专家（SkillHub） | 提供 5 大心智模型、四层结构法、\`@\` 多模态参考语法、20+ 常见问题修复启发式与 8 大场景模板 | 专门面向 Seedance 写结构化导演指令、排查多模态 \`@\` 引用歧义或修复出片异常时 |
+| 5 | \`blender-modeling\` | Blender 建模与交付全流程手册 | 覆盖硬表面/有机/布尔决策树、参考图量测、轮廓拟合、装配体检与门禁交付（配套 6 个 Blender 工具） | 需按参考图 1:1 还原 3D 物体、清理穿模浮空、批量建白模资产并验收导出时 |
+| 6 | \`scenario-blender-blockout\` | 面向视频模型的米制白模块面指南 | 按视频模型特性选型分色胶囊体/人偶代理、锁时间轴相机轨、做遮挡检查并输出 render-to-real 交接单 | 用白模视频驱动 Seedance 出片前搭块面，或解决白模直出时人物走路僵硬、方块穿帮、镜头跳切问题时 |
+| 7 | \`scenario-blender-previs-storyboard\` | Blender 预演与分镜 Animatic 技能 | 从剧本节拍转机位清单、VSE 视频序列器定节奏、相机标记绑定、Grease Pencil 与 2D/3D 混合分镜 | 把文字剧本转为带精确时长与机位切换的 3D 预演 Animatic，验证全集节奏与轴线时 |
+| 8 | \`sculta\` | 纯 Rust 无头水密 3D/CAD 建模引擎 | 毫秒级生成机械齿轮、地形、括号、管道、布尔体，直接导出 \`.glb\`/\`.step\`/\`.blend\` 与四视图预览 | 快速零手动建模高精度道具或非标地形资产，直接拖入场景三维导演台或 Blender 时 |
+| 9 | \`whitebox-to-video-pipeline\` | 白模预演到实拍视频端到端管线 | 串联 Sculta 建模 → Blender 渲染接触表/俯视机位图/干净白模 MP4 → 无四肢胶囊体替换 → ≤15s 分段出片 | 多镜头连续大片需要零积分先跑通三维预演排错，再低返工转成实拍级 AI 视频时 |
+| 10 | \`video-superres-realesrgan\` | 本地 AI 视频超分工作流 | 基于本地 waifu2x（默认 MPS 加速）与 Real-ESRGAN 执行抽帧—超分—重编码无损放大 | 先用 480p/720p 低价出片确认表演与运镜，再用本机零积分超分到 1080p/2K 省大钱时 |
+| 11 | \`manim-video\` | Manim 社区版程序化动画管线 | 编写 Python 场景脚本渲染 3Blue1Brown 风格的数学推导、算法可视化、架构图与数据叙事视频 | 制作知识科普、产品架构演示、公式/图表动态解说等几何精准类视频内容时 |
+| 12 | \`orchestration\` | 多 Bot 协作与任务 DAG 编排手册 | 规范复杂任务拆解、多专业 Bot 并行 DAG 调度、子 Bot 反向追问（\`ask\`/\`reply\`）与人工决策门控制 | 一句话触发编剧、导演、美术、质检多 Bot 协同流水线并行推进长周期创作任务时 |
+
+![11.2 平台 12 大内置技能目录：全能专家能力扩展面板展示全部已挂载技能](/academy-media/ch11-2-skills-catalog.png)
+
+> **说明**：实拍「编辑机器人：全能专家 → 能力扩展 → 技能 Skills」界面，完整呈现平台全部 12 项已挂载技能 ID，并支持通过右侧「选择 / 管理」按需开关任意子集
+
+### 实战案例：按「剧本 → 分镜 → 白模 → 提示词 → 超分」五步精准组合调用内置技能
+
+不同制作阶段只点名加载对应的 1–2 个核心技能，既保持指令锋利、又避免上下文过载。
+
+\`\`\`text
+【全流程 5 阶段技能点名组合模板】
+1. 剧本起纲与救稿：调用 addictive-story-hooks 对 E01 剧本做 1+3+1 节奏审计并补强开场 3 秒钩子；
+2. 镜头调度设计：调用 shot-by-shot-visualization 锁定双人 180° 轴线、景别阶梯与过渡转场；
+3. 复杂空间预演：由 @Blender 三维 加载 sculta + scenario-blender-blockout + whitebox-to-video-pipeline 输出干净白模 MP4；
+4. 电影级提示词撰写：调用 hell-grind-ai-cinema-suite（或 seedance-prompt-expert）产出带光学焦段、物理重量与冷暖光比的导演级视频提示词；
+5. 低成本升清交付：720p 过审成片走 video-superres-realesrgan 本地超分至 1080p 交付。
+\`\`\`
+
+> **实操提示**：给 Bot 下达指令时**直接写出准确技能 ID**（如「先调用 \`read_skill\` 加载 \`hell-grind-ai-cinema-suite\`」），能 100% 确保模型加载最新技能正文与 \`references/\` 细则，而不是凭通用记忆自由发挥。
+
+## 11.3 技能实战案例：调用视频提示词技能生成提示词并出片
+
+以《赛博猫咖大劫案》主角 **林小橘 + 霓虹雨夜猫咖** 为真实案例，完整走通**「一句中文创作需求 → 调用 \`hell-grind-ai-cinema-suite\` 产出 CINEDANCE V4 导演级提示词 → 连线同源参考图经 APIMart \`seedance-1-0-pro-fast\`（\`image_urls\` 传参）真机出片」**四步闭环：
+
+1. **输入需求并点名技能**：在 \`#/bots\` 群聊向 \`@全能专家\` 明确输入角色外貌锚点（橘棕齐耳短发、琥珀眼眸、青色发光机械猫耳耳机、橙色护目镜、明黄机能冲锋衣）、场景光源拓扑（左窗冷蓝紫雨夜霓虹、砖墙粉青猫爪灯牌、右吧台暖黄复古吊灯），要求其先调用 \`read_skill\` 读取 \`hell-grind-ai-cinema-suite\` 及 \`references/cinedance-v4-director.md\`；
+2. **技能自动产出结构化电影提示词**：\`@全能专家\` 严格按照 **CINEDANCE V4** 范式输出完整分段——从 \`SCENE CONTEXT\`、\`ACTIVE REFERENCES\`、\`LOCATION & LIGHTING LOCK\`（锁定 60:40 冷暖光比）、\`OPTICS & CAMERA\`（47° 标准镜头 + 0.4 米物理慢推）到逐秒 \`ACTION TIMING\`（0:00–1.5s 轻触耳机眨眼 → 1.5–3.5s 侧首望向雨夜玻璃窗 → 3.5–5.0s 回眸自信浅笑）与物理约束；
+3. **连线同源参考图真机出片**：将《赛博猫咖大劫案》同源首帧参考图挂载到图片槽位（APIMart \`seedance-1-0-pro-fast\` 严格走 \`image_urls\` 传参，5 秒、720p、16:9），合入 MiniMax \`speech-2.8-hd\` 中文解说，直接产出零脸崩、零换装、光影与动作时间轴严丝合缝的成片；
+4. **抽帧质检确认一致性**：出片后抽检首帧、中帧与尾帧，核对林小橘服化道、左侧雨夜窗冷蓝勾边、砖墙发光猫爪灯牌与右侧暖黄吊灯吧台 100% 稳定无漂移。
+
+![11.3 技能实战调用界面：@全能专家加载 hell-grind-ai-cinema-suite 产出《赛博猫咖大劫案》CINEDANCE V4 提示词](/academy-media/ch11-3-skill-case.png)
+
+> **界面说明**：实拍 \`#/bots\` 中 \`@全能专家\` 真实调用 \`read_skill\` 加载 \`hell-grind-ai-cinema-suite\` 与 \`cinedance-v4-director.md\`，一键输出结构化 CINEDANCE V4 导演级提示词代码块
+
+### 实战案例：用 hell-grind-ai-cinema-suite 为《赛博猫咖大劫案》林小橘雨夜猫咖产出导演级提示词并真机出片
+
+下方视频完全使用该技能产出的专业视频提示词 + 《赛博猫咖大劫案》同源参考图，经 APIMart \`seedance-1-0-pro-fast\`（\`image_urls\` 传参）真机生成并合入 MiniMax \`speech-2.8-hd\` 中文解说——可直观观察林小橘按时间轴先轻触猫耳耳机、中段自然转头望向雨夜落地窗、尾段回眸自信微笑的细腻表演与冷暖光影锁定效果：
+
+[video:11.3 提示词技能真机出片示范：《赛博猫咖大劫案》林小橘雨夜猫咖（seedance-1-0-pro-fast + MiniMax 解说）](/academy-media/ch11-3-skill-video.mp4)
+
+**一键可复制的专业视频提示词（由 \`hell-grind-ai-cinema-suite\` 技能产出 · 适配 \`seedance-1-0-pro-fast\` 5s · 720p · 16:9）**：
+
+\`\`\`text
+SCENE CONTEXT: Single continuous 5-second cinematic anime shot. The 18-year-old cyberpunk girl detective Lin Xiaoju (short ginger-brown bob haircut, bright amber eyes, glowing cyan mechanical cat-ear headphones, orange goggles on forehead, bright yellow technical shell windbreaker jacket over dark inner layer, dark grey cargo shorts) stands beside the wooden bar counter of a cyberpunk cat cafe on a rainy night, exact match to the reference image.
+LOCATION & LIGHTING LOCK: Frame-LEFT rain-streaked floor-to-ceiling glass window casting cold blue-violet neon rim light across her hair and shoulder; center-left brick wall with glowing pink-cyan neon cat-paw signboard; frame-RIGHT warm amber Edison pendant lamps over the wooden bar counter casting soft warm key light on her cheek and yellow jacket (60:40 cool-to-warm contrast).
+OPTICS & CAMERA: 47-degree normal lens perspective, slow physical dolly push-in of 0.4 meters smoothly decelerating to a gentle settle, eye-level focus locked on her amber eyes while the neon cat-paw sign falls into soft shallow-depth bokeh.
+ACTION TIMING: 0:00-0:01.5 She stands alert by the wooden counter, gently tapping her glowing cyan cat-ear headphone with her gloved right finger while blinking naturally. 0:01.5-0:03.5 She turns her head 15 degrees toward the rain-streaked window as rainwater runs down the glass and warm pendant light gently flickers across the wood and brass. 0:03.5-0:05.0 She turns back toward camera with a calm, confident half-smile, her short bob hair and yellow technical fabric settling with natural physical weight and delay.
+CONSTRAINTS: One character only, exact appearance and costume continuity, natural anime 24fps film texture, no cuts, no speed ramp, no text, no subtitles.
+\`\`\`
+
+> **实操提示**：**普通单镜不要迷信手写散文长句**——调用 \`hell-grind-ai-cinema-suite\` 把「光学焦段 + 物理运镜 + 分秒动作节拍 + 冷暖光比 + 正向约束」拆成清晰模块，哪怕用低成本的 \`seedance-1-0-pro-fast\` 也能稳定出电影级动作与光影，单镜积分成本直降一个量级。
+
+## 11.4 内置专家可调用工具全景
+
+对照平台 \`/api/bots/options\`，内置专家与自定义 Bot 均可按需勾选 **7 大分类、共 79 项平台内置工具**（在 \`#/bots → 机器人管理 → 编辑 → 能力扩展 → 内置分镜平台能力 / 工具 → 选择 / 管理\` 中可视化检索配置）：
+
+| 工具分类 | 数量 | 核心代表工具 | 典型用途与权限建议 |
+| --- | --- | --- | --- |
+| **分镜与画布** | **35 项** | 只读：\`list_projects\`、\`read_source\`、\`read_episodes\`、\`read_characters\`、\`read_designs\`、\`read_shots\`、\`read_shot_detail\`、\`read_shot_video_inputs\`、\`read_asset_inventory\`、\`list_camera_lexicon\`<br>写入与连线：\`submit_episodes\`、\`submit_characters\`、\`submit_designs\`、\`submit_assets\`、\`submit_shots\`、\`submit_joins\`、\`submit_prompts\`、\`link_shot_refs\`、\`set_shot_camera_lexicon\`、\`publish_shot_clip_frame\`、\`link_prev_shot_tail_frame\`、\`create_project\`、\`update_project_meta\`、\`delete_shots\` | 覆盖项目、剧本、角色、场景/道具、分镜、提示词、参考连线、尾帧接力与内置运镜库全链路；**审稿/质检 Bot 仅开 \`read_*\`**，主导演 Bot 再开放 \`submit_*\` 与连线工具 |
+| **媒体生成** | **6 项** | \`generate_keyframe\`、\`generate_clip\`、\`generate_voice\`、\`generate_narration\`、\`generate_character_views\`、\`generate_expression_sheet\` | 直接触发首帧生图、分镜出片、角色配音、旁白、角色三视图与表情总图；**全部为有成本工具**，调用前强制弹出成本确认卡 |
+| **编排与任务** | **12 项** | \`delegate_to_bot\`、\`run_bot_dag\`、\`start_bot_job\`、\`get_bot_job\`、\`cancel_bot_job\`、\`reply_to_bot\`、\`ask_owner\`、\`create_item\`、\`list_my_items\`、\`update_item_status\`、\`comment_item\`、\`create_artifact\` | 主协调 Bot 用于委派子 Bot、并行执行 DAG、挂起反问用户决策（\`ask_owner\`）、维护任务单（Item）与沉淀可预览交付物（Artifact） |
+| **技能与扩展** | **9 项** | \`list_installed_skills\`、\`read_skill\`、\`read_skill_text\`、\`read_skill_file\`、\`bot_attach_skill\`、\`list_experts\`、\`list_mcp_tools\`、\`call_mcp_tool\`、\`bot_attach_mcp\` | 懒加载读取技能手册与附件、动态为 Bot 挂载新技能或外部 MCP Server，实现免重启热扩展 |
+| **记忆与跨会话** | **8 项** | \`save_memory\`、\`search_memory\`、\`read_memory_topic\`、\`forget_memory\`、\`bot_memory_read\`、\`bot_memory_append\`、\`list_bot_chats\`、\`read_bot_chat\` | 沉淀长期偏好与项目规范至 \`MEMORY.md\` / \`memory/<topic>.md\`，并支持只读回溯其他群聊或私聊的历史决策 |
+| **Blender 专家** | **6 项** | \`blender_session\`、\`blender_inspect\`、\`blender_op\`、\`blender_py\`、\`blender_see\`、\`blender_run\` | 专供三维与白模岗位：管理 Blender 会话、检视场景树、执行算子/Python 建模、视口抓帧自检及提交无头批处理渲染 |
+| **知识库** | **3 项** | \`list_knowledge_bases\`、\`search_knowledge\`、\`read_knowledge_doc\` | 在已绑定的本地知识库中检索世界观设定集、IP 圣经与团队规范文档并精准引用原文 |
+
+- **最小权限配置原则**：
+  1. **只读审稿岗**（如「分镜质检官」「台词审计员」）：只给 \`read_*\` + \`list_installed_skills\` / \`read_skill\` + \`search_knowledge\`，**绝不勾 \`delete_shots\` 与 \`generate_*\`**，杜绝误删与误扣积分；
+  2. **制片导演岗**（如「全能专家」）：开放 \`read_*\` + \`submit_*\` + \`link_shot_refs\` + \`generate_*\`（带确认卡）；
+  3. **协调统筹岗**（如「项目经理 Bot」）：重点开启「编排与任务（12 项）」与「记忆与跨会话（8 项）」，负责拆任务、跑 DAG、管 Item 与汇总 Artifact，专业活统统 \`delegate_to_bot\` 交给专家。
+
+![11.4 内置专家可调用工具全景：机器人管理内置分镜平台能力/工具分类选择器](/academy-media/ch11-4-builtin-tools.png)
+
+> **说明**：实拍「选择内置分镜平台能力 / 工具」弹窗，展示实时搜索、已选工具标签以及按「分镜与画布 / 媒体生成 / 编排与任务 / 技能与扩展 / 记忆与跨会话 / Blender 专家 / 知识库」分组的一键全选与细粒度勾选控制
+
+### 实战案例：按最小权限原则配置专属「分镜提示词审计 Bot」工具白名单
+
+当团队需要一位只挑毛病、绝不误改分镜也不花积分的质检 Bot 时，在「机器人管理 → 新建机器人 → 能力扩展」按以下白名单勾选技能与内置工具即可 30 秒上线：
+
+\`\`\`text
+【自定义「分镜提示词审计 Bot」最小权限配置清单】
+1. 挂载技能（3 项）：addictive-story-hooks、shot-by-shot-visualization、hell-grind-ai-cinema-suite
+2. 勾选内置工具（9 项，严格零写入、零扣费）：
+   - 分镜只读：list_projects、read_source、read_episodes、read_characters、read_designs、read_shots、read_shot_detail、read_shot_video_inputs
+   - 交付沉淀：create_artifact（仅输出 Markdown 审计报告供人工确认，不直接改写画布）
+3. 明确禁用：delete_shots、submit_*、generate_keyframe、generate_clip、generate_voice
+\`\`\`
+
+> **实操提示**：如果新建自定义 Bot 时「内置工具」留空，系统默认会启用全部标准内置工具；想要严格控制只读边界或打造专用岗位，务必点开「选择 / 管理」显式勾选最小工具集。`,
     prompt_text: '',
     prompts: [],
     prompt_templates: [],
@@ -5800,12 +5956,12 @@ function isUneditedLegacyChapterSummary(row, defaultChapter) {
 }
 
 /**
- * 存量默认 8 大章节幂等升级与新增章节自动补齐：
+ * 存量默认 11 大章节幂等升级与新增章节自动补齐：
  * 1) 标题与一句话描述升级：若 title / summary 仍为未手工编辑过的历史默认长文案，自动幂等升级为精简标题与描述；
- * 2) 单源 Markdown 化升级：检测未手工编辑过的旧版默认章节（v1–v10，即使用旧版 content_md 或旧独立 JSON 字段），
+ * 2) 单源 Markdown 化升级：检测未手工编辑过的旧版默认章节（v1–v13，即使用旧版 content_md 或旧独立 JSON 字段），
  *    自动幂等升级为最新单源富媒体 Markdown 正文，并同步清空旧独立 JSON 字段与 prompt_text，避免阅读页重复渲染；
- * 3) 存量 7 章主课程自动补齐第 8 章：若默认主课程已包含既有 7 章核心骨架（ch-01 与 ch-07 均存在）但缺少新增默认章节
- *    （如 ch-08-blender-whitebox），自动幂等插入补齐，并同步更新未手工编辑的旧版课程副标题/简介；
+ * 3) 存量 7/8/10 章主课程自动补齐新增章节：若默认主课程已包含既有核心骨架（ch-01 与 ch-07 均存在）但缺少新增默认章节
+ *    （ch-08 / ch-09 / ch-10 / ch-11），自动幂等插入补齐，并同步更新未手工编辑的旧版课程副标题/简介；
  * 4) 管理员手工编辑过的课程文案、章节标题、描述、正文或任意 JSON 块绝不被覆盖，且重复调用严格幂等（0 条更新）。
  */
 export function upgradeLegacyDefaultChapters(d = getBillingDb()) {

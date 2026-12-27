@@ -110,6 +110,12 @@ const EXPECTED_CHAPTER_SUBHEADINGS = {
     '## 10.2 按创作阶段选性价比模型',
     '## 10.3 消费账单追踪与成本控制',
   ],
+  'ch-11-experts-skills-tools': [
+    '## 11.1 内置专家全景（expert-omni 与 expert-blender）',
+    '## 11.2 12 大内置技能详解',
+    '## 11.3 技能实战案例：调用视频提示词技能生成提示词并出片',
+    '## 11.4 内置专家可调用工具全景',
+  ],
 }
 
 const EXPECTED_CHAPTER_SECTION_KEYS = {
@@ -123,6 +129,7 @@ const EXPECTED_CHAPTER_SECTION_KEYS = {
   'ch-08-blender-whitebox': ['8.1', '8.2', '8.3', '8.4'],
   'ch-09-bots-orchestration': ['9.1', '9.2', '9.3'],
   'ch-10-models-pricing': ['10.1', '10.2', '10.3'],
+  'ch-11-experts-skills-tools': ['11.1', '11.2', '11.3', '11.4'],
 }
 
 function extractH2Headings(markdown) {
@@ -207,7 +214,7 @@ async function loginAs(base, email, password) {
 }
 
 async function main() {
-  console.log('=== 学院（Academy）后端 4 表 / 10 大章节 / 防刷 / 1 积分奖励闭环验证 ===')
+  console.log('=== 学院（Academy）后端 4 表 / 11 大章节 / 防刷 / 1 积分奖励闭环验证 ===')
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-academy-'))
   const origEnv = {
@@ -258,8 +265,8 @@ async function main() {
 
     let defaultChapters = []
 
-    // 1. 4 张表幂等建表 + 预置 10 大章节完整加载
-    await test('billing.sqlite 4 张学院表完整创建且预置默认主课程与 10 大核心章节', async () => {
+    // 1. 4 张表幂等建表 + 预置 11 大章节完整加载
+    await test('billing.sqlite 4 张学院表完整创建且预置默认主课程与 11 大核心章节', async () => {
       const tables = d
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'academy_%'")
         .all()
@@ -281,13 +288,13 @@ async function main() {
       assert.equal(course.id, DEFAULT_ACADEMY_COURSE_ID)
       assert.equal(course.rewardCredits, 1)
       assert.equal(course.durationDays, 30)
-      assert.equal(course.chapterCount, 10)
+      assert.equal(course.chapterCount, 11)
 
       const detailRes = await fetch(`${appSrv.base}/api/academy/courses/${DEFAULT_ACADEMY_COURSE_ID}`)
       assert.equal(detailRes.status, 200)
       const detailJson = await detailRes.json()
       assert.equal(detailJson.ok, true)
-      assert.equal(detailJson.chapters.length, 10)
+      assert.equal(detailJson.chapters.length, 11)
       defaultChapters = detailJson.chapters
 
       const expectedConciseChapters = [
@@ -301,8 +308,9 @@ async function main() {
         { title: '8. Blender 白模参考视频', summary: '用 Blender 搭建白模动画与摄像机轨迹，精准驱动人物动作与运镜出片' },
         { title: '9. 多智能体协作与编排', summary: '多 Bot 群聊协作、SOUL 与工具能力定制、任务流与分层记忆' },
         { title: '10. 多渠道模型与积分省钱', summary: '渠道×能力双维选模、实时费率对比、按阶段省钱与消费账单追踪' },
+        { title: '11. 内置专家、技能与工具实战', summary: '内置专家能力边界、12 大技能详解、提示词技能真机出片与内置工具全景' },
       ]
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < 11; i++) {
         const ch = defaultChapters[i]
         const defCh = DEFAULT_ACADEMY_CHAPTERS[i]
         assert.equal(ch.sortOrder, i + 1)
@@ -482,16 +490,16 @@ async function main() {
       assert.equal(jOk.ok, true)
       assert.equal(jOk.completed, true)
       assert.equal(jOk.completedCount, 1)
-      assert.equal(jOk.totalChapters, 10)
+      assert.equal(jOk.totalChapters, 11)
       assert.equal(jOk.courseCompleted, false)
       assert.equal(jOk.rewardGranted, false)
     })
 
-    // 4. 全部 10 章完成后自动发放 1 积分 & 重复提交 / 重学绝不重复发奖（终身幂等）
-    await test('完成全部 10 章自动发放 1 积分，重复提交与重学再次完课绝不重复发放（终身幂等）', async () => {
+    // 4. 全部 11 章完成后自动发放 1 积分 & 重复提交 / 重学绝不重复发奖（终身幂等）
+    await test('完成全部 11 章自动发放 1 积分，重复提交与重学再次完课绝不重复发放（终身幂等）', async () => {
       const balBefore = getWalletSummary(memberA.userId).balance_micro
 
-      // 第 2~9 章打勾（其中第 2 章顺便验证 PRD 5.2 兼容路径 /api/academy/chapters/:chapterId/complete）
+      // 第 2~10 章打勾（其中第 2 章顺便验证 PRD 5.2 兼容路径 /api/academy/chapters/:chapterId/complete）
       const rCh2 = await fetch(`${appSrv.base}/api/academy/chapters/${defaultChapters[1].id}/complete`, {
         method: 'POST',
         headers: { cookie: cookieA },
@@ -501,7 +509,7 @@ async function main() {
       assert.equal(jCh2.completedCount, 2)
       assert.equal(jCh2.rewardGranted, false)
 
-      for (let i = 2; i < 9; i++) {
+      for (let i = 2; i < 10; i++) {
         const r = await fetch(
           `${appSrv.base}/api/academy/courses/${DEFAULT_ACADEMY_COURSE_ID}/chapters/${defaultChapters[i].id}/complete`,
           { method: 'POST', headers: { cookie: cookieA } },
@@ -514,17 +522,17 @@ async function main() {
       }
       assert.equal(getWalletSummary(memberA.userId).balance_micro, balBefore, '未完课前不得发放奖励')
 
-      // 第 10 章打勾 -> 完课 + 自动发放 1 积分
+      // 第 11 章打勾 -> 完课 + 自动发放 1 积分
       const rLast = await fetch(
-        `${appSrv.base}/api/academy/courses/${DEFAULT_ACADEMY_COURSE_ID}/chapters/${defaultChapters[9].id}/complete`,
+        `${appSrv.base}/api/academy/courses/${DEFAULT_ACADEMY_COURSE_ID}/chapters/${defaultChapters[10].id}/complete`,
         { method: 'POST', headers: { cookie: cookieA } },
       )
       assert.equal(rLast.status, 200)
       const jLast = await rLast.json()
       assert.equal(jLast.ok, true)
       assert.equal(jLast.completed, true)
-      assert.equal(jLast.completedCount, 10)
-      assert.equal(jLast.totalChapters, 10)
+      assert.equal(jLast.completedCount, 11)
+      assert.equal(jLast.totalChapters, 11)
       assert.equal(jLast.courseCompleted, true)
       assert.equal(jLast.rewardGranted, true)
       assert.equal(jLast.rewardClaimed, true)
@@ -546,7 +554,7 @@ async function main() {
 
       // 重复提交最后一章 -> 幂等，绝不二次发放
       const rDup = await fetch(
-        `${appSrv.base}/api/academy/courses/${DEFAULT_ACADEMY_COURSE_ID}/chapters/${defaultChapters[9].id}/complete`,
+        `${appSrv.base}/api/academy/courses/${DEFAULT_ACADEMY_COURSE_ID}/chapters/${defaultChapters[10].id}/complete`,
         { method: 'POST', headers: { cookie: cookieA } },
       )
       assert.equal(rDup.status, 200)
@@ -1394,7 +1402,7 @@ async function main() {
             `全学院仅第 2 章保留音频，${ch.id} content_md 不得包含任何 [audio:...] 或 .mp3 引用`,
           )
         }
-        if (['ch-02-dialogue-audio', 'ch-03-video-pipeline', 'ch-04-director-camera', 'ch-06-depth-motion-ref', 'ch-07-scene-3d-director', 'ch-08-blender-whitebox'].includes(ch.id)) {
+        if (['ch-02-dialogue-audio', 'ch-03-video-pipeline', 'ch-04-director-camera', 'ch-06-depth-motion-ref', 'ch-07-scene-3d-director', 'ch-08-blender-whitebox', 'ch-11-experts-skills-tools'].includes(ch.id)) {
           assert.ok(videos.length >= 1, `${ch.id} content_md 必须内嵌真实视频 [video:]()`)
         }
         assert.ok(
@@ -1752,10 +1760,64 @@ async function main() {
         assert.ok(st.size >= 100 * 1024 && st.size <= 256 * 1024, `${imgUrl} 必须压缩至 100–250KB，实际 ${st.size} bytes`)
       }
 
-      assert.ok(totalImages >= 26, `10 大章节图片内嵌总数应 >= 26，实际 ${totalImages}`)
-      assert.equal(totalAudios, 4, `全学院仅第 2 章保留音频（4 条），其余 1/3/4/5/6/7/8/9/10 章严格为 0，实际总数 ${totalAudios}`)
-      assert.ok(totalVideos >= 15, `10 大章节视频内嵌总数应 >= 15，实际 ${totalVideos}`)
-      assert.ok(totalCodeBlocks >= 35, `10 大章节 Prompt 代码块总数应 >= 35，实际 ${totalCodeBlocks}`)
+      // 第 11 章（内置专家、技能与工具实战）专项断言：0 音频 + 5 份 ch11-* 真实素材 + 12 技能全覆盖
+      const ch11 = defaultChapters.find((c) => c.id === 'ch-11-experts-skills-tools')
+      assert.ok(ch11, '必须存在第 11 章 ch-11-experts-skills-tools')
+      assert.equal(ch11.sortOrder, 11)
+      assert.equal(extractRichMediaFromMarkdown(ch11.contentMd).audios.length, 0, '第 11 章必须严格 0 音频')
+      assert.ok(!/\[audio:|\.mp3\b/i.test(ch11.contentMd), '第 11 章不得包含任何 [audio:...] 或 .mp3 引用')
+      const ch11Parts = ch11.contentMd.split(/(?=^##\s+)/m)
+      for (const [secKey, imgUrl] of [
+        ['11.1', '/academy-media/ch11-1-builtin-experts.png'],
+        ['11.2', '/academy-media/ch11-2-skills-catalog.png'],
+        ['11.3', '/academy-media/ch11-3-skill-case.png'],
+        ['11.4', '/academy-media/ch11-4-builtin-tools.png'],
+      ]) {
+        const sec = ch11Parts.find((p) => new RegExp(`^##\\s+${secKey.replace('.', '\\.')}\\b`).test(p))
+        assert.ok(sec, `第 11 章必须包含二级小节 ${secKey}`)
+        assert.ok(
+          extractRichMediaFromMarkdown(sec).images.some((i) => i.url === imgUrl),
+          `第 11 章小节 ${secKey} 必须嵌入 ${imgUrl}`,
+        )
+        const absPng = path.join(publicDir, imgUrl.replace(/^\/+/, ''))
+        assert.ok(fs.existsSync(absPng), `磁盘必须存在 ${absPng}`)
+        const st = fs.statSync(absPng)
+        assert.ok(st.size >= 100 * 1024 && st.size <= 260 * 1024, `${imgUrl} 必须压缩至 100–260KB，实际 ${st.size} bytes`)
+      }
+      const ch11Sec113 = ch11Parts.find((p) => /^##\s+11\.3\b/.test(p))
+      assert.ok(ch11Sec113, '第 11 章必须包含小节 11.3')
+      assert.ok(
+        extractRichMediaFromMarkdown(ch11Sec113).videos.some((v) => v.url === '/academy-media/ch11-3-skill-video.mp4'),
+        '第 11 章小节 11.3 必须以 [video:...] 嵌入 /academy-media/ch11-3-skill-video.mp4',
+      )
+      {
+        const absMp4 = path.join(publicDir, 'academy-media/ch11-3-skill-video.mp4')
+        assert.ok(fs.existsSync(absMp4), '磁盘必须存在 public/academy-media/ch11-3-skill-video.mp4')
+        const st = fs.statSync(absMp4)
+        assert.ok(st.size >= 300 * 1024 && st.size <= 2.5 * 1024 * 1024, `ch11-3-skill-video.mp4 体积应为 300KB–2.5MB，实际 ${st.size}`)
+      }
+      for (const skillId of [
+        'addictive-story-hooks',
+        'blender-modeling',
+        'hell-grind-ai-cinema-suite',
+        'manim-video',
+        'orchestration',
+        'scenario-blender-blockout',
+        'scenario-blender-previs-storyboard',
+        'sculta',
+        'seedance-prompt-expert',
+        'shot-by-shot-visualization',
+        'video-superres-realesrgan',
+        'whitebox-to-video-pipeline',
+      ]) {
+        assert.ok(ch11.contentMd.includes(skillId), `第 11 章必须详解内置技能：${skillId}`)
+      }
+      assert.ok(ch11.contentMd.includes('expert-omni') && ch11.contentMd.includes('expert-blender'), '第 11 章必须详解 expert-omni 与 expert-blender')
+
+      assert.ok(totalImages >= 30, `11 大章节图片内嵌总数应 >= 30，实际 ${totalImages}`)
+      assert.equal(totalAudios, 4, `全学院仅第 2 章保留音频（4 条），其余 1/3/4/5/6/7/8/9/10/11 章严格为 0，实际总数 ${totalAudios}`)
+      assert.ok(totalVideos >= 16, `11 大章节视频内嵌总数应 >= 16，实际 ${totalVideos}`)
+      assert.ok(totalCodeBlocks >= 39, `11 大章节 Prompt 代码块总数应 >= 39，实际 ${totalCodeBlocks}`)
 
       const requiredFiles = [
         '/academy-media/ch1-assets-consistency.png',
@@ -1811,14 +1873,19 @@ async function main() {
         '/academy-media/ch9-2-bots-roster.png',
         '/academy-media/ch10-1-model-pricing.png',
         '/academy-media/ch10-2-billing-ledger.png',
+        '/academy-media/ch11-1-builtin-experts.png',
+        '/academy-media/ch11-2-skills-catalog.png',
+        '/academy-media/ch11-3-skill-case.png',
+        '/academy-media/ch11-3-skill-video.mp4',
+        '/academy-media/ch11-4-builtin-tools.png',
       ]
       for (const reqUrl of requiredFiles) {
         assert.ok(referencedUrls.has(reqUrl), `必须有章节 content_md 引用核心媒体文件：${reqUrl}`)
       }
     })
 
-    // 9.5 全部 39 个标准 ## <n>.<m> 小节（1.1–10.3）内嵌媒体与实战案例 39/39 全覆盖 & 规范化工具校验
-    await test('全部 39 个标准 ## <n>.<m> 二级小节（1.1–10.3）均内嵌媒体与实战案例 39/39 全覆盖', async () => {
+    // 9.5 全部 43 个标准 ## <n>.<m> 小节（1.1–11.4）内嵌媒体与实战案例 43/43 全覆盖 & 规范化工具校验
+    await test('全部 43 个标准 ## <n>.<m> 二级小节（1.1–11.4）均内嵌媒体与实战案例 43/43 全覆盖', async () => {
       // 保留纯函数规范化透传 sectionKey / section_key 兼容性断言
       assert.equal(normalizeSectionKey({ sectionKey: ' 1.1 ' }), '1.1')
       assert.equal(normalizeSectionKey({ section_key: '2.3' }), '2.3')
@@ -1867,9 +1934,9 @@ async function main() {
         }
       }
 
-      assert.equal(totalExpectedKeys, 39, '10 章合计必须精确包含 39 个二级小节（1.1–10.3）')
-      assert.equal(allCoveredMediaKeys.size, 39, '39 个小节必须 39/39 全部内嵌媒体')
-      assert.equal(allCoveredCaseKeys.size, 39, '39 个小节必须 39/39 全部内嵌实战案例')
+      assert.equal(totalExpectedKeys, 43, '11 章合计必须精确包含 43 个二级小节（1.1–11.4）')
+      assert.equal(allCoveredMediaKeys.size, 43, '43 个小节必须 43/43 全部内嵌媒体')
+      assert.equal(allCoveredCaseKeys.size, 43, '43 个小节必须 43/43 全部内嵌实战案例')
     })
 
     // 10. 存量 v2 默认章节（已含 ## <n>.1 但媒体为空占位）幂等升级为单源 Markdown + 管理员手改媒体受保护
@@ -2983,20 +3050,21 @@ async function main() {
         7,
       )
 
-      // 模拟存量库首次升级：自动补齐第 8/9/10 章，且前 7 章已是最新无冗余更新
+      // 模拟存量库首次升级：自动补齐第 8/9/10/11 章，且前 7 章已是最新无冗余更新
       const first = upgradeLegacyDefaultChapters(legacy7Db)
       assert.equal(first.upgradedCount, 0, '前 7 章已是最新，不应触发旧章覆盖')
-      assert.equal(first.insertedCount, 3, '应自动幂等补齐 3 条新增默认章节（8/9/10）')
+      assert.equal(first.insertedCount, 4, '应自动幂等补齐 4 条新增默认章节（8/9/10/11）')
       assert.deepEqual(first.insertedIds, [
         'ch-08-blender-whitebox',
         'ch-09-bots-orchestration',
         'ch-10-models-pricing',
+        'ch-11-experts-skills-tools',
       ])
 
       const allAfter = legacy7Db
         .prepare('SELECT id, sort_order, title, summary, content_md FROM academy_chapters WHERE course_id = ? ORDER BY sort_order ASC')
         .all(DEFAULT_ACADEMY_COURSE_ID)
-      assert.equal(allAfter.length, 10, '补齐后默认课程应完整包含 10 大章节')
+      assert.equal(allAfter.length, 11, '补齐后默认课程应完整包含 11 大章节')
       const ch8Row = allAfter[7]
       assert.equal(ch8Row.id, 'ch-08-blender-whitebox')
       assert.equal(ch8Row.sort_order, 8)
@@ -3212,7 +3280,7 @@ async function main() {
       }
 
       const first = upgradeLegacyDefaultChapters(v12Db)
-      assert.deepEqual([...first.insertedIds], ['ch-09-bots-orchestration', 'ch-10-models-pricing'], '存量 8 章应自动补齐第 9/10 章')
+      assert.deepEqual([...first.insertedIds], ['ch-09-bots-orchestration', 'ch-10-models-pricing', 'ch-11-experts-skills-tools'], '存量 8 章应自动补齐第 9/10/11 章')
       assert.ok(first.upgradedIds.includes('ch-01-visual-consistency'), 'v12 第 1 章应自动升级并清理拆角色模型')
       assert.ok(first.upgradedIds.includes('ch-04-director-camera'), 'v12 第 4 章应自动升级并补齐 4.5 Prompt Lens')
       assert.ok(first.upgradedIds.includes('ch-07-scene-3d-director'), 'v12 第 7 章应自动升级并深化 7.1 Sculta')
@@ -3221,18 +3289,20 @@ async function main() {
       const ch2Row = v12Db.prepare('SELECT content_md FROM academy_chapters WHERE id = ?').get('ch-02-dialogue-audio')
       assert.equal(ch2Row.content_md, customCh2Md, '管理员手改过的 v12 第 2 章正文绝不可被覆盖')
 
-      // 验证升级后的第 1/4/7 章与补齐后的第 9/10 章
+      // 验证升级后的第 1/4/7 章与补齐后的第 9/10/11 章
       const allRows = v12Db
         .prepare('SELECT id, sort_order, content_md FROM academy_chapters WHERE course_id = ? ORDER BY sort_order ASC')
         .all(DEFAULT_ACADEMY_COURSE_ID)
-      assert.equal(allRows.length, 10, '存量 8 章升级后应完整包含 10 大章节')
+      assert.equal(allRows.length, 11, '存量 8 章升级后应完整包含 11 大章节')
       assert.ok(!allRows[0].content_md.includes('拆角色模型'), '第 1 章升级后不得残留拆角色模型')
       assert.ok(allRows[3].content_md.includes('## 4.5 Prompt Lens 视频反推拆解'), '第 4 章升级后应含 4.5 Prompt Lens')
       assert.ok(allRows[6].content_md.includes('/academy-media/ch7-1-sculta-3d.png'), '第 7 章升级后应含 Sculta 实拍图')
       assert.equal(allRows[8].id, 'ch-09-bots-orchestration')
       assert.equal(allRows[9].id, 'ch-10-models-pricing')
+      assert.equal(allRows[10].id, 'ch-11-experts-skills-tools')
       assert.equal(extractRichMediaFromMarkdown(allRows[8].content_md).audios.length, 0)
       assert.equal(extractRichMediaFromMarkdown(allRows[9].content_md).audios.length, 0)
+      assert.equal(extractRichMediaFromMarkdown(allRows[10].content_md).audios.length, 0)
 
       // 课程副标题/简介同步幂等升级为 10 模块文案
       const cRow = v12Db.prepare('SELECT subtitle, description FROM academy_courses WHERE id = ?').get(DEFAULT_ACADEMY_COURSE_ID)
@@ -3352,6 +3422,101 @@ async function main() {
       )
     })
 
+    // 10.17 存量 10 章默认主课程（缺第 11 章）自动幂等补齐第 11 章 ch-11-experts-skills-tools + 管理员手改严格受保护
+    await test('存量 10 章默认主课程自动幂等补齐第 11 章（ch-11-experts-skills-tools）并升级课程简介，管理员手改严格受保护', async () => {
+      const legacy10DbPath = path.join(tmpDir, 'legacy-10-to-11-backfill', 'billing.sqlite')
+      const legacy10Db = openBillingDbFile(legacy10DbPath)
+      const tsOld = '2026-12-26T10:00:00.000Z'
+      const tsV13 = '2026-12-26T22:00:00.000Z'
+      const tsAdmin = '2026-12-27T02:00:00.000Z'
+
+      const oldTenSubtitle =
+        '10 大核心模块：一致性规范、配音字幕、多模态视频、运镜反推、剧本打磨、深度捕捉、三维与 Sculta、Blender 白模、多智能体协作与渠道费率省钱'
+      const oldTenDesc =
+        '专为 AI 漫剧创作者打造的免费体系化实战课程。涵盖角色/场景/道具/音色四维一致性、素材音色库与画布逐句情绪配音及字幕对齐、文生图/图生视频/多模态参考全链路、导演级转场运镜与 Prompt Lens 视频反推、喜剧与强钩子剧本创作、DKT/yt-dlp 下载加深度捕捉动作参考、场景三维导演台与 Sculta 3D 道具建模、Blender 白模动作与摄像机运镜参考出片、多智能体 Bot 群聊协作编排、以及多渠道模型选型与积分省钱账单控制。完全免费报名，30 天内动手完成平台真实创作并打勾全章节即可自动领取 1 积分奖励。'
+
+      legacy10Db
+        .prepare(
+          `INSERT INTO academy_courses
+           (id, title, subtitle, description, cover_url, reward_credits, duration_days, sort_order, published, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 1, 30, 1, 1, ?, ?)`,
+        )
+        .run(
+          DEFAULT_ACADEMY_COURSE.id,
+          DEFAULT_ACADEMY_COURSE.title,
+          oldTenSubtitle,
+          oldTenDesc,
+          DEFAULT_ACADEMY_COURSE.cover_url,
+          tsOld,
+          tsV13,
+        )
+
+      const insert10 = legacy10Db.prepare(
+        `INSERT INTO academy_chapters
+         (id, course_id, sort_order, title, summary, content_md, prompt_text, prompts_json,
+          media_json, showcase_media_json, good_example_json, bad_example_json,
+          positive_examples_json, negative_examples_json, cases_json, published, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, '', '[]', '[]', '[]', 'null', 'null', '[]', '[]', '[]', 1, ?, ?)`,
+      )
+      for (const ch of DEFAULT_ACADEMY_CHAPTERS.slice(0, 10)) {
+        insert10.run(ch.id, ch.course_id, ch.sort_order, ch.title, ch.summary, ch.content_md, tsOld, tsV13)
+      }
+      assert.equal(
+        legacy10Db.prepare('SELECT COUNT(*) AS cnt FROM academy_chapters WHERE course_id = ?').get(DEFAULT_ACADEMY_COURSE_ID).cnt,
+        10,
+      )
+
+      const first = upgradeLegacyDefaultChapters(legacy10Db)
+      assert.equal(first.upgradedCount, 0, '存量前 10 章已是最新，不应触发旧章覆盖')
+      assert.equal(first.insertedCount, 1, '存量 10 章应精确幂等补齐第 11 章')
+      assert.deepEqual(first.insertedIds, ['ch-11-experts-skills-tools'])
+
+      const allRows = legacy10Db
+        .prepare('SELECT id, sort_order, title, summary, content_md FROM academy_chapters WHERE course_id = ? ORDER BY sort_order ASC')
+        .all(DEFAULT_ACADEMY_COURSE_ID)
+      assert.equal(allRows.length, 11)
+      const ch11Row = allRows[10]
+      assert.equal(ch11Row.id, 'ch-11-experts-skills-tools')
+      assert.equal(ch11Row.sort_order, 11)
+      assert.equal(ch11Row.title, '11. 内置专家、技能与工具实战')
+      assert.deepEqual(extractNumberedH2Headings(ch11Row.content_md), EXPECTED_CHAPTER_SUBHEADINGS['ch-11-experts-skills-tools'])
+      assert.equal(extractRichMediaFromMarkdown(ch11Row.content_md).audios.length, 0)
+
+      const courseAfter = legacy10Db
+        .prepare('SELECT subtitle, description FROM academy_courses WHERE id = ?')
+        .get(DEFAULT_ACADEMY_COURSE_ID)
+      assert.equal(courseAfter.subtitle, DEFAULT_ACADEMY_COURSE.subtitle)
+      assert.equal(courseAfter.description, DEFAULT_ACADEMY_COURSE.description)
+
+      // 二次调用严格幂等
+      const second = upgradeLegacyDefaultChapters(legacy10Db)
+      assert.equal(second.upgradedCount, 0)
+      assert.equal(second.insertedCount, 0)
+      assert.deepEqual(second.insertedIds, [])
+
+      // 管理员手改第 11 章与课程副标题严格受保护
+      const customCh11Md = `${ch11Row.content_md}\n\n## 11.5 管理员手工追加定制规范\n- 严禁覆盖`
+      const customSubtitle = '管理员手改 11 章副标题'
+      legacy10Db
+        .prepare('UPDATE academy_chapters SET content_md = ?, updated_at = ? WHERE id = ?')
+        .run(customCh11Md, tsAdmin, 'ch-11-experts-skills-tools')
+      legacy10Db
+        .prepare('UPDATE academy_courses SET subtitle = ?, updated_at = ? WHERE id = ?')
+        .run(customSubtitle, tsAdmin, DEFAULT_ACADEMY_COURSE_ID)
+
+      const third = upgradeLegacyDefaultChapters(legacy10Db)
+      assert.equal(third.upgradedCount, 0)
+      assert.equal(third.insertedCount, 0)
+      assert.equal(
+        legacy10Db.prepare('SELECT content_md FROM academy_chapters WHERE id = ?').get('ch-11-experts-skills-tools').content_md,
+        customCh11Md,
+      )
+      assert.equal(
+        legacy10Db.prepare('SELECT subtitle FROM academy_courses WHERE id = ?').get(DEFAULT_ACADEMY_COURSE_ID).subtitle,
+        customSubtitle,
+      )
+    })
+
     // 11. 静态资源服务验证：/academy-media/* 正确返回 PNG/MP4/MP3、缓存头与 HTTP 206 Range 拖动播放
     await test('static-serve 正确托管 /academy-media/*（PNG/MP4/MP3、Cache-Control、Range 206 与 404 防回退）', async () => {
       const emptyDist = path.join(tmpDir, 'empty-dist')
@@ -3400,6 +3565,10 @@ async function main() {
           'ch9-2-bots-roster.png',
           'ch10-1-model-pricing.png',
           'ch10-2-billing-ledger.png',
+          'ch11-1-builtin-experts.png',
+          'ch11-2-skills-catalog.png',
+          'ch11-3-skill-case.png',
+          'ch11-4-builtin-tools.png',
         ]) {
           const pngRes = await fetch(`${staticSrv.base}/academy-media/${pngName}`)
           assert.equal(pngRes.status, 200, `${pngName} 应返回 200`)
@@ -3429,6 +3598,7 @@ async function main() {
           'ch7-3-interior-ref-video.mp4',
           'ch8-2-whitebox-motion.mp4',
           'ch8-3-whitebox-to-final.mp4',
+          'ch11-3-skill-video.mp4',
         ]) {
           const mp4Size = fs.statSync(path.resolve(process.cwd(), 'public/academy-media', mp4Name)).size
           const mp4Head = await fetch(`${staticSrv.base}/academy-media/${mp4Name}`, { method: 'HEAD' })

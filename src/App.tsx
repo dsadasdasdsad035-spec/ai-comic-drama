@@ -87,13 +87,7 @@ import {
   validateShotNos,
 } from './canvasShotOps'
 import { formatEpisodeLabel, reconcileProjectShots } from './shotRows'
-import { episodeScriptUi } from './board/episodeScriptUi'
-import {
-  blankEpisode,
-  episodeHasScript,
-  nextEpisodeNo,
-  planDeleteEpisodeScript,
-} from './board/episodeOps'
+import { blankEpisode, nextEpisodeNo } from './board/episodeOps'
 import { resolveEpisodeTarget, setEpisodeTargetSeconds } from './productionContext'
 import { postStudioCanvasContext } from './creative/pushStudioCanvasContext'
 import { useStudioProjectSync } from './creative/useStudioProjectSync'
@@ -242,7 +236,6 @@ const LazyStudioFrame = lazy(() => import('./creative/StudioFrame'))
 const LazyOverviewPage = lazy(() => import('./shell/OverviewPage'))
 const LazyBoardEpisodeGrid = lazy(() => import('./board/BoardEpisodeGrid'))
 const LazyIntakeDialog = lazy(() => import('./intake/IntakeDialog'))
-const LazyEpisodeScriptImportDialog = lazy(() => import('./board/EpisodeScriptImportDialog'))
 const LazyPreview = lazy(() => import('./Preview'))
 const LazyInspector = lazy(() => import('./Inspector'))
 const LazyTimeline = lazy(() => import('./Timeline'))
@@ -853,15 +846,10 @@ function Shell() {
   const [epVersion, setEpVersion] = useState(0)
   /** 画布两阶段：集目录 → 单集 Flow；不持久化，刷新与左栏进画布回落目录 */
   const [boardPhase, setBoardPhase] = useState<'episodes' | 'canvas'>('episodes')
-  const [scriptPhase, setScriptPhase] = useState<'list' | 'detail'>('list')
-  const [scriptDetailEpNo, setScriptDetailEpNo] = useState<number | null>(null)
-  const [scriptImportOpen, setScriptImportOpen] = useState(false)
-  const [scriptHintEpNo, setScriptHintEpNo] = useState<number | undefined>()
   const [addEpisodeBusy, setAddEpisodeBusy] = useState(false)
   const [addEpisodePromptOpen, setAddEpisodePromptOpen] = useState(false)
   /** 清空画布的二次确认：要求手打当前集号 */
   const [clearPromptOpen, setClearPromptOpen] = useState(false)
-  const [deleteEpisodeScriptEpNo, setDeleteEpisodeScriptEpNo] = useState<number | null>(null)
   const [toast, setToast] = useState('')
   const [tool, setTool] = useState<Tool>('none')
   const [guides, setGuides] = useState(true)
@@ -1112,11 +1100,9 @@ function Shell() {
       opts?: {
         settingsSection?: SettingsInitialSection
         boardPhase?: 'episodes' | 'canvas'
-        scriptPhase?: 'list' | 'detail'
-        scriptEpNo?: number
       },
     ) => {
-      if (next === view && !opts?.settingsSection && opts?.scriptEpNo == null && !opts?.scriptPhase && !opts?.boardPhase) {
+      if (next === view && !opts?.settingsSection && !opts?.boardPhase) {
         if (next === 'board') setBoardPhase('episodes')
         return
       }
@@ -1235,60 +1221,6 @@ function Shell() {
     },
     [readyProject, episodes, projectShots],
   )
-
-  const handleApplyScriptEpisodes = useCallback(
-    async (nextEps: ProjectEpisode[], summary: string) => {
-      if (!readyProject) throw new Error('项目未就绪')
-      await patchProject(readyProject, { episodes: nextEps })
-      setEpisodes(nextEps)
-      setEpVersion((v) => v + 1)
-      setToast(summary)
-      window.setTimeout(() => setToast(''), 3200)
-    },
-    [readyProject],
-  )
-
-  const requestDeleteEpisodeScript = useCallback(
-    (no: number) => {
-      if (!readyProject) {
-        setToast('先在顶栏选择项目')
-        window.setTimeout(() => setToast(''), 2400)
-        return
-      }
-      if (!episodeHasScript(episodes, no)) {
-        setToast(`${formatEpisodeLabel(no)} 没有分集剧本可删`)
-        window.setTimeout(() => setToast(''), 2800)
-        return
-      }
-      setDeleteEpisodeScriptEpNo(no)
-    },
-    [readyProject, episodes],
-  )
-
-  const confirmDeleteEpisodeScript = useCallback(async () => {
-    const no = deleteEpisodeScriptEpNo
-    setDeleteEpisodeScriptEpNo(null)
-    if (!readyProject || no == null) return
-    const plan = planDeleteEpisodeScript(episodes, no)
-    if (!plan.removed) return
-    const shotCount = projectShots.filter((s) => (Number(s.episode) || 1) === no).length
-    try {
-      await patchProject(readyProject, { episodes: plan.episodes })
-      setEpisodes(plan.episodes)
-      setEpVersion((v) => v + 1)
-      const tail = shotCount > 0 ? `，${shotCount} 镜分镜仍保留` : ''
-      setToast(`已删除 ${formatEpisodeLabel(no)} 的分集剧本${tail}`)
-      window.setTimeout(() => setToast(''), 3600)
-    } catch (e) {
-      setToast((e as Error).message || '删除分集剧本失败')
-      window.setTimeout(() => setToast(''), 3600)
-    }
-  }, [deleteEpisodeScriptEpNo, readyProject, episodes, projectShots])
-
-  const openScriptImport = useCallback(() => {
-    setScriptHintEpNo(nextEpisodeNo(episodes, projectShots))
-    setScriptImportOpen(true)
-  }, [episodes, projectShots])
 
   /** 重读项目：Agent 写回后用它把新增/改动的镜头水合到画布 */
   const refreshProjectSnapshot = useCallback(
@@ -5245,19 +5177,9 @@ function Shell() {
                     ← 集列表
                   </button>
                   <span className="wb-bar-title">画布 · 分镜</span>
-                  <button
-                    type="button"
-                    className="ep-chip ep-chip-script"
-                    data-board-ep-label
-                    data-has-script={episodeScriptUi(episodes, epNo).hasScript ? 'true' : 'false'}
-                    title="在剧本视图查看本集 Markdown 大纲"
-                    onClick={() => openScriptEpisode(epNo)}
-                  >
+                  <span className="ep-chip" data-board-ep-label>
                     <span className="ep-chip-no">{formatEpisodeLabel(epNo)}</span>
-                    <span className="ep-chip-script-badge">
-                      剧本 · {episodeScriptUi(episodes, epNo).badge}
-                    </span>
-                  </button>
+                  </span>
                 </>
               }
               scopeDetail={
@@ -5730,22 +5652,6 @@ function Shell() {
       </AppShell>
       )}
 
-        {scriptImportOpen ? (
-          <Suspense fallback={null}>
-            <LazyEpisodeScriptImportDialog
-              projectName={readyProject}
-              episodes={episodes}
-              hintEpNo={scriptHintEpNo}
-              toast={(m) => {
-                setToast(m)
-                window.setTimeout(() => setToast(''), 3000)
-              }}
-              onClose={() => setScriptImportOpen(false)}
-              onApply={handleApplyScriptEpisodes}
-            />
-          </Suspense>
-        ) : null}
-
         {intakeOpen ? (
           <Suspense fallback={null}>
             <LazyIntakeDialog
@@ -5802,40 +5708,6 @@ function Shell() {
           清空画布不可撤销（服务端只留快照，界面没有恢复入口），
           所以要求手打当前集号：既拦误点，也避免清错集。
         */}
-        <PromptDialog
-          open={deleteEpisodeScriptEpNo != null}
-          title={
-            deleteEpisodeScriptEpNo != null
-              ? `删除 ${formatEpisodeLabel(deleteEpisodeScriptEpNo)} 的分集剧本`
-              : '删除分集剧本'
-          }
-          label={
-            deleteEpisodeScriptEpNo != null
-              ? `输入 ${formatEpisodeLabel(deleteEpisodeScriptEpNo)} 确认`
-              : '确认'
-          }
-          hint={
-            deleteEpisodeScriptEpNo != null
-              ? (() => {
-                  const n = deleteEpisodeScriptEpNo
-                  const cnt = projectShots.filter((s) => (Number(s.episode) || 1) === n).length
-                  return `只移除标题、钩子与场次大纲，不删分镜镜头${
-                    cnt > 0 ? `（本集仍有 ${cnt} 镜）` : ''
-                  }；与「清空画布」不同。`
-                })()
-              : ''
-          }
-          placeholder={deleteEpisodeScriptEpNo != null ? formatEpisodeLabel(deleteEpisodeScriptEpNo) : ''}
-          confirmText="删除剧本"
-          validate={(v) =>
-            deleteEpisodeScriptEpNo != null
-              ? v.trim().toUpperCase() === formatEpisodeLabel(deleteEpisodeScriptEpNo)
-              : false
-          }
-          onCancel={() => setDeleteEpisodeScriptEpNo(null)}
-          onConfirm={() => void confirmDeleteEpisodeScript()}
-        />
-
         <PromptDialog
           open={clearPromptOpen}
           title={`清空 ${formatEpisodeLabel(epNo)} 的分镜`}
