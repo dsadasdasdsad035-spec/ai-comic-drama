@@ -160,105 +160,114 @@ export function apply(ctx, config) {
     const disposers = []
     try {
       for (const tool of tools) {
-        disposers.push(
-          ctx.tools.register({
-            name: tool.name,
-            description: tool.description,
-            parameters: tool.parameters,
-            output: {
-              // 摘要与详情都在这个值里；schema 只约束形状，不约束业务字段
-              schema: {
-                type: 'object',
-                additionalProperties: true,
-                properties: {
-                  summary: { description: '模型可见摘要' },
-                  details: { description: '界面可见完整结果' },
-                  failed: { type: 'boolean' },
+        try {
+          disposers.push(
+            ctx.tools.register({
+              name: tool.name,
+              description: tool.description,
+              parameters: tool.parameters,
+              output: {
+                // 摘要与详情都在这个值里；schema 只约束形状，不约束业务字段
+                schema: {
+                  type: 'object',
+                  additionalProperties: true,
+                  properties: {
+                    summary: { description: '模型可见摘要' },
+                    details: { description: '界面可见完整结果' },
+                    failed: { type: 'boolean' },
+                  },
+                  required: ['summary'],
                 },
-                required: ['summary'],
+                // 送进模型的只有摘要：帧数据、整段代码、图片地址不进上下文
+                render: (_args, value) => [{ type: 'text', text: JSON.stringify(value?.summary ?? value) }],
               },
-              // 送进模型的只有摘要：帧数据、整段代码、图片地址不进上下文
-              render: (_args, value) => [{ type: 'text', text: JSON.stringify(value?.summary ?? value) }],
-            },
-            presentCall: (args) => callView(tool.name, args),
-            execute: async (args, exec) => {
-              inFlight += 1
-              try {
-                // 项目上下文优先取调用参数：一个宿主可能同时服务多个项目
-                const callProject = String((args && typeof args === 'object' && args.project) || project || '')
-                const callEpisode = Number((args && typeof args === 'object' && args.episode) || episode || 1)
+              presentCall: (args) => callView(tool.name, args),
+              execute: async (args, exec) => {
+                inFlight += 1
                 try {
-                  const payload = await callApp(
-                    baseUrl,
-                    internalToken,
-                    '/api/studio/tools/execute',
-                    {
-                      name: resolveStudioToolName(tool.name),
-                      args,
-                      project: callProject,
-                      episode: callEpisode,
-                      expertId: String(exec?.studioExpertId || ''),
-                      /*
-                       * 会话标识：知识库工具的作用域是「本次会话选定的库」。
-                       * 会话 id 由宿主注入在 exec.agent.session 上，模型既看不到
-                       * 也传不进来 —— 它只能从 args 里填参数，而 args 里没有这个字段。
-                       */
-                      sessionId: String(exec?.agent?.session?.id || exec?.session?.id || exec?.sessionId || ''),
-                    },
-                    exec?.signal,
-                  )
-                  // 缺参数不是「失败到结束」：把它变成一次结构化追问，
-                  // 原调用标识一起带回，补齐后按同一次调用继续。
-                  if (Array.isArray(payload.fields) && payload.fields.length) {
-                    const needInput = {
-                      ok: false,
-                      needInput: true,
-                      callId: String(exec?.rootCallId || ''),
-                      message: '这次调用还缺必填信息，补齐后再试',
-                      fields: payload.fields,
+                  // 项目上下文优先取调用参数：一个宿主可能同时服务多个项目
+                  const callProject = String((args && typeof args === 'object' && args.project) || project || '')
+                  const callEpisode = Number((args && typeof args === 'object' && args.episode) || episode || 1)
+                  try {
+                    const payload = await callApp(
+                      baseUrl,
+                      internalToken,
+                      '/api/studio/tools/execute',
+                      {
+                        name: resolveStudioToolName(tool.name),
+                        args,
+                        project: callProject,
+                        episode: callEpisode,
+                        expertId: String(exec?.studioExpertId || ''),
+                        /*
+                         * 会话标识：知识库工具的作用域是「本次会话选定的库」。
+                         * 会话 id 由宿主注入在 exec.agent.session 上，模型既看不到
+                         * 也传不进来 —— 它只能从 args 里填参数，而 args 里没有这个字段。
+                         */
+                        sessionId: String(exec?.agent?.session?.id || exec?.session?.id || exec?.sessionId || ''),
+                      },
+                      exec?.signal,
+                    )
+                    // 缺参数不是「失败到结束」：把它变成一次结构化追问，
+                    // 原调用标识一起带回，补齐后按同一次调用继续。
+                    if (Array.isArray(payload.fields) && payload.fields.length) {
+                      const needInput = {
+                        ok: false,
+                        needInput: true,
+                        callId: String(exec?.rootCallId || ''),
+                        message: '这次调用还缺必填信息，补齐后再试',
+                        fields: payload.fields,
+                      }
+                      return { summary: needInput, details: { ...payload, ...needInput }, failed: true }
                     }
-                    return { summary: needInput, details: { ...payload, ...needInput }, failed: true }
+                    return {
+                      summary:
+                        payload.summary !== undefined
+                          ? payload.summary
+                          : payload.ok === false
+                            ? { ok: false, error: payload.error || payload.message || '工具返回失败' }
+                            : { ok: true },
+                      details: payload.details ?? payload,
+                      failed: payload.ok === false,
+                    }
+                  } catch (e) {
+                    // 失败也要走正常结果：抛错会被上游当成运行时故障，模型看不到可读原因
+                    const message = e?.message || String(e)
+                    return { summary: { ok: false, error: message }, details: { ok: false, error: message }, failed: true }
                   }
-                  return {
-                    summary:
-                      payload.summary !== undefined
-                        ? payload.summary
-                        : payload.ok === false
-                          ? { ok: false, error: payload.error || payload.message || '工具返回失败' }
-                          : { ok: true },
-                    details: payload.details ?? payload,
-                    failed: payload.ok === false,
-                  }
-                } catch (e) {
-                  // 失败也要走正常结果：抛错会被上游当成运行时故障，模型看不到可读原因
-                  const message = e?.message || String(e)
-                  return { summary: { ok: false, error: message }, details: { ok: false, error: message }, failed: true }
+                } finally {
+                  inFlight -= 1
                 }
-              } finally {
-                inFlight -= 1
-              }
-            },
-            presentResult: (_args, result) => {
-              const meta = result?.presentationMeta
-              if (!meta || typeof meta !== 'object') return undefined
-              // 追问结果要在界面上说清「补哪些字段」，而不是把 JSON 原样摊开
-              if (meta.needInput && Array.isArray(meta.fields)) {
-                const lines = meta.fields.map((f) => `- ${f.field || '（整体）'}：${f.message}`)
+              },
+              presentResult: (_args, result) => {
+                const meta = result?.presentationMeta
+                if (!meta || typeof meta !== 'object') return undefined
+                // 追问结果要在界面上说清「补哪些字段」，而不是把 JSON 原样摊开
+                if (meta.needInput && Array.isArray(meta.fields)) {
+                  const lines = meta.fields.map((f) => `- ${f.field || '（整体）'}：${f.message}`)
+                  return {
+                    card: 'generic',
+                    title: `${tool.name} 需要补充信息`,
+                    kind: 'other',
+                    content: [{ type: 'text', text: `${meta.message}\n${lines.join('\n')}` }],
+                  }
+                }
                 return {
                   card: 'generic',
-                  title: `${tool.name} 需要补充信息`,
-                  kind: 'other',
-                  content: [{ type: 'text', text: `${meta.message}\n${lines.join('\n')}` }],
+                  title: tool.name,
+                  content: [{ type: 'text', text: JSON.stringify(meta) }],
                 }
-              }
-              return {
-                card: 'generic',
-                title: tool.name,
-                content: [{ type: 'text', text: JSON.stringify(meta) }],
-              }
-            },
-          }),
-        )
+              },
+            }),
+          )
+        } catch (regErr) {
+          // 兄弟插件（如 dsh-plugin-bots-runtime）可能先注册了同名工具；跳过该项以免整批回滚清零
+          if (/already registered/i.test(String(regErr?.message || regErr))) {
+            ctx.logger?.warn?.(`[creative-tools] 工具 ${tool.name} 已被其他插件注册，跳过重复注册`)
+            continue
+          }
+          throw regErr
+        }
       }
     } catch (e) {
       uninstallAll(disposers)

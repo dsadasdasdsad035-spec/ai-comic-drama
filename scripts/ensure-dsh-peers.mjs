@@ -92,18 +92,20 @@ function readManifest(dir) {
   }
 }
 
-/** 扫描已装 @deepseek-ai 包，返回 {包名: Set(版本范围)} 形式的缺口 */
+/** 扫描已装 @deepseek-ai 包，返回 {包名: Set(版本范围)} 形式的缺口（含 peerDependencies 与同 scope dependencies） */
 function findMissingPeers() {
   const installed = installedNames()
   const missing = new Map()
   for (const short of installed) {
     const manifest = readManifest(path.join(SCOPE_DIR, short))
     if (!manifest) continue
-    for (const [name, range] of Object.entries(manifest.peerDependencies || {})) {
-      if (!name.startsWith(SCOPE)) continue
-      if (installed.has(name.slice(SCOPE.length))) continue
-      if (!missing.has(name)) missing.set(name, new Set())
-      missing.get(name).add(range)
+    for (const field of ['peerDependencies', 'dependencies']) {
+      for (const [name, range] of Object.entries(manifest[field] || {})) {
+        if (!name.startsWith(SCOPE)) continue
+        if (installed.has(name.slice(SCOPE.length))) continue
+        if (!missing.has(name)) missing.set(name, new Set())
+        missing.get(name).add(range)
+      }
     }
   }
   return missing
@@ -114,46 +116,61 @@ async function main() {
     console.warn('[dsh-peers] 没有 node_modules/@deepseek-ai，跳过')
     return
   }
-  const missing = findMissingPeers()
-  if (!missing.size) {
+  const initialMissing = findMissingPeers()
+  if (!initialMissing.size) {
     console.log('[dsh-peers] peer 依赖齐全')
     return
   }
-  console.log(`[dsh-peers] 缺 ${missing.size} 个 peer 包${DRY ? '（预演，不写入）' : ''}`)
+  console.log(`[dsh-peers] 缺 ${initialMissing.size} 个 peer 包${DRY ? '（预演，不写入）' : ''}`)
 
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-peers-'))
   const failed = []
+  const failedNames = new Set()
   let filled = 0
+  const MAX_ROUNDS = 8
   try {
-    for (const [name, ranges] of [...missing].sort(([a], [b]) => a.localeCompare(b))) {
-      const range = [...ranges][0]
-      if (ranges.size > 1) {
-        console.warn(`[dsh-peers] ${name} 被多处要求不同范围：${[...ranges].join(' / ')}，取 ${range}`)
+    for (let round = 1; round <= MAX_ROUNDS; round++) {
+      const missing = findMissingPeers()
+      for (const name of failedNames) missing.delete(name)
+      if (!missing.size) break
+      if (round > 1) {
+        console.log(`[dsh-peers] 第 ${round} 轮传递缺口：${missing.size} 个包`)
       }
-      try {
-        const meta = await fetchMeta(name)
-        const version = pickVersion(meta, range)
-        if (!version) throw new Error(`没有满足 ${range} 的版本`)
-        const tarball = meta.versions?.[version]?.dist?.tarball
-        if (!tarball) throw new Error(`${version} 没有 tarball`)
-        const short = name.slice(SCOPE.length)
-        if (!DRY) {
-          const tgz = path.join(work, `${short}.tgz`)
-          const outDir = path.join(work, short)
-          fs.mkdirSync(outDir, { recursive: true })
-          execFileSync('curl', ['-sSL', '--max-time', '120', '-o', tgz, tarball], { stdio: 'pipe' })
-          execFileSync('tar', ['-xzf', tgz, '-C', outDir], { stdio: 'pipe' })
-          const inner = path.join(outDir, 'package')
-          const manifest = readManifest(inner)
-          // 校验包名，避免把同名占位包塞进依赖树
-          if (manifest?.name !== name) throw new Error(`包名不符：${manifest?.name}`)
-          fs.cpSync(inner, path.join(SCOPE_DIR, short), { recursive: true })
+      let roundFilled = 0
+      for (const [name, ranges] of [...missing].sort(([a], [b]) => a.localeCompare(b))) {
+        const range = [...ranges][0]
+        if (ranges.size > 1) {
+          console.warn(`[dsh-peers] ${name} 被多处要求不同范围：${[...ranges].join(' / ')}，取 ${range}`)
         }
-        filled++
-        console.log(`[dsh-peers] ✅ ${name}@${version}`)
-      } catch (e) {
-        failed.push(`${name}: ${e.message}`)
+        try {
+          const meta = await fetchMeta(name)
+          const version = pickVersion(meta, range)
+          if (!version) throw new Error(`没有满足 ${range} 的版本`)
+          const tarball = meta.versions?.[version]?.dist?.tarball
+          if (!tarball) throw new Error(`${version} 没有 tarball`)
+          const short = name.slice(SCOPE.length)
+          if (!DRY) {
+            const tgz = path.join(work, `${short}.tgz`)
+            const outDir = path.join(work, short)
+            fs.rmSync(outDir, { recursive: true, force: true })
+            fs.mkdirSync(outDir, { recursive: true })
+            execFileSync('curl', ['-sSL', '--max-time', '120', '-o', tgz, tarball], { stdio: 'pipe' })
+            execFileSync('tar', ['-xzf', tgz, '-C', outDir], { stdio: 'pipe' })
+            const inner = path.join(outDir, 'package')
+            const manifest = readManifest(inner)
+            // 校验包名，避免把同名占位包塞进依赖树
+            if (manifest?.name !== name) throw new Error(`包名不符：${manifest?.name}`)
+            fs.cpSync(inner, path.join(SCOPE_DIR, short), { recursive: true })
+          }
+          filled++
+          roundFilled++
+          console.log(`[dsh-peers] ✅ ${name}@${version}`)
+        } catch (e) {
+          failedNames.add(name)
+          failed.push(`${name}: ${e.message}`)
+        }
       }
+      if (DRY || roundFilled === 0) break
     }
   } finally {
     fs.rmSync(work, { recursive: true, force: true })

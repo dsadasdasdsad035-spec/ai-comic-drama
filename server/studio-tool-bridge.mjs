@@ -880,7 +880,10 @@ export class StudioToolBridge {
     if (this.catalogCache.generation === this.toolsGeneration && this.catalogCache.list) {
       return this.catalogCache.list
     }
-    const list = [...expandStudioToolCatalog(catalogFromTools([...tools.values()], this.log)), ...BRIDGE_EXTRA_BOT_TOOLS]
+    const baseList = expandStudioToolCatalog(catalogFromTools([...tools.values()], this.log))
+    const seenNames = new Set(baseList.map((tool) => tool.name))
+    const extraList = BRIDGE_EXTRA_BOT_TOOLS.filter((tool) => !seenNames.has(tool.name))
+    const list = [...baseList, ...extraList]
     this.catalogBuilds += 1
     this.catalogCache = { generation: this.toolsGeneration, list }
     return list

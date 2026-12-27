@@ -98,12 +98,15 @@ ENV NODE_ENV=production
 # 只装生产依赖。esbuild 只在 build:server 用，playwright-core 只在宿主机跑验收脚本用，
 # 两者都不该进运行镜像（原来的 Chromium 安装属于验收需求，不是运行需求）。
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 
 # 运行期还需要仓库里的资产（skills/experts/scripts/public/presets 等）
 COPY . .
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/server-build ./server-build
+
+# 补齐 @deepseek-ai/* peer 依赖与 Blender bundle（COPY . . 之后 scripts/ 才就位）
+RUN node scripts/ensure-dsh-peers.mjs && node scripts/ensure-dsh-blender-bundle.mjs
 
 # 可写目录：项目库 + 媒体根（生成产物/视频/配音/导出/发布包都在媒体根下）
 RUN mkdir -p /data/projects /data/media/generated /data/media/videos \
