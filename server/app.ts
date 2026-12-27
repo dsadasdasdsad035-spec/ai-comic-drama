@@ -191,7 +191,6 @@ import {
   buildVideoPayload as buildApimartVideoPayload,
   downloadResult as downloadApimartResult,
   errorFromResponse,
-  fetchCatalog as fetchApimartCatalog,
   imageUrlsFromTask,
   isSupportedVideoModel,
   parseChatBody,
@@ -257,6 +256,11 @@ import {
   stripDerivedModelMeta,
   type StandardModelMeta,
 } from './model-meta.mjs'
+import {
+  createProviderCatalogCache,
+  fetchProviderCatalogEntries,
+  mergePersistedAndCatalogModels,
+} from './provider-catalog-cache.mjs'
 import { FileError, ensureUploadedVideo } from './files.mjs'
 import { runSyncLabs } from './lipsync.mjs'
 import { analyzeLipSync } from './lipsyncQa.mjs'
@@ -482,15 +486,10 @@ function isContextOverflowText(text: unknown): boolean {
 const CONTEXT_OVERFLOW_HINT = '本次会话上下文已满，建议新建会话（历史仍保留在侧栏）。'
 
 function readApiKey(): string | null {
-  // 设置页里填的 Key 优先于 .env / 环境变量
-  const fromSettings = String(getAppSettings().apiKey || '').trim()
+  // 设置页里填的 Key 优先于 .env / 环境变量（读持久化设置避免与目录缓存递归）
+  const fromSettings = String(getPersistedAppSettings().apiKey || '').trim()
   if (fromSettings) return fromSettings
-  const candidates = [
-    path.join(os.homedir(), '.canghe-skills', '.env'),
-    path.join(process.cwd(), '.canghe-skills', '.env'),
-    path.join(process.cwd(), '.env'),
-  ]
-  for (const f of candidates) {
+  for (const f of envKeyFiles()) {
     try {
       const txt = fs.readFileSync(f, 'utf8')
       const m = txt.match(/^\s*ARK_API_KEY\s*=\s*(.+)$/m)
@@ -508,6 +507,7 @@ function readApiKey(): string | null {
  * 用户照着提示写进 `.env` 后仍报缺 Key，只能靠猜到底读的是哪个文件。
  */
 function envKeyFiles(): string[] {
+  if (process.env.SB_IGNORE_DOTENV === '1') return []
   return [
     path.join(os.homedir(), '.canghe-skills', '.env'),
     path.join(process.cwd(), '.canghe-skills', '.env'),
@@ -541,6 +541,7 @@ function providerEnvNames(p?: Provider): string[] {
   }
   if (p.kind === 'elevenlabs') return ['ELEVENLABS_API_KEY']
   if (p.kind === 'minimax') return ['MINIMAX_API_KEY']
+  if (p.id === 'deepseek') return ['DEEPSEEK_API_KEY']
   if (p.kind === 'openai') return ['OPENAI_API_KEY']
   return []
 }
@@ -649,6 +650,8 @@ type ModelEntry = {
   runtime?: 'ready' | 'catalog-only'
   /** 能力细节，供 UI 与服务端判定 */
   features?: ModelFeatureSet
+  /** 只读派生标记：由渠道目录缓存动态同步而来，不落库 */
+  catalogSynced?: boolean
 }
 
 /** 计价（设置页可改；默认值为估算，对不上账单时按实际单价校准） */
@@ -782,221 +785,11 @@ const DEFAULT_PROVIDERS: Provider[] = [
   },
 ]
 
-/** 预置模型：每个能力至少一条，默认指向 ARK 现状 */
-const DEFAULT_MODELS: ModelEntry[] = [
-  { key: 'ark-text-lite', label: '豆包 · lite', cap: 'text', provider: 'ark', model: TEXT_MODELS.lite },
-  { key: 'ark-text-pro', label: '豆包 · pro', cap: 'textPro', provider: 'ark', model: TEXT_MODELS.pro },
-  {
-    key: 'ark-plan-text-lite',
-    label: '豆包 2.1 lite（Agent Plan）',
-    cap: 'text',
-    provider: 'ark-plan',
-    model: 'doubao-seed-2-1-lite-260915',
-  },
-  {
-    key: 'ark-plan-text-pro',
-    label: '豆包 2.1 pro（Agent Plan）',
-    cap: 'textPro',
-    provider: 'ark-plan',
-    model: 'doubao-seed-2-1-pro-260915',
-  },
-  {
-    key: 'ark-plan-text-evolving',
-    label: '豆包 Seed Evolving（Agent Plan）',
-    cap: 'textPro',
-    provider: 'ark-plan',
-    model: 'doubao-seed-evolving',
-  },
-  { key: 'ark-plan-text-deepseek', label: 'DeepSeek V4 Pro（Agent Plan）', cap: 'text', provider: 'ark-plan', model: 'deepseek-v4-pro' },
-  {
-    key: 'ark-plan-text-deepseek-flash',
-    label: 'DeepSeek Flash（Agent Plan · 混合推理）',
-    cap: 'text',
-    provider: 'ark-plan',
-    model: 'deepseek-v4-flash',
-    note: '普通文本启用思考，JSON / 工具协议自动关闭思考',
-    thinking: 'auto',
-  },
-  {
-    key: 'ark-plan-vision-deepseek-flash',
-    label: 'DeepSeek Flash Vision（Agent Plan · 混合推理）',
-    cap: 'vision',
-    provider: 'ark-plan',
-    model: 'deepseek-v4-flash',
-    note: '关键帧/参考板视觉理解；JSON 验收自动关闭思考',
-    thinking: 'auto',
-  },
-  { key: 'ark-plan-text-kimi', label: 'Kimi K3（Agent Plan）', cap: 'text', provider: 'ark-plan', model: 'kimi-k3' },
-  { key: 'ark-plan-text-glm', label: 'GLM 5.3（Agent Plan）', cap: 'text', provider: 'ark-plan', model: 'glm-5.3' },
-  { key: 'deepseek-chat', label: 'DeepSeek Chat', cap: 'text', provider: 'deepseek', model: 'deepseek-chat' },
-  {
-    key: 'deepseek-reasoner',
-    label: 'DeepSeek Reasoner',
-    cap: 'textPro',
-    provider: 'deepseek',
-    model: 'deepseek-reasoner',
-  },
-  { key: 'minimax-text', label: 'MiniMax M3', cap: 'text', provider: 'minimax', model: 'MiniMax-M3' },
-  { key: 'minimax-text-pro', label: 'MiniMax M3（高质量）', cap: 'textPro', provider: 'minimax', model: 'MiniMax-M3' },
-  { key: 'ark-image', label: 'Seedream 4.5', cap: 'image', provider: 'ark', model: MODEL },
-  { key: 'ark-view', label: 'Seedream 4.5（三视图）', cap: 'view', provider: 'ark', model: MODEL },
-  {
-    key: 'ark-plan-image',
-    label: 'Seedream 5.0 Pro（Agent Plan）',
-    cap: 'image',
-    provider: 'ark-plan',
-    model: 'doubao-seedream-5-0-pro-260628',
-  },
-  {
-    key: 'ark-plan-view',
-    label: 'Seedream 5.0 Pro（三视图 · Agent Plan）',
-    cap: 'view',
-    provider: 'ark-plan',
-    model: 'doubao-seedream-5-0-pro-260628',
-  },
-  {
-    key: 'openai-image',
-    label: 'gpt-image-1（第三方）',
-    cap: 'image',
-    provider: 'openai',
-    model: 'gpt-image-1',
-    note: '需在渠道里配好 baseUrl + Key',
-  },
-  {
-    key: 'apimart-text-gpt-5-1',
-    label: 'GPT-5.1（APIMart）',
-    cap: 'text',
-    caps: ['text', 'textPro', 'vision'],
-    provider: 'apimart',
-    model: 'gpt-5.1',
-    source: 'preset',
-    features: { vision: true },
-  },
-  {
-    key: 'apimart-text-claude-sonnet-4-6',
-    label: 'Claude Sonnet 4.6（APIMart）',
-    cap: 'text',
-    caps: ['text', 'textPro'],
-    provider: 'apimart',
-    model: 'claude-sonnet-4-6',
-    source: 'preset',
-  },
-  {
-    key: 'apimart-text-gemini-3-5-flash',
-    label: 'Gemini 3.5 Flash（APIMart）',
-    cap: 'text',
-    caps: ['text', 'textPro', 'vision'],
-    provider: 'apimart',
-    model: 'gemini-3.5-flash',
-    source: 'preset',
-    features: { vision: true },
-  },
-  {
-    key: 'apimart-text-deepseek-v4-flash',
-    label: 'DeepSeek V4 Flash（APIMart）',
-    cap: 'text',
-    caps: ['text', 'textPro'],
-    provider: 'apimart',
-    model: 'deepseek-v4-flash',
-    source: 'preset',
-  },
-  {
-    key: 'apimart-image-seedream-5-0-pro',
-    label: 'Seedream 5.0 Pro（APIMart）',
-    cap: 'image',
-    caps: ['image', 'view'],
-    provider: 'apimart',
-    model: 'seedream-5-0-pro',
-    source: 'preset',
-    features: { imageRef: 'multi' },
-  },
-  {
-    key: 'apimart-video-seedance-2-5',
-    label: 'Seedance 2.5（APIMart）',
-    cap: 'video',
-    caps: ['video'],
-    provider: 'apimart',
-    model: 'seedance-2.5',
-    supportsVideoRef: true,
-    source: 'preset',
-    features: { firstFrame: true, lastFrame: true, videoRef: true, audioOut: true, textToVideo: true },
-  },
-  {
-    key: 'apimart-video-kling-v3',
-    label: 'Kling v3（APIMart）',
-    cap: 'video',
-    caps: ['video'],
-    provider: 'apimart',
-    model: 'kling-v3',
-    source: 'preset',
-    features: { firstFrame: true, lastFrame: true },
-  },
-  {
-    key: 'apimart-tts-gpt-4o-mini-tts',
-    label: 'GPT-4o mini TTS（APIMart）',
-    cap: 'audio',
-    caps: ['audio'],
-    provider: 'apimart',
-    model: 'gpt-4o-mini-tts',
-    source: 'preset',
-    features: { audioOut: true },
-  },
-  {
-    key: 'apimart-music-flowmusic',
-    label: 'Flow Music（APIMart）',
-    cap: 'audio',
-    caps: ['audio'],
-    provider: 'apimart',
-    model: 'flowmusic',
-    source: 'preset',
-    note: '文生音乐；需 APIMart Key 与代理',
-    features: { music: true },
-  },
-  {
-    key: 'ark-video',
-    label: 'Seedance 1.0 pro',
-    cap: 'video',
-    provider: 'ark',
-    model: VIDEO_MODEL,
-    features: { firstFrame: true, textToVideo: true },
-  },
-  { key: 'ark-video-ref', label: 'Seedance Lite I2V（多参考）', cap: 'videoRef', provider: 'ark', model: VIDEO_REF_MODEL },
-  {
-    key: 'ark-video-2-0',
-    label: 'Seedance 2.0（视频参考）',
-    cap: 'video',
-    provider: 'ark',
-    model: 'doubao-seedance-2-0-260128',
-    supportsVideoRef: true,
-    features: { firstFrame: true, textToVideo: true },
-  },
-  {
-    key: 'ark-video-2-5',
-    label: 'Seedance 2.5（视频参考）',
-    cap: 'video',
-    provider: 'ark',
-    model: 'doubao-seedance-2-5-260628',
-    supportsVideoRef: true,
-    videoRefTaskType: 'reference',
-    features: { firstFrame: true, textToVideo: true },
-  },
-  { key: 'eleven-tts', label: 'ElevenLabs 多语言 v2', cap: 'audio', provider: 'elevenlabs', model: 'eleven_multilingual_v2' },
-  { key: 'volc-tts', label: '火山 Seed TTS 2.0', cap: 'audio', provider: 'volc-tts', model: 'doubao-seed-tts-2.0' },
-  { key: 'minimax-tts', label: 'MiniMax speech-2.8-hd', cap: 'audio', provider: 'minimax', model: 'speech-2.8-hd' },
-]
-
-const DEFAULT_DEFAULTS: Partial<Record<Cap, string>> = {
-  text: 'minimax-text',
-  textPro: 'minimax-text-pro',
-  image: 'ark-plan-image',
-  view: 'ark-plan-view',
-  video: 'ark-video',
-  videoRef: 'ark-video-ref',
-  audio: 'minimax-tts',
-  music: 'apimart-music-flowmusic',
-  // Agent Plan 网关不解析 image_url，视觉默认走 APIMart 的多模态模型
-  vision: 'apimart-text-gemini-3-5-flash',
-}
+/**
+ * 默认模型清单已移除：不再硬编码预置/兜底模型，完全按已配置有效 Key 的渠道动态拉取真实全量模型，
+ * 并与用户手动自定义模型合并去重输出；未配置任何 Key 时安全返回空列表。
+ */
+const DEFAULT_DEFAULTS: Partial<Record<Cap, string>> = {}
 
 /** 老渠道没有 caps 字段时按协议推一个默认用途 */
 function capsOfKind(kind: ProviderKind): ProviderCap[] {
@@ -1009,26 +802,52 @@ function capsOfKind(kind: ProviderKind): ProviderCap[] {
   return ['audio']
 }
 
-/** 预设迁移版本：只在升级时合并一次新增的渠道/模型 */
-const CURRENT_PRESETS_VERSION = 12
-const V12_PRESET_MODEL_KEYS = new Set(['apimart-music-flowmusic'])
+/** 预设迁移版本：只在升级时合并一次新增的渠道定义并清理历史硬编码预设模型 */
+const CURRENT_PRESETS_VERSION = 13
 const V2_PRESET_PROVIDER_IDS = new Set(['ark-plan', 'volc-tts'])
-const V2_PRESET_MODEL_KEYS = new Set(
-  DEFAULT_MODELS.filter((m) => V2_PRESET_PROVIDER_IDS.has(m.provider)).map((m) => m.key),
-)
-/** v3：Seedance 2.x 视频参考模型；不改变默认 video 仍指向 1.0 */
-const V3_PRESET_MODEL_KEYS = new Set(['ark-video-2-0', 'ark-video-2-5'])
-/** v4：DeepSeek Flash 混合推理文本模型；不改变任何默认模型 */
-const V4_PRESET_MODEL_KEYS = new Set(['ark-plan-text-deepseek-flash'])
-/** v5：DeepSeek Flash 视觉模型；没有其它视觉模型时成为默认视觉候选 */
-const V5_PRESET_MODEL_KEYS = new Set(['ark-plan-vision-deepseek-flash'])
+/** 历史 DEFAULT_MODELS 中无 source 标记的旧硬编码预置键，仅用于 v13 一次性迁移清理 */
+const LEGACY_PRESET_MODEL_KEYS = new Set([
+  'ark-text-lite',
+  'ark-text-pro',
+  'ark-plan-text-lite',
+  'ark-plan-text-pro',
+  'ark-plan-text-evolving',
+  'ark-plan-text-deepseek',
+  'ark-plan-text-deepseek-flash',
+  'ark-plan-vision-deepseek-flash',
+  'ark-plan-text-kimi',
+  'ark-plan-text-glm',
+  'deepseek-chat',
+  'deepseek-reasoner',
+  'minimax-text',
+  'minimax-text-pro',
+  'ark-image',
+  'ark-view',
+  'ark-plan-image',
+  'ark-plan-view',
+  'openai-image',
+  'apimart-text-gpt-5-1',
+  'apimart-text-claude-sonnet-4-6',
+  'apimart-text-gemini-3-5-flash',
+  'apimart-text-deepseek-v4-flash',
+  'apimart-image-seedream-5-0-pro',
+  'apimart-video-seedance-2-5',
+  'apimart-video-kling-v3',
+  'apimart-tts-gpt-4o-mini-tts',
+  'apimart-music-flowmusic',
+  'ark-video',
+  'ark-video-ref',
+  'ark-video-2-0',
+  'ark-video-2-5',
+  'eleven-tts',
+  'volc-tts',
+  'minimax-tts',
+])
 /**
  * v10：Agent Plan 的 /api/plan/v3 网关不解析 image_url —— 它把 dataURL 当普通文本
- * 塞进 prompt（模型回答「图片数据被截断」）。该条目因此只剩文本能力，
- * 视觉默认改绑 APIMart 的多模态模型（实测能真正读到图）。
+ * 塞进 prompt（模型回答「图片数据被截断」）。该条目因此只剩文本能力。
  */
 const V10_BROKEN_VISION_KEY = 'ark-plan-vision-deepseek-flash'
-const V10_VISION_FALLBACK_KEY = 'apimart-text-gemini-3-5-flash'
 
 function normalizeApimartProviderBaseUrl(rawBase: string): string {
   const trimmed = String(rawBase || '').trim()
@@ -1043,18 +862,16 @@ function normalizeApimartProviderBaseUrl(rawBase: string): string {
   return trimmed
 }
 
-/** v6-v8：APIMart 渠道与已接入运行时的预置模型；不改变任何默认模型 */
+/** v6-v8：仅补齐 APIMart 渠道定义，不再注入任何硬编码预置模型 */
 function mergeApimartPresets(providers: Provider[], models: ModelEntry[]) {
   const providerIds = new Set(providers.map((p) => p.id))
-  const modelKeys = new Set(models.map((m) => m.key))
   const addProviders = DEFAULT_PROVIDERS.filter((p) => p.id === 'apimart' && !providerIds.has(p.id)).map((p) => ({
     ...p,
     baseUrl: normalizeApimartProviderBaseUrl(p.baseUrl),
   }))
-  const addModels = DEFAULT_MODELS.filter((m) => m.provider === 'apimart' && !modelKeys.has(m.key))
   return {
     providers: [...providers, ...addProviders],
-    models: [...models, ...addModels],
+    models,
   }
 }
 
@@ -1066,35 +883,9 @@ function mergePresets(cur: AppSettings, version: number): AppSettings {
   let stageModels: Partial<Record<Stage, string>> = { ...cur.stageModels }
   if (version < 2) {
     const providerIds = new Set(providers.map((p) => p.id))
-    const modelKeys = new Set(models.map((m) => m.key))
     providers = [
       ...providers,
       ...DEFAULT_PROVIDERS.filter((p) => V2_PRESET_PROVIDER_IDS.has(p.id) && !providerIds.has(p.id)),
-    ]
-    models = [
-      ...models,
-      ...DEFAULT_MODELS.filter((m) => V2_PRESET_MODEL_KEYS.has(m.key) && !modelKeys.has(m.key)),
-    ]
-  }
-  if (version < 3) {
-    const modelKeys = new Set(models.map((m) => m.key))
-    models = [
-      ...models,
-      ...DEFAULT_MODELS.filter((m) => V3_PRESET_MODEL_KEYS.has(m.key) && !modelKeys.has(m.key)),
-    ]
-  }
-  if (version < 4) {
-    const modelKeys = new Set(models.map((m) => m.key))
-    models = [
-      ...models,
-      ...DEFAULT_MODELS.filter((m) => V4_PRESET_MODEL_KEYS.has(m.key) && !modelKeys.has(m.key)),
-    ]
-  }
-  if (version < 5) {
-    const modelKeys = new Set(models.map((m) => m.key))
-    models = [
-      ...models,
-      ...DEFAULT_MODELS.filter((m) => V5_PRESET_MODEL_KEYS.has(m.key) && !modelKeys.has(m.key)),
     ]
   }
   if (version < 9) {
@@ -1104,39 +895,49 @@ function mergePresets(cur: AppSettings, version: number): AppSettings {
   }
   if (version < 10) {
     // 该条目仍是可用的文本模型，但不能再当视觉模型用。
-    // 注意必须同时改写 cap：caps 为空数组时 modelHasCap 会回退到 cap，
-    // 只删 vision 会让它继续被当成视觉模型。
     models = models.map((m) =>
       m.key === V10_BROKEN_VISION_KEY
         ? { ...m, cap: 'text' as const, caps: ['text' as Cap] }
         : m,
     )
   }
-  if (version < 11) {
-    // 已有设置库里的视频条目补上「是否能纯文本出片」；只补声明过的 key，不动其它条目。
-    const textKeys = new Set(
-      DEFAULT_MODELS.filter((m) => m.features?.textToVideo).map((m) => m.key),
-    )
+  if (version < 12) {
     models = models.map((m) =>
-      textKeys.has(m.key) ? { ...m, features: { ...m.features, textToVideo: true } } : m,
+      /^flowmusic$/i.test(String(m.model || ''))
+        ? {
+            ...m,
+            runtime: 'ready' as const,
+            cap: 'audio' as const,
+            caps: ['audio' as Cap],
+            features: { ...m.features, music: true },
+          }
+        : m,
     )
   }
-  if (version < 12) {
-    const modelKeys = new Set(models.map((m) => m.key))
-    models = [
-      ...models.map((m) =>
-        /^flowmusic$/i.test(String(m.model || ''))
-          ? {
-              ...m,
-              runtime: 'ready' as const,
-              cap: 'audio' as const,
-              caps: ['audio' as Cap],
-              features: { ...m.features, music: true },
-            }
-          : m,
-      ),
-      ...DEFAULT_MODELS.filter((m) => V12_PRESET_MODEL_KEYS.has(m.key) && !modelKeys.has(m.key)),
-    ]
+  if (version < 13) {
+    // v13：清理历史硬编码 DEFAULT_MODELS 写入的预设假模型（含早期无 source 字段的预置键），
+    // 保留用户手工添加/显式保存的自定义模型，并清理指向已删预置键的悬空默认路由。
+    const removedKeys = new Set<string>()
+    models = models.filter((m) => {
+      const isLegacyPreset =
+        m.source === 'preset' ||
+        (m.source !== 'manual' && m.source !== 'catalog' && LEGACY_PRESET_MODEL_KEYS.has(m.key))
+      if (isLegacyPreset) {
+        removedKeys.add(m.key)
+        return false
+      }
+      return true
+    })
+    if (removedKeys.size > 0) {
+      const nextDefaults: Partial<Record<Cap, string>> = { ...defaults }
+      for (const [cap, val] of Object.entries(nextDefaults) as Array<[Cap, string | undefined]>) {
+        if (val && removedKeys.has(val)) delete nextDefaults[cap]
+      }
+      defaults = nextDefaults
+      for (const [stage, val] of Object.entries(stageModels) as Array<[Stage, string | undefined]>) {
+        if (val && removedKeys.has(val)) delete stageModels[stage]
+      }
+    }
   }
   return { ...cur, providers, models, defaults, stageModels, presetsVersion: CURRENT_PRESETS_VERSION }
 }
@@ -1162,25 +963,21 @@ function repairVisionBinding(s: AppSettings): AppSettings {
   }
   let defaults = s.defaults
   let stageModels = { ...s.stageModels }
-  if (!usable(defaults.vision)) {
+  if (defaults.vision === V10_BROKEN_VISION_KEY && !usable(defaults.vision)) {
     defaults = { ...defaults }
-    if (usable(V10_VISION_FALLBACK_KEY)) {
-      defaults.vision = V10_VISION_FALLBACK_KEY
-      changed = true
-    } else if (defaults.vision) {
+    const fallback = models.find((x) => modelHasCap(x, 'vision') && isRunnableModel(x))
+    if (fallback) {
+      defaults.vision = fallback.key
+    } else {
       delete defaults.vision
-      changed = true
     }
+    changed = true
   }
   for (const stage of ['vision', 'videoVision'] as const) {
-    if (stageModels[stage] && !usable(stageModels[stage])) {
+    if (stageModels[stage] === V10_BROKEN_VISION_KEY && !usable(stageModels[stage])) {
       delete stageModels[stage]
       changed = true
     }
-  }
-  if (!stageModels.vision && defaults.vision && usable(defaults.vision)) {
-    stageModels.vision = defaults.vision
-    changed = true
   }
   return changed ? { ...s, models, defaults, stageModels } : s
 }
@@ -1269,21 +1066,13 @@ function normalizeSettings(raw: any): AppSettings {
       version,
     )
   }
-  const legacy = (raw?.models || {}) as Record<string, string>
   const providers = DEFAULT_PROVIDERS.map((p) => {
     if (p.id === 'ark') return { ...p, apiKey }
     if (p.id === 'apimart') return { ...p, baseUrl: normalizeApimartProviderBaseUrl(p.baseUrl) }
     return { ...p }
   })
-  const models = DEFAULT_MODELS.map((m) => {
-    if (m.key === 'ark-text-lite' && legacy.lite) return { ...m, model: legacy.lite }
-    if (m.key === 'ark-text-pro' && legacy.pro) return { ...m, model: legacy.pro }
-    if (m.key === 'ark-image' && legacy.image) return { ...m, model: legacy.image }
-    if (m.key === 'ark-view' && legacy.image) return { ...m, model: legacy.image }
-    if (m.key === 'ark-video' && legacy.video) return { ...m, model: legacy.video }
-    if (m.key === 'ark-video-ref' && legacy.videoRef) return { ...m, model: legacy.videoRef }
-    return { ...m }
-  })
+  // 不再填充 DEFAULT_MODELS 硬编码默认模型；真实可用模型完全由已配置 Key 的渠道动态同步 + 用户手动添加决定
+  const models: ModelEntry[] = []
   return {
     providers,
     models,
@@ -1361,6 +1150,49 @@ function requireKnowledgeBase(raw: unknown, root: string): {
     throw err
   }
   return { base, slug }
+}
+
+/**
+ * 按 workspace slug（或兼容本地 kbId）定位知识库。
+ * 供 `/api/knowledge/workspaces/:slug/docs/:docId` 系列路由使用。
+ */
+function requireKnowledgeWorkspace(raw: unknown, root: string): {
+  base: { id: string; name: string; upstreamSlug: string; createdAt: string }
+  slug: string
+} {
+  const key = String(raw || '').trim()
+  if (!key) {
+    const err: any = new Error('缺少知识库标识')
+    err.status = 400
+    throw err
+  }
+  const db = openDatabase(resolveRoot(root))
+  const byId = getKnowledgeBase(db, key)
+  const base =
+    byId || listKnowledgeBases(db).find((item) => baseSlugOf(item) === key) || null
+  if (!base) {
+    const err: any = new Error(`知识库不存在：${key}`)
+    err.status = 404
+    err.code = 'kb_not_found'
+    throw err
+  }
+  const slug = baseSlugOf(base)
+  if (!slug) {
+    const err: any = new Error(`知识库「${base.name}」的上游标识不可用：请删除后重建`)
+    err.status = 400
+    throw err
+  }
+  return { base, slug }
+}
+
+function safeDecodeKnowledgeParam(raw: string, label: string): string {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    const err: any = new Error(`${label}编码无效`)
+    err.status = 400
+    throw err
+  }
 }
 
 /**
@@ -1443,8 +1275,14 @@ function knowledgeLlmConfig(): {
     source: provider.id,
   }
 }
-/** 懒打开 DB（供设置/模型覆盖用；项目路由也会各自 open，同一文件同一连接缓存） */
-function getAppSettings(): AppSettings {
+/** 多渠道全量模型动态缓存（内存 + 磁盘 TTL + SWR 后台刷新） */
+const providerCatalogCache = createProviderCatalogCache({
+  getRootDir: () => resolveRoot(appRoot || process.cwd()),
+  resolveApiKey: (p) => providerKey(p as Provider),
+})
+
+/** 读取 SQLite 持久化设置（不含渠道动态同步模型；供保存与 Key 解析使用） */
+function getPersistedAppSettings(): AppSettings {
   try {
     if (!settingsReady) {
       dbPath(resolveRoot(appRoot || process.cwd()))
@@ -1467,6 +1305,31 @@ function getAppSettings(): AppSettings {
   } catch {
     return repairVisionBinding(normalizeSettings(null))
   }
+}
+
+function mergeCatalogModelsIntoSettings(base: AppSettings, catalogModels: ModelEntry[]): AppSettings {
+  if (!catalogModels.length) return base
+  const merged = mergePersistedAndCatalogModels(base.models || [], catalogModels) as ModelEntry[]
+  return { ...base, models: merged }
+}
+
+/** 同步版有效设置：持久化模型 + 内存/磁盘缓存中的渠道全量模型（0 网络阻塞） */
+function getAppSettings(): AppSettings {
+  const base = getPersistedAppSettings()
+  const cached = providerCatalogCache.getCachedModelsSync(base.providers || []) as ModelEntry[]
+  return mergeCatalogModelsIntoSettings(base, cached)
+}
+
+/** 异步版有效设置：触发多渠道 TTL 缓存/后台异步刷新并与用户自定义模型合并去重 */
+async function getAppSettingsWithCatalog(
+  opts: { forceRefresh?: boolean; waitMs?: number } = {},
+): Promise<AppSettings> {
+  const base = getPersistedAppSettings()
+  const synced = (await providerCatalogCache.syncProviders(base.providers || [], {
+    force: Boolean(opts.forceRefresh),
+    waitMs: opts.waitMs,
+  })) as ModelEntry[]
+  return mergeCatalogModelsIntoSettings(base, synced)
 }
 
 /** keyAvailable 是响应期派生字段，不能写回设置库 */
@@ -1644,11 +1507,24 @@ function notifySettingsChanged(reason: SettingsChangeReason) {
 function saveAppSettings(patch: Partial<AppSettings>): AppSettings {
   dbPath(resolveRoot(appRoot || process.cwd()))
   settingsReady = true
-  const cur = getAppSettings()
+  const cur = getPersistedAppSettings()
+  const persistedKeys = new Set((cur.models || []).map((m) => m.key))
+  const sanitizeModelsForPersist = (list: ModelEntry[]) =>
+    list
+      .filter((m) => {
+        if (!m || typeof m !== 'object') return false
+        // 前端从 GET /api/settings 回传的未修改动态缓存条目不固化进 SQLite，
+        // 避免清空某渠道 Key 后僵尸模型残留；若用户编辑过该条目或本来就是手工模型则保留。
+        if (m.catalogSynced === true && !persistedKeys.has(m.key) && providerCatalogCache.isUnmodifiedDynamicModel(m)) {
+          return false
+        }
+        return true
+      })
+      .map((m) => stripDerivedModelMeta(m))
   const next: AppSettings = {
     providers: Array.isArray(patch.providers) ? patch.providers.map(stripKeyState) : cur.providers,
     models: Array.isArray(patch.models)
-      ? patch.models.map((m) => stripDerivedModelMeta(m))
+      ? sanitizeModelsForPersist(patch.models)
       : cur.models.map((m) => stripDerivedModelMeta(m)),
     defaults: { ...cur.defaults, ...(patch.defaults || {}) },
     // 设置页提交完整映射：整体替换才能清空某个环节；patch 省略时保留原值
@@ -1707,6 +1583,18 @@ function saveAppSettings(patch: Partial<AppSettings>): AppSettings {
   // 模型表变了要同步给创意会话宿主，否则它的模型选择器还停在旧列表
   notifySettingsChanged('settings')
   return next
+}
+
+/** 保存设置并立即刷新变更/新增渠道的模型目录缓存，返回合并后的最新设置 */
+async function saveAppSettingsAndRefresh(patch: Partial<AppSettings>): Promise<AppSettings> {
+  const prevProviders = getPersistedAppSettings().providers || []
+  const saved = saveAppSettings(patch)
+  const synced = (await providerCatalogCache.refreshAfterSettingsSave(
+    prevProviders,
+    saved.providers || [],
+  )) as ModelEntry[]
+  notifySettingsChanged('settings')
+  return mergeCatalogModelsIntoSettings(saved, synced)
 }
 
 /** 按能力取模型条目：显式 key > 显式上游模型名 > 该能力默认 > 该能力第一条 */
@@ -6967,7 +6855,7 @@ export function createAppHandler({ root }: { root: string }) {
 
           try {
             dbPath(rootDir)
-            const s = getAppSettings()
+            const s = await getAppSettingsWithCatalog()
             const providers = s.providers || []
             const runnableText = (s.models || []).filter((m) => hasTextCap(m) && isRunnableModel(m))
             const candidates = runnableText.length ? runnableText : (s.models || []).filter((m) => hasTextCap(m))
@@ -7327,7 +7215,10 @@ export function createAppHandler({ root }: { root: string }) {
         if (url === '/api/models' && req.method === 'GET') {
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           try {
-            const safe = redactSettingsForMember(getAppSettings())
+            const q = new URL(req.url || '/', 'http://local').searchParams
+            const wantsRefresh = q.get('refresh') === '1'
+            const liveSettings = await getAppSettingsWithCatalog({ forceRefresh: wantsRefresh })
+            const safe = redactSettingsForMember(liveSettings)
             res.end(
               JSON.stringify({
                 ok: true,
@@ -7356,10 +7247,13 @@ export function createAppHandler({ root }: { root: string }) {
           }
           if (!(await requireAdminAccess(req, res, root))) return
           try {
+            const q = new URL(req.url || '/', 'http://local').searchParams
+            const wantsRefresh = q.get('refresh') === '1'
+            const liveSettings = await getAppSettingsWithCatalog({ forceRefresh: wantsRefresh })
             res.end(
               JSON.stringify({
                 ok: true,
-                settings: withKeyStatus(getAppSettings()),
+                settings: withKeyStatus(liveSettings),
                 db: dbPath(resolveRoot(root)),
               }),
             )
@@ -7377,12 +7271,14 @@ export function createAppHandler({ root }: { root: string }) {
             if (req.method === 'GET') {
               const q = new URL(req.url || '/', 'http://local').searchParams
               const wantsAdminView = q.get('admin') === '1' || q.get('scope') === 'admin'
+              const wantsRefresh = q.get('refresh') === '1'
               if (wantsAdminView) {
                 if (!(await requireAdminAccess(req, res, root))) return
+                const liveSettings = await getAppSettingsWithCatalog({ forceRefresh: wantsRefresh })
                 res.end(
                   JSON.stringify({
                     ok: true,
-                    settings: withKeyStatus(getAppSettings()),
+                    settings: withKeyStatus(liveSettings),
                     db: dbPath(resolveRoot(root)),
                   }),
                 )
@@ -7390,20 +7286,22 @@ export function createAppHandler({ root }: { root: string }) {
               }
               const session = await resolveCurrentSession(req, root)
               if (session && isAdminUser(session)) {
+                const liveSettings = await getAppSettingsWithCatalog({ forceRefresh: wantsRefresh })
                 res.end(
                   JSON.stringify({
                     ok: true,
-                    settings: withKeyStatus(getAppSettings()),
+                    settings: withKeyStatus(liveSettings),
                     db: dbPath(resolveRoot(root)),
                   }),
                 )
                 return
               }
+              const liveSettings = await getAppSettingsWithCatalog()
               res.end(
                 JSON.stringify({
                   ok: true,
                   redacted: true,
-                  settings: redactSettingsForMember(getAppSettings()),
+                  settings: redactSettingsForMember(liveSettings),
                 }),
               )
               return
@@ -7411,7 +7309,7 @@ export function createAppHandler({ root }: { root: string }) {
             if (req.method === 'PUT') {
               if (!(await requireAdminAccess(req, res, root))) return
               const body = await readJson(req)
-              const settings = saveAppSettings(body || {})
+              const settings = await saveAppSettingsAndRefresh(body || {})
               res.end(JSON.stringify({ ok: true, settings: withKeyStatus(settings) }))
               return
             }
@@ -7424,7 +7322,7 @@ export function createAppHandler({ root }: { root: string }) {
           return
         }
 
-        // ---- APIMart 模型目录：只读，不写设置库；用草稿渠道的 Key/Base URL ----
+        // ---- 渠道模型目录：支持 APIMart 及各类 OpenAI/Ark/MiniMax/ElevenLabs 兼容渠道；同步刷新本地目录缓存 ----
         if (url === '/api/provider-catalog') {
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           if (req.method !== 'POST') {
@@ -7435,26 +7333,26 @@ export function createAppHandler({ root }: { root: string }) {
           if (!(await requireAdminAccess(req, res, root))) return
           try {
             const body = await readJson(req)
-            const s = getAppSettings()
+            const s = getPersistedAppSettings()
             const p =
               (body.provider as Provider | undefined) ||
               s.providers.find((x) => x.id === String(body.id || ''))
             if (!p) throw new Error('找不到这个渠道')
-            if (p.kind !== 'apimart') {
-              res.statusCode = 400
-              res.end(JSON.stringify({ ok: false, kind: 'unsupported', message: '只有 APIMart 渠道支持模型目录同步' }))
-              return
-            }
             const key = providerKey(p)
             if (!key) {
               res.statusCode = 400
-              res.end(JSON.stringify({ ok: false, kind: 'no-key', message: '这个渠道还没有 APIMart API Key' }))
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  kind: 'no-key',
+                  message: p.kind === 'apimart' ? '这个渠道还没有 APIMart API Key' : '这个渠道还没有配置 API Key',
+                }),
+              )
               return
             }
-            const entries = await fetchApimartCatalog({
-              baseUrl: resolveApimartBaseUrl(p.baseUrl),
-              apiKey: key,
-            })
+            const entries = await fetchProviderCatalogEntries(p, { apiKey: key })
+            providerCatalogCache.setProviderEntries(p, key, entries)
+            notifySettingsChanged('settings')
             res.end(JSON.stringify({ ok: true, entries }))
           } catch (e: any) {
             res.statusCode = e?.status || 500
@@ -9705,15 +9603,21 @@ export function createAppHandler({ root }: { root: string }) {
             res.statusCode =
               e?.code === 'kb_not_configured' || e?.code === 'kb_name_taken'
                 ? 409
-                : e?.code === 'kb_not_found'
+                : e?.code === 'kb_not_found' || e?.code === 'kb_doc_not_found'
                   ? 404
                   : status === 401 || status === 403
                     ? 401
                     : status === 404
                       ? 404
-                      : status === 400
-                        ? 400
-                        : 502
+                      : status === 413
+                        ? 413
+                        : status === 415
+                          ? 415
+                          : status === 422
+                            ? 422
+                            : status === 400
+                              ? 400
+                              : 502
             res.end(
               JSON.stringify({
                 ok: false,
@@ -9998,6 +9902,64 @@ export function createAppHandler({ root }: { root: string }) {
                 scoreThreshold: body?.scoreThreshold,
               })
               res.end(JSON.stringify({ ok: true, kbId: base.id, hits }))
+              return
+            }
+
+            const wsDocMatch = url.match(/^\/api\/knowledge\/workspaces\/([^/]+)\/docs\/(.+)$/)
+            if (wsDocMatch) {
+              const rawSlug = safeDecodeKnowledgeParam(wsDocMatch[1], '知识库标识')
+              const docId = safeDecodeKnowledgeParam(wsDocMatch[2], '文档标识').trim()
+              if (!docId) {
+                const err: any = new Error('缺少文档标识')
+                err.status = 400
+                throw err
+              }
+              if (req.method === 'GET') {
+                const { base, slug } = requireKnowledgeWorkspace(rawSlug, root)
+                const doc = await kbClient.getWorkspaceDoc(slug, docId)
+                res.end(JSON.stringify({ ok: true, ...doc, kbId: base.id }))
+                return
+              }
+              if (req.method === 'PUT') {
+                if (!(await requireAdminAccess(req, res, root))) return
+                const { base, slug } = requireKnowledgeWorkspace(rawSlug, root)
+                let body: any
+                try {
+                  body = await readJson(req, MAX_KB_UPLOAD_BYTES)
+                } catch (e: any) {
+                  const msg = String(e?.message || '请求体解析失败')
+                  const err: any = new Error(msg)
+                  err.status = msg.includes('超过') ? 413 : 400
+                  throw err
+                }
+                if (!body || typeof body !== 'object' || Array.isArray(body)) {
+                  const err: any = new Error('请求体必须是 JSON 对象')
+                  err.status = 400
+                  throw err
+                }
+                if (typeof body.content !== 'string') {
+                  const err: any = new Error('content 必须是字符串')
+                  err.status = 400
+                  throw err
+                }
+                if (
+                  body.title !== undefined &&
+                  body.title !== null &&
+                  typeof body.title !== 'string'
+                ) {
+                  const err: any = new Error('title 必须是字符串')
+                  err.status = 400
+                  throw err
+                }
+                const updated = await kbClient.updateWorkspaceDoc(slug, docId, {
+                  content: body.content,
+                  ...(typeof body.title === 'string' ? { title: body.title } : {}),
+                })
+                res.end(JSON.stringify({ ok: true, ...updated, kbId: base.id }))
+                return
+              }
+              res.statusCode = 405
+              res.end(JSON.stringify({ ok: false, message: '只支持 GET / PUT' }))
               return
             }
 

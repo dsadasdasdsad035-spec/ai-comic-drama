@@ -27,6 +27,7 @@ fs.mkdirSync(tmpState, { recursive: true })
 process.env.SB_PROJECTS_DIR = tmpProjects
 process.env.SB_MEDIA_ROOT = tmpMedia
 process.env.SB_STATE_ROOT = tmpState
+process.env.SB_IGNORE_DOTENV = '1'
 process.env.SB_STUDIO_INTERNAL_TOKEN = 'test-internal-vlm-token-9988'
 // 清除可能干扰测试断言的环境 Key（保留测试显式注入）
 const SAVED_ENV = {}
@@ -39,6 +40,7 @@ for (const k of [
   'APIMART_API_KEY',
   'APIB_API_KEY',
   'OPENAI_API_KEY',
+  'DEEPSEEK_API_KEY',
   'MINIMAX_API_KEY',
   'ELEVENLABS_API_KEY',
   'VOLC_TTS_API_KEY',
@@ -46,9 +48,11 @@ for (const k of [
   'VOLC_TTS_ACCESS_TOKEN',
   'SB_BILLING_BASE',
   'BILLING_ADMIN_EMAIL',
+  'SB_IGNORE_DOTENV',
+  'SB_MODEL_CATALOG_CACHE_PATH',
 ]) {
   SAVED_ENV[k] = process.env[k]
-  delete process.env[k]
+  if (k !== 'SB_IGNORE_DOTENV') delete process.env[k]
 }
 const ADMIN_EMAIL = 'admin-pricing@example.com'
 process.env.BILLING_ADMIN_EMAIL = ADMIN_EMAIL
@@ -61,6 +65,11 @@ const {
   resolveProviderLabel,
   stripDerivedModelMeta,
 } = await import('./server/model-meta.mjs')
+const {
+  createProviderCatalogCache,
+  mapProviderCatalogEntry,
+  mergePersistedAndCatalogModels,
+} = await import('./server/provider-catalog-cache.mjs')
 const { normalizeTimedCues } = await import('./server/voice-timeline.mjs')
 const { resolveModelId } = await import('./server/openai-gateway.mjs')
 const { createAppHandler } = await import('./server-build/app.mjs')
@@ -899,6 +908,435 @@ try {
     assert.equal(rBad.data.kind, 'model-key-not-found')
   }
   pass('/api/sculta/generate 显式 modelKey 覆盖、默认回落与非法 key 拦截通过')
+
+  // ---------------------------------------------------------------- 10. provider-catalog-cache 单元测试（映射、去重、内存+磁盘TTL、SWR后台刷新与失败回落）
+  {
+    // 10a) 多渠道条目映射
+    const mappedOpenAi = mapProviderCatalogEntry(
+      { id: 'gpt-4o-mini', capabilities: { vision: true } },
+      { id: 'openai', kind: 'openai', caps: ['text', 'image'] },
+    )
+    assert.equal(mappedOpenAi.runtime, 'ready')
+    assert.ok(mappedOpenAi.suggestedCaps.includes('text') && mappedOpenAi.suggestedCaps.includes('vision'))
+
+    const mappedArkPlan = mapProviderCatalogEntry(
+      { id: 'doubao-seed-2-1-pro' },
+      { id: 'ark-plan', kind: 'ark-plan', caps: ['text', 'image'] },
+    )
+    assert.equal(mappedArkPlan.runtime, 'ready')
+    assert.equal(mappedArkPlan.suggestedCaps.includes('vision'), false, 'ark-plan 不应误标 vision')
+
+    const mappedArkVideo25 = mapProviderCatalogEntry(
+      { id: 'doubao-seedance-2-5-260628' },
+      { id: 'ark', kind: 'ark', caps: ['text', 'image', 'video'] },
+    )
+    assert.equal(mappedArkVideo25.runtime, 'ready')
+    assert.equal(mappedArkVideo25.supportsVideoRef, true)
+    assert.equal(mappedArkVideo25.videoRefTaskType, 'reference')
+
+    const mappedEmbed = mapProviderCatalogEntry(
+      { id: 'text-embedding-3-large' },
+      { id: 'openai', kind: 'openai', caps: ['text'] },
+    )
+    assert.equal(mappedEmbed.runtime, 'catalog-only')
+
+    // 10b) 合并去重：手动模型优先保留自定义 key 与 label
+    const merged = mergePersistedAndCatalogModels(
+      [{ key: 'my-gpt4o', label: '我定制的 GPT-4o', cap: 'text', caps: ['text'], provider: 'openai', model: 'gpt-4o', source: 'manual' }],
+      [
+        { key: 'catalog-openai-gpt-4o', label: 'gpt-4o', cap: 'text', caps: ['text', 'vision'], provider: 'openai', model: 'gpt-4o', source: 'catalog', runtime: 'ready', features: { vision: true } },
+        { key: 'catalog-openai-o3-mini', label: 'o3-mini', cap: 'text', caps: ['text', 'textPro'], provider: 'openai', model: 'o3-mini', source: 'catalog', runtime: 'ready' },
+      ],
+    )
+    assert.equal(merged.length, 2, '同一 (provider, model) 必须合并去重')
+    assert.equal(merged[0].key, 'my-gpt4o')
+    assert.equal(merged[0].label, '我定制的 GPT-4o')
+    assert.equal(merged[0].features?.vision, true, '手动模型缺 features 时应补齐目录特征')
+    assert.equal(merged[1].model, 'o3-mini')
+
+    // 10c) 内存 + 磁盘持久化 + TTL 命中 + 过期后台异步刷新(SWR) + 上游失败/超时回落上次成功缓存
+    const unitCacheFile = path.join(tmpState, 'unit-provider-cache.json')
+    let fakeNow = 1_000_000
+    let fetchCalls = 0
+    let upstreamMode = 'v1'
+    let releaseSlowFetch = null
+    const unitProvider = {
+      id: 'unit-openai',
+      kind: 'openai',
+      baseUrl: 'http://127.0.0.1:9999/v1',
+      apiKey: 'sk-unit-cache-secret-never-on-disk',
+      caps: ['text'],
+    }
+    const unitFetch = async () => {
+      fetchCalls += 1
+      if (upstreamMode === 'v1') {
+        return new Response(JSON.stringify({ data: [{ id: 'model-v1-a' }, { id: 'model-v1-b' }, { id: 'text-embedding-3-small' }] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      if (upstreamMode === 'v2-slow') {
+        await new Promise((resolve) => {
+          releaseSlowFetch = resolve
+        })
+        return new Response(JSON.stringify({ data: [{ id: 'model-v2-a' }, { id: 'model-v2-b' }, { id: 'model-v2-c' }] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      return new Response(JSON.stringify({ error: { message: 'upstream down' } }), { status: 503 })
+    }
+
+    const cache1 = createProviderCatalogCache({
+      getCacheFilePath: () => unitCacheFile,
+      resolveApiKey: (p) => p.apiKey || '',
+      fetchImpl: unitFetch,
+      ttlMs: 1000,
+      firstFetchWaitMs: 300,
+      failureBackoffMs: 500,
+      nowFn: () => fakeNow,
+    })
+
+    // 首次拉取成功并落盘（且过滤 catalog-only，零明文 Key）
+    const first = await cache1.syncProviders([unitProvider])
+    assert.equal(fetchCalls, 1)
+    assert.deepEqual(first.map((m) => m.model), ['model-v1-a', 'model-v1-b'])
+    assert.equal(fs.existsSync(unitCacheFile), true, '缓存必须落盘到磁盘文件')
+    const diskRaw = fs.readFileSync(unitCacheFile, 'utf8')
+    assert.equal(diskRaw.includes('sk-unit-cache-secret-never-on-disk'), false, '磁盘缓存文件绝不可包含明文 apiKey')
+
+    // TTL 内再次读取：直接命中内存缓存，0 上游请求
+    fakeNow += 500
+    const hit = await cache1.syncProviders([unitProvider])
+    assert.equal(fetchCalls, 1, 'TTL 命中时不应再请求上游')
+    assert.deepEqual(hit.map((m) => m.model), ['model-v1-a', 'model-v1-b'])
+
+    // TTL 过期 + 慢上游（SWR）：立即返回上次成功缓存不阻塞首屏，后台刷新完成后拿到 v2
+    fakeNow += 1500
+    upstreamMode = 'v2-slow'
+    const t0 = Date.now()
+    const stale = await cache1.syncProviders([unitProvider])
+    const elapsed = Date.now() - t0
+    assert.ok(elapsed < 200, `过期命中应走 SWR 立即返回不阻塞首屏，实际耗时 ${elapsed}ms`)
+    assert.deepEqual(stale.map((m) => m.model), ['model-v1-a', 'model-v1-b'])
+    assert.equal(fetchCalls, 2, '应在后台发起一次异步刷新')
+    releaseSlowFetch()
+    await new Promise((r) => setTimeout(r, 30))
+    const refreshed = await cache1.syncProviders([unitProvider])
+    assert.deepEqual(refreshed.map((m) => m.model), ['model-v2-a', 'model-v2-b', 'model-v2-c'])
+
+    // 上游失败时安全回落上次成功缓存（不清空、不报错）
+    fakeNow += 2000
+    upstreamMode = 'fail'
+    const fallbackOnError = await cache1.syncProviders([unitProvider])
+    await new Promise((r) => setTimeout(r, 30))
+    assert.deepEqual(fallbackOnError.map((m) => m.model), ['model-v2-a', 'model-v2-b', 'model-v2-c'])
+    assert.deepEqual(cache1.getCachedModelsSync([unitProvider]).map((m) => m.model), ['model-v2-a', 'model-v2-b', 'model-v2-c'])
+
+    // 新实例冷启动：直接从磁盘恢复上次成功缓存，0 上游请求（在 TTL 内）
+    const cache2 = createProviderCatalogCache({
+      getCacheFilePath: () => unitCacheFile,
+      resolveApiKey: (p) => p.apiKey || '',
+      fetchImpl: unitFetch,
+      ttlMs: 10000,
+      nowFn: () => fakeNow,
+    })
+    const callsBeforeReload = fetchCalls
+    const fromDisk = await cache2.syncProviders([unitProvider])
+    assert.equal(fetchCalls, callsBeforeReload, '新实例冷启动应直接加载未过期磁盘缓存')
+    assert.deepEqual(fromDisk.map((m) => m.model), ['model-v2-a', 'model-v2-b', 'model-v2-c'])
+  }
+  pass('provider-catalog-cache 单元测试（多渠道映射、合并去重、内存+磁盘TTL、SWR异步刷新与失败回落）通过')
+
+  // ---------------------------------------------------------------- 11. 端到端动态全量同步验收（无 DEFAULT_MODELS、按已配 Key 拉全量、未配 Key 零假模型、保存/手动刷新即时生效）
+  {
+    let apimartCatalogCalls = 0
+    let openaiCatalogCalls = 0
+    let arkCatalogCalls = 0
+    let minimaxCatalogCalls = 0
+    let openaiIncludeExtra = false
+
+    const catalogMock = http.createServer(async (req, res) => {
+      const reqUrl = new URL(req.url || '/', 'http://127.0.0.1')
+      const chunks = []
+      for await (const c of req) chunks.push(c)
+      const rawBody = Buffer.concat(chunks).toString('utf8')
+      res.setHeader('Content-Type', 'application/json; charset=utf-8')
+
+      if (req.method === 'GET' && reqUrl.pathname === '/apimart/v1/models') {
+        apimartCatalogCalls += 1
+        res.end(
+          JSON.stringify({
+            data: [
+              { id: 'gpt-5.2', category: 'chat', capability_tags: ['Text', 'Vision'] },
+              { id: 'claude-sonnet-4-6', category: 'chat', capability_tags: ['Text'] },
+              { id: 'seedream-5-0-pro', category: 'image', capability_tags: ['Text to Image', 'Image to Image'] },
+              { id: 'seedance-2.5', category: 'video', capability_tags: ['Text to Video'] },
+              { id: 'gpt-4o-mini-tts', category: 'audio', capability_tags: ['Audio'] },
+              { id: 'flowmusic', category: 'audio', capability_tags: ['Music'] },
+              { id: 'text-embedding-3-large', category: 'chat', capability_tags: ['Embedding'] },
+              { id: 'whisper-1', category: 'audio', capability_tags: ['ASR'] },
+            ],
+          }),
+        )
+        return
+      }
+      if (req.method === 'GET' && reqUrl.pathname === '/openai/v1/models') {
+        openaiCatalogCalls += 1
+        const items = [
+          { id: 'gpt-4o-custom', capabilities: { vision: true } },
+          { id: 'o3-mini' },
+          { id: 'text-embedding-ada-002' },
+        ]
+        if (openaiIncludeExtra) items.push({ id: 'gpt-5.3-new', capabilities: { vision: true } })
+        res.end(JSON.stringify({ data: items }))
+        return
+      }
+      if (req.method === 'GET' && reqUrl.pathname === '/ark/v3/models') {
+        arkCatalogCalls += 1
+        res.end(
+          JSON.stringify({
+            data: [
+              { id: 'doubao-seed-2-1-pro' },
+              { id: 'doubao-seedance-2-5-260628' },
+            ],
+          }),
+        )
+        return
+      }
+      if (req.method === 'GET' && reqUrl.pathname === '/minimax/v1/models') {
+        minimaxCatalogCalls += 1
+        res.end(
+          JSON.stringify({
+            data: [
+              { id: 'MiniMax-M3' },
+              { id: 'speech-2.8-hd' },
+            ],
+          }),
+        )
+        return
+      }
+      if (req.method === 'POST' && reqUrl.pathname.endsWith('/chat/completions')) {
+        const j = JSON.parse(rawBody || '{}')
+        res.end(
+          JSON.stringify({
+            id: 'cmpl-dyn-1',
+            object: 'chat.completion',
+            model: j.model || '',
+            choices: [{ index: 0, message: { role: 'assistant', content: `DYN:${j.model}` }, finish_reason: 'stop' }],
+            usage: { prompt_tokens: 4, completion_tokens: 4, total_tokens: 8 },
+          }),
+        )
+        return
+      }
+      res.statusCode = 404
+      res.end(JSON.stringify({ error: { message: `unexpected ${req.method} ${reqUrl.pathname}` } }))
+    })
+    await new Promise((resolve) => catalogMock.listen(0, '127.0.0.1', resolve))
+    const cPort = catalogMock.address().port
+    const cBase = `http://127.0.0.1:${cPort}`
+
+    try {
+      // 清掉前面测试注入的托管 Key，模拟全新零 Key 环境
+      delete process.env.ELEVENLABS_API_KEY
+      delete process.env.APIMART_API_KEY
+      delete process.env.APIB_API_KEY
+
+      // 重新获取管理员 cookie（沿用已注册的 ADMIN_EMAIL）
+      const adminLogin = await reqJson('POST', '/api/auth/login', { email: ADMIN_EMAIL, password: 'Password123!' })
+      assert.equal(adminLogin.status, 200)
+      const adminCookie = (adminLogin.headers.get('set-cookie') || '').match(/sb_session=[^;]+/)?.[0]
+      assert.ok(adminCookie)
+      const adminHdr = { Cookie: adminCookie }
+
+      // 11a) 全新空库 + 无任何 Key：三入口均安全返回空列表，绝无 DEFAULT_MODELS 硬编码假模型
+      setSetting('app', null)
+      const emptySettings = await reqJson('GET', '/api/settings')
+      assert.equal(emptySettings.status, 200)
+      assert.deepEqual(emptySettings.data.settings.models, [], '零 Key 全新库 GET /api/settings 不得输出任何硬编码 DEFAULT_MODELS')
+      assert.deepEqual(emptySettings.data.settings.defaults, {})
+
+      const emptyModels = await reqJson('GET', '/api/models')
+      assert.equal(emptyModels.status, 200)
+      assert.deepEqual(emptyModels.data.models, [], '零 Key 全新库 GET /api/models 必须返回空数组')
+
+      const emptyBots = await reqJson('GET', '/api/bots/options')
+      assert.equal(emptyBots.status, 200)
+      assert.deepEqual(emptyBots.data.models, [], '零 Key 全新库 GET /api/bots/options 必须返回空数组且不崩溃')
+
+      // 11b) 历史老库（presetsVersion: 12）升级 v13：清理旧预设假模型，保留用户手工模型
+      setSetting('app', {
+        presetsVersion: 12,
+        apiKey: '',
+        rules: {},
+        providers: [
+          { id: 'ark', label: '字节 · 火山方舟', kind: 'ark', baseUrl: `${cBase}/ark/v3`, apiKey: '', caps: ['text', 'image', 'video'] },
+          { id: 'apimart', label: 'APIMart', kind: 'apimart', baseUrl: `${cBase}/apimart/v1`, apiKey: '', caps: ['text', 'image', 'video', 'audio'] },
+        ],
+        models: [
+          { key: 'ark-text-lite', label: '豆包 · lite', cap: 'text', provider: 'ark', model: 'doubao-old' },
+          { key: 'apimart-text-gpt-5-1', label: 'GPT-5.1', cap: 'text', provider: 'apimart', model: 'gpt-5.1', source: 'preset' },
+          { key: 'user-custom-1', label: '用户手工模型', cap: 'text', caps: ['text'], provider: 'ark', model: 'ep-user-1', source: 'manual' },
+        ],
+        defaults: { text: 'ark-text-lite' },
+      })
+      const migratedRes = await reqJson('GET', '/api/models')
+      assert.equal(migratedRes.status, 200)
+      assert.deepEqual(
+        migratedRes.data.models.map((m) => m.key),
+        ['user-custom-1'],
+        'v13 迁移必须清理历史硬编码预设模型且保留用户手工模型',
+      )
+      assert.equal(migratedRes.data.defaults.text, undefined, '指向已删预设键的悬空默认路由应被清理')
+
+      // 11c) 多渠道配置 Key（APIMart 走平台托管环境变量 Key；OpenAI/Ark/MiniMax 走用户 Key；ElevenLabs/DeepSeek 无 Key）
+      process.env.APIMART_API_KEY = 'sk-platform-apimart-sync-secret'
+      const putSyncRes = await reqJson(
+        'PUT',
+        '/api/settings',
+        {
+          apiKey: '',
+          providers: [
+            { id: 'apimart', label: 'APIMart 托管', kind: 'apimart', baseUrl: `${cBase}/apimart/v1`, apiKey: '', caps: ['text', 'image', 'video', 'audio'] },
+            { id: 'openai-sync', label: '自建 OpenAI', kind: 'openai', baseUrl: `${cBase}/openai/v1`, apiKey: 'sk-openai-sync-secret', caps: ['text', 'image'] },
+            { id: 'ark-sync', label: '方舟渠道', kind: 'ark', baseUrl: `${cBase}/ark/v3`, apiKey: 'sk-ark-sync-secret', caps: ['text', 'image', 'video'] },
+            { id: 'minimax-sync', label: 'MiniMax 渠道', kind: 'minimax', baseUrl: `${cBase}/minimax/v1`, apiKey: 'sk-minimax-sync-secret', caps: ['text', 'audio'] },
+            { id: 'elevenlabs', label: 'ElevenLabs 未配', kind: 'elevenlabs', baseUrl: `${cBase}/eleven`, apiKey: '', caps: ['audio'] },
+            { id: 'deepseek', label: 'DeepSeek 未配', kind: 'openai', baseUrl: `${cBase}/deepseek/v1`, apiKey: '', caps: ['text'] },
+          ],
+          models: [
+            { key: 'manual-gpt4o', label: '手工定制 GPT-4o', cap: 'text', caps: ['text'], provider: 'openai-sync', model: 'gpt-4o-custom', source: 'manual' },
+            { key: 'manual-only', label: '仅手动私有模型', cap: 'text', caps: ['text'], provider: 'openai-sync', model: 'private-llm-v1', source: 'manual' },
+          ],
+          defaults: {},
+        },
+        adminHdr,
+      )
+      assert.equal(putSyncRes.status, 200, `PUT /api/settings 应成功，实际: ${putSyncRes.text}`)
+
+      const syncedModels = putSyncRes.data.settings.models
+      const syncedIds = syncedModels.map((m) => `${m.provider}:${m.model}`)
+      // 断言全部已配 Key 渠道的 ready 模型均已动态输出，且无 catalog-only 杂项
+      for (const expected of [
+        'apimart:gpt-5.2',
+        'apimart:claude-sonnet-4-6',
+        'apimart:seedream-5-0-pro',
+        'apimart:seedance-2.5',
+        'apimart:gpt-4o-mini-tts',
+        'apimart:flowmusic',
+        'openai-sync:gpt-4o-custom',
+        'openai-sync:o3-mini',
+        'openai-sync:private-llm-v1',
+        'ark-sync:doubao-seed-2-1-pro',
+        'ark-sync:doubao-seedance-2-5-260628',
+        'minimax-sync:MiniMax-M3',
+        'minimax-sync:speech-2.8-hd',
+      ]) {
+        assert.ok(syncedIds.includes(expected), `应包含动态同步或手动模型 ${expected}，实际: ${syncedIds.join(', ')}`)
+      }
+      // catalog-only 绝不出现
+      for (const forbidden of ['text-embedding-3-large', 'whisper-1', 'text-embedding-ada-002']) {
+        assert.equal(syncedModels.some((m) => m.model === forbidden), false, `catalog-only 模型不应进入下拉: ${forbidden}`)
+      }
+      // 未配 Key 渠道绝不输出假模型
+      assert.equal(syncedModels.some((m) => m.provider === 'elevenlabs' || m.provider === 'deepseek'), false, '未配 Key 渠道绝不可输出假模型')
+      // 手动与目录重合模型已去重且保留手动 key/label
+      const gpt4oMatches = syncedModels.filter((m) => m.provider === 'openai-sync' && m.model === 'gpt-4o-custom')
+      assert.equal(gpt4oMatches.length, 1, '手动与目录重复的 (provider, model) 必须去重')
+      assert.equal(gpt4oMatches[0].key, 'manual-gpt4o')
+      assert.equal(gpt4oMatches[0].label, '手工定制 GPT-4o')
+
+      // 三入口统一输出与完整元数据校验 + TTL 命中 0 重复请求
+      const callsBeforeReads = {
+        apimart: apimartCatalogCalls,
+        openai: openaiCatalogCalls,
+        ark: arkCatalogCalls,
+        minimax: minimaxCatalogCalls,
+      }
+      const [rSet, rMod, rBot] = await Promise.all([
+        reqJson('GET', '/api/settings'),
+        reqJson('GET', '/api/models'),
+        reqJson('GET', '/api/bots/options'),
+      ])
+      assert.equal(rSet.status, 200)
+      assert.equal(rMod.status, 200)
+      assert.equal(rBot.status, 200)
+      assert.equal(apimartCatalogCalls, callsBeforeReads.apimart, 'TTL 命中后不应重复拉取 APIMart 目录')
+      assert.equal(openaiCatalogCalls, callsBeforeReads.openai, 'TTL 命中后不应重复拉取 OpenAI 目录')
+      assert.equal(arkCatalogCalls, callsBeforeReads.ark, 'TTL 命中后不应重复拉取 Ark 目录')
+      assert.equal(minimaxCatalogCalls, callsBeforeReads.minimax, 'TTL 命中后不应重复拉取 MiniMax 目录')
+
+      for (const resp of [rSet, rMod, rBot]) {
+        for (const sec of ['sk-platform-apimart-sync-secret', 'sk-openai-sync-secret', 'sk-ark-sync-secret', 'sk-minimax-sync-secret']) {
+          assert.equal(resp.text.includes(sec), false, `响应绝不可泄露明文密钥 ${sec}`)
+        }
+      }
+      assert.deepEqual(
+        rSet.data.settings.models.map((m) => m.key),
+        rMod.data.models.map((m) => m.key),
+        'GET /api/settings 与 GET /api/models 输出模型清单应完全一致',
+      )
+      for (const m of rMod.data.models) {
+        assert.ok(m.providerId && m.providerLabel && m.providerKind && Array.isArray(m.caps) && m.caps.length > 0)
+        assert.equal(m.isAvailable, true, `已配 Key 渠道的 ready 模型应全部可用: ${m.key}`)
+        assert.ok(m.pricing?.label && m.pricingByCap && Object.keys(m.pricingByCap).length > 0, `缺少费率字段: ${m.key}`)
+      }
+      const botIds = new Set(rBot.data.models.map((m) => m.id))
+      assert.ok(botIds.has('catalog-apimart-gpt-5-2') && botIds.has('catalog-openai-sync-o3-mini') && botIds.has('manual-gpt4o') && botIds.has('catalog-ark-sync-doubao-seed-2-1-pro') && botIds.has('catalog-minimax-sync-minimax-m3'))
+
+      // 动态同步来的模型可直接被 /api/text 按 modelKey 调用执行
+      const dynTextCall = await reqJson('POST', '/api/text', { prompt: '测试动态模型', modelKey: 'catalog-openai-sync-o3-mini' })
+      assert.equal(dynTextCall.status, 200, `动态同步模型应可直接被 /api/text 执行，实际: ${dynTextCall.text}`)
+      assert.equal(dynTextCall.data.model, 'o3-mini')
+      assert.equal(dynTextCall.data.text, 'DYN:o3-mini')
+
+      // 11d) 手动刷新 POST /api/provider-catalog 立即更新该渠道缓存
+      openaiIncludeExtra = true
+      const manualCatRes = await reqJson('POST', '/api/provider-catalog', { id: 'openai-sync' }, adminHdr)
+      assert.equal(manualCatRes.status, 200, `POST /api/provider-catalog 应支持兼容渠道刷新，实际: ${manualCatRes.text}`)
+      assert.ok(manualCatRes.data.entries.some((e) => e.id === 'gpt-5.3-new'))
+      const afterManualRefresh = await reqJson('GET', '/api/models')
+      assert.ok(
+        afterManualRefresh.data.models.some((m) => m.provider === 'openai-sync' && m.model === 'gpt-5.3-new'),
+        '手动刷新渠道目录后 GET /api/models 应立即可见新增模型',
+      )
+
+      // 11e) 清空某渠道 Key 并原样回传 GET /api/settings 的全量 models：该渠道动态模型应立刻消失，不留僵尸
+      const beforeClearAdmin = await reqJson('GET', '/api/settings', undefined, adminHdr)
+      const clearedProviders = beforeClearAdmin.data.settings.providers.map((p) =>
+        p.id === 'openai-sync' ? { ...p, apiKey: '' } : p,
+      )
+      const clearKeyRes = await reqJson(
+        'PUT',
+        '/api/settings',
+        {
+          providers: clearedProviders,
+          models: beforeClearAdmin.data.settings.models,
+        },
+        adminHdr,
+      )
+      assert.equal(clearKeyRes.status, 200)
+      assert.equal(
+        clearKeyRes.data.settings.models.some((m) => m.provider === 'openai-sync' && m.model === 'o3-mini'),
+        false,
+        '清空 Key 后该渠道的动态同步模型必须立即消失',
+      )
+      assert.equal(
+        clearKeyRes.data.settings.models.some((m) => m.key === 'manual-gpt4o'),
+        true,
+        '清空 Key 不应误删用户手动模型',
+      )
+      const persistedAfterClear = getSetting('app')
+      assert.equal(
+        persistedAfterClear.models.some((m) => m.model === 'o3-mini' || m.model === 'gpt-5.2'),
+        false,
+        '未修改的动态同步模型不应固化进 SQLite',
+      )
+    } finally {
+      catalogMock.close()
+    }
+  }
+  pass('无 DEFAULT_MODELS、多渠道动态全量同步、未配 Key 零假模型、手动刷新与清空 Key 清理验收全部通过')
 
   console.log(`\n=== verify-model-options.mjs 全部通过（${passed} 项）===`)
 } finally {

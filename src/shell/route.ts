@@ -29,15 +29,28 @@ export type Route =
 
 export const ROUTE_EVENT = 'sb-route'
 
-/** 打开素材页时默认切到「角色」Tab（旧 #/chars 链接与概览快捷入口用） */
+/** 打开素材页时默认切到指定 Tab（旧 #/chars 链接与概览工作流入口用） */
 export const MATERIAL_TAB_CHARACTER_KEY = 'sb.material-tab'
 
-export function primeMaterialTabCharacter(): void {
+export type MaterialTabId =
+  | 'character'
+  | 'scene'
+  | 'prop'
+  | 'video'
+  | 'voices'
+  | 'depth'
+  | 'studio3d'
+
+export function primeMaterialTab(tab: MaterialTabId): void {
   try {
-    sessionStorage.setItem(MATERIAL_TAB_CHARACTER_KEY, 'character')
+    sessionStorage.setItem(MATERIAL_TAB_CHARACTER_KEY, tab)
   } catch {
     /* 存储不可用时忽略 */
   }
+}
+
+export function primeMaterialTabCharacter(): void {
+  primeMaterialTab('character')
 }
 
 export function hubHash(): string {
@@ -51,6 +64,20 @@ export function projectHash(project: string, view: ViewId): string {
 /** 全局学院页地址 */
 export function academyHash(): string {
   return '#/academy'
+}
+
+/** 全局学院章节/小节直达地址 */
+export function academyChapterHash(
+  chapter: string,
+  section?: string,
+  course = 'course-ai-comic-mastery',
+): string {
+  const sp = new URLSearchParams()
+  if (course) sp.set('course', course)
+  if (chapter) sp.set('chapter', chapter)
+  if (section) sp.set('section', section)
+  const q = sp.toString()
+  return q ? `#/academy?${q}` : '#/academy'
 }
 
 /** 全局知识库页地址 */

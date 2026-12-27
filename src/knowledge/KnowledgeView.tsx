@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { File, FileCode2, FileSpreadsheet, FileText, FileType } from 'lucide-react'
 import PromptDialog from '../PromptDialog'
+import KnowledgeDocPreviewModal from './KnowledgeDocPreviewModal'
 import {
   createKnowledgeBase,
   deleteKnowledgeBase,
@@ -36,7 +38,7 @@ type Props = {
   onOpenSettings?: () => void
 }
 
-type DocTypeFilter = 'all' | 'pdf' | 'md' | 'txt' | 'other'
+type DocTypeFilter = 'all' | 'pdf' | 'word' | 'excel' | 'md' | 'txt' | 'other'
 
 type ConfirmState =
   | null
@@ -49,32 +51,78 @@ const NAME_MAX = 60
 const TYPE_FILTERS: Array<{ id: DocTypeFilter; label: string }> = [
   { id: 'all', label: '全部' },
   { id: 'pdf', label: 'PDF' },
+  { id: 'word', label: 'Word' },
+  { id: 'excel', label: 'Excel' },
   { id: 'md', label: 'MD' },
   { id: 'txt', label: 'TXT' },
   { id: 'other', label: '其他' },
 ]
 
+const PRIORITY_ACCEPT_EXTS = ['.pdf', '.docx', '.xlsx', '.xls', '.md', '.txt', '.json', '.csv']
+const FALLBACK_ACCEPT_PREVIEW = ['.pdf', '.docx', '.xlsx', '.xls', '.md', '.txt']
+
 function extractDocExt(doc: KnowledgeDoc): string {
-  const fromTitle = doc.title?.match(/\.([a-zA-Z0-9]{1,8})$/)?.[1]
+  const fromTitle = doc.title?.trim().match(/\.([a-zA-Z0-9]{1,8})$/)?.[1]
   if (fromTitle) return fromTitle.toLowerCase()
-  const cleanedLoc = doc.location.replace(/-[0-9a-f-]{8,}\.json$/i, '')
+  const cleanedLoc = doc.location
+    .trim()
+    .replace(/-[0-9a-f-]{8,}\.json$/i, '')
+    .replace(/-[0-9a-f]{6,}$/i, '')
   const fromLoc = cleanedLoc.match(/\.([a-zA-Z0-9]{1,8})$/)?.[1]
   if (fromLoc) return fromLoc.toLowerCase()
-  return 'doc'
+  return ''
 }
 
 function classifyDocExt(ext: string): Exclude<DocTypeFilter, 'all'> {
   if (ext === 'pdf') return 'pdf'
+  if (ext === 'docx' || ext === 'doc') return 'word'
+  if (ext === 'xlsx' || ext === 'xls') return 'excel'
   if (ext === 'md' || ext === 'markdown' || ext === 'mdx') return 'md'
   if (ext === 'txt') return 'txt'
   return 'other'
+}
+
+function docTypeBadgeClass(kind: Exclude<DocTypeFilter, 'all'>): string {
+  switch (kind) {
+    case 'pdf':
+      return 'is-pdf'
+    case 'word':
+      return 'is-word'
+    case 'excel':
+      return 'is-excel'
+    case 'md':
+      return 'is-md'
+    case 'txt':
+      return 'is-txt'
+    default:
+      return ''
+  }
+}
+
+function renderDocTypeIcon(kind: Exclude<DocTypeFilter, 'all'>) {
+  switch (kind) {
+    case 'pdf':
+      return <FileText size={11} className="kb-ext-badge-icon" aria-hidden="true" />
+    case 'word':
+      return <FileType size={11} className="kb-ext-badge-icon" aria-hidden="true" />
+    case 'excel':
+      return <FileSpreadsheet size={11} className="kb-ext-badge-icon" aria-hidden="true" />
+    case 'md':
+      return <FileCode2 size={11} className="kb-ext-badge-icon" aria-hidden="true" />
+    case 'txt':
+      return <FileText size={11} className="kb-ext-badge-icon" aria-hidden="true" />
+    default:
+      return <File size={11} className="kb-ext-badge-icon" aria-hidden="true" />
+  }
 }
 
 export default function KnowledgeView({ toast, onOpenSettings }: Props) {
   const [settings, setSettings] = useState<KnowledgeSettingsView | null>(null)
   const [bases, setBases] = useState<KnowledgeBaseSummary[]>([])
   const [activeId, setActiveId] = useState('')
+  const [activeSlug, setActiveSlug] = useState('')
   const [docs, setDocs] = useState<KnowledgeDoc[]>([])
+  const [previewDoc, setPreviewDoc] = useState<KnowledgeDoc | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadingDocs, setLoadingDocs] = useState(false)
   /** 连接错误：与「未配置」区分，这条只是可重试的横幅 */
@@ -123,6 +171,7 @@ export default function KnowledgeView({ toast, onOpenSettings }: Props) {
   const loadDocs = useCallback(async (kbId: string) => {
     if (!kbId) {
       setDocs([])
+      setActiveSlug('')
       setDocsError('')
       return
     }
@@ -131,9 +180,11 @@ export default function KnowledgeView({ toast, onOpenSettings }: Props) {
     try {
       const result = await getKnowledgeDocs(kbId)
       setDocs(result.documents)
+      setActiveSlug(result.slug || '')
     } catch (e) {
       // 上游库被手工删了：保留空清单 + 可读说明，不假装成功
       setDocs([])
+      setActiveSlug('')
       setDocsError((e as Error).message || '读取文档清单失败')
     } finally {
       setLoadingDocs(false)
@@ -164,6 +215,7 @@ export default function KnowledgeView({ toast, onOpenSettings }: Props) {
   useEffect(() => {
     setDocQuery('')
     setDocType('all')
+    setPreviewDoc(null)
     void loadDocs(activeId)
   }, [activeId, loadDocs])
 
@@ -196,6 +248,43 @@ export default function KnowledgeView({ toast, onOpenSettings }: Props) {
     if (!q) return bases
     return bases.filter((b) => b.name.toLowerCase().includes(q))
   }, [bases, baseFilter])
+
+  const docTypeCounts = useMemo(() => {
+    const counts: Record<DocTypeFilter, number> = {
+      all: docs.length,
+      pdf: 0,
+      word: 0,
+      excel: 0,
+      md: 0,
+      txt: 0,
+      other: 0,
+    }
+    for (const d of docs) {
+      counts[classifyDocExt(extractDocExt(d))] += 1
+    }
+    return counts
+  }, [docs])
+
+  const acceptPreview = useMemo(() => {
+    if (!accepted.length) return FALLBACK_ACCEPT_PREVIEW
+    const lowerMap = new Map<string, string>()
+    for (const raw of accepted) {
+      const key = raw.toLowerCase()
+      if (!lowerMap.has(key)) lowerMap.set(key, raw)
+    }
+    const ordered: string[] = []
+    for (const pref of PRIORITY_ACCEPT_EXTS) {
+      const hit = lowerMap.get(pref)
+      if (hit) {
+        ordered.push(hit)
+        lowerMap.delete(pref)
+      }
+    }
+    for (const rest of lowerMap.values()) {
+      ordered.push(rest)
+    }
+    return ordered.slice(0, 8)
+  }, [accepted])
 
   const filteredDocs = useMemo(() => {
     const q = docQuery.trim().toLowerCase()
@@ -447,8 +536,6 @@ export default function KnowledgeView({ toast, onOpenSettings }: Props) {
     )
   }
 
-  const acceptPreview = accepted.length ? accepted.slice(0, 6) : ['.pdf', '.md', '.txt']
-
   return (
     <div className="kb-view" data-knowledge-view>
       {/* 顶部 48px 上下文带 */}
@@ -641,7 +728,7 @@ export default function KnowledgeView({ toast, onOpenSettings }: Props) {
               <div className="kb-drop-overlay-title">松开即可上传至「{active.name}」</div>
               <div className="kb-drop-overlay-sub">
                 支持 {acceptPreview.join(' ')}
-                {accepted.length > 6 ? ' 等格式' : ''}
+                {accepted.length > acceptPreview.length ? ' 等格式' : ''}
               </div>
             </div>
           ) : null}
@@ -706,16 +793,23 @@ export default function KnowledgeView({ toast, onOpenSettings }: Props) {
                 />
               </div>
               <div className="kb-filter-pills" role="group" aria-label="按文档类型筛选">
-                {TYPE_FILTERS.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    className={`kb-pill ${docType === t.id ? 'is-active' : ''}`}
-                    onClick={() => setDocType(t.id)}
-                  >
-                    {t.label}
-                  </button>
-                ))}
+                {TYPE_FILTERS.map((t) => {
+                  const count = docTypeCounts[t.id]
+                  const isActive = docType === t.id
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className={`kb-pill is-${t.id} ${isActive ? 'is-active' : ''}`}
+                      aria-pressed={isActive}
+                      data-doc-type-filter={t.id}
+                      onClick={() => setDocType(t.id)}
+                    >
+                      <span>{t.label}</span>
+                      {count > 0 ? <span className="kb-pill-count">{count}</span> : null}
+                    </button>
+                  )
+                })}
               </div>
             </div>
           ) : null}
@@ -761,8 +855,8 @@ export default function KnowledgeView({ toast, onOpenSettings }: Props) {
                       {ext}
                     </span>
                   ))}
-                  {accepted.length > 6 ? (
-                    <span className="kb-ext-tag">+{accepted.length - 6}</span>
+                  {accepted.length > acceptPreview.length ? (
+                    <span className="kb-ext-tag">+{accepted.length - acceptPreview.length}</span>
                   ) : null}
                 </div>
                 <label className={`kb-btn-primary ${uploading ? 'is-busy' : ''}`}>
@@ -808,25 +902,35 @@ export default function KnowledgeView({ toast, onOpenSettings }: Props) {
                       className={`kb-doc-row ${isBusy ? 'is-busy' : ''}`}
                     >
                       <span
-                        className={`kb-ext-badge ${
-                          extKind === 'pdf'
-                            ? 'is-pdf'
-                            : extKind === 'md'
-                              ? 'is-md'
-                              : extKind === 'txt'
-                                ? 'is-txt'
-                                : ''
-                        }`}
+                        className={`kb-ext-badge ${docTypeBadgeClass(extKind)}`}
+                        data-doc-ext={ext || 'doc'}
                       >
-                        {ext.slice(0, 4)}
+                        {renderDocTypeIcon(extKind)}
+                        <span>{(ext || 'doc').slice(0, 4)}</span>
                       </span>
-                      <span className="kb-doc-name" title={d.location}>
+                      <button
+                        type="button"
+                        className="kb-doc-name-btn"
+                        title={`点击预览：${d.title || d.location}`}
+                        onClick={() => setPreviewDoc(d)}
+                        data-knowledge-doc-title
+                      >
                         {d.title || d.location}
-                      </span>
+                      </button>
                       <span className="kb-doc-stat">
                         {d.wordCount ? `${d.wordCount.toLocaleString()} 词` : '—'}
                       </span>
                       <div className="kb-doc-row-actions">
+                        <button
+                          type="button"
+                          className="kb-row-btn is-preview"
+                          disabled={isBusy}
+                          onClick={() => setPreviewDoc(d)}
+                          title="在线预览与编辑文档"
+                          data-knowledge-preview-doc
+                        >
+                          预览
+                        </button>
                         <button
                           type="button"
                           className="kb-row-btn"
@@ -929,6 +1033,20 @@ export default function KnowledgeView({ toast, onOpenSettings }: Props) {
           </div>
         </div>
       ) : null}
+      {/* 文档在线预览与编辑抽屉 */}
+      <KnowledgeDocPreviewModal
+        open={Boolean(previewDoc && active)}
+        slug={activeSlug || active?.upstreamSlug || active?.id || ''}
+        kbName={active?.name}
+        doc={previewDoc}
+        onClose={() => setPreviewDoc(null)}
+        onSaved={async () => {
+          if (active) {
+            await Promise.all([loadDocs(active.id), loadBases(active.id)])
+          }
+        }}
+        toast={toast}
+      />
     </div>
   )
 }

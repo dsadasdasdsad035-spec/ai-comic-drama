@@ -462,6 +462,7 @@ export function stripDerivedModelMeta(model) {
     isAvailable: _isAvailable,
     pricing: _pricing,
     pricingByCap: _pricingByCap,
+    catalogSynced: _catalogSynced,
     ...rest
   } = model
   if (Array.isArray(rest.caps)) {

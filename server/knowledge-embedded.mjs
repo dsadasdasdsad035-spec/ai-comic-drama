@@ -13,7 +13,7 @@ import { assertDocLocations, MAX_KB_UPLOAD_BYTES } from './knowledge.mjs'
 
 export const EMBEDDED_KB_BASE_URL = 'embedded://local'
 
-/** 支持的文本/结构化文档类型 */
+/** 支持的文本/结构化及办公文档类型 */
 const ACCEPTED_TYPES = {
   'text/markdown': ['.md', '.markdown', '.mdx'],
   'text/plain': ['.txt', '.log', '.srt', '.vtt', '.sql', '.yaml', '.yml'],
@@ -24,11 +24,301 @@ const ACCEPTED_TYPES = {
   'text/typescript': ['.ts', '.tsx'],
   'text/x-python': ['.py'],
   'text/css': ['.css'],
+  'application/pdf': ['.pdf'],
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'],
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
+  'application/vnd.ms-excel': ['.xls'],
 }
 
 const ACCEPTED_EXTENSIONS = Array.from(
   new Set(Object.values(ACCEPTED_TYPES).flat()),
 )
+
+/** 二进制办公文档后缀：正文存 SQLite，在线编辑时不以纯文本覆写原二进制文件 */
+const BINARY_DOC_EXTENSIONS = new Set(['.pdf', '.docx', '.xlsx', '.xls'])
+
+/** 明确不支持直接入库的二进制后缀（避免以 UTF-8 解码成乱码） */
+const UNSUPPORTED_BINARY_EXTENSIONS = new Set([
+  '.ppt',
+  '.pptx',
+  '.exe',
+  '.dll',
+  '.so',
+  '.dylib',
+  '.bin',
+  '.dmg',
+  '.pkg',
+  '.app',
+  '.zip',
+  '.rar',
+  '.7z',
+  '.tar',
+  '.gz',
+  '.bz2',
+  '.xz',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.bmp',
+  '.ico',
+  '.tif',
+  '.tiff',
+  '.mp3',
+  '.wav',
+  '.flac',
+  '.aac',
+  '.ogg',
+  '.m4a',
+  '.mp4',
+  '.mov',
+  '.avi',
+  '.mkv',
+  '.webm',
+  '.woff',
+  '.woff2',
+  '.ttf',
+  '.otf',
+  '.sqlite',
+  '.db',
+  '.wasm',
+])
+
+const OLE2_MAGIC = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
+const PDF_MAGIC = Buffer.from('%PDF-', 'ascii')
+const ZIP_MAGICS = [
+  Buffer.from([0x50, 0x4b, 0x03, 0x04]),
+  Buffer.from([0x50, 0x4b, 0x05, 0x06]),
+  Buffer.from([0x50, 0x4b, 0x07, 0x08]),
+]
+
+/** 懒加载缓存：避免服务冷启动时提前加载 PDF/Office 解析器 */
+let unpdfPromise = null
+let mammothPromise = null
+let xlsxPromise = null
+
+function loadUnpdf() {
+  if (!unpdfPromise) unpdfPromise = import('unpdf')
+  return unpdfPromise
+}
+
+function loadMammoth() {
+  if (!mammothPromise) {
+    mammothPromise = import('mammoth').then((m) => m.default || m)
+  }
+  return mammothPromise
+}
+
+function loadXlsx() {
+  if (!xlsxPromise) {
+    xlsxPromise = import('xlsx').then((m) => m.default || m)
+  }
+  return xlsxPromise
+}
+
+function isOle2Buffer(buf) {
+  return buf.length >= OLE2_MAGIC.length && buf.subarray(0, OLE2_MAGIC.length).equals(OLE2_MAGIC)
+}
+
+function isZipBuffer(buf) {
+  return buf.length >= 4 && ZIP_MAGICS.some((magic) => buf.subarray(0, 4).equals(magic))
+}
+
+function isLegacyBiffBuffer(buf) {
+  return (
+    buf.length >= 4 &&
+    buf[0] === 0x09 &&
+    (buf[1] === 0x00 || buf[1] === 0x02 || buf[1] === 0x04 || buf[1] === 0x08)
+  )
+}
+
+/**
+ * 判断字节流是否像无法直接按纯文本解读的二进制/乱码内容。
+ * 规则：前 8KB 含 NUL 字节、过多不可打印控制字符、或出现明显非法 UTF-8 替换符。
+ */
+function looksLikeBinary(buf) {
+  if (!buf || buf.byteLength === 0) return false
+  const sampleLen = Math.min(buf.byteLength, 8192)
+  let suspiciousCtrl = 0
+  for (let i = 0; i < sampleLen; i++) {
+    const b = buf[i]
+    if (b === 0x00) return true
+    if (b < 0x09 || (b > 0x0d && b < 0x20 && b !== 0x1b)) {
+      suspiciousCtrl += 1
+    }
+  }
+  if (suspiciousCtrl / sampleLen > 0.05) return true
+
+  const sampleText = buf.subarray(0, sampleLen).toString('utf8')
+  const replacementCount = (sampleText.match(/\uFFFD/g) || []).length
+  if (replacementCount > 0 && (replacementCount >= 8 || replacementCount / sampleText.length > 0.02)) {
+    return true
+  }
+  return false
+}
+
+async function extractPdfText(buf) {
+  const head = buf.subarray(0, Math.min(buf.length, 1024))
+  if (head.indexOf(PDF_MAGIC) === -1) {
+    throw makeError('无效的 PDF 文件（缺少 PDF 文件头），请确认文件未损坏', {
+      status: 422,
+      code: 'kb_parse_failed',
+    })
+  }
+  const { extractText: extractPdfPages } = await loadUnpdf()
+  let result
+  try {
+    // 拷贝为独立 Uint8Array，避免 Buffer 视图兼容差异
+    result = await extractPdfPages(new Uint8Array(buf), { mergePages: false })
+  } catch (err) {
+    const msg = String(err?.message || err || '')
+    if (/password/i.test(msg)) {
+      throw makeError('该 PDF 已加密受密码保护，无法提取正文，请先解除密码后再上传', {
+        status: 422,
+        code: 'kb_parse_failed',
+      })
+    }
+    throw makeError(`PDF 文件解析失败（文件可能已损坏或格式不受支持）：${msg || '未知错误'}`, {
+      status: 422,
+      code: 'kb_parse_failed',
+    })
+  }
+
+  const rawPages = Array.isArray(result?.text)
+    ? result.text
+    : typeof result?.text === 'string'
+      ? [result.text]
+      : []
+
+  const cleanedPages = rawPages
+    .map((pageText, idx) => ({
+      page: idx + 1,
+      text: String(pageText || '')
+        .replace(/\u0000+/g, '')
+        .replace(/\r\n?/g, '\n')
+        .replace(/[ \t]+\n/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim(),
+    }))
+    .filter((p) => p.text.length > 0)
+
+  if (cleanedPages.length === 0) {
+    throw makeError(
+      '未能从 PDF 中提取到可检索文本（可能是纯图片扫描件或空白文档），请先进行 OCR 文字识别后再上传',
+      { status: 422, code: 'kb_empty_document' },
+    )
+  }
+
+  if (rawPages.length <= 1) {
+    return cleanedPages[0].text
+  }
+  return cleanedPages.map((p) => `--- 第 ${p.page} 页 ---\n${p.text}`).join('\n\n')
+}
+
+async function extractDocxText(buf) {
+  if (isOle2Buffer(buf)) {
+    throw makeError(
+      '检测到该文件实为旧版 Word 二进制格式（.doc），暂不支持直接解析，请使用 Word 或 WPS 另存为标准 .docx 后再上传',
+      { status: 415, code: 'kb_unsupported_format' },
+    )
+  }
+  if (!isZipBuffer(buf)) {
+    throw makeError('无效的 Word (.docx) 文件（文件结构损坏或非标准 .docx 格式）', {
+      status: 422,
+      code: 'kb_parse_failed',
+    })
+  }
+  const mammoth = await loadMammoth()
+  let result
+  try {
+    result = await mammoth.extractRawText({ buffer: buf })
+  } catch (err) {
+    const msg = String(err?.message || err || '')
+    throw makeError(`Word (.docx) 文件解析失败（文件可能已损坏或非标准 .docx 格式）：${msg || '未知错误'}`, {
+      status: 422,
+      code: 'kb_parse_failed',
+    })
+  }
+
+  const text = String(result?.value || '')
+    .replace(/\u0000+/g, '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+
+  if (!text) {
+    throw makeError(
+      '未能从 Word (.docx) 文档中提取到有效正文文本（文档可能为空或仅包含图片），无法入库',
+      { status: 422, code: 'kb_empty_document' },
+    )
+  }
+  return text
+}
+
+async function extractSpreadsheetText(buf, ext) {
+  const isXlsx = ext === '.xlsx'
+  if (isXlsx) {
+    // .xlsx 为 OOXML ZIP；加密 .xlsx 为 OLE2 容器（交给 xlsx 报密码错误）
+    if (!isZipBuffer(buf) && !isOle2Buffer(buf)) {
+      throw makeError('无效的 Excel (.xlsx) 文件（文件结构损坏或非标准 .xlsx 格式）', {
+        status: 422,
+        code: 'kb_parse_failed',
+      })
+    }
+  } else {
+    // .xls 允许 OLE2 BIFF8 / 旧版 BIFF / 改名 ZIP / 非二进制 XML/HTML 表格，拒绝未知二进制乱码
+    if (!isOle2Buffer(buf) && !isLegacyBiffBuffer(buf) && !isZipBuffer(buf) && looksLikeBinary(buf)) {
+      throw makeError('无效的 Excel (.xls) 文件（检测到无法识别的二进制内容，请确认文件未损坏）', {
+        status: 422,
+        code: 'kb_parse_failed',
+      })
+    }
+  }
+
+  const XLSX = await loadXlsx()
+  let workbook
+  try {
+    workbook = XLSX.read(buf, { type: 'buffer' })
+  } catch (err) {
+    const msg = String(err?.message || err || '')
+    if (/password/i.test(msg)) {
+      throw makeError('该 Excel 文件已加密受密码保护，无法提取数据，请先解除密码后再上传', {
+        status: 422,
+        code: 'kb_parse_failed',
+      })
+    }
+    throw makeError(`Excel 文件解析失败（文件可能已损坏或格式不受支持）：${msg || '未知错误'}`, {
+      status: 422,
+      code: 'kb_parse_failed',
+    })
+  }
+
+  const sheetNames = Array.isArray(workbook?.SheetNames) ? workbook.SheetNames : []
+  const sections = []
+  for (const name of sheetNames) {
+    const sheet = workbook.Sheets?.[name]
+    if (!sheet) continue
+    const csv = String(XLSX.utils.sheet_to_csv(sheet, { blankrows: false }) || '')
+      .replace(/\u0000+/g, '')
+      .replace(/\r\n?/g, '\n')
+    const rows = csv
+      .split('\n')
+      .map((line) => line.replace(/,+\s*$/, '').trimEnd())
+      .filter((line) => line.trim().length > 0 && !/^[\s,]+$/.test(line))
+    if (rows.length === 0) continue
+    sections.push(`## Sheet: ${name}\n${rows.join('\n')}`)
+  }
+
+  if (sections.length === 0) {
+    throw makeError('未能从 Excel 表格中提取到有效数据（所有工作表均为空），无法入库', {
+      status: 422,
+      code: 'kb_empty_document',
+    })
+  }
+  return sections.join('\n\n')
+}
 
 const CHUNK_SIZE = 600
 const CHUNK_OVERLAP = 100
@@ -76,13 +366,72 @@ export function countWords(text) {
   return cjk + nonCjk
 }
 
-/** 从上传字节中提取纯文本 */
-export function extractText(bytes, filename = '', mime = '') {
+/** 从上传字节中异步提取纯文本（支持文本/代码/HTML/JSON/PDF/DOCX/XLSX/XLS） */
+export async function extractText(bytes, filename = '', mime = '') {
   const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes || '')
   const ext = path.extname(String(filename || '')).toLowerCase()
+  const lowerMime = String(mime || '').toLowerCase()
+
+  if (buf.byteLength === 0) {
+    throw makeError('上传文件内容为空，无法入库', {
+      status: 400,
+      code: 'kb_empty_document',
+    })
+  }
+
+  if (ext === '.doc' || lowerMime === 'application/msword') {
+    throw makeError(
+      '暂不支持旧版 Word 二进制格式（.doc），请使用 Word 或 WPS 将文件另存为 .docx 后再上传',
+      { status: 415, code: 'kb_unsupported_format' },
+    )
+  }
+
+  if (ext === '.pdf' || lowerMime.includes('application/pdf')) {
+    return extractPdfText(buf)
+  }
+
+  if (
+    ext === '.docx' ||
+    lowerMime.includes('officedocument.wordprocessingml.document')
+  ) {
+    return extractDocxText(buf)
+  }
+
+  if (
+    ext === '.xlsx' ||
+    ext === '.xls' ||
+    lowerMime.includes('spreadsheetml.sheet') ||
+    lowerMime === 'application/vnd.ms-excel'
+  ) {
+    const sheetExt =
+      ext === '.xlsx' || lowerMime.includes('spreadsheetml.sheet') ? '.xlsx' : '.xls'
+    return extractSpreadsheetText(buf, sheetExt)
+  }
+
+  if (UNSUPPORTED_BINARY_EXTENSIONS.has(ext)) {
+    throw makeError(
+      `暂不支持解析 ${ext} 格式文件，请上传 Markdown / TXT / PDF / Word (.docx) / Excel (.xlsx/.xls) / HTML / JSON / CSV 等文档`,
+      { status: 415, code: 'kb_unsupported_format' },
+    )
+  }
+
+  if (isOle2Buffer(buf)) {
+    throw makeError(
+      '检测到旧版 Office 二进制文件（如 .doc），暂不支持直接解析，请另存为 .docx 或 .xlsx 后再上传',
+      { status: 415, code: 'kb_unsupported_format' },
+    )
+  }
+
+  if (looksLikeBinary(buf)) {
+    throw makeError(
+      '检测到无法解析的二进制文件或包含乱码字节，已拒绝入库；请上传有效的文本、PDF、Word (.docx) 或 Excel (.xlsx/.xls) 文档',
+      { status: 415, code: 'kb_binary_rejected' },
+    )
+  }
+
   const raw = buf.toString('utf8').replace(/\r\n?/g, '\n')
 
-  if (ext === '.html' || ext === '.htm' || String(mime).includes('text/html')) {
+  if (ext === '.html' || ext === '.htm' || lowerMime.includes('text/html')) {
     return raw
       .replace(/<script[\s\S]*?<\/script>/gi, ' ')
       .replace(/<style[\s\S]*?<\/style>/gi, ' ')
@@ -98,7 +447,7 @@ export function extractText(bytes, filename = '', mime = '') {
       .trim()
   }
 
-  if (ext === '.json' || String(mime).includes('application/json')) {
+  if (ext === '.json' || lowerMime.includes('application/json')) {
     try {
       const parsed = JSON.parse(raw)
       return JSON.stringify(parsed, null, 2)
@@ -222,7 +571,8 @@ function initSchema(db) {
       content TEXT NOT NULL,
       word_count INTEGER NOT NULL DEFAULT 0,
       size_bytes INTEGER NOT NULL DEFAULT 0,
-      created_at INTEGER NOT NULL
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS kb_workspace_docs (
@@ -245,6 +595,13 @@ function initSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_kb_ws_docs_ws ON kb_workspace_docs(workspace_slug);
     CREATE INDEX IF NOT EXISTS idx_kb_chunks_doc ON kb_chunks(doc_location);
   `)
+
+  // 存量库迁移：补齐 updated_at 列，并用 created_at 回填
+  const docCols = db.prepare('PRAGMA table_info(kb_documents)').all()
+  if (!docCols.some((c) => c.name === 'updated_at')) {
+    db.exec('ALTER TABLE kb_documents ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0')
+    db.exec('UPDATE kb_documents SET updated_at = created_at WHERE updated_at = 0')
+  }
 }
 
 /**
@@ -296,23 +653,95 @@ export function createEmbeddedKnowledgeClient(deps = {}) {
     return row
   }
 
+  function toIsoTime(ms) {
+    const n = Number(ms) || 0
+    return n > 0 ? new Date(n).toISOString() : ''
+  }
+
+  function findWorkspaceDocRow(db, slug, docId) {
+    const raw = String(docId || '').trim()
+    if (!raw) throw makeError('缺少文档标识', { status: 400 })
+    const base = raw.includes('/') ? raw.slice(raw.lastIndexOf('/') + 1) : raw
+    const row = db
+      .prepare(
+        `SELECT d.location, d.title, d.mime, d.ext, d.file_path AS filePath, d.content,
+                d.word_count AS wordCount, d.size_bytes AS sizeBytes,
+                d.created_at AS createdAt, d.updated_at AS updatedAt
+         FROM kb_workspace_docs wd
+         JOIN kb_documents d ON d.location = wd.doc_location
+         WHERE wd.workspace_slug = ?
+           AND (d.location = ? OR d.file_path = ? OR d.title = ?)
+         ORDER BY
+           CASE
+             WHEN d.location = ? THEN 0
+             WHEN d.file_path = ? THEN 1
+             ELSE 2
+           END,
+           wd.added_at DESC
+         LIMIT 1`,
+      )
+      .get(slug, raw, base, raw, raw, base)
+    if (!row) {
+      throw makeError(`文档不存在或不属于当前知识库：${raw}`, {
+        status: 404,
+        code: 'kb_doc_not_found',
+      })
+    }
+    return row
+  }
+
+  function formatWorkspaceDoc(slug, row) {
+    const content = String(row.content ?? '')
+    const createdAtMs = Number(row.createdAt) || 0
+    const updatedAtMs = Number(row.updatedAt) || createdAtMs
+    const size =
+      row.sizeBytes != null && Number.isFinite(Number(row.sizeBytes))
+        ? Number(row.sizeBytes)
+        : Buffer.byteLength(content, 'utf8')
+    const location = String(row.location)
+    return {
+      id: location,
+      docId: location,
+      location,
+      slug: String(slug),
+      title: String(row.title),
+      filename: String(row.filePath || ''),
+      mime: String(row.mime || ''),
+      ext: String(row.ext || ''),
+      content,
+      text: content,
+      size,
+      wordCount: Number(row.wordCount) || 0,
+      createdAt: toIsoTime(createdAtMs),
+      updatedAt: toIsoTime(updatedAtMs),
+    }
+  }
+
   async function workspaceDetail(slug) {
     const { db } = getDb()
     const ws = requireWorkspace(db, slug)
     const rows = db
       .prepare(
-        `SELECT d.location, d.title, d.word_count AS wordCount
+        `SELECT d.location, d.title, d.word_count AS wordCount,
+                d.size_bytes AS sizeBytes, d.created_at AS createdAt, d.updated_at AS updatedAt
          FROM kb_workspace_docs wd
          JOIN kb_documents d ON d.location = wd.doc_location
          WHERE wd.workspace_slug = ?
          ORDER BY wd.added_at DESC`,
       )
       .all(ws.slug)
-    const documents = rows.map((r) => ({
-      location: String(r.location),
-      title: String(r.title),
-      wordCount: Number(r.wordCount) || 0,
-    }))
+    const documents = rows.map((r) => {
+      const createdAtMs = Number(r.createdAt) || 0
+      const updatedAtMs = Number(r.updatedAt) || createdAtMs
+      return {
+        id: String(r.location),
+        location: String(r.location),
+        title: String(r.title),
+        wordCount: Number(r.wordCount) || 0,
+        size: Number(r.sizeBytes) || 0,
+        updatedAt: toIsoTime(updatedAtMs),
+      }
+    })
     return {
       slug: String(ws.slug),
       name: String(ws.name),
@@ -373,12 +802,19 @@ export function createEmbeddedKnowledgeClient(deps = {}) {
 
       const safeName = sanitizeFilename(filename)
       const ext = path.extname(safeName).toLowerCase()
+      const content = await extractText(buf, safeName, mime)
+      if (!content || !content.trim()) {
+        throw makeError('未能从文档中提取到有效文本内容，无法入库', {
+          status: 422,
+          code: 'kb_empty_document',
+        })
+      }
+
       const docId = crypto.randomUUID()
       const relPath = `${docId}-${safeName}`
       const absPath = path.join(dir, 'files', relPath)
       fs.writeFileSync(absPath, buf)
 
-      const content = extractText(buf, safeName, mime)
       const wordCount = countWords(content)
       const location = `embedded-docs/${relPath}`
       const now = Date.now()
@@ -388,9 +824,20 @@ export function createEmbeddedKnowledgeClient(deps = {}) {
       try {
         db.prepare(
           `INSERT INTO kb_documents
-            (location, title, mime, ext, file_path, content, word_count, size_bytes, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).run(location, safeName, String(mime || ''), ext, relPath, content, wordCount, buf.byteLength, now)
+            (location, title, mime, ext, file_path, content, word_count, size_bytes, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(
+          location,
+          safeName,
+          String(mime || ''),
+          ext,
+          relPath,
+          content,
+          wordCount,
+          buf.byteLength,
+          now,
+          now,
+        )
 
         const insertChunk = db.prepare(
           'INSERT INTO kb_chunks (doc_location, chunk_index, content) VALUES (?, ?, ?)',
@@ -497,19 +944,150 @@ export function createEmbeddedKnowledgeClient(deps = {}) {
       const base = raw.includes('/') ? raw.slice(raw.lastIndexOf('/') + 1) : raw
       const row = db
         .prepare(
-          `SELECT title, content, word_count AS wordCount
+          `SELECT location, title, mime, ext, file_path AS filePath, content,
+                  word_count AS wordCount, size_bytes AS sizeBytes,
+                  created_at AS createdAt, updated_at AS updatedAt
            FROM kb_documents
            WHERE location = ? OR file_path = ? OR title = ?
            ORDER BY created_at DESC
            LIMIT 1`,
         )
         .get(raw, base, raw)
-      if (!row) throw makeError(`文档不存在：${raw}`, { status: 404 })
+      if (!row) throw makeError(`文档不存在：${raw}`, { status: 404, code: 'kb_doc_not_found' })
+      const formatted = formatWorkspaceDoc('', row)
       return {
-        title: String(row.title),
-        text: String(row.content),
-        wordCount: Number(row.wordCount) || 0,
+        id: formatted.id,
+        docId: formatted.docId,
+        location: formatted.location,
+        title: formatted.title,
+        filename: formatted.filename,
+        mime: formatted.mime,
+        ext: formatted.ext,
+        text: formatted.text,
+        content: formatted.content,
+        size: formatted.size,
+        wordCount: formatted.wordCount,
+        createdAt: formatted.createdAt,
+        updatedAt: formatted.updatedAt,
       }
+    },
+
+    async getWorkspaceDoc(slug, docId) {
+      const { db } = getDb()
+      const ws = requireWorkspace(db, slug)
+      const row = findWorkspaceDocRow(db, ws.slug, docId)
+      return formatWorkspaceDoc(ws.slug, row)
+    },
+
+    async updateWorkspaceDoc(slug, docId, input = {}) {
+      if (!input || typeof input !== 'object' || Array.isArray(input)) {
+        throw makeError('请求体必须是 JSON 对象', { status: 400 })
+      }
+      if (typeof input.content !== 'string') {
+        throw makeError('content 必须是字符串', { status: 400 })
+      }
+      if (input.title !== undefined && input.title !== null && typeof input.title !== 'string') {
+        throw makeError('title 必须是字符串', { status: 400 })
+      }
+
+      const normalizedContent = input.content.replace(/\r\n?/g, '\n')
+      const contentBuf = Buffer.from(normalizedContent, 'utf8')
+      if (contentBuf.byteLength > MAX_KB_UPLOAD_BYTES) {
+        throw makeError(
+          `文档内容超过上限 ${Math.round(MAX_KB_UPLOAD_BYTES / 1024 / 1024)}MB`,
+          { status: 413 },
+        )
+      }
+
+      const { db, dir } = getDb()
+      const ws = requireWorkspace(db, slug)
+      const existing = findWorkspaceDocRow(db, ws.slug, docId)
+
+      let nextTitle = String(existing.title)
+      if (typeof input.title === 'string') {
+        const cleanedTitle = input.title.replace(/[\x00-\x1f]/g, '').trim()
+        if (cleanedTitle.length > 200) {
+          throw makeError('文档标题不能超过 200 个字符', { status: 400 })
+        }
+        if (cleanedTitle) {
+          nextTitle = cleanedTitle
+        }
+      }
+
+      const nextExt = path.extname(nextTitle).toLowerCase() || String(existing.ext || '')
+      const wordCount = countWords(normalizedContent)
+      const sizeBytes = contentBuf.byteLength
+      const prevUpdatedAt = Number(existing.updatedAt) || Number(existing.createdAt) || 0
+      const now = Date.now()
+      const updatedAtMs =
+        now <= prevUpdatedAt && prevUpdatedAt - now < 1000 ? prevUpdatedAt + 1 : now
+      const chunks = chunkText(normalizedContent)
+
+      const filesDir = path.join(dir, 'files')
+      fs.mkdirSync(filesDir, { recursive: true })
+      const safeFileName = path.basename(String(existing.filePath || ''))
+      const origFileExt = path.extname(safeFileName).toLowerCase()
+      const shouldSyncDiskFile = Boolean(safeFileName) && !BINARY_DOC_EXTENSIONS.has(origFileExt)
+      const absPath = shouldSyncDiskFile ? path.join(filesDir, safeFileName) : ''
+      const tmpPath = absPath
+        ? path.join(filesDir, `.${safeFileName}.${process.pid}.${now}.tmp`)
+        : ''
+
+      if (tmpPath) {
+        fs.writeFileSync(tmpPath, contentBuf)
+      }
+
+      db.exec('BEGIN')
+      try {
+        db.prepare(
+          `UPDATE kb_documents
+           SET title = ?, ext = ?, content = ?, word_count = ?, size_bytes = ?, updated_at = ?
+           WHERE location = ?`,
+        ).run(nextTitle, nextExt, normalizedContent, wordCount, sizeBytes, updatedAtMs, existing.location)
+
+        db.prepare('DELETE FROM kb_chunks WHERE doc_location = ?').run(existing.location)
+        const insertChunk = db.prepare(
+          'INSERT INTO kb_chunks (doc_location, chunk_index, content) VALUES (?, ?, ?)',
+        )
+        chunks.forEach((c, idx) => insertChunk.run(existing.location, idx, c))
+        db.exec('COMMIT')
+      } catch (e) {
+        db.exec('ROLLBACK')
+        if (tmpPath) {
+          try {
+            fs.unlinkSync(tmpPath)
+          } catch {
+            /* ignore */
+          }
+        }
+        throw e
+      }
+
+      if (tmpPath && absPath) {
+        try {
+          fs.renameSync(tmpPath, absPath)
+        } catch {
+          try {
+            fs.writeFileSync(absPath, contentBuf)
+          } finally {
+            try {
+              fs.unlinkSync(tmpPath)
+            } catch {
+              /* ignore */
+            }
+          }
+        }
+      }
+
+      return formatWorkspaceDoc(ws.slug, {
+        ...existing,
+        title: nextTitle,
+        ext: nextExt,
+        content: normalizedContent,
+        wordCount,
+        sizeBytes,
+        updatedAt: updatedAtMs,
+      })
     },
 
     async acceptedTypes() {

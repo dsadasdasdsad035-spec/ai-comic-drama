@@ -45,6 +45,7 @@ import {
   knowledgeHash,
   navigate,
   parseHash,
+  primeMaterialTab,
   projectHash,
   readLastView,
   replaceWithHub,
@@ -5050,11 +5051,17 @@ function Shell() {
               shots={projectShots}
               episodes={episodes}
               charactersCount={characters.length}
+              activeEpisode={epNo}
               onNavigate={changeView}
               onIntake={() => setIntakeOpen(true)}
               onOpenEpisode={(no) => {
                 changeView('board', { boardPhase: 'canvas' })
                 enterBoardEpisode(no)
+              }}
+              onOpenGlobal={(hash) => navigate(hash)}
+              onOpenMaterialTab={(tab) => {
+                primeMaterialTab(tab)
+                changeView('assets')
               }}
             />
           </Suspense>

@@ -9,6 +9,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-kb-embedded-'))
 const projectsDir = path.join(tmpRoot, 'projects')
@@ -21,8 +22,11 @@ fs.mkdirSync(kbDir, { recursive: true })
 process.env.SB_PROJECTS_DIR = projectsDir
 process.env.SB_STATE_ROOT = stateDir
 process.env.SB_KNOWLEDGE_DATA_DIR = kbDir
+process.env.BILLING_DB_PATH = path.join(stateDir, 'billing.sqlite')
+process.env.BILLING_ADMIN_EMAIL = 'kb-admin@example.com'
 delete process.env.ANYTHINGLLM_BASE_URL
 delete process.env.ANYTHINGLLM_API_KEY
+delete process.env.SB_BILLING_REMOTE_BASE
 
 const { createAppHandler } = await import('./server-build/app.mjs')
 const handler = createAppHandler({ root: projectsDir })
@@ -32,10 +36,37 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const { port } = server.address()
 const base = `http://127.0.0.1:${port}`
 
+let adminCookie = ''
+
 async function reqJson(urlPath, init = {}) {
-  const res = await fetch(`${base}${urlPath}`, init)
+  const headers = { ...(init.headers || {}) }
+  if (adminCookie && !headers.Cookie && !headers.cookie) {
+    headers.Cookie = adminCookie
+  }
+  const res = await fetch(`${base}${urlPath}`, { ...init, headers })
   const data = await res.json()
-  return { status: res.status, data }
+  return { status: res.status, data, headers: res.headers }
+}
+
+async function setupAdminSession() {
+  await reqJson('/api/auth/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'kb-admin@example.com', password: 'AdminPassword123!' }),
+  })
+  const db = new DatabaseSync(process.env.BILLING_DB_PATH)
+  db.prepare("UPDATE users SET role = 'admin', email_verified_at = datetime('now') WHERE email = ?").run(
+    'kb-admin@example.com',
+  )
+  db.close()
+  const login = await reqJson('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'kb-admin@example.com', password: 'AdminPassword123!' }),
+  })
+  assert.equal(login.status, 200)
+  adminCookie = String(login.headers.get('set-cookie') || '').split(';')[0]
+  assert.ok(adminCookie.startsWith('sb_session='))
 }
 
 let passed = 0
@@ -46,6 +77,7 @@ function ok(label) {
 
 try {
   console.log('[verify-knowledge-embedded] 开始端到端自测...')
+  await setupAdminSession()
 
   // 1. 健康检查与设置
   const health = await reqJson('/api/knowledge/health')
@@ -73,7 +105,7 @@ try {
   const typesRes = await reqJson('/api/knowledge/accepted-types')
   assert.equal(typesRes.status, 200)
   assert.equal(typesRes.data.ok, true)
-  for (const ext of ['.md', '.txt', '.json', '.csv', '.html']) {
+  for (const ext of ['.md', '.txt', '.json', '.csv', '.html', '.pdf', '.docx', '.xlsx', '.xls']) {
     assert.ok(typesRes.data.extensions.includes(ext), `缺少扩展名 ${ext}`)
   }
   ok('支持类型 GET /api/knowledge/accepted-types')
