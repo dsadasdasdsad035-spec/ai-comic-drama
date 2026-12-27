@@ -40,6 +40,7 @@ import {
   LEGACY_V11_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   LEGACY_V12_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   LEGACY_V13_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
+  LEGACY_V14_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   MAX_ACADEMY_UPLOAD_BYTES,
   ensureAcademySeeded,
   normalizeCaseList,
@@ -83,6 +84,7 @@ const EXPECTED_CHAPTER_SUBHEADINGS = {
     '## 5.1 创意结构与强钩子',
     '## 5.2 流畅搞笑台词写法',
     '## 5.3 情节完善与分集节拍',
+    '## 5.4 知识库托管剧本（MD 上传、动态修改与大模型实时检索）',
   ],
   'ch-06-depth-motion-ref': [
     '## 6.1 线上 / 抖音参考视频采集（DKT / yt-dlp）',
@@ -123,7 +125,7 @@ const EXPECTED_CHAPTER_SECTION_KEYS = {
   'ch-02-dialogue-audio': ['2.1', '2.2', '2.3'],
   'ch-03-video-pipeline': ['3.1', '3.2', '3.3', '3.4'],
   'ch-04-director-camera': ['4.1', '4.2', '4.3', '4.4', '4.5'],
-  'ch-05-scriptwriting': ['5.1', '5.2', '5.3'],
+  'ch-05-scriptwriting': ['5.1', '5.2', '5.3', '5.4'],
   'ch-06-depth-motion-ref': ['6.1', '6.2', '6.3'],
   'ch-07-scene-3d-director': ['7.1', '7.2', '7.3'],
   'ch-08-blender-whitebox': ['8.1', '8.2', '8.3', '8.4'],
@@ -1594,8 +1596,10 @@ async function main() {
           '/academy-media/ch5-1-creative-studio.png',
           '/academy-media/ch5-2-funny-dialogue.png',
           '/academy-media/ch5-3-project-overview.png',
+          '/academy-media/ch5-4-kb-script-upload.png',
+          '/academy-media/ch5-4-kb-bot-retrieve.png',
         ],
-        '第 5 章必须精确仅引用 5.1/5.2/5.3 三张实拍图，严禁残留无关旧图',
+        '第 5 章必须精确仅引用 5.1/5.2/5.3/5.4 五张实拍图，严禁残留无关旧图',
       )
       for (const staleCh5Img of [
         '/academy-media/ch5-script-bots.png',
@@ -1604,25 +1608,34 @@ async function main() {
       ]) {
         assert.ok(!ch5.contentMd.includes(staleCh5Img), `第 5 章不得残留无关旧图：${staleCh5Img}`)
       }
+      assert.equal(
+        extractRichMediaFromMarkdown(ch5.contentMd).audios.length,
+        0,
+        '第 5 章必须严守 0 音频引用',
+      )
+      assert.ok(!/\[audio:|\.mp3\b/i.test(ch5.contentMd), '第 5 章正文不得包含任何 [audio:...] 或 .mp3 引用')
       const ch5Parts = ch5.contentMd.split(/(?=^##\s+)/m)
-      for (const [secKey, imgUrl] of [
-        ['5.1', '/academy-media/ch5-1-creative-studio.png'],
-        ['5.2', '/academy-media/ch5-2-funny-dialogue.png'],
-        ['5.3', '/academy-media/ch5-3-project-overview.png'],
+      for (const [secKey, imgUrls] of [
+        ['5.1', ['/academy-media/ch5-1-creative-studio.png']],
+        ['5.2', ['/academy-media/ch5-2-funny-dialogue.png']],
+        ['5.3', ['/academy-media/ch5-3-project-overview.png']],
+        ['5.4', ['/academy-media/ch5-4-kb-script-upload.png', '/academy-media/ch5-4-kb-bot-retrieve.png']],
       ]) {
         const sec = ch5Parts.find((p) => new RegExp(`^##\\s+${secKey.replace('.', '\\.')}\\b`).test(p))
         assert.ok(sec, `第 5 章必须包含小节 ${secKey}`)
         const secImgs = extractRichMediaFromMarkdown(sec).images
         assert.deepEqual(
           secImgs.map((i) => i.url),
-          [imgUrl],
-          `第 5 章小节 ${secKey} 必须且仅嵌入对应实拍图 ${imgUrl}`,
+          imgUrls,
+          `第 5 章小节 ${secKey} 必须且仅嵌入对应实拍图 ${imgUrls.join(', ')}`,
         )
-        const st = fs.statSync(path.join(publicDir, imgUrl.replace(/^\/+/, '')))
-        assert.ok(
-          st.size >= 100 * 1024 && st.size <= 256 * 1024,
-          `${imgUrl} 必须压缩至 100–250KB，实际 ${st.size} bytes`,
-        )
+        for (const imgUrl of imgUrls) {
+          const st = fs.statSync(path.join(publicDir, imgUrl.replace(/^\/+/, '')))
+          assert.ok(
+            st.size >= 100 * 1024 && st.size <= 256 * 1024,
+            `${imgUrl} 必须压缩至 100–250KB，实际 ${st.size} bytes`,
+          )
+        }
       }
 
       const ch6 = defaultChapters.find((c) => c.id === 'ch-06-depth-motion-ref')
@@ -1853,6 +1866,8 @@ async function main() {
         '/academy-media/ch5-1-creative-studio.png',
         '/academy-media/ch5-2-funny-dialogue.png',
         '/academy-media/ch5-3-project-overview.png',
+        '/academy-media/ch5-4-kb-script-upload.png',
+        '/academy-media/ch5-4-kb-bot-retrieve.png',
         '/academy-media/ch6-1-video-import.png',
         '/academy-media/ch6-depth-capture.png',
         '/academy-media/ch6-origin.mp4',
@@ -1884,8 +1899,8 @@ async function main() {
       }
     })
 
-    // 9.5 全部 43 个标准 ## <n>.<m> 小节（1.1–11.4）内嵌媒体与实战案例 43/43 全覆盖 & 规范化工具校验
-    await test('全部 43 个标准 ## <n>.<m> 二级小节（1.1–11.4）均内嵌媒体与实战案例 43/43 全覆盖', async () => {
+    // 9.5 全部 44 个标准 ## <n>.<m> 小节（1.1–11.4）内嵌媒体与实战案例 44/44 全覆盖 & 规范化工具校验
+    await test('全部 44 个标准 ## <n>.<m> 二级小节（1.1–11.4）均内嵌媒体与实战案例 44/44 全覆盖', async () => {
       // 保留纯函数规范化透传 sectionKey / section_key 兼容性断言
       assert.equal(normalizeSectionKey({ sectionKey: ' 1.1 ' }), '1.1')
       assert.equal(normalizeSectionKey({ section_key: '2.3' }), '2.3')
@@ -1934,9 +1949,9 @@ async function main() {
         }
       }
 
-      assert.equal(totalExpectedKeys, 43, '11 章合计必须精确包含 43 个二级小节（1.1–11.4）')
-      assert.equal(allCoveredMediaKeys.size, 43, '43 个小节必须 43/43 全部内嵌媒体')
-      assert.equal(allCoveredCaseKeys.size, 43, '43 个小节必须 43/43 全部内嵌实战案例')
+      assert.equal(totalExpectedKeys, 44, '11 章合计必须精确包含 44 个二级小节（1.1–11.4）')
+      assert.equal(allCoveredMediaKeys.size, 44, '44 个小节必须 44/44 全部内嵌媒体')
+      assert.equal(allCoveredCaseKeys.size, 44, '44 个小节必须 44/44 全部内嵌实战案例')
     })
 
     // 10. 存量 v2 默认章节（已含 ## <n>.1 但媒体为空占位）幂等升级为单源 Markdown + 管理员手改媒体受保护
@@ -3190,8 +3205,10 @@ async function main() {
           '/academy-media/ch5-1-creative-studio.png',
           '/academy-media/ch5-2-funny-dialogue.png',
           '/academy-media/ch5-3-project-overview.png',
+          '/academy-media/ch5-4-kb-script-upload.png',
+          '/academy-media/ch5-4-kb-bot-retrieve.png',
         ],
-        'v11->v12 升级后第 5 章必须仅含 3 张实拍图，清零无关旧图',
+        'v11->最新升级后第 5 章必须含 5.1/5.2/5.3/5.4 五张实拍图，清零无关旧图',
       )
       assert.ok(!ch5After.content_md.includes('ch5-script-bots.png'))
       assert.ok(!ch5After.content_md.includes('ch3-1-storyboard-hub.png'))
@@ -3422,6 +3439,98 @@ async function main() {
       )
     })
 
+    // 10.16c 存量 v14 默认第 5 章（含 5.1–5.3、无 5.4 知识库托管剧本）自动幂等升级增补 5.4 与 2 张实拍图 + 管理员手改严格受保护
+    await test('存量 v14 默认第 5 章自动幂等升级增补 5.4 知识库托管剧本与 2 张实拍图，管理员手改严格受保护', async () => {
+      const v14DbPath = path.join(tmpDir, 'v14-ch5-kb-upgrade', 'billing.sqlite')
+      const v14Db = openBillingDbFile(v14DbPath)
+      const tsOld = '2026-12-26T10:00:00.000Z'
+      const tsV14 = '2026-12-27T11:00:00.000Z'
+      const tsAdmin = '2026-12-27T12:00:00.000Z'
+
+      v14Db
+        .prepare(
+          `INSERT INTO academy_courses
+           (id, title, subtitle, description, cover_url, reward_credits, duration_days, sort_order, published, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+        )
+        .run(
+          DEFAULT_ACADEMY_COURSE.id,
+          DEFAULT_ACADEMY_COURSE.title,
+          DEFAULT_ACADEMY_COURSE.subtitle,
+          DEFAULT_ACADEMY_COURSE.description,
+          DEFAULT_ACADEMY_COURSE.cover_url,
+          DEFAULT_ACADEMY_COURSE.reward_credits,
+          DEFAULT_ACADEMY_COURSE.duration_days,
+          DEFAULT_ACADEMY_COURSE.sort_order,
+          tsOld,
+          tsV14,
+        )
+
+      const insertV14 = v14Db.prepare(
+        `INSERT INTO academy_chapters
+         (id, course_id, sort_order, title, summary, content_md, prompt_text, prompts_json,
+          media_json, showcase_media_json, good_example_json, bad_example_json,
+          positive_examples_json, negative_examples_json, cases_json, published, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, '', '[]', '[]', '[]', 'null', 'null', '[]', '[]', '[]', 1, ?, ?)`,
+      )
+
+      const legacyV14Ch5 = LEGACY_V14_SINGLE_SOURCE_CHAPTER_CONTENT_MD['ch-05-scriptwriting']
+      assert.ok(legacyV14Ch5, '必须保留 v14 第 5 章默认正文指纹')
+      assert.ok(!legacyV14Ch5.includes('## 5.4'), 'v14 第 5 章指纹应为增补 5.4 前的版本')
+      assert.ok(!legacyV14Ch5.includes('/academy-media/ch5-4-kb-script-upload.png'), 'v14 第 5 章指纹不应含 5.4 截图')
+
+      for (const ch of DEFAULT_ACADEMY_CHAPTERS) {
+        const md = ch.id === 'ch-05-scriptwriting' ? legacyV14Ch5 : ch.content_md
+        insertV14.run(ch.id, ch.course_id, ch.sort_order, ch.title, ch.summary, md, tsOld, tsV14)
+      }
+
+      const first = upgradeLegacyDefaultChapters(v14Db)
+      assert.equal(first.upgradedCount, 1)
+      assert.deepEqual(first.upgradedIds, ['ch-05-scriptwriting'])
+
+      const ch5After = v14Db
+        .prepare('SELECT content_md FROM academy_chapters WHERE id = ?')
+        .get('ch-05-scriptwriting')
+      assert.deepEqual(extractNumberedH2Headings(ch5After.content_md), EXPECTED_CHAPTER_SUBHEADINGS['ch-05-scriptwriting'])
+      assert.ok(
+        ch5After.content_md.includes('## 5.4 知识库托管剧本（MD 上传、动态修改与大模型实时检索）'),
+        '第 5 章升级后应含 5.4 二级小节标题',
+      )
+      assert.ok(
+        ch5After.content_md.includes('![知识库上传与动态编辑剧本 MD 文档](/academy-media/ch5-4-kb-script-upload.png)'),
+        '第 5 章 5.4 应嵌入 ch5-4-kb-script-upload.png',
+      )
+      assert.ok(
+        ch5After.content_md.includes('![Bot 绑定剧本知识库实时检索与拆镜](/academy-media/ch5-4-kb-bot-retrieve.png)'),
+        '第 5 章 5.4 应嵌入 ch5-4-kb-bot-retrieve.png',
+      )
+      assert.equal(extractRichMediaFromMarkdown(ch5After.content_md).audios.length, 0, '第 5 章必须严守 0 音频')
+
+      // 校验 2 张 5.4 实拍图磁盘存在且落在 100–250KB 区间
+      for (const rel of ['public/academy-media/ch5-4-kb-script-upload.png', 'public/academy-media/ch5-4-kb-bot-retrieve.png']) {
+        const st = fs.statSync(path.resolve(process.cwd(), rel))
+        assert.ok(st.size >= 100 * 1024 && st.size <= 250 * 1024, `${rel} 应压缩至 100–250KB，实际 ${st.size} bytes`)
+      }
+
+      // 二次调用严格幂等（0 更新）
+      const second = upgradeLegacyDefaultChapters(v14Db)
+      assert.equal(second.upgradedCount, 0)
+      assert.equal(second.insertedCount, 0)
+
+      // 管理员手改第 5 章正文后再次运行 -> 严格受保护不被覆盖
+      const customCh5Md = `${legacyV14Ch5}\n\n## 5.4 管理员自定义剧本知识库规范\n- 严禁覆盖`
+      v14Db
+        .prepare('UPDATE academy_chapters SET content_md = ?, updated_at = ? WHERE id = ?')
+        .run(customCh5Md, tsAdmin, 'ch-05-scriptwriting')
+      const protectedRes = upgradeLegacyDefaultChapters(v14Db)
+      assert.equal(protectedRes.upgradedCount, 0)
+      assert.equal(
+        v14Db.prepare('SELECT content_md FROM academy_chapters WHERE id = ?').get('ch-05-scriptwriting').content_md,
+        customCh5Md,
+        '管理员手改过的第 5 章正文绝不可被覆盖',
+      )
+    })
+
     // 10.17 存量 10 章默认主课程（缺第 11 章）自动幂等补齐第 11 章 ch-11-experts-skills-tools + 管理员手改严格受保护
     await test('存量 10 章默认主课程自动幂等补齐第 11 章（ch-11-experts-skills-tools）并升级课程简介，管理员手改严格受保护', async () => {
       const legacy10DbPath = path.join(tmpDir, 'legacy-10-to-11-backfill', 'billing.sqlite')
@@ -3556,6 +3665,8 @@ async function main() {
           'ch5-1-creative-studio.png',
           'ch5-2-funny-dialogue.png',
           'ch5-3-project-overview.png',
+          'ch5-4-kb-script-upload.png',
+          'ch5-4-kb-bot-retrieve.png',
           'ch7-1-sculta-3d.png',
           'ch8-1-blender-blockout.png',
           'ch8-2-blender-camera-rig.png',

@@ -3,7 +3,6 @@ import type { ProjectEpisode, ProjectShot } from '../api'
 import { formatEpisodeLabel } from '../shotRows'
 import { useVideoFirstFrame } from '../videoFirstFrame'
 import { listBoardEpisodes } from './episodeCover'
-import { episodeScriptUi } from './episodeScriptUi'
 import { BoardListToolbar } from '../BoardListToolbar'
 import { BOARD_LIST_PAGE_SIZE, boardEpisodeMatch, useBoardListFilter } from '../boardListFilter'
 import { downloadStoryboardZip, type RefIndex } from '../storyboardMarkdown'
@@ -14,8 +13,6 @@ type Props = {
   shots: ProjectShot[]
   onPick: (epNo: number) => void
   onAddEpisode: () => void
-  onOpenScript: (epNo: number) => void
-  onOpenScriptHub?: () => void
   addBusy?: boolean
   projectTitle?: string
   onNotice?: (msg: string) => void
@@ -42,12 +39,11 @@ function EpisodeCardCover({ kind, src }: { kind: 'keyframe' | 'clip' | 'none'; s
 
 function EpisodeDirToolbar({
   onAddEpisode,
-  onOpenScriptHub,
   addBusy,
   canExport,
   exportTitle,
   onExportAll,
-}: Pick<Props, 'onAddEpisode' | 'onOpenScriptHub' | 'addBusy'> & {
+}: Pick<Props, 'onAddEpisode' | 'addBusy'> & {
   canExport: boolean
   exportTitle: string
   onExportAll: () => void
@@ -60,14 +56,6 @@ function EpisodeDirToolbar({
           {addBusy ? '添加中…' : '新建分集'}
         </button>
       </div>
-      {onOpenScriptHub ? (
-        <div className="board-ep-toolgroup" aria-label="剧本">
-          <span className="board-ep-toollabel">剧本</span>
-          <button type="button" className="btn btn-ghost" data-board-goto-script onClick={onOpenScriptHub}>
-            去剧本中心
-          </button>
-        </div>
-      ) : null}
       <div className="board-ep-toolgroup" aria-label="分镜">
         <span className="board-ep-toollabel">分镜</span>
         <button
@@ -87,14 +75,11 @@ function EpisodeDirToolbar({
 
 type CardProps = {
   row: ReturnType<typeof listBoardEpisodes>[number]
-  episodes: ProjectEpisode[]
   onPick: (epNo: number) => void
-  onOpenScript: (epNo: number) => void
 }
 
-function BoardEpisodeCard({ row, episodes, onPick, onOpenScript }: CardProps) {
-  const script = episodeScriptUi(episodes, row.no)
-  const displayTitle = row.title || script.title || '未命名'
+function BoardEpisodeCard({ row, onPick }: CardProps) {
+  const displayTitle = row.title || '未命名'
 
   return (
     <article className="board-ep-card" data-board-ep-card={row.no}>
@@ -120,20 +105,9 @@ function BoardEpisodeCard({ row, episodes, onPick, onOpenScript }: CardProps) {
 
       <footer className="board-ep-foot">
         <div className="board-ep-layers" aria-hidden>
-          <span className={`board-ep-pill board-ep-pill-script${script.hasScript ? ' ok' : ' miss'}`}>
-            剧本 · {script.badge}
-          </span>
           <span className="board-ep-pill board-ep-pill-shots">{row.shotCount} 镜</span>
         </div>
         <div className="board-ep-foot-actions">
-          <button
-            type="button"
-            className="btn-mini board-ep-btn-script"
-            data-board-view-script={row.no}
-            onClick={() => onOpenScript(row.no)}
-          >
-            看剧本
-          </button>
           <button type="button" className="btn-mini primary board-ep-btn-board" onClick={() => onPick(row.no)}>
             进分镜
           </button>
@@ -144,7 +118,7 @@ function BoardEpisodeCard({ row, episodes, onPick, onOpenScript }: CardProps) {
 }
 
 /**
- * 画布集目录：剧本大纲与分镜画布分层入口。
+ * 画布集目录：分集列表与分镜画布入口。
  */
 export default function BoardEpisodeGrid({
   projectReady,
@@ -152,8 +126,6 @@ export default function BoardEpisodeGrid({
   shots,
   onPick,
   onAddEpisode,
-  onOpenScript,
-  onOpenScriptHub,
   addBusy,
   projectTitle,
   onNotice,
@@ -176,8 +148,8 @@ export default function BoardEpisodeGrid({
 
   const headCopy =
     rows.length === 0
-      ? '分镜在画布里拆镜；剧本大纲在左侧「剧本」视图编辑或导入。'
-      : '封面取自本集第一条有画面的镜头；剧本详情在「剧本」视图查看。'
+      ? '新建分集后，即可进入画布拆镜。'
+      : '封面取自本集第一条有画面的镜头，点击卡片进入分镜画布。'
 
   if (!projectReady) {
     return (
@@ -197,7 +169,6 @@ export default function BoardEpisodeGrid({
           </div>
           <EpisodeDirToolbar
             onAddEpisode={onAddEpisode}
-            onOpenScriptHub={onOpenScriptHub}
             addBusy={addBusy}
             canExport={canExport}
             exportTitle={exportTitle}
@@ -213,11 +184,6 @@ export default function BoardEpisodeGrid({
             <button type="button" className="btn primary" disabled={addBusy} onClick={onAddEpisode}>
               新建第一集
             </button>
-            {onOpenScriptHub ? (
-              <button type="button" className="btn" onClick={onOpenScriptHub}>
-                去剧本中心
-              </button>
-            ) : null}
           </div>
         </div>
       ) : (
@@ -242,9 +208,7 @@ export default function BoardEpisodeGrid({
               <BoardEpisodeCard
                 key={row.no}
                 row={row}
-                episodes={episodes}
                 onPick={onPick}
-                onOpenScript={onOpenScript}
               />
             ))}
           </div>

@@ -19738,26 +19738,16 @@ button.crumb:hover {
   background: var(--bg-2);
 }
 
-.board-ep-pill-script.ok {
-  border-color: color-mix(in srgb, var(--accent-line, var(--line)) 65%, var(--line));
-}
-
-.board-ep-pill-script.miss {
-  color: var(--muted);
-  border-style: dashed;
-}
-
 .board-ep-pill-shots {
   color: var(--muted);
 }
 
 .board-ep-foot-actions {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr;
   gap: 8px;
 }
 
-.board-ep-btn-script,
 .board-ep-btn-board {
   width: 100%;
   justify-content: center;

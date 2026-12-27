@@ -1125,21 +1125,6 @@ function Shell() {
     [view, route, isAdmin],
   )
 
-  const openScriptHub = useCallback(() => {
-    changeView('board', { boardPhase: 'episodes' })
-  }, [changeView])
-
-  /**
-   * 打开分集。
-   */
-  const openScriptEpisode = useCallback(
-    (no: number) => {
-      setEpNo(Math.max(1, Math.floor(Number(no) || 1)))
-      changeView('board', { boardPhase: 'canvas' })
-    },
-    [changeView],
-  )
-
   /**
    * 唯一的「项目镜头 → 画布」水合入口：加载、导入、Agent 写回、增删镜都调它。
    * - 按 shotId 复用节点与位置，素材卡与其他卡原样保留；
@@ -5152,8 +5137,6 @@ function Shell() {
               shots={projectShots}
               onPick={enterBoardEpisode}
               onAddEpisode={() => void handleAddEpisode()}
-              onOpenScript={openScriptEpisode}
-              onOpenScriptHub={openScriptHub}
               addBusy={addEpisodeBusy}
               projectTitle={currentSummary.title || projectName}
               refIndex={buildShotRefIndex(characters, nodes)}
