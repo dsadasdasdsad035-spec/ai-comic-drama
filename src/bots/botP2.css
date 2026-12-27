@@ -1821,7 +1821,7 @@
 .bot-roster-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
+  gap: 16px;
 }
 
 @media (max-width: 1179px) {
@@ -1853,15 +1853,15 @@
   }
 }
 
-/* 机器人卡片容器与冷蓝悬停微光边界 */
+/* 机器人卡片容器与人物主导创作专家卡 */
 .bot-roster-card {
   display: flex;
   flex-direction: column;
-  min-height: 214px;
+  min-height: 224px;
   padding: 16px;
-  border-radius: 10px;
+  border-radius: 12px;
   border: 1px solid var(--line);
-  background: var(--bg-2);
+  background: var(--panel);
   transition: border-color var(--dur-fast) var(--ease),
     background var(--dur-fast) var(--ease),
     box-shadow var(--dur-fast) var(--ease);
@@ -1873,11 +1873,35 @@
   box-shadow: var(--shadow-md);
 }
 
-/* 1. 头部身份区 */
+/* 1. 人物形象视觉头部（64×64px 卡通立绘框 + 右侧名称/徽标/简介/运行基座） */
 .bot-roster-card-head {
   display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.bot-roster-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.bot-roster-card-title-row {
+  display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
+  min-width: 0;
+}
+
+.bot-roster-runtime-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
   min-width: 0;
 }
 
@@ -1935,13 +1959,14 @@
 
 .bot-roster-card-name {
   margin: 0;
-  font-size: 14.5px;
+  font-size: 15px;
   font-weight: 600;
   color: var(--text);
   line-height: 1.3;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
 }
 
 .bot-roster-card-sub {
@@ -2184,24 +2209,24 @@
 .bot-roster-skeleton-card {
   display: flex;
   flex-direction: column;
-  min-height: 214px;
+  min-height: 224px;
   padding: 16px;
-  border-radius: 10px;
+  border-radius: 12px;
   border: 1px solid var(--line);
-  background: var(--bg-2);
+  background: var(--panel);
   gap: 12px;
 }
 
 .bot-roster-skeleton-head {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: flex-start;
+  gap: 12px;
 }
 
 .bot-roster-skeleton-avatar {
-  width: 36px;
-  height: 36px;
-  border-radius: 9px;
+  width: 64px;
+  height: 64px;
+  border-radius: 14px;
   background: var(--panel-2);
   flex-shrink: 0;
   animation: bp2-pulse 1.4s ease-in-out infinite;
@@ -10629,4 +10654,374 @@
 .bot-ms-custom-btn:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
+}
+
+/* ============================================================================
+ * Bots 专家卡通人物形象体系（BotAvatar / 64px 人物卡 / 10 格挑选器 / 全链路联动）
+ * 严格 100% 沿用 ChatGPT Dark / Light 语义 Token，零硬编码色值
+ * ============================================================================ */
+
+.bot-avatar-root {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  vertical-align: middle;
+  user-select: none;
+}
+
+.bot-avatar-frame {
+  width: 100%;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  box-sizing: border-box;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.bot-avatar-root.is-portrait .bot-avatar-frame {
+  background: var(--bg-2);
+  border: 1px solid var(--line-2);
+}
+
+.bot-avatar-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  object-position: center 20%;
+  transition: transform var(--dur-base) var(--ease);
+}
+
+/* 64px 人物卡 hover 时人物图极轻微放大 1.04，overflow: hidden 不溢出 */
+.bot-roster-card:hover .bot-avatar-root.is-hover-zoom .bot-avatar-img,
+.bot-roster-card:focus-within .bot-avatar-root.is-hover-zoom .bot-avatar-img {
+  transform: scale(1.04);
+}
+
+/* 图片加载失败 onError 时优雅降级为语义色标首字头像 */
+.bot-avatar-fallback-char {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  font-family: var(--font-sans);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.bot-avatar-root.is-fallback.is-tone-accent .bot-avatar-frame {
+  background: var(--accent-dim);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.bot-avatar-root.is-fallback.is-tone-ok .bot-avatar-frame {
+  background: var(--ok-dim);
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.bot-avatar-root.is-fallback.is-tone-warn .bot-avatar-frame {
+  background: var(--warn-dim);
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.bot-avatar-root.is-fallback.is-tone-neutral .bot-avatar-frame {
+  background: var(--panel-2);
+  border-color: var(--line-2);
+  color: var(--text);
+}
+
+/* 右下角 8px 状态微点（左侧会话栏 & 右侧群成员栏共用） */
+.bot-avatar-status {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--ok);
+  box-shadow: 0 0 0 2px var(--bg-2);
+  box-sizing: border-box;
+  z-index: 2;
+  transition: box-shadow var(--dur-fast) var(--ease);
+}
+
+.bot-gc-item.orca-conv-row:hover .bot-avatar-status,
+.bot-gc-item.orca-conv-row.is-active .bot-avatar-status,
+.bot-gc-member-row.orca-member-row:hover .bot-avatar-status,
+.bot-gc-member-row.orca-member-row:focus-within .bot-avatar-status {
+  box-shadow: 0 0 0 2px var(--panel-2);
+}
+
+.bot-avatar-status.is-streaming,
+.bot-avatar-status.is-background {
+  background: var(--accent);
+  animation: orca-member-dot-pulse 1.5s ease-in-out infinite;
+}
+
+.bot-avatar-status.is-needs_you {
+  background: var(--warn);
+}
+
+.bot-avatar-status.is-paused {
+  background: var(--bg-2);
+  border: 1.5px solid var(--muted);
+}
+
+.bot-avatar-status.is-idle {
+  background: var(--ok);
+}
+
+/* 卡片能力计数单行等宽微徽标与记忆徽标右侧齐平 */
+.bot-roster-caps-row.is-metrics {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bot-roster-caps-row.is-metrics .bot-roster-mem-badge {
+  margin-left: auto;
+}
+
+/* 全链路触点容器兼容（移除旧纯色首字块容器的底色与边框干扰，保持 28px/26px/22px 尺寸对齐） */
+.bot-gc-msg.is-bot .bot-gc-msg-avatar.bot-avatar-root {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  margin-top: 1px;
+  background: transparent;
+  border: none;
+  padding: 0;
+  overflow: visible;
+}
+
+.bot-gc-msg.is-bot.is-grouped .bot-gc-msg-avatar.bot-avatar-root {
+  visibility: hidden;
+  height: 0;
+  min-height: 0;
+  overflow: hidden;
+  margin-top: 0;
+}
+
+.bp2-sd-msg.is-assistant .bp2-sd-msg-avatar.bot-avatar-root {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  background: transparent;
+  border: none;
+  padding: 0;
+  overflow: visible;
+}
+
+.bp2-sd-msg.is-assistant .bp2-sd-msg-meta {
+  min-height: 28px;
+}
+
+.bp2-sd-msg.is-assistant .bp2-sd-msg-bubble {
+  padding-left: 38px;
+}
+
+.orca-sd-avatar.bot-avatar-root {
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+
+.orca-new-menu-bot-avatar.bot-avatar-root,
+.bot-mention-avatar.bot-avatar-root,
+.bot-member-check-avatar.bot-avatar-root,
+.bot-editor-avatar-box.bot-avatar-root {
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+
+.bot-gc-member-row.is-act-paused .orca-member-avatar-wrap.bot-avatar-root .bot-avatar-frame {
+  opacity: 0.7;
+}
+
+/* ============================================================================
+ * 新建 / 编辑机器人弹窗顶部「专家形象」10 格可视化挑选器
+ * ============================================================================ */
+
+.bot-avatar-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+}
+
+.bot-avatar-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 20px;
+}
+
+.bot-avatar-picker-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.bot-avatar-picker-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.bot-avatar-picker-current {
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-avatar-picker-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--line-2);
+  background: var(--panel);
+  color: var(--text-2);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease),
+    background var(--dur-fast) var(--ease);
+}
+
+.bot-avatar-picker-reset:hover:not(:disabled) {
+  border-color: var(--accent-line);
+  color: var(--accent);
+  background: var(--accent-dim);
+}
+
+.bot-avatar-picker-reset:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.bot-avatar-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.bot-avatar-picker-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  transition: color var(--dur-fast) var(--ease);
+}
+
+.bot-avatar-picker-item:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.bot-avatar-picker-thumb .bot-avatar-frame {
+  border: 2px solid transparent;
+  transition: border-color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease),
+    transform var(--dur-fast) var(--ease);
+}
+
+.bot-avatar-picker-item:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.bot-avatar-picker-item:hover:not(:disabled) .bot-avatar-picker-thumb .bot-avatar-frame {
+  border-color: var(--line-2);
+  transform: translateY(-1px);
+}
+
+.bot-avatar-picker-item.is-selected {
+  color: var(--accent);
+}
+
+.bot-avatar-picker-item.is-selected .bot-avatar-picker-thumb .bot-avatar-frame {
+  border: 2px solid var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+.bot-avatar-picker-item:focus-visible {
+  outline: none;
+}
+
+.bot-avatar-picker-item:focus-visible .bot-avatar-picker-thumb .bot-avatar-frame {
+  border: 2px solid var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+.bot-avatar-picker-name {
+  font-size: 10.5px;
+  line-height: 1.2;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 新建弹窗（540px）与窄屏自适应为 5×2 网格，确保每格 44×44px 饱满不挤压 */
+.bot-create-modal .bot-avatar-picker-grid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px 6px;
+}
+
+@media (max-width: 640px) {
+  .bot-avatar-picker-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 8px 6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bot-avatar-img,
+  .bot-avatar-picker-thumb .bot-avatar-frame {
+    transition: none;
+  }
+
+  .bot-roster-card:hover .bot-avatar-root.is-hover-zoom .bot-avatar-img,
+  .bot-roster-card:focus-within .bot-avatar-root.is-hover-zoom .bot-avatar-img,
+  .bot-avatar-picker-item:hover:not(:disabled) .bot-avatar-picker-thumb .bot-avatar-frame {
+    transform: none;
+  }
+
+  .bot-avatar-status.is-streaming,
+  .bot-avatar-status.is-background {
+    animation: none;
+  }
 }

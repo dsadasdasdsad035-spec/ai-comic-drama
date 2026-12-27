@@ -106,9 +106,9 @@ export const MIN_COMPRESS_BYTES = 1024
 export const DEFAULT_LRU_MAX_ENTRIES = 64
 export const DEFAULT_LRU_MAX_BYTES = 64 * 1024 * 1024
 
-/** 默认兜底从 public/ 提供的只读子目录（无论调用方传入什么 publicDirs，academy-media 均始终允许兜底直出） */
-export const DEFAULT_PUBLIC_DIRS = ['presets', 'academy-media']
-const ALWAYS_PUBLIC_DIRS = ['academy-media']
+/** 默认兜底从 public/ 提供的只读子目录（无论调用方传入什么 publicDirs，academy-media 与 bot-avatars 均始终允许兜底直出） */
+export const DEFAULT_PUBLIC_DIRS = ['presets', 'academy-media', 'bot-avatars']
+const ALWAYS_PUBLIC_DIRS = ['academy-media', 'bot-avatars']
 
 /** 默认兜底从 public/ 提供的根级只读静态文件（vite copyPublicDir:false 时 dist/ 下可能没有） */
 export const DEFAULT_PUBLIC_FILES = [
@@ -212,7 +212,7 @@ export function resolveCacheControl(urlPath, file, isSpaFallback = false) {
   if (isHashedAssetPath(urlPath)) {
     return 'public, max-age=31536000, immutable'
   }
-  if (urlPath.startsWith('/academy-media/')) {
+  if (urlPath.startsWith('/academy-media/') || urlPath.startsWith('/bot-avatars/')) {
     return 'public, max-age=604800, stale-while-revalidate=86400'
   }
   return 'public, max-age=3600'
@@ -225,7 +225,13 @@ function insideDir(dir, file) {
 }
 
 function shouldSkipSpaFallback(urlPath, rel) {
-  if (urlPath.startsWith('/assets/') || urlPath.startsWith('/academy-media/')) return true
+  if (
+    urlPath.startsWith('/assets/') ||
+    urlPath.startsWith('/academy-media/') ||
+    urlPath.startsWith('/bot-avatars/')
+  ) {
+    return true
+  }
   const ext = path.extname(rel).toLowerCase()
   return Boolean(ext && NO_SPA_FALLBACK_EXTS.has(ext))
 }

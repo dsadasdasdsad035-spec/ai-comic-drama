@@ -44,25 +44,15 @@ import {
 } from './BotCapabilityPickers'
 import { BotEditorMemoryTab } from './BotEditorMemoryTab'
 import { BotModelSelect } from './BotModelSelect'
+import {
+  BotAvatar,
+  BotAvatarPicker,
+  getInitialBotAvatarId,
+  setStoredBotAvatarOverride,
+} from './BotAvatar'
 
 type EditTabKey = 'basic' | 'capabilities' | 'memory'
 type ActivePicker = 'tools' | 'skills' | 'mcps' | 'kbs' | null
-
-function avatarChar(name?: string, id?: string): string {
-  const s = String(name || id || '?').trim()
-  return s ? s.slice(0, 1).toUpperCase() : '?'
-}
-
-const AVATAR_TONES = ['is-tone-accent', 'is-tone-ok', 'is-tone-warn', 'is-tone-violet'] as const
-
-function avatarToneClass(id?: string): string {
-  const s = String(id || '')
-  let hash = 0
-  for (let i = 0; i < s.length; i += 1) {
-    hash = (hash * 31 + s.charCodeAt(i)) | 0
-  }
-  return AVATAR_TONES[Math.abs(hash) % AVATAR_TONES.length]
-}
 
 function workspaceModeShortLabel(mode?: BotWorkspaceMode): string {
   if (mode === 'sandbox_dir') return '沙箱目录'
@@ -88,6 +78,7 @@ export interface BotRosterPanelProps {
 interface BotFormState {
   name: string
   description: string
+  avatarId: string
   soul: string
   modelId: string
   customModelMode: boolean
@@ -102,6 +93,7 @@ interface BotFormState {
 const EMPTY_FORM: BotFormState = {
   name: '',
   description: '',
+  avatarId: '',
   soul: '',
   modelId: '',
   customModelMode: false,
@@ -117,6 +109,7 @@ function serializeComparableForm(f: BotFormState): string {
   return JSON.stringify({
     name: f.name.trim(),
     description: f.description.trim(),
+    avatarId: f.avatarId.trim(),
     soul: f.soul.trim(),
     modelId: f.modelId.trim(),
     skillIds: [...f.skillIds].sort(),
@@ -364,6 +357,7 @@ export default function BotRosterPanel({
     const nextForm: BotFormState = {
       name: bot.name || '',
       description: bot.description || '',
+      avatarId: getInitialBotAvatarId(bot),
       soul: bot.soul || '',
       modelId,
       customModelMode: hasCustomModel,
@@ -394,6 +388,7 @@ export default function BotRosterPanel({
     setSaving(true)
     setFormError('')
     try {
+      const nextAvatarId = form.avatarId.trim()
       const payload: BotUpsertPayload = {
         name,
         description: form.description.trim(),
@@ -401,14 +396,21 @@ export default function BotRosterPanel({
         modelId: form.modelId.trim() || undefined,
         toolIds: form.toolIds,
         workspaceMode: form.workspaceMode,
+        ...(nextAvatarId ? { avatarId: nextAvatarId } : {}),
       }
       const created = await createBotApi(payload)
+      if (created?.id) {
+        setStoredBotAvatarOverride(created.id, nextAvatarId || null)
+      }
       setCreateOpen(false)
       await loadBots()
       await onBotsChanged?.()
       if (openCapabilitiesAfter && created) {
         flashNotice(`已创建机器人「${name}」，请继续配置能力`)
-        openEditModal(created, 'capabilities')
+        openEditModal(
+          nextAvatarId ? { ...created, avatarId: created.avatarId || nextAvatarId } : created,
+          'capabilities',
+        )
       } else {
         flashNotice(`已新建机器人「${name}」`)
       }
@@ -430,6 +432,7 @@ export default function BotRosterPanel({
     setSaving(true)
     setFormError('')
     try {
+      const nextAvatarId = form.avatarId.trim()
       const payload: BotUpsertPayload = {
         name,
         description: form.description.trim(),
@@ -441,8 +444,10 @@ export default function BotRosterPanel({
         knowledgeBaseIds: form.knowledgeBaseIds,
         workspaceMode: form.workspaceMode,
         memoryEnabled: form.memoryEnabled,
+        avatarId: nextAvatarId || '',
       }
       await updateBotApi(editingBot.id, payload)
+      setStoredBotAvatarOverride(editingBot.id, nextAvatarId || null)
       setEditorOpen(false)
       setActivePicker(null)
       flashNotice('配置已保存并立即生效')
@@ -742,38 +747,55 @@ export default function BotRosterPanel({
                 const memEnabled = bot.memoryEnabled !== false
                 const wsMode = bot.workspaceMode || 'inherit'
                 const soulText = (bot.soul || '').trim() || (bot.description || '').trim()
-                const toneClass = avatarToneClass(bot.id)
 
                 return (
                   <article key={bot.id} className="bot-roster-card">
-                    {/* 1. 头部身份区 */}
+                    {/* 1. 人物形象视觉头部（左侧 64×64px 大立绘框 + 右侧名称/徽标/简介/运行基座） */}
                     <div className="bot-roster-card-head">
-                      <span className={`bot-roster-avatar ${toneClass}`} aria-hidden="true">
-                        {bot.iconUrl ? (
-                          <img src={bot.iconUrl} alt={bot.name} />
-                        ) : (
-                          avatarChar(bot.name, bot.id)
-                        )}
-                      </span>
+                      <BotAvatar
+                        bot={bot}
+                        size={64}
+                        hoverZoom
+                        className="bot-roster-portrait"
+                      />
 
-                      <div className="bot-roster-card-titles">
-                        <h3 className="bot-roster-card-name" title={bot.name}>
-                          {bot.name}
-                        </h3>
+                      <div className="bot-roster-card-meta">
+                        <div className="bot-roster-card-title-row">
+                          <h3 className="bot-roster-card-name" title={bot.name}>
+                            {bot.name}
+                          </h3>
+                          <span
+                            className={`bot-roster-source-badge ${isBuiltin ? 'is-builtin' : 'is-custom'}`}
+                          >
+                            {isBuiltin ? <Shield size={10} aria-hidden="true" /> : <Sparkles size={10} aria-hidden="true" />}
+                            <span>{isBuiltin ? '内置' : '自定义'}</span>
+                          </span>
+                        </div>
+
                         <p
                           className="bot-roster-card-sub"
                           title={bot.description || bot.id}
                         >
                           {bot.description || bot.id}
                         </p>
-                      </div>
 
-                      <span
-                        className={`bot-roster-source-badge ${isBuiltin ? 'is-builtin' : 'is-custom'}`}
-                      >
-                        {isBuiltin ? <Shield size={10} aria-hidden="true" /> : <Sparkles size={10} aria-hidden="true" />}
-                        <span>{isBuiltin ? '内置' : '自定义'}</span>
-                      </span>
+                        <div className="bot-roster-runtime-row">
+                          <span
+                            className="bot-roster-chip is-model bp2-mono"
+                            title={`默认模型：${bot.modelId || '默认模型'}`}
+                          >
+                            <Cpu size={11} aria-hidden="true" />
+                            <span className="bot-roster-chip-text">{bot.modelId || '默认模型'}</span>
+                          </span>
+                          <span
+                            className="bot-roster-chip is-ws"
+                            title={`工作区模式：${workspaceModeShortLabel(wsMode)}`}
+                          >
+                            <FolderGit2 size={11} aria-hidden="true" />
+                            <span>{workspaceModeShortLabel(wsMode)}</span>
+                          </span>
+                        </div>
+                      </div>
                     </div>
 
                     {/* 2. SOUL 简介区（固定 2 行截断 + 最小高度） */}
@@ -784,26 +806,9 @@ export default function BotRosterPanel({
                       {soulText || '暂无角色设定'}
                     </p>
 
-                    {/* 3. 能力概览两排微徽标 */}
+                    {/* 3. 能力等宽微徽标行 */}
                     <div className="bot-roster-caps">
-                      <div className="bot-roster-caps-row">
-                        <span
-                          className="bot-roster-chip is-model bp2-mono"
-                          title={`默认模型：${bot.modelId || '默认模型'}`}
-                        >
-                          <Cpu size={11} aria-hidden="true" />
-                          <span className="bot-roster-chip-text">{bot.modelId || '默认模型'}</span>
-                        </span>
-                        <span
-                          className="bot-roster-chip is-ws"
-                          title={`工作区模式：${workspaceModeShortLabel(wsMode)}`}
-                        >
-                          <FolderGit2 size={11} aria-hidden="true" />
-                          <span>{workspaceModeShortLabel(wsMode)}</span>
-                        </span>
-                      </div>
-
-                      <div className="bot-roster-caps-row">
+                      <div className="bot-roster-caps-row is-metrics">
                         {toolCount > 0 && (
                           <span
                             className="bot-roster-cap-pill is-active"
@@ -912,7 +917,7 @@ export default function BotRosterPanel({
         >
           <div
             className="bot-modal bot-create-modal"
-            style={{ width: 500 }}
+            style={{ width: 540 }}
             role="dialog"
             aria-modal="true"
             aria-label="新建机器人"
@@ -932,6 +937,18 @@ export default function BotRosterPanel({
             </div>
 
             <div className="bot-create-modal-body">
+              <BotAvatarPicker
+                value={form.avatarId}
+                botPreview={{
+                  name: form.name,
+                  description: form.description,
+                }}
+                disabled={saving}
+                onChange={(nextAvatarId) =>
+                  setForm((f) => ({ ...f, avatarId: nextAvatarId }))
+                }
+              />
+
               <label className="bot-field">
                 <span>机器人名称 *</span>
                 <input
@@ -1068,13 +1085,16 @@ export default function BotRosterPanel({
             {/* 头部 52px */}
             <div className="bot-editor-head">
               <div className="bot-editor-head-left">
-                <span className="bot-editor-avatar" aria-hidden="true">
-                  {editingBot.iconUrl ? (
-                    <img src={editingBot.iconUrl} alt={editingBot.name} />
-                  ) : (
-                    avatarChar(editingBot.name, editingBot.id)
-                  )}
-                </span>
+                <BotAvatar
+                  bot={{
+                    ...editingBot,
+                    name: form.name || editingBot.name,
+                    description: form.description || editingBot.description,
+                  }}
+                  avatarId={form.avatarId}
+                  size={28}
+                  className="bot-editor-avatar-box"
+                />
                 <h3 className="bot-editor-title">编辑机器人：{editingBot.name}</h3>
                 <span className="bot-editor-live-badge">保存即动态生效</span>
               </div>
@@ -1137,6 +1157,19 @@ export default function BotRosterPanel({
                       </span>
                     </div>
                   )}
+
+                  <BotAvatarPicker
+                    value={form.avatarId}
+                    botPreview={{
+                      id: editingBot.id,
+                      name: form.name || editingBot.name,
+                      description: form.description || editingBot.description,
+                    }}
+                    disabled={saving}
+                    onChange={(nextAvatarId) =>
+                      setForm((f) => ({ ...f, avatarId: nextAvatarId }))
+                    }
+                  />
 
                   <label className="bot-field">
                     <span>机器人名称 *</span>

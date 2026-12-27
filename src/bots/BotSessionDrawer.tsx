@@ -36,6 +36,7 @@ import type {
   GroupToolCallRecord,
 } from './botP1Types'
 import { subscribeBotEventFrames } from './botTaskApi'
+import { BotAvatar } from './BotAvatar'
 import { BotMessageRichContent, type PreviewImagePayload } from './BotMessageRichContent'
 import { BotModelSelect } from './BotModelSelect'
 import { BotTrajectoryBlock } from './BotTrajectoryBlock'
@@ -74,20 +75,6 @@ const FILTER_OPTIONS: Array<{ key: SessionFilterKind; label: string }> = [
   { key: 'group', label: '群聊' },
   { key: 'delegation', label: '委派' },
 ]
-
-function avatarChar(name?: string, id?: string): string {
-  const s = String(name || id || '?').trim()
-  return s ? s.slice(0, 1).toUpperCase() : '?'
-}
-
-function hashToneClass(seed?: string): string {
-  const str = String(seed || 'bot')
-  let hash = 0
-  for (let i = 0; i < str.length; i += 1) {
-    hash = (hash * 31 + str.charCodeAt(i)) >>> 0
-  }
-  return `is-tone-${hash % 6}`
-}
 
 function formatShortTime(iso?: string): string {
   if (!iso) return ''
@@ -298,6 +285,9 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
         name: bot.name,
         description: bot.description,
         iconUrl: bot.iconUrl,
+        avatarId: bot.avatarId,
+        avatar: bot.avatar,
+        avatarUrl: bot.avatarUrl,
       },
     ]
   }, [bot])
@@ -308,8 +298,6 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
     const singleLine = raw.replace(/\s+/g, ' ')
     return singleLine.length > 84 ? `${singleLine.slice(0, 84)}…` : singleLine
   }, [bot])
-
-  const botToneClass = useMemo(() => hashToneClass(bot.id || bot.name), [bot.id, bot.name])
 
   useEffect(() => {
     let cancelled = false
@@ -1062,7 +1050,7 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
     const senderLabel = isUser
       ? msg.senderName || '我'
       : msg.senderName || bot.name
-    const senderTone = hashToneClass(msg.senderId || senderLabel)
+    const isCurrentBotSender = !msg.senderId || msg.senderId === bot.id
     const reasoning = msg.reasoning || msg.metadata?.reasoning
     const toolCalls = msg.toolCalls || msg.metadata?.toolCalls
     const attachments = msg.attachments || msg.metadata?.attachments
@@ -1076,13 +1064,13 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
       >
         <div className="bp2-sd-msg-meta">
           {!isUser && (
-            <span className={`bp2-sd-msg-avatar ${senderTone}`} aria-hidden="true">
-              {(!msg.senderId || msg.senderId === bot.id) && bot.iconUrl ? (
-                <img src={bot.iconUrl} alt={senderLabel} />
-              ) : (
-                avatarChar(senderLabel, msg.senderId)
-              )}
-            </span>
+            <BotAvatar
+              bot={isCurrentBotSender ? bot : undefined}
+              id={msg.senderId || bot.id}
+              name={senderLabel}
+              size={28}
+              className="bp2-sd-msg-avatar"
+            />
           )}
           <span className="bp2-sd-msg-sender">{senderLabel}</span>
           {msg.createdAt && (
@@ -1249,13 +1237,11 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
     return (
       <div className="bp2-sd-msg is-assistant is-streaming">
         <div className="bp2-sd-msg-meta">
-          <span className={`bp2-sd-msg-avatar ${botToneClass}`} aria-hidden="true">
-            {bot.iconUrl ? (
-              <img src={bot.iconUrl} alt={bot.name} />
-            ) : (
-              avatarChar(bot.name, bot.id)
-            )}
-          </span>
+          <BotAvatar
+            bot={bot}
+            size={28}
+            className="bp2-sd-msg-avatar"
+          />
           <span className="bp2-sd-msg-sender">{bot.name}</span>
           <span className="bp2-sd-streaming-tag">
             <Loader2 size={11} className="bp2-spin" />
@@ -1466,13 +1452,11 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
                 列表
               </button>
             )}
-            <span className={`bp2-sd-avatar orca-sd-avatar ${botToneClass}`} aria-hidden="true">
-              {bot.iconUrl ? (
-                <img src={bot.iconUrl} alt={bot.name} />
-              ) : (
-                avatarChar(bot.name, bot.id)
-              )}
-            </span>
+            <BotAvatar
+              bot={bot}
+              size={26}
+              className="orca-sd-avatar"
+            />
             <h2 className="orca-sd-bot-name" title={bot.name}>
               {bot.name}
             </h2>
@@ -1637,13 +1621,11 @@ export const BotSessionView: React.FC<BotSessionViewProps> = ({
         {/* 顶栏 */}
         <header className="bp2-drawer-head bp2-sd-head">
           <div className="bp2-sd-head-main">
-            <span className={`bp2-sd-avatar ${botToneClass}`} aria-hidden="true">
-              {bot.iconUrl ? (
-                <img src={bot.iconUrl} alt={bot.name} />
-              ) : (
-                avatarChar(bot.name, bot.id)
-              )}
-            </span>
+            <BotAvatar
+              bot={bot}
+              size={28}
+              className="bp2-sd-drawer-avatar"
+            />
             <div className="bp2-sd-head-info">
               <div className="bp2-sd-title-row">
                 <h2 className="bp2-drawer-title">{bot.name}</h2>

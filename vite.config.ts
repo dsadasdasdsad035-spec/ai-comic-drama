@@ -1,4 +1,5 @@
 import { defineConfig, type Plugin } from 'vite'
+import fs from 'node:fs'
 import path from 'node:path'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
@@ -26,8 +27,28 @@ function appServerPlugin(): Plugin {
   }
 }
 
+/**
+ * copyPublicDir 为 false 以避免将运行时媒体目录打包进 dist/，
+ * 专家卡通头像属于随包只读前端资产，构建收尾时显式拷贝至 dist/bot-avatars/。
+ */
+function copyBotAvatarsPlugin(): Plugin {
+  return {
+    name: 'copy-bot-avatars-to-dist',
+    apply: 'build',
+    closeBundle() {
+      const root = process.cwd()
+      const srcDir = path.join(root, 'public', 'bot-avatars')
+      const dstDir = path.join(root, 'dist', 'bot-avatars')
+      if (!fs.existsSync(srcDir)) return
+      fs.rmSync(dstDir, { recursive: true, force: true })
+      fs.mkdirSync(dstDir, { recursive: true })
+      fs.cpSync(srcDir, dstDir, { recursive: true, force: true })
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), appServerPlugin()],
+  plugins: [react(), tailwindcss(), appServerPlugin(), copyBotAvatarsPlugin()],
   resolve: {
     alias: { '@': path.resolve(process.cwd(), 'src') },
   },

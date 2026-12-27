@@ -81,6 +81,12 @@ export type BotProfile = CreativeExpert & {
   knowledgeBaseIds?: string[]
   workspaceMode?: BotWorkspaceMode
   toolIds?: string[]
+  /** 预置专家卡通形象 ID（10 套之一） */
+  avatarId?: string
+  /** 兼容别名：部分后端/旧数据可能复用 avatar 字段 */
+  avatar?: string
+  /** 自定义头像地址 */
+  avatarUrl?: string
 }
 
 export interface BotUpsertPayload {
@@ -98,6 +104,9 @@ export interface BotUpsertPayload {
   workspaceMode?: BotWorkspaceMode
   initialMemory?: string
   iconUrl?: string
+  avatarId?: string
+  avatar?: string
+  avatarUrl?: string
   imageDescription?: string
   canDelegateTo?: string[]
 }
@@ -125,6 +134,9 @@ export interface BotGroupMember {
   name: string
   description?: string
   iconUrl?: string
+  avatarId?: string
+  avatar?: string
+  avatarUrl?: string
 }
 
 export interface BotGroup {

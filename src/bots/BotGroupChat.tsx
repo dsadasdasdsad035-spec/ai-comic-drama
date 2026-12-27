@@ -77,6 +77,7 @@ import type {
   GroupToolCallRecord,
 } from './botP1Types'
 import { subscribeBotEventFrames, useBotTaskStore } from './botTaskApi'
+import { BotAvatar } from './BotAvatar'
 import { BotMessageRichContent, type PreviewImagePayload } from './BotMessageRichContent'
 import { BotModelSelect } from './BotModelSelect'
 import { BotSessionView } from './BotSessionDrawer'
@@ -170,11 +171,6 @@ function formatRelativeTime(iso?: string): string {
   if (diffDay < 30) return `${diffDay}d`
   const d = new Date(ms)
   return `${d.getMonth() + 1}/${d.getDate()}`
-}
-
-function avatarChar(name?: string, id?: string): string {
-  const s = String(name || id || '?').trim()
-  return s ? s.slice(0, 1).toUpperCase() : '?'
 }
 
 function isFailedBotMessage(msg: BotGroupMessage): boolean {
@@ -439,12 +435,23 @@ export default function BotGroupChat({
             toolIds: [],
             source: 'custom',
             iconUrl: m.iconUrl,
+            avatarId: m.avatarId,
+            avatar: m.avatar,
+            avatarUrl: m.avatarUrl,
           })
         }
       }
     }
     return Array.from(map.values())
   }, [experts, groups])
+
+  const botById = useMemo(() => {
+    const map = new Map<string, BotProfile>()
+    for (const b of allBots) {
+      map.set(b.id, b)
+    }
+    return map
+  }, [allBots])
 
   const activeBotProfile = useMemo<BotProfile | null>(() => {
     if (activeConversation?.kind !== 'bot') return null
@@ -2156,9 +2163,7 @@ export default function BotGroupChat({
                             disabled={startingDmBotId === b.id}
                             onClick={() => void handleStartNewBotDm(b.id)}
                           >
-                            <span className="orca-new-menu-bot-avatar" aria-hidden="true">
-                              {avatarChar(b.name, b.id)}
-                            </span>
+                            <BotAvatar bot={b} size={22} className="orca-new-menu-bot-avatar" />
                             <span className="orca-new-menu-bot-name">{b.name}</span>
                             {startingDmBotId === b.id && (
                               <Loader2 size={12} className="bp2-spin" />
@@ -2330,15 +2335,12 @@ export default function BotGroupChat({
                           }
                         }}
                       >
-                        <div className="orca-conv-avatar-wrap">
-                          <span className="orca-conv-bot-avatar">
-                            {avatarChar(b.name, b.id)}
-                          </span>
-                          <span
-                            className={`orca-conv-status-dot is-${activity.kind}`}
-                            aria-hidden="true"
-                          />
-                        </div>
+                        <BotAvatar
+                          bot={b}
+                          size={28}
+                          status={activity.kind}
+                          className="orca-conv-avatar-wrap"
+                        />
                         <div className="orca-conv-info">
                           <div className="orca-conv-top">
                             <span className="orca-conv-name">{b.name}</span>
@@ -2829,9 +2831,17 @@ export default function BotGroupChat({
                         isFailed ? ' is-failed' : ''
                       }${isJumpHighlighted ? ' is-jump-highlight' : ''}`}
                     >
-                      <div className="bot-gc-msg-avatar" aria-hidden="true">
-                        {avatarChar(msg.senderName, msg.senderId)}
-                      </div>
+                      {isOwner ? (
+                        <div className="bot-gc-msg-avatar" aria-hidden="true" />
+                      ) : (
+                        <BotAvatar
+                          bot={botById.get(msg.senderId)}
+                          id={msg.senderId}
+                          name={msg.senderName}
+                          size={28}
+                          className="bot-gc-msg-avatar"
+                        />
+                      )}
                       <div className="bot-gc-msg-body">
                         <div className="bot-gc-msg-head">
                           <span className="bot-gc-msg-name">{msg.senderName}</span>
@@ -3013,9 +3023,13 @@ export default function BotGroupChat({
                     }`}
                     aria-live="polite"
                   >
-                    <div className="bot-gc-msg-avatar" aria-hidden="true">
-                      {avatarChar(d.botName, d.botId)}
-                    </div>
+                    <BotAvatar
+                      bot={botById.get(d.botId)}
+                      id={d.botId}
+                      name={d.botName}
+                      size={28}
+                      className="bot-gc-msg-avatar"
+                    />
                     <div className="bot-gc-msg-body">
                       <div className="bot-gc-msg-head">
                         <span className="bot-gc-msg-name">{d.botName}</span>
@@ -3085,7 +3099,13 @@ export default function BotGroupChat({
                     insertMention(m)
                   }}
                 >
-                  <span className="bot-gc-member-avatar">{avatarChar(m.name, m.id)}</span>
+                  <BotAvatar
+                    bot={botById.get(m.id) || m}
+                    id={m.id}
+                    name={m.name}
+                    size={22}
+                    className="bot-mention-avatar"
+                  />
                   <span className="bot-mention-info">
                     <span className="bot-mention-name">{m.name}</span>
                     {m.description && <span className="bot-mention-desc">{m.description}</span>}
@@ -3363,15 +3383,14 @@ export default function BotGroupChat({
                     }
                   }}
                 >
-                  <div className="orca-member-avatar-wrap">
-                    <span className="bot-gc-member-avatar orca-member-avatar">
-                      {avatarChar(m.name, m.id)}
-                    </span>
-                    <span
-                      className={`orca-member-status-dot is-${activity.kind}`}
-                      aria-hidden="true"
-                    />
-                  </div>
+                  <BotAvatar
+                    bot={botById.get(m.id) || m}
+                    id={m.id}
+                    name={m.name}
+                    size={28}
+                    status={activity.kind}
+                    className="orca-member-avatar-wrap"
+                  />
                   <div className="bot-gc-member-info orca-member-info">
                     <div className="bot-gc-member-top orca-member-top">
                       <span className="bot-gc-member-name orca-member-name">{m.name}</span>
@@ -3557,7 +3576,11 @@ export default function BotGroupChat({
                           checked={checked}
                           onChange={() => toggleModalMember(ex.id)}
                         />
-                        <span className="bot-gc-member-avatar">{avatarChar(ex.name, ex.id)}</span>
+                        <BotAvatar
+                          bot={ex as BotProfile}
+                          size={26}
+                          className="bot-member-check-avatar"
+                        />
                         <span className="bot-member-check-info">
                           <span className="bot-member-check-name">{ex.name}</span>
                           <span className="bot-member-check-desc">{ex.description || ex.id}</span>
