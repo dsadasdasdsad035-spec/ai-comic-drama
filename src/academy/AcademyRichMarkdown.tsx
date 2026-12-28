@@ -102,27 +102,50 @@ export const AcademyLightbox: React.FC<AcademyLightboxProps> = ({ image, onClose
   }, [onClose])
 
   const hasCaption = Boolean(image.caption && image.caption !== image.title)
+  const trimmedUrl = image.url.trim()
+  const downloadFilename = buildMediaDownloadFilename(
+    trimmedUrl,
+    image.title || image.caption,
+    'image',
+  )
 
   return (
     <div
       className="ac-lightbox-backdrop"
+      data-academy-md-lightbox
       role="dialog"
       aria-modal="true"
       aria-label={image.title ? `图片放大预览：${image.title}` : '图片放大预览'}
       onClick={onClose}
     >
-      <button
-        type="button"
-        className="ac-lightbox-close"
-        onClick={(e) => {
-          e.stopPropagation()
-          onClose()
-        }}
-        aria-label="关闭大图预览"
-        title="关闭预览 (Esc)"
-      >
-        <X size={18} aria-hidden />
-      </button>
+      <div className="ac-lightbox-topbar" onClick={(e) => e.stopPropagation()}>
+        {trimmedUrl && (
+          <a
+            href={trimmedUrl}
+            download={downloadFilename}
+            className="ac-lightbox-action-btn"
+            data-academy-md-lightbox-download
+            onClick={(e) => handleMediaDownloadClick(e, trimmedUrl, downloadFilename)}
+            aria-label={image.title ? `下载原图：${image.title}` : `下载原图：${downloadFilename}`}
+            title={`下载原图（${downloadFilename}）`}
+          >
+            <Download size={15} aria-hidden />
+            <span>下载原图</span>
+          </a>
+        )}
+        <button
+          type="button"
+          className="ac-lightbox-close"
+          onClick={(e) => {
+            e.stopPropagation()
+            onClose()
+          }}
+          aria-label="关闭大图预览"
+          title="关闭预览 (Esc)"
+        >
+          <X size={18} aria-hidden />
+        </button>
+      </div>
 
       <div className="ac-lightbox-wrap" onClick={(e) => e.stopPropagation()}>
         {loadFailed ? (
@@ -160,6 +183,154 @@ function extractFilenameFromUrl(url: string): string {
   } catch {
     return ''
   }
+}
+
+const DEFAULT_MEDIA_EXT: Record<AcademyMediaType, string> = {
+  image: 'png',
+  video: 'mp4',
+  audio: 'mp3',
+}
+
+const DEFAULT_MEDIA_BASENAME: Record<AcademyMediaType, string> = {
+  image: 'academy-image',
+  video: 'academy-video',
+  audio: 'academy-audio',
+}
+
+const DATA_URI_MIME_EXT: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/avif': 'avif',
+  'image/svg+xml': 'svg',
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+  'video/quicktime': 'mov',
+  'audio/mpeg': 'mp3',
+  'audio/mp3': 'mp3',
+  'audio/wav': 'wav',
+  'audio/x-wav': 'wav',
+  'audio/ogg': 'ogg',
+  'audio/mp4': 'm4a',
+  'audio/aac': 'aac',
+  'audio/flac': 'flac',
+  'audio/webm': 'webm',
+}
+
+function sanitizeDownloadFilename(raw: string): string {
+  return raw
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^\.+/, '')
+    .trim()
+    .slice(0, 96)
+    .trim()
+}
+
+function extractExtFromDataUri(url: string): string {
+  const m = url.trim().match(/^data:([^;,]+)/i)
+  if (!m) return ''
+  const mime = m[1].toLowerCase()
+  if (DATA_URI_MIME_EXT[mime]) return DATA_URI_MIME_EXT[mime]
+  const subtype = mime.split('/')[1] || ''
+  const cleanSubtype = subtype.replace(/\+.*$/, '').replace(/[^a-z0-9]/g, '')
+  return cleanSubtype && cleanSubtype.length <= 6 ? cleanSubtype : ''
+}
+
+function buildMediaDownloadFilename(
+  url: string,
+  label: string | undefined,
+  kind: AcademyMediaType,
+): string {
+  const trimmedUrl = url.trim()
+  const isSpecialScheme = /^(data|blob):/i.test(trimmedUrl)
+  const defaultExt = DEFAULT_MEDIA_EXT[kind]
+
+  if (!isSpecialScheme) {
+    const fromUrl = sanitizeDownloadFilename(extractFilenameFromUrl(trimmedUrl))
+    if (fromUrl && /\.[a-zA-Z0-9]{1,8}$/.test(fromUrl)) {
+      return fromUrl
+    }
+  }
+
+  const ext = isSpecialScheme
+    ? extractExtFromDataUri(trimmedUrl) || defaultExt
+    : trimmedUrl.split('#')[0].split('?')[0].match(/\.([a-zA-Z0-9]{1,8})$/)?.[1]?.toLowerCase() ||
+      defaultExt
+
+  const sanitizedLabel = sanitizeDownloadFilename(label || '')
+  if (sanitizedLabel) {
+    if (/\.[a-zA-Z0-9]{1,8}$/.test(sanitizedLabel)) return sanitizedLabel
+    return `${sanitizedLabel}.${ext}`
+  }
+
+  if (!isSpecialScheme) {
+    const fromUrl = sanitizeDownloadFilename(extractFilenameFromUrl(trimmedUrl))
+    if (fromUrl) return `${fromUrl}.${ext}`
+  }
+
+  return `${DEFAULT_MEDIA_BASENAME[kind]}.${ext}`
+}
+
+function isCrossOriginHttpUrl(url: string): boolean {
+  const trimmed = url.trim()
+  if (!/^https?:\/\//i.test(trimmed)) return false
+  if (typeof window === 'undefined' || !window.location?.origin) return false
+  try {
+    return new URL(trimmed, window.location.href).origin !== window.location.origin
+  } catch {
+    return false
+  }
+}
+
+async function downloadCrossOriginMedia(url: string, filename: string): Promise<void> {
+  try {
+    const res = await fetch(url, { mode: 'cors', credentials: 'omit' })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const blob = await res.blob()
+    const objectUrl = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = objectUrl
+    link.download = filename
+    link.style.display = 'none'
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000)
+  } catch {
+    // 跨域资源未开放 CORS 时退回新标签页/系统浏览器打开，避免当前学院页面跳转丢失
+    window.open(url, '_blank', 'noopener,noreferrer')
+  }
+}
+
+/**
+ * 统一媒体下载点击处理：
+ * - 始终 stopPropagation，避免误触图片放大预览或灯箱关闭；
+ * - 同源、data: 与 blob: 链接不阻止默认行为，直接走原生 `<a href download>`，
+ *   兼容 Chrome / Safari / Electron 桌面端一键下载（避免 target="_blank" 被 Electron 外链拦截）；
+ * - 跨域 http(s) 链接通过 CORS Blob 触发浏览器下载，失败时退回新标签页打开。
+ */
+function handleMediaDownloadClick(
+  e: React.MouseEvent<HTMLAnchorElement>,
+  url: string,
+  filename: string,
+): void {
+  e.stopPropagation()
+  const trimmed = url.trim()
+  if (!trimmed) {
+    e.preventDefault()
+    return
+  }
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+    return
+  }
+  if (!isCrossOriginHttpUrl(trimmed)) {
+    return
+  }
+  e.preventDefault()
+  void downloadCrossOriginMedia(trimmed, filename)
 }
 
 function extractFileExt(name: string, url: string): string {
@@ -311,8 +482,9 @@ const MarkdownImageBlock: React.FC<MarkdownImageBlockProps> = ({
   }, [src])
 
   const caption = alt?.trim() || ''
+  const trimmedSrc = src.trim()
 
-  if (loadFailed || !src.trim()) {
+  if (loadFailed || !trimmedSrc) {
     return (
       <div className="ac-md-embed-card">
         <MediaErrorFallback kind="image" url={src || '空图片地址'} />
@@ -320,34 +492,55 @@ const MarkdownImageBlock: React.FC<MarkdownImageBlockProps> = ({
     )
   }
 
+  const downloadFilename = buildMediaDownloadFilename(trimmedSrc, caption, 'image')
+  const fallbackTitle = /^(data|blob):/i.test(trimmedSrc)
+    ? '课程图片'
+    : extractFilenameFromUrl(trimmedSrc) || '课程图片'
+
   return (
-    <figure className="ac-md-img-figure">
-      <button
-        type="button"
-        className="ac-md-img-btn"
-        onClick={() =>
-          onZoomImage?.({
-            url: src,
-            title: caption || extractFilenameFromUrl(src) || '课程图片',
-          })
-        }
-        aria-label={caption ? `点击放大查看：${caption}` : '点击放大查看图片'}
-        title="点击全屏预览图片"
-      >
-        <img
-          src={src}
-          alt={caption || '课程配图'}
-          loading={loading}
-          decoding="async"
-          onError={() => setLoadFailed(true)}
-        />
-        <span className="ac-media-zoom-overlay" aria-hidden="true">
-          <span className="ac-media-zoom-hint">
-            <ZoomIn size={13} aria-hidden />
-            <span>全屏预览</span>
+    <figure className="ac-md-img-figure" data-academy-md-image>
+      <div className="ac-md-img-stage">
+        <button
+          type="button"
+          className="ac-md-img-btn"
+          onClick={() =>
+            onZoomImage?.({
+              url: trimmedSrc,
+              title: caption || fallbackTitle,
+            })
+          }
+          aria-label={caption ? `点击放大查看：${caption}` : '点击放大查看图片'}
+          title="点击全屏预览图片"
+        >
+          <img
+            src={trimmedSrc}
+            alt={caption || '课程配图'}
+            loading={loading}
+            decoding="async"
+            onError={() => setLoadFailed(true)}
+          />
+          <span className="ac-media-zoom-overlay" aria-hidden="true">
+            <span className="ac-media-zoom-hint">
+              <ZoomIn size={13} aria-hidden />
+              <span>全屏预览</span>
+            </span>
           </span>
-        </span>
-      </button>
+        </button>
+        <div className="ac-md-img-toolbar" onClick={(e) => e.stopPropagation()}>
+          <a
+            href={trimmedSrc}
+            download={downloadFilename}
+            className="ac-md-img-dl-btn"
+            data-academy-md-image-download
+            onClick={(e) => handleMediaDownloadClick(e, trimmedSrc, downloadFilename)}
+            aria-label={caption ? `下载原图：${caption}` : `下载原图：${downloadFilename}`}
+            title={`下载原图（${downloadFilename}）`}
+          >
+            <Download size={13} aria-hidden />
+            <span>下载原图</span>
+          </a>
+        </div>
+      </div>
       {caption && <figcaption className="ac-md-img-caption">{caption}</figcaption>}
     </figure>
   )
@@ -366,15 +559,30 @@ const MarkdownAudioCard: React.FC<MarkdownAudioCardProps> = ({ title, url }) => 
   }, [url])
 
   const displayTitle = title || extractFilenameFromUrl(url) || '音频素材'
+  const downloadFilename = buildMediaDownloadFilename(url, title, 'audio')
 
   return (
     <div className="ac-md-audio-card" data-academy-md-audio>
       <div className="ac-md-media-head">
-        <span className="ac-md-media-title">
+        <span className="ac-md-media-title" title={displayTitle}>
           <Music size={14} aria-hidden className="ac-icon-accent" />
           <span>{displayTitle}</span>
         </span>
-        <span className="ac-pill ac-mono">AUDIO</span>
+        <div className="ac-md-media-head-actions">
+          <span className="ac-pill ac-mono">AUDIO</span>
+          <a
+            href={url}
+            download={downloadFilename}
+            className="ac-btn ac-btn-xs ac-md-media-dl"
+            data-academy-md-audio-download
+            onClick={(e) => handleMediaDownloadClick(e, url, downloadFilename)}
+            aria-label={`下载音频：${displayTitle}`}
+            title={`下载音频（${downloadFilename}）`}
+          >
+            <Download size={12} aria-hidden />
+            <span>下载音频</span>
+          </a>
+        </div>
       </div>
       {loadFailed ? (
         <MediaErrorFallback kind="audio" url={url} compact />
@@ -404,15 +612,30 @@ const MarkdownVideoCard: React.FC<MarkdownVideoCardProps> = ({ title, url }) => 
   }, [url])
 
   const displayTitle = title || extractFilenameFromUrl(url) || '视频素材'
+  const downloadFilename = buildMediaDownloadFilename(url, title, 'video')
 
   return (
     <div className="ac-md-video-card" data-academy-md-video>
       <div className="ac-md-media-head">
-        <span className="ac-md-media-title">
+        <span className="ac-md-media-title" title={displayTitle}>
           <Film size={14} aria-hidden className="ac-icon-accent" />
           <span>{displayTitle}</span>
         </span>
-        <span className="ac-pill ac-mono">VIDEO</span>
+        <div className="ac-md-media-head-actions">
+          <span className="ac-pill ac-mono">VIDEO</span>
+          <a
+            href={url}
+            download={downloadFilename}
+            className="ac-btn ac-btn-xs ac-md-media-dl"
+            data-academy-md-video-download
+            onClick={(e) => handleMediaDownloadClick(e, url, downloadFilename)}
+            aria-label={`下载视频：${displayTitle}`}
+            title={`下载视频（${downloadFilename}）`}
+          >
+            <Download size={12} aria-hidden />
+            <span>下载视频</span>
+          </a>
+        </div>
       </div>
       {loadFailed ? (
         <MediaErrorFallback kind="video" url={url} />

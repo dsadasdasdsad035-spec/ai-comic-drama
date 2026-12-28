@@ -1630,6 +1630,12 @@
   border-color: var(--line-2);
 }
 
+.ac-md-img-stage {
+  position: relative;
+  width: 100%;
+  background: var(--media-bg);
+}
+
 .ac-md-img-btn {
   display: block;
   width: 100%;
@@ -1670,6 +1676,65 @@
   transform: translateY(0);
 }
 
+.ac-md-img-toolbar {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  opacity: 0.88;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+
+.ac-md-img-stage:hover .ac-md-img-toolbar,
+.ac-md-img-stage:focus-within .ac-md-img-toolbar {
+  opacity: 1;
+}
+
+.ac-markdown a.ac-md-img-dl-btn,
+.ac-md-img-dl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line-2);
+  background: var(--toast-bg);
+  color: var(--toast-ink);
+  box-shadow: var(--shadow-md);
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease),
+    transform var(--dur-fast) var(--ease);
+}
+
+.ac-markdown a.ac-md-img-dl-btn:hover,
+.ac-md-img-dl-btn:hover {
+  background: var(--panel-2);
+  border-color: var(--accent);
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.ac-markdown a.ac-md-img-dl-btn:focus-visible,
+.ac-md-img-dl-btn:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
 .ac-md-img-caption {
   padding: 8px 12px;
   font-size: var(--fs-xs);
@@ -1703,6 +1768,7 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  flex: 1 1 auto;
   min-width: 0;
   font-size: var(--fs-sm);
   font-weight: 600;
@@ -1713,6 +1779,27 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ac-md-media-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ac-markdown a.ac-md-media-dl,
+.ac-md-media-dl {
+  flex-shrink: 0;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.ac-markdown a.ac-md-media-dl:hover,
+.ac-md-media-dl:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  text-decoration: none;
 }
 
 .ac-md-audio-player {
@@ -3146,7 +3233,7 @@
   gap: 8px;
 }
 
-/* 图片放大灯箱（全屏遮罩 + 右上角关闭 + 底部说明） */
+/* 图片放大灯箱（全屏遮罩 + 顶部操作栏（下载原图 / 关闭）+ 底部说明） */
 .ac-lightbox-backdrop {
   position: fixed;
   inset: 0;
@@ -3156,14 +3243,59 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 28px 20px;
+  padding: 68px 20px 28px;
 }
 
-.ac-lightbox-close {
+.ac-lightbox-topbar {
   position: fixed;
   top: 18px;
   right: 20px;
   z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ac-lightbox-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line-2);
+  background: var(--toast-bg);
+  color: var(--toast-ink);
+  box-shadow: var(--shadow-md);
+  font-family: var(--font-sans);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease),
+    transform var(--dur-fast) var(--ease);
+}
+
+.ac-lightbox-action-btn:hover {
+  background: var(--panel-2);
+  border-color: var(--accent);
+  color: var(--accent);
+  transform: scale(1.02);
+}
+
+.ac-lightbox-action-btn:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+.ac-lightbox-close {
   width: 38px;
   height: 38px;
   padding: 0;
@@ -3204,7 +3336,7 @@
 
 .ac-lightbox-img {
   max-width: 92vw;
-  max-height: 82vh;
+  max-height: 78vh;
   width: auto;
   height: auto;
   border-radius: var(--r-lg);
@@ -3400,12 +3532,15 @@
   .ac-media-zoom-hint,
   .ac-md-img-figure,
   .ac-md-img-btn img,
+  .ac-md-img-toolbar,
+  .ac-md-img-dl-btn,
   .ac-md-file-card,
   .ac-md-code-block,
   .ac-copy-btn,
   .ac-section-link-btn,
   .ac-ref-thumb img,
   .ac-ref-thumb-zoom,
+  .ac-lightbox-action-btn,
   .ac-lightbox-close,
   .ac-md-section,
   .ac-md-section::before,
