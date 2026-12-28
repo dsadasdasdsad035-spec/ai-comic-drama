@@ -12,10 +12,13 @@ const check = (name, cond) => {
   if (!cond) bad++
 }
 
+process.env.SB_IGNORE_DOTENV = '1'
 const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sb-bill-')), 'billing.sqlite')
 process.env.BILLING_DB_PATH = file
 openBillingDbFile(file)
 process.env.APIMART_API_KEY = 'k'
+delete process.env.ARK_API_KEY
+delete process.env.VOLC_ARK_API_KEY
 
 check('默认强制常开', isBillingEnabled() === true && getBillingSettings().billing_enabled === true)
 patchBillingSettings({ billing_enabled: false })
@@ -28,6 +31,6 @@ const dByok = billingDecision({ kind: 'apimart', apiKey: 'user-own-key' }, { hea
 check('BYOK 自填 apiKey 跳过计费', dByok.skipBilling === true && dByok.reason === 'byok')
 
 const dOther = billingDecision({ kind: 'ark', apiKey: '' }, { headers: {} })
-check('非 APIMart 渠道跳过计费', dOther.skipBilling === true && dOther.reason === 'not-apimart')
+check('无托管凭据渠道跳过计费', dOther.skipBilling === true && dOther.reason === 'no-platform-credential')
 
 process.exit(bad ? 1 : 0)

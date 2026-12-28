@@ -52,13 +52,18 @@ export function resolveUsageProviderKind(meta, model = '') {
 
 export function getWalletSummary(userId) {
   const w = walletRow(userId)
-  const available = Math.max(0, Number(w.balance_micro) - Number(w.hold_micro))
+  const balanceMicro = Number(w.balance_micro)
+  const holdMicro = Number(w.hold_micro)
+  const available = Math.max(0, balanceMicro - holdMicro)
+  const arrearsMicro = Math.max(0, -balanceMicro)
   return {
-    balance_micro: Number(w.balance_micro),
-    hold_micro: Number(w.hold_micro),
+    balance_micro: balanceMicro,
+    hold_micro: holdMicro,
     available_micro: available,
-    credits: creditsFromMicro(w.balance_micro),
+    arrears_micro: arrearsMicro,
+    credits: creditsFromMicro(balanceMicro),
     available_credits: creditsFromMicro(available),
+    arrears_credits: creditsFromMicro(arrearsMicro),
   }
 }
 
@@ -176,7 +181,7 @@ export function holdCredits(userId, credits) {
          SET hold_micro = hold_micro + ?,
              hold_since_ms = CASE WHEN hold_micro > 0 AND hold_since_ms IS NOT NULL THEN hold_since_ms ELSE ? END,
              updated_at = datetime('now')
-         WHERE user_id = ? AND (balance_micro - hold_micro) >= ?`,
+         WHERE user_id = ? AND balance_micro >= 0 AND (balance_micro - hold_micro) >= ?`,
       )
       .run(micro, nowMs, userId, micro)
     if (!info.changes) throw new Error('user_insufficient_credits')
@@ -270,7 +275,15 @@ export function settleFromHold(userId, holdCreditsVal, actualCredits, usageMeta 
     const w = walletRow(userId)
     const newHold = Math.max(0, Number(w.hold_micro) - holdMicro)
     const newBalance = Number(w.balance_micro) - finalTotalMicro
-    if (newBalance < 0 || newHold > newBalance) throw new Error('user_insufficient_credits')
+    const allowOverdraft = usageMeta?.allowOverdraft !== false
+    if (!allowOverdraft && (newBalance < 0 || newHold > newBalance)) {
+      throw new Error('user_insufficient_credits')
+    }
+    const arrearsMicro = Math.max(0, -newBalance)
+    const finalMeta =
+      arrearsMicro > 0
+        ? { ...usageMeta, overdraft: true, arrears_micro: arrearsMicro }
+        : usageMeta
     d.prepare(
       "UPDATE wallets SET balance_micro = ?, hold_micro = ?, hold_since_ms = ?, updated_at = datetime('now') WHERE user_id = ?",
     ).run(newBalance, newHold, newHold > 0 ? (w.hold_since_ms ?? null) : null, userId)
@@ -286,7 +299,7 @@ export function settleFromHold(userId, holdCreditsVal, actualCredits, usageMeta 
         -finalTotalMicro,
         newBalance,
         traceId,
-        JSON.stringify(usageMeta),
+        JSON.stringify(finalMeta),
         upstreamCostMicro,
         platformMarkupMicro,
         finalTotalMicro,
@@ -311,7 +324,7 @@ export function settleFromHold(userId, holdCreditsVal, actualCredits, usageMeta 
         clientType,
         projectId,
         traceId,
-        JSON.stringify(usageMeta),
+        JSON.stringify(finalMeta),
       )
     }
 
@@ -321,8 +334,89 @@ export function settleFromHold(userId, holdCreditsVal, actualCredits, usageMeta 
       upstream_cost_micro: upstreamCostMicro,
       platform_markup_micro: platformMarkupMicro,
       total_charge_micro: finalTotalMicro,
+      ...(arrearsMicro > 0 ? { overdraft: true, arrears_micro: arrearsMicro } : {}),
     }
   })
+}
+
+/** 登记异步计费任务（如视频生成拿到 upstream taskId 后落库，供 recover 补扣与防跨用户领片） */
+export function recordAsyncBillingJob({
+  upstreamTaskId,
+  localJobId = '',
+  userId,
+  providerKind = '*',
+  model = '',
+  seconds = 5,
+  res = '480p',
+  holdCreditsVal = 0,
+  status = 'held',
+  traceId = '',
+  clientType = 'web',
+  projectId = '',
+}) {
+  const tid = String(upstreamTaskId || '').trim()
+  if (!tid || !userId) return null
+  const d = getBillingDb()
+  const holdMicro = Math.max(0, microFromCredits(holdCreditsVal))
+  d.prepare(
+    `INSERT INTO async_billing_jobs
+     (upstream_task_id, local_job_id, user_id, provider_kind, model, seconds, res, hold_micro, status, trace_id, client_type, project_id, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+     ON CONFLICT(upstream_task_id) DO UPDATE SET
+       local_job_id = CASE WHEN excluded.local_job_id != '' THEN excluded.local_job_id ELSE async_billing_jobs.local_job_id END,
+       status = excluded.status,
+       updated_at = datetime('now')`,
+  ).run(
+    tid,
+    String(localJobId || ''),
+    Number(userId),
+    String(providerKind || '*'),
+    String(model || ''),
+    Number(seconds) || 5,
+    String(res || '480p'),
+    holdMicro,
+    status === 'settled' || status === 'released' ? status : 'held',
+    String(traceId || ''),
+    normalizeClientType(clientType),
+    String(projectId || ''),
+  )
+  return getAsyncBillingJob(tid)
+}
+
+export function getAsyncBillingJob(upstreamTaskId) {
+  const tid = String(upstreamTaskId || '').trim()
+  if (!tid) return null
+  const row = getBillingDb()
+    .prepare('SELECT * FROM async_billing_jobs WHERE upstream_task_id = ?')
+    .get(tid)
+  if (!row) return null
+  return {
+    upstream_task_id: String(row.upstream_task_id),
+    local_job_id: String(row.local_job_id || ''),
+    user_id: Number(row.user_id),
+    provider_kind: String(row.provider_kind || '*'),
+    model: String(row.model || ''),
+    seconds: Number(row.seconds) || 5,
+    res: String(row.res || '480p'),
+    hold_micro: Number(row.hold_micro || 0),
+    hold_credits: creditsFromMicro(row.hold_micro || 0),
+    status: String(row.status || 'held'),
+    trace_id: String(row.trace_id || ''),
+    client_type: String(row.client_type || 'web'),
+    project_id: String(row.project_id || ''),
+    created_at: String(row.created_at || ''),
+    updated_at: String(row.updated_at || ''),
+  }
+}
+
+export function markAsyncBillingJobStatus(upstreamTaskId, status) {
+  const tid = String(upstreamTaskId || '').trim()
+  if (!tid) return false
+  if (!['held', 'settled', 'released'].includes(status)) return false
+  const info = getBillingDb()
+    .prepare("UPDATE async_billing_jobs SET status = ?, updated_at = datetime('now') WHERE upstream_task_id = ?")
+    .run(status, tid)
+  return Number(info?.changes || 0) > 0
 }
 
 export function listLedger(userId, limit = 50, offset = 0, opts = {}) {

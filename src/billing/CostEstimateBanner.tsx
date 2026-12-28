@@ -32,7 +32,7 @@ export const CostEstimateBanner: React.FC<CostEstimateBannerProps> = ({
   availableBalance,
   label = '预计消耗约',
   compact = false,
-  currencySymbol = '¥',
+  currencySymbol = '积分',
   onRecharge,
   className = '',
 }) => {

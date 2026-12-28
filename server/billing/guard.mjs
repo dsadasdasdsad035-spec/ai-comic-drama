@@ -3,11 +3,22 @@ import {
   sessionFromToken,
   parseSessionCookie,
   parseBearer,
+  resolveUserRole,
 } from './auth.mjs'
-import { holdCredits, releaseHold, settleFromHold } from './wallet.mjs'
+import {
+  holdCredits,
+  releaseHold,
+  settleFromHold,
+  getWalletSummary,
+  recordAsyncBillingJob,
+  getAsyncBillingJob,
+  markAsyncBillingJobStatus,
+} from './wallet.mjs'
 import {
   estimateTextBreakdown,
   settleTextBreakdown,
+  estimateVisionBreakdown,
+  settleVisionBreakdown,
   estimateImageBreakdown,
   estimateVideoBreakdown,
   estimateAudioBreakdown,
@@ -19,74 +30,39 @@ import {
   seedPriceCatalogIfEmpty,
   normalizeProviderKind,
 } from './price-catalog.mjs'
+import {
+  PROVIDER_MANAGED_ENV_KEYS,
+  isLocalFreeProvider,
+  effectiveProviderKind,
+  resolveProviderCredential,
+} from './credentials.mjs'
 
-const LOCAL_FREE_PROVIDER_KINDS = new Set([
-  'local',
-  'macos-say',
-  'say',
-  'edge-tts',
-  'ollama',
-  'lmstudio',
-  'free',
-  'none',
-])
-
-export const PROVIDER_MANAGED_ENV_KEYS = {
-  apimart: ['APIB_API_KEY', 'APIMART_API_KEY'],
-  ark: ['ARK_API_KEY', 'VOLC_ARK_API_KEY'],
-  'ark-plan': ['ARK_AGENT_PLAN_API_KEY', 'ARK_PLAN_API_KEY', 'ARK_API_KEY', 'VOLC_ARK_API_KEY', 'VOLC_API_KEY'],
-  openai: ['OPENAI_API_KEY'],
-  minimax: ['MINIMAX_API_KEY'],
-  elevenlabs: ['ELEVENLABS_API_KEY'],
-  'volc-tts': [
-    'VOLC_TTS_TOKEN',
-    'VOLC_TTS_ACCESS_TOKEN',
-    'VOLC_TTS_API_KEY',
-    'ARK_AGENT_PLAN_API_KEY',
-    'ARK_PLAN_API_KEY',
-    'VOLC_API_KEY',
-  ],
-  deepseek: ['DEEPSEEK_API_KEY'],
-  anthropic: ['ANTHROPIC_API_KEY'],
-  gemini: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
-  google: ['GOOGLE_API_KEY', 'GEMINI_API_KEY'],
-  qwen: ['DASHSCOPE_API_KEY', 'QWEN_API_KEY'],
-  dashscope: ['DASHSCOPE_API_KEY'],
-  kling: ['KLING_API_KEY'],
-  vidu: ['VIDU_API_KEY'],
-  runway: ['RUNWAY_API_KEY'],
-  suno: ['SUNO_API_KEY'],
-}
-
-function isLocalFreeProvider(provider) {
-  if (!provider || typeof provider !== 'object') return false
-  if (provider.local === true || provider.isFree === true || provider.free === true) return true
-  const kind = normalizeProviderKind(provider.kind, '')
-  return Boolean(kind && LOCAL_FREE_PROVIDER_KINDS.has(kind))
+export {
+  PROVIDER_MANAGED_ENV_KEYS,
+  recordAsyncBillingJob,
+  getAsyncBillingJob,
+  markAsyncBillingJobStatus,
 }
 
 /**
- * 通用平台托管渠道判断：
- * 只要 provider.apiKey 留空（非 BYOK）、非本地免费工具，且服务端环境变量配置了对应渠道托管凭据，
- * 即视为平台托管渠道，进入统一计费守卫。
+ * 通用平台托管渠道判断（单一凭据口径）：
+ * 只要 provider.apiKey 留空（非 BYOK）、非本地免费工具，且统一凭据解析器
+ * （~/.canghe-skills/.env / ./.canghe-skills/.env / ./.env / process.env / 旧 settings.apiKey）
+ * 能解析出平台托管 Key，即进入统一计费守卫。
  */
 export function isPlatformManagedProvider(provider) {
   if (!provider || typeof provider !== 'object') return false
   if (isLocalFreeProvider(provider)) return false
-  const own = String(provider.apiKey || '').trim()
-  if (own) return false
-  const kind = normalizeProviderKind(provider.kind, '')
-  if (!kind) return false
-  const envNames = PROVIDER_MANAGED_ENV_KEYS[kind]
-  if (!Array.isArray(envNames) || envNames.length === 0) return false
-  return envNames.some((name) => Boolean(String(process.env[name] || '').trim()))
+  const cred = resolveProviderCredential(provider)
+  return cred.source !== 'byok' && cred.source !== 'none'
 }
 
 export function isPlatformApimartKey(provider) {
-  const own = String(provider?.apiKey || '').trim()
+  if (!provider || typeof provider !== 'object') return false
+  const own = String(provider.apiKey || '').trim()
   if (own) return false
-  const env = String(process.env.APIB_API_KEY || process.env.APIMART_API_KEY || '').trim()
-  return Boolean(env)
+  const cred = resolveProviderCredential({ ...provider, kind: 'apimart' })
+  return cred.source !== 'byok' && cred.source !== 'none'
 }
 
 export function sessionFromRequest(req) {
@@ -101,12 +77,19 @@ export function sessionFromRequest(req) {
 }
 
 function clientTypeFromReq(req) {
-  const raw = String(req?.headers?.['x-client-type'] || req?.headers?.['x-sb-client'] || '').trim().toLowerCase()
+  const raw = String(
+    req?.headers?.['x-client-type'] ||
+      req?.headers?.['x-sb-client-type'] ||
+      req?.headers?.['x-sb-client'] ||
+      '',
+  )
+    .trim()
+    .toLowerCase()
   return raw === 'desktop' ? 'desktop' : 'web'
 }
 
 function projectIdFromReq(req, body) {
-  return String(body?.projectId || body?.project_id || req?.headers?.['x-project-id'] || '').trim()
+  return String(body?.projectId || body?.project_id || body?.project || req?.headers?.['x-project-id'] || '').trim()
 }
 
 export function billingDecision(provider, req) {
@@ -125,7 +108,7 @@ export function billingDecision(provider, req) {
   if (!isPlatformManagedProvider(provider)) {
     return { skipBilling: true, reason: 'no-platform-credential' }
   }
-  const providerKind = normalizeProviderKind(provider?.kind, '*')
+  const providerKind = normalizeProviderKind(effectiveProviderKind(provider) || provider?.kind, '*')
   const session = sessionFromRequest(req)
   if (!session) {
     return {
@@ -155,12 +138,84 @@ export function billingDecision(provider, req) {
   }
 }
 
+function estimateMediaInputTokens(body) {
+  let extra = 0
+  if (body?.image) extra += 1200
+  if (body?.video) extra += 2000
+  if (Array.isArray(body?.frames)) extra += Math.max(1, body.frames.length) * 800
+  if (Array.isArray(body?.messages)) {
+    for (const m of body.messages) {
+      if (Array.isArray(m?.content)) {
+        for (const p of m.content) {
+          if (p?.type === 'image_url') extra += 1200
+          else if (p?.type === 'video_url') extra += 2000
+        }
+      }
+    }
+  }
+  return extra
+}
+
+function resolveFallbackTextUsage(ctx, usage, upstreamMeta) {
+  const rawIn = Math.max(0, Number(usage?.prompt_tokens ?? usage?.input_tokens) || 0)
+  const rawOut = Math.max(0, Number(usage?.completion_tokens ?? usage?.output_tokens) || 0)
+  if (rawIn > 0 || rawOut > 0) {
+    return {
+      usage: {
+        ...(usage && typeof usage === 'object' ? usage : {}),
+        prompt_tokens: rawIn,
+        completion_tokens: rawOut,
+      },
+      estimated: false,
+    }
+  }
+
+  // 上游未返回 usage（如未支持 stream_options 或流式提前断连）：按实际输入/输出字符保底估算，禁止实扣归 0
+  let outChars = Math.max(0, Number(upstreamMeta?.fallbackOutputChars) || 0)
+  if (typeof upstreamMeta?.outputText === 'string') {
+    outChars = Math.max(outChars, upstreamMeta.outputText.length)
+  }
+  if (Number(upstreamMeta?.reasoningChars) > 0) {
+    outChars += Number(upstreamMeta.reasoningChars)
+  }
+  if (Array.isArray(upstreamMeta?.toolCalls) && upstreamMeta.toolCalls.length > 0) {
+    for (const tc of upstreamMeta.toolCalls) {
+      const nameLen = String(tc?.name || tc?.function?.name || '').length
+      const argLen = String(tc?.arguments || tc?.function?.arguments || '').length
+      outChars += nameLen + argLen
+    }
+  }
+  const respText = upstreamMeta?.response?.choices?.[0]?.message?.content
+  if (typeof respText === 'string' && respText.length > outChars) {
+    outChars = respText.length
+  }
+
+  const promptTokens = Math.max(
+    1,
+    Math.round(Number(upstreamMeta?.fallbackPromptTokens ?? ctx?.promptEst ?? 1) || 1),
+  )
+  const completionTokens = Math.max(1, Math.ceil(Math.max(1, outChars) / 3))
+  return {
+    usage: {
+      prompt_tokens: promptTokens,
+      completion_tokens: completionTokens,
+      estimated_from_chars: true,
+      output_chars: outChars,
+    },
+    estimated: true,
+  }
+}
+
 export function guardApimartText({ provider, providerKind, req, model, body }) {
   const base = billingDecision(provider, req)
   if (base.skipBilling) return base
   if (base.error) return base
-  const resolvedKind = normalizeProviderKind(providerKind || provider?.kind || base.providerKind, '*')
-  const promptEst = Math.ceil(String(body?.prompt || JSON.stringify(body?.messages || '')).length / 4)
+  const resolvedKind = normalizeProviderKind(
+    effectiveProviderKind(provider) || providerKind || provider?.kind || base.providerKind,
+    '*',
+  )
+  const rawPromptLen = String(body?.prompt || JSON.stringify(body?.messages || '')).length
+  const promptEst = Math.max(1, Math.ceil(rawPromptLen / 3))
   const maxOut = Number(body?.maxTokens) || 8192
   const estBreak = estimateTextBreakdown(model, promptEst, maxOut, { providerKind: resolvedKind })
   const est = estBreak.total_charged
@@ -181,6 +236,46 @@ export function guardApimartText({ provider, providerKind, req, model, body }) {
     providerKind: resolvedKind,
     cap: 'text',
     model,
+    promptEst,
+    holdCredits: est,
+    estimateCredits: est,
+    estimateBreakdown: estBreak,
+    projectId: projectIdFromReq(req, body),
+  }
+}
+
+export function guardApimartVision({ provider, providerKind, req, model, body }) {
+  const base = billingDecision(provider, req)
+  if (base.skipBilling) return base
+  if (base.error) return base
+  const resolvedKind = normalizeProviderKind(
+    effectiveProviderKind(provider) || providerKind || provider?.kind || base.providerKind,
+    '*',
+  )
+  const textPromptLen = String(body?.prompt || body?.system || '').length
+  const mediaTokens = estimateMediaInputTokens(body)
+  const promptEst = Math.max(1, Math.ceil(textPromptLen / 3) + Math.max(1200, mediaTokens))
+  const maxOut = Number(body?.maxTokens ?? body?.max_tokens) || 1800
+  const estBreak = estimateVisionBreakdown(model, promptEst, maxOut, { providerKind: resolvedKind })
+  const est = estBreak.total_charged
+  try {
+    holdCredits(base.session.userId, est)
+  } catch {
+    return {
+      error: {
+        status: 402,
+        kind: 'billing',
+        code: 'user_insufficient_credits',
+        message: '平台积分不足，请充值后再试',
+      },
+    }
+  }
+  return {
+    ...base,
+    providerKind: resolvedKind,
+    cap: 'vision',
+    model,
+    promptEst,
     holdCredits: est,
     estimateCredits: est,
     estimateBreakdown: estBreak,
@@ -204,50 +299,60 @@ function formatUpstreamActualMeta(extracted, actualBreak) {
 export function finalizeApimartText(ctx, usage, upstreamMeta = null) {
   if (ctx?.skipBilling || !ctx?.session) return
   const providerKind = normalizeProviderKind(ctx.providerKind, '*')
+  const cap = ctx.cap === 'vision' ? 'vision' : 'text'
   const headers = upstreamMeta?.headers || usage?.headers || null
   const extracted = extractUpstreamActualCostCredits(
     [usage, upstreamMeta?.response, upstreamMeta?.upstream, upstreamMeta?.costMeta, upstreamMeta],
     headers,
   )
+  const resolvedUsage = extracted ? { usage, estimated: false } : resolveFallbackTextUsage(ctx, usage, upstreamMeta)
   const actualBreak = extracted
     ? settleUpstreamActualBreakdown(extracted.upstreamCostCredits, {
-        capability: 'text',
+        capability: cap,
         model: ctx.model,
         metric: 'text_out',
         specKey: 'default',
         providerKind,
       })
-    : settleTextBreakdown(ctx.model, usage, { providerKind })
-  const pricingSource = extracted ? 'upstream_actual' : 'local_catalog'
+    : cap === 'vision'
+      ? settleVisionBreakdown(ctx.model, resolvedUsage.usage, { providerKind })
+      : settleTextBreakdown(ctx.model, resolvedUsage.usage, { providerKind })
+  const pricingSource = extracted
+    ? 'upstream_actual'
+    : resolvedUsage.estimated
+      ? 'local_catalog_char_fallback'
+      : 'local_catalog'
   const actual = actualBreak.total_charged
   const hold = ctx.holdCredits ?? ctx.estimateCredits ?? actual
-  try {
-    settleFromHold(ctx.session.userId, hold, actual, {
-      cap: 'text',
-      model: ctx.model,
-      providerKind,
-      provider_kind: providerKind,
-      trace_id: ctx.traceId,
-      client_type: ctx.clientType || 'web',
-      project_id: ctx.projectId || '',
-      pricingSource,
-      ...(extracted ? { upstream_actual: formatUpstreamActualMeta(extracted, actualBreak) } : {}),
-      upstream_cost_micro: actualBreak.upstream_cost_micro,
-      platform_markup_micro: actualBreak.platform_markup_micro,
-      total_charge_micro: actualBreak.total_charge_micro,
-      usage,
-    })
-  } catch (e) {
-    releaseHold(ctx.session.userId, hold)
-    throw e
-  }
+  settleFromHold(ctx.session.userId, hold, actual, {
+    cap,
+    model: ctx.model,
+    providerKind,
+    provider_kind: providerKind,
+    trace_id: ctx.traceId,
+    client_type: ctx.clientType || 'web',
+    project_id: ctx.projectId || '',
+    pricingSource,
+    ...(extracted ? { upstream_actual: formatUpstreamActualMeta(extracted, actualBreak) } : {}),
+    upstream_cost_micro: actualBreak.upstream_cost_micro,
+    platform_markup_micro: actualBreak.platform_markup_micro,
+    total_charge_micro: actualBreak.total_charge_micro,
+    usage: resolvedUsage.usage,
+  })
+}
+
+export function finalizeApimartVision(ctx, usage, upstreamMeta = null) {
+  return finalizeApimartText(ctx ? { ...ctx, cap: 'vision' } : ctx, usage, upstreamMeta)
 }
 
 export function guardApimartImage({ provider, providerKind, req, model, n = 1, specKey = 'default', projectId = '' }) {
   const base = billingDecision(provider, req)
   if (base.skipBilling) return base
   if (base.error) return base
-  const resolvedKind = normalizeProviderKind(providerKind || provider?.kind || base.providerKind, '*')
+  const resolvedKind = normalizeProviderKind(
+    effectiveProviderKind(provider) || providerKind || provider?.kind || base.providerKind,
+    '*',
+  )
   const estBreak = estimateImageBreakdown(model, n, specKey, { providerKind: resolvedKind })
   const est = estBreak.total_charged
   try {
@@ -376,12 +481,25 @@ export function finalizeApimartImage(ctx, actualCreditsOrOpts = null) {
   })
 }
 
-export function guardApimartVideo({ provider, providerKind, req, model, seconds, res = '480p', projectId = '' }) {
+export function guardApimartVideo({
+  provider,
+  providerKind,
+  req,
+  model,
+  seconds,
+  res = '480p',
+  hasVideoRef = false,
+  projectId = '',
+}) {
   const base = billingDecision(provider, req)
   if (base.skipBilling) return base
   if (base.error) return base
-  const resolvedKind = normalizeProviderKind(providerKind || provider?.kind || base.providerKind, '*')
-  const estBreak = estimateVideoBreakdown(model, seconds, res, { providerKind: resolvedKind })
+  const resolvedKind = normalizeProviderKind(
+    effectiveProviderKind(provider) || providerKind || provider?.kind || base.providerKind,
+    '*',
+  )
+  const estBreak = estimateVideoBreakdown(model, seconds, res, { providerKind: resolvedKind, hasVideoRef })
+  const effectiveSpec = estBreak.spec_key || (hasVideoRef && !String(res).endsWith('-ref') ? `${res}-ref` : res)
   const est = estBreak.total_charged
   try {
     holdCredits(base.session.userId, est)
@@ -400,7 +518,8 @@ export function guardApimartVideo({ provider, providerKind, req, model, seconds,
     providerKind: resolvedKind,
     cap: 'video',
     model,
-    specKey: res,
+    specKey: effectiveSpec,
+    hasVideoRef: Boolean(hasVideoRef),
     holdCredits: est,
     estimateCredits: est,
     estimateBreakdown: estBreak,
@@ -418,7 +537,7 @@ export function finalizeApimartVideo(ctx, actualCreditsOrOpts = null) {
   const extracted =
     opts && (rawActualCredits === null || rawActualCredits === undefined)
       ? extractUpstreamActualCostCredits(
-          [opts.upstream, opts.response, opts.taskData, opts.usage, opts],
+          [opts.upstream, opts.response, opts.taskData, opts.taskData?.raw, opts.usage, opts],
           opts.headers || null,
         )
       : null
@@ -468,6 +587,179 @@ export function finalizeApimartVideo(ctx, actualCreditsOrOpts = null) {
   })
 }
 
+/**
+ * `/api/seedance/recover` 鉴权 + 幂等补扣守卫：
+ * 1. 平台托管模式下强制登录并验证邮箱；
+ * 2. 若 `async_billing_jobs` 有归属记录且不是本人（也非管理员）→ 403 拒绝跨用户领片；
+ * 3. 若原任务已 `settled` → 幂等放行不重复扣费；
+ * 4. 若原任务仍 `held` 或已 `released`（如超时/断连退款）或无记录 → 拉到成片后按上游实扣/目录价原子补扣
+ *    （未冻结状态先验余额不足则返 402，严禁 0 积分白嫖）。
+ */
+export function prepareRecoverVideoBilling({ provider, req, upstreamTaskId }) {
+  const base = billingDecision(provider, req)
+  if (base.skipBilling) return { ...base, job: null }
+  if (base.error) return base
+
+  const job = getAsyncBillingJob(upstreamTaskId)
+  if (job && job.user_id !== base.session.userId) {
+    const isAdmin = resolveUserRole(base.session) === 'admin'
+    if (!isAdmin) {
+      return {
+        skipBilling: false,
+        error: {
+          status: 403,
+          kind: 'auth',
+          code: 'task_owner_mismatch',
+          message: '无权拉取其他用户的视频任务成片',
+        },
+      }
+    }
+  }
+
+  return {
+    ...base,
+    upstreamTaskId,
+    job,
+  }
+}
+
+export function settleRecoverVideoBilling(
+  prep,
+  { model, seconds = 5, res = '720p', hasVideoRef = false, taskData = null, headers = null } = {},
+) {
+  if (!prep || prep.skipBilling || !prep.session) return { charged: false, alreadySettled: false }
+  const job = prep.job || getAsyncBillingJob(prep.upstreamTaskId)
+  if (job?.status === 'settled') {
+    return { charged: false, alreadySettled: true }
+  }
+
+  const targetUserId = job?.user_id || prep.session.userId
+  const providerKind = normalizeProviderKind(job?.provider_kind || prep.providerKind, '*')
+  const effModel = job?.model || model || 'seedance-2.5'
+  const effSeconds = Number(job?.seconds || seconds) || 5
+  const effRes = job?.res || res || '720p'
+  const effHasRef = Boolean(hasVideoRef) || String(effRes).endsWith('-ref')
+  const traceId = job?.trace_id || `recover:${prep.upstreamTaskId}`
+  const isHeld = job?.status === 'held' && Number(job?.hold_micro || 0) > 0
+  const holdCreditsVal = isHeld ? job.hold_credits : 0
+
+  const extracted = extractUpstreamActualCostCredits(
+    [taskData, taskData?.raw, taskData?.usage],
+    headers || null,
+  )
+  const actualBreak = extracted
+    ? settleUpstreamActualBreakdown(extracted.upstreamCostCredits, {
+        capability: 'video',
+        model: effModel,
+        metric: 'video_second',
+        specKey: effRes,
+        providerKind,
+      })
+    : estimateVideoBreakdown(effModel, effSeconds, effRes, { providerKind, hasVideoRef: effHasRef })
+
+  const actual = actualBreak.total_charged
+  if (!isHeld) {
+    const wallet = getWalletSummary(targetUserId)
+    if (wallet.available_micro < actualBreak.total_charge_micro) {
+      return {
+        error: {
+          status: 402,
+          kind: 'billing',
+          code: 'user_insufficient_credits',
+          message: '该任务已退还预扣积分，当前可用积分不足以补扣领取成片，请先充值',
+        },
+      }
+    }
+  }
+
+  settleFromHold(targetUserId, holdCreditsVal, actual, {
+    cap: 'video',
+    model: effModel,
+    providerKind,
+    provider_kind: providerKind,
+    spec_key: effRes,
+    qty: effSeconds,
+    trace_id: traceId,
+    client_type: job?.client_type || prep.clientType || 'web',
+    project_id: job?.project_id || '',
+    pricingSource: extracted ? 'upstream_actual' : 'local_catalog',
+    recovered: true,
+    upstream_task_id: prep.upstreamTaskId,
+    ...(extracted ? { upstream_actual: formatUpstreamActualMeta(extracted, actualBreak) } : {}),
+    upstream_cost_micro: actualBreak.upstream_cost_micro,
+    platform_markup_micro: actualBreak.platform_markup_micro,
+    total_charge_micro: actualBreak.total_charge_micro,
+  })
+
+  if (job) {
+    markAsyncBillingJobStatus(prep.upstreamTaskId, 'settled')
+  } else {
+    recordAsyncBillingJob({
+      upstreamTaskId: prep.upstreamTaskId,
+      userId: targetUserId,
+      providerKind,
+      model: effModel,
+      seconds: effSeconds,
+      res: effRes,
+      holdCreditsVal: 0,
+      status: 'settled',
+      traceId,
+      clientType: prep.clientType || 'web',
+    })
+  }
+  return { charged: true, alreadySettled: false, totalCharged: actual }
+}
+
+export function guardApimartLipsync({
+  provider,
+  providerKind = 'sync-labs',
+  req,
+  model = 'lipsync-2',
+  seconds = 5,
+  projectId = '',
+}) {
+  const effProvider = provider || { id: 'sync-labs', kind: 'sync-labs', apiKey: '' }
+  const base = billingDecision(effProvider, req)
+  if (base.skipBilling) return base
+  if (base.error) return base
+  const resolvedKind = normalizeProviderKind(
+    effectiveProviderKind(effProvider) || providerKind || base.providerKind,
+    'sync-labs',
+  )
+  const qtySeconds = Math.max(1, Math.ceil(Number(seconds) || 5))
+  const estBreak = estimateVideoBreakdown(model, qtySeconds, 'default', { providerKind: resolvedKind })
+  const est = estBreak.total_charged
+  try {
+    holdCredits(base.session.userId, est)
+  } catch {
+    return {
+      error: {
+        status: 402,
+        kind: 'billing',
+        code: 'user_insufficient_credits',
+        message: '平台积分不足，请充值后再试',
+      },
+    }
+  }
+  return {
+    ...base,
+    providerKind: resolvedKind,
+    cap: 'video',
+    model,
+    specKey: 'default',
+    holdCredits: est,
+    estimateCredits: est,
+    estimateBreakdown: estBreak,
+    seconds: qtySeconds,
+    qty: qtySeconds,
+    projectId: projectId || projectIdFromReq(req),
+  }
+}
+
+export function finalizeApimartLipsync(ctx, actualCreditsOrOpts = null) {
+  return finalizeApimartVideo(ctx, actualCreditsOrOpts)
+}
+
 export function guardApimartAudio({
   provider,
   providerKind,
@@ -481,7 +773,10 @@ export function guardApimartAudio({
   const base = billingDecision(provider, req)
   if (base.skipBilling) return base
   if (base.error) return base
-  const resolvedKind = normalizeProviderKind(providerKind || provider?.kind || base.providerKind, '*')
+  const resolvedKind = normalizeProviderKind(
+    effectiveProviderKind(provider) || providerKind || provider?.kind || base.providerKind,
+    '*',
+  )
   const charCount = Math.max(1, Math.round(Number(chars) || String(text || '').length || 1))
   const estBreak = estimateAudioBreakdown(model, charCount, specKey, { providerKind: resolvedKind })
   const est = estBreak.total_charged
@@ -537,28 +832,23 @@ export function finalizeApimartAudio(ctx, usageOrChars = null) {
   const pricingSource = extracted ? 'upstream_actual' : 'local_catalog'
   const actual = actualBreak.total_charged
   const hold = ctx.holdCredits ?? ctx.estimateCredits ?? actual
-  try {
-    settleFromHold(ctx.session.userId, hold, actual, {
-      cap: 'audio',
-      model: ctx.model,
-      providerKind,
-      provider_kind: providerKind,
-      spec_key: ctx.specKey || 'default',
-      qty: actualChars,
-      trace_id: ctx.traceId,
-      client_type: ctx.clientType || 'web',
-      project_id: ctx.projectId || '',
-      pricingSource,
-      ...(extracted ? { upstream_actual: formatUpstreamActualMeta(extracted, actualBreak) } : {}),
-      upstream_cost_micro: actualBreak.upstream_cost_micro,
-      platform_markup_micro: actualBreak.platform_markup_micro,
-      total_charge_micro: actualBreak.total_charge_micro,
-      usage: { chars: actualChars },
-    })
-  } catch (e) {
-    releaseHold(ctx.session.userId, hold)
-    throw e
-  }
+  settleFromHold(ctx.session.userId, hold, actual, {
+    cap: 'audio',
+    model: ctx.model,
+    providerKind,
+    provider_kind: providerKind,
+    spec_key: ctx.specKey || 'default',
+    qty: actualChars,
+    trace_id: ctx.traceId,
+    client_type: ctx.clientType || 'web',
+    project_id: ctx.projectId || '',
+    pricingSource,
+    ...(extracted ? { upstream_actual: formatUpstreamActualMeta(extracted, actualBreak) } : {}),
+    upstream_cost_micro: actualBreak.upstream_cost_micro,
+    platform_markup_micro: actualBreak.platform_markup_micro,
+    total_charge_micro: actualBreak.total_charge_micro,
+    usage: { chars: actualChars },
+  })
 }
 
 export function guardApimartMusic({
@@ -573,7 +863,10 @@ export function guardApimartMusic({
   const base = billingDecision(provider, req)
   if (base.skipBilling) return base
   if (base.error) return base
-  const resolvedKind = normalizeProviderKind(providerKind || provider?.kind || base.providerKind, '*')
+  const resolvedKind = normalizeProviderKind(
+    effectiveProviderKind(provider) || providerKind || provider?.kind || base.providerKind,
+    '*',
+  )
   const qty = Math.max(1, Math.round(Number(count) || 1))
   const estBreak = estimateMusicBreakdown(model, qty, specKey, { providerKind: resolvedKind })
   const est = estBreak.total_charged
@@ -655,29 +948,24 @@ export function finalizeApimartMusic(ctx, actualCreditsOrOpts = null) {
   }
 
   const hold = ctx.holdCredits ?? ctx.estimateCredits ?? actual
-  try {
-    settleFromHold(ctx.session.userId, hold, actual, {
-      cap: 'audio',
-      metric: 'request',
-      model: ctx.model || 'flowmusic',
-      providerKind,
-      provider_kind: providerKind,
-      spec_key: ctx.specKey || 'default',
-      qty,
-      trace_id: ctx.traceId,
-      client_type: ctx.clientType || 'web',
-      project_id: ctx.projectId || '',
-      pricingSource,
-      ...(extracted ? { upstream_actual: formatUpstreamActualMeta(extracted, actualBreak) } : {}),
-      upstream_cost_micro: actualBreak.upstream_cost_micro,
-      platform_markup_micro: actualBreak.platform_markup_micro,
-      total_charge_micro: actualBreak.total_charge_micro,
-      usage: { count: qty },
-    })
-  } catch (e) {
-    releaseHold(ctx.session.userId, hold)
-    throw e
-  }
+  settleFromHold(ctx.session.userId, hold, actual, {
+    cap: 'audio',
+    metric: 'request',
+    model: ctx.model || 'flowmusic',
+    providerKind,
+    provider_kind: providerKind,
+    spec_key: ctx.specKey || 'default',
+    qty,
+    trace_id: ctx.traceId,
+    client_type: ctx.clientType || 'web',
+    project_id: ctx.projectId || '',
+    pricingSource,
+    ...(extracted ? { upstream_actual: formatUpstreamActualMeta(extracted, actualBreak) } : {}),
+    upstream_cost_micro: actualBreak.upstream_cost_micro,
+    platform_markup_micro: actualBreak.platform_markup_micro,
+    total_charge_micro: actualBreak.total_charge_micro,
+    usage: { count: qty },
+  })
 }
 
 export function releaseApimartHold(ctx, reason = '') {

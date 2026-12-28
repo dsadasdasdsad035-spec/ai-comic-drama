@@ -187,7 +187,7 @@ export default function WhiteboxPrevisPanel({
           <Clapperboard size={14} aria-hidden="true" />
           白模动作预演
         </span>
-        <span className="wbp-free-badge">0 积分免费彩排</span>
+        <span className="wbp-free-badge">Blender 渲染免费 · AI 编排按文本计费</span>
       </header>
 
       <div className={`wbp-viewport ${isPortrait ? 'wbp-viewport--portrait' : ''}`}>
@@ -238,7 +238,7 @@ export default function WhiteboxPrevisPanel({
                 strokeLinejoin="round"
               />
             </svg>
-            <p className="wbp-empty-hint">先用 Blender 免费预演人物走位与运镜</p>
+            <p className="wbp-empty-hint">先用 Blender 白模预演人物走位与运镜（参数微调重渲 0 积分）</p>
             <button
               type="button"
               className="wbp-gen-btn"
@@ -247,7 +247,7 @@ export default function WhiteboxPrevisPanel({
               data-wbp-generate
             >
               <Sparkles size={13} aria-hidden="true" />
-              生成白模预演 (0 积分)
+              生成白模预演（AI 编排）
             </button>
           </div>
         )}

@@ -11,26 +11,37 @@
  * `DTK_API_KEY=… ./app` 仍然优先）。文件不存在时静默返回 false。
  */
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 
 /**
- * @param {string} root 仓库根目录（`.env` 所在处）
- * @returns {boolean} 是否读到了文件
+ * 按优先级将 `.env` 读入 `process.env`（不覆盖已存在的环境变量）：
+ * 1. `~/.canghe-skills/.env`
+ * 2. `<root>/.canghe-skills/.env`
+ * 3. `<root>/.env`
+ *
+ * 设置 `SB_IGNORE_DOTENV=1` 时跳过加载（测试隔离用）。
+ * @param {string} root 仓库根目录
+ * @returns {boolean} 是否至少读到了一个文件
  */
 export function loadDotEnv(root) {
-  const file = path.join(root, '.env')
-  try {
-    if (!fs.existsSync(file)) return false
-  } catch {
-    return false
-  }
+  if (process.env.SB_IGNORE_DOTENV === '1') return false
   // node:loadEnvFile 从 20.12 起可用；随包 Node 与 Electron 自带 Node 都满足
   if (typeof process.loadEnvFile !== 'function') return false
-  try {
-    process.loadEnvFile(file)
-    return true
-  } catch {
-    // 语法错误、无读权限等都不该拦住服务启动：其余功能不依赖它
-    return false
+  const candidates = [
+    path.join(os.homedir(), '.canghe-skills', '.env'),
+    path.join(root, '.canghe-skills', '.env'),
+    path.join(root, '.env'),
+  ]
+  let loadedAny = false
+  for (const file of candidates) {
+    try {
+      if (!fs.existsSync(file)) continue
+      process.loadEnvFile(file)
+      loadedAny = true
+    } catch {
+      // 语法错误、无读权限等都不该拦住服务启动：其余功能不依赖它
+    }
   }
+  return loadedAny
 }

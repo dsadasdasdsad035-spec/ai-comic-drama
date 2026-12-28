@@ -53,6 +53,7 @@ import {
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-billing-pricing-'))
 const dbPath = path.join(tmpDir, 'billing.sqlite')
 
+process.env.SB_IGNORE_DOTENV = '1'
 process.env.BILLING_ADMIN_EMAIL = 'admin@example.com'
 
 function mockReqRes(method, url, { token = '', body = null } = {}) {
@@ -142,11 +143,11 @@ try {
     assert.equal(beforeImg.total_charge_micro, 432_000)
 
     const beforeTxt = settleTextBreakdown('gpt-5.1', { prompt_tokens: 100_000, completion_tokens: 50_000 })
-    assert.equal(beforeTxt.upstream_cost_micro, 1_600_000)
-    assert.equal(beforeTxt.platform_markup_micro, 320_000, '默认文本规则应为 +20% 温和加价')
-    assert.equal(beforeTxt.total_charge_micro, 1_920_000)
+    assert.equal(beforeTxt.upstream_cost_micro, 5_000_000)
+    assert.equal(beforeTxt.platform_markup_micro, 1_000_000, '默认文本规则应为 +20% 温和加价')
+    assert.equal(beforeTxt.total_charge_micro, 6_000_000)
 
-    // 2b. Seedance 2.5 修正：消除 22.5 倍低估及 1080p 穿透到 0.08 Credits/秒
+    // 2b. Seedance 2.5 分档修正（无参视 vs 带参视）+ 消除 1080p 穿透到低价
     assert.equal(modelKeyFromId('seedance-2.5'), 'seedance-2.5')
     assert.equal(modelKeyFromId('seedance-2-5'), 'seedance-2.5')
     assert.equal(modelKeyFromId('seedance2.5'), 'seedance-2.5')
@@ -155,19 +156,34 @@ try {
     assert.equal(modelKeyFromId('doubao-seedance-1-0-pro-250528'), 'seedance')
 
     const s25_720 = estimateVideoBreakdown('seedance-2.5', 5, '720p')
-    assert.equal(s25_720.upstream_cost_micro, 16_900_000, 'Seedance 2.5 720p 5s 上游成本应约等于实测 16.90 Credits')
-    assert.equal(s25_720.platform_markup_micro, 3_380_000, 'Seedance 2.5 720p 应按 +20% 加价')
-    assert.equal(s25_720.total_charge_micro, 20_280_000)
+    assert.equal(s25_720.upstream_cost_micro, 10_800_000, 'Seedance 2.5 无参视 720p 5s 上游成本为 10.80 Credits')
+    assert.equal(s25_720.platform_markup_micro, 2_160_000, 'Seedance 2.5 无参视 720p 应按 +20% 加价')
+    assert.equal(s25_720.total_charge_micro, 12_960_000)
+
+    const s25_720_ref = estimateVideoBreakdown('seedance-2.5', 5, '720p', { hasVideoRef: true })
+    assert.equal(s25_720_ref.upstream_cost_micro, 16_900_000, 'Seedance 2.5 带参视 720p-ref 5s 上游成本应约等于实测 16.90 Credits')
+    assert.equal(s25_720_ref.platform_markup_micro, 3_380_000, 'Seedance 2.5 带参视 720p-ref 应按 +20% 加价')
+    assert.equal(s25_720_ref.total_charge_micro, 20_280_000)
 
     const s25_1080 = estimateVideoBreakdown('seedance-2.5', 5, '1080p')
-    assert.equal(s25_1080.upstream_cost_micro, 38_025_000, 'Seedance 2.5 1080p 5s 绝不可穿透到 0.08 Credits/秒')
-    assert.equal(s25_1080.platform_markup_micro, 7_605_000)
-    assert.equal(s25_1080.total_charge_micro, 45_630_000)
+    assert.equal(s25_1080.upstream_cost_micro, 26_730_000, 'Seedance 2.5 无参视 1080p 5s 绝不可穿透到低价')
+    assert.equal(s25_1080.platform_markup_micro, 5_346_000)
+    assert.equal(s25_1080.total_charge_micro, 32_076_000)
+
+    const s25_1080_ref = estimateVideoBreakdown('seedance-2.5', 5, '1080p', { hasVideoRef: true })
+    assert.equal(s25_1080_ref.upstream_cost_micro, 38_025_000, 'Seedance 2.5 带参视 1080p-ref 5s 绝不可穿透到低价')
+    assert.equal(s25_1080_ref.platform_markup_micro, 7_605_000)
+    assert.equal(s25_1080_ref.total_charge_micro, 45_630_000)
 
     const s25_480 = estimateVideoBreakdown('seedance-2.5', 5, '480p')
-    assert.equal(s25_480.upstream_cost_micro, 7_500_000)
-    assert.equal(s25_480.platform_markup_micro, 1_500_000)
-    assert.equal(s25_480.total_charge_micro, 9_000_000)
+    assert.equal(s25_480.upstream_cost_micro, 4_804_000)
+    assert.equal(s25_480.platform_markup_micro, 960_800)
+    assert.equal(s25_480.total_charge_micro, 5_764_800)
+
+    const s25_480_ref = estimateVideoBreakdown('seedance-2.5', 5, '480p', { hasVideoRef: true })
+    assert.equal(s25_480_ref.upstream_cost_micro, 7_500_000)
+    assert.equal(s25_480_ref.platform_markup_micro, 1_500_000)
+    assert.equal(s25_480_ref.total_charge_micro, 9_000_000)
 
     const sLegacy1080 = estimateVideoBreakdown('doubao-seedance-1-0-pro-250528', 5, '1080p')
     assert.equal(sLegacy1080.upstream_cost_micro, 1_700_000, 'legacy seedance 1080p 也不应穿透到 0.08 Credits/秒')
@@ -194,25 +210,31 @@ try {
     assert.equal(unknownImg.platform_markup_micro, 90_000, '未配价生图模型应走 * +25% 兜底')
     assert.equal(unknownImg.total_charge_micro, 450_000)
 
-    const unknownVid720 = estimateVideoBreakdown('kling-v3', 5, '720p')
+    const unknownVid720 = estimateVideoBreakdown('custom-unpriced-video-v1', 5, '720p')
     assert.equal(unknownVid720.upstream_cost_micro, 5_000_000)
     assert.equal(unknownVid720.platform_markup_micro, 1_250_000, '未配价视频模型 720p 应走 * +25% 兜底')
     assert.equal(unknownVid720.total_charge_micro, 6_250_000)
 
-    const unknownVid1080 = estimateVideoBreakdown('kling-v3', 5, '1080p')
+    const unknownVid1080 = estimateVideoBreakdown('custom-unpriced-video-v1', 5, '1080p')
     assert.equal(unknownVid1080.upstream_cost_micro, 11_250_000)
     assert.equal(unknownVid1080.platform_markup_micro, 2_812_500, '未配价视频模型 1080p 应走 * +25% 兜底')
     assert.equal(unknownVid1080.total_charge_micro, 14_062_500)
 
+    // kling-v3 已按 apib.ai 黄金价补齐显式价目（720p=0.672/s * 5s * 1.20 = 4.032；1080p=0.896/s * 5s * 1.20 = 5.376）
+    const klingVid720 = estimateVideoBreakdown('kling-v3', 5, '720p')
+    assert.equal(klingVid720.total_charge_micro, 4_032_000)
+    const klingVid1080 = estimateVideoBreakdown('kling-v3', 5, '1080p')
+    assert.equal(klingVid1080.total_charge_micro, 5_376_000)
+
     const unknownAudio = estimateAudioBreakdown('minimax-tts-unpriced', 1000)
-    assert.equal(unknownAudio.upstream_cost_micro, 50_000)
-    assert.equal(unknownAudio.platform_markup_micro, 12_500, '未配价配音模型应走 * +25% 兜底')
-    assert.equal(unknownAudio.total_charge_micro, 62_500)
+    assert.equal(unknownAudio.upstream_cost_micro, 580_000)
+    assert.equal(unknownAudio.platform_markup_micro, 145_000, '未配价配音模型应走 * +25% 兜底')
+    assert.equal(unknownAudio.total_charge_micro, 725_000)
 
     const unknownMusic = estimateMusicBreakdown('suno-v4-unpriced', 1)
-    assert.equal(unknownMusic.upstream_cost_micro, 200_000)
-    assert.equal(unknownMusic.platform_markup_micro, 50_000, '未配价音乐模型应走 * +25% 兜底')
-    assert.equal(unknownMusic.total_charge_micro, 250_000)
+    assert.equal(unknownMusic.upstream_cost_micro, 680_000)
+    assert.equal(unknownMusic.platform_markup_micro, 170_000, '未配价音乐模型应走 * +25% 兜底')
+    assert.equal(unknownMusic.total_charge_micro, 850_000)
 
     const unknownVisionRule = lookupPriceRule('vision', 'qwen-vl-unpriced', 'text_in', 'default')
     assert.ok(unknownVisionRule && unknownVisionRule.model_key === '*' && unknownVisionRule.markup_rate === 0.25)
@@ -239,11 +261,11 @@ try {
     updatePriceRule(txtInRule.id, { markup_mode: 'rate_add', markup_rate: 0.1 }, 'admin-1', '文本+10%费率')
     updatePriceRule(txtOutRule.id, { markup_mode: 'rate_add', markup_rate: 0.1 }, 'admin-1', '文本+10%费率')
     const txtSettle = settleTextBreakdown('gpt-5.1', { prompt_tokens: 100_000, completion_tokens: 50_000 })
-    // upstream: 100k*4 + 50k*24 = 400_000 + 1_200_000 = 1_600_000
-    // markup: 10% = 160_000
-    assert.equal(txtSettle.upstream_cost_micro, 1_600_000)
-    assert.equal(txtSettle.platform_markup_micro, 160_000)
-    assert.equal(txtSettle.total_charge_micro, 1_760_000)
+    // upstream: 100k*10 + 50k*80 = 1_000_000 + 4_000_000 = 5_000_000
+    // markup: 10% = 500_000
+    assert.equal(txtSettle.upstream_cost_micro, 5_000_000)
+    assert.equal(txtSettle.platform_markup_micro, 500_000)
+    assert.equal(txtSettle.total_charge_micro, 5_500_000)
   }
 
   // 3. 原子预扣防超卖 + 实扣成本毛利拆分 + 幂等 + 失败冲正
@@ -370,8 +392,11 @@ try {
       await handleAdmin(ctx.req, ctx.res, ctx.req.url, ctx.readJson)
       const r = ctx.result()
       assert.equal(r.status, 200)
-      assert.equal(r.json.rules.length, 5)
+      assert.ok(r.json.rules.length >= 10)
       assert.ok(r.json.rules.some((x) => x.model_key === 'gpt-4o-mini-tts' && x.metric === 'audio_char'))
+      assert.ok(r.json.rules.some((x) => x.model_key === 'speech-02-hd' && x.metric === 'audio_char'))
+      assert.ok(r.json.rules.some((x) => x.model_key === 'eleven_multilingual_v2' && x.metric === 'audio_char'))
+      assert.ok(r.json.rules.some((x) => x.model_key === 'seed-tts-2.0' && x.metric === 'audio_char'))
       assert.ok(r.json.rules.some((x) => x.model_key === 'flowmusic' && x.metric === 'request'))
       assert.ok(r.json.rules.some((x) => x.model_key === 'tts-1' && x.metric === 'audio_kchar'))
       assert.ok(r.json.rules.some((x) => x.model_key === '*' && x.metric === 'audio_char' && x.markup_rate === 0.25))
@@ -648,8 +673,12 @@ try {
         assert.equal(r.json.affected, videoEnabledCount)
         assert.ok(Array.isArray(r.json.rules) && r.json.rules.length >= videoEnabledCount)
 
-        // 缓存立即热生效：Seedance 2.5 720p 1s = 3.38 * 1.30 = 4.394 Credits
-        const hotVid = estimateVideoBreakdown('seedance-2.5', 1, '720p')
+        // 缓存立即热生效：Seedance 2.5 无参视 720p 1s = 2.16 * 1.30 = 2.808；带参视 720p-ref 1s = 3.38 * 1.30 = 4.394
+        const hotVidNoRef = estimateVideoBreakdown('seedance-2.5', 1, '720p')
+        assert.equal(hotVidNoRef.upstream_cost_micro, 2_160_000)
+        assert.equal(hotVidNoRef.platform_markup_micro, 648_000)
+        assert.equal(hotVidNoRef.total_charge_micro, 2_808_000)
+        const hotVid = estimateVideoBreakdown('seedance-2.5', 1, '720p', { hasVideoRef: true })
         assert.equal(hotVid.upstream_cost_micro, 3_380_000)
         assert.equal(hotVid.platform_markup_micro, 1_014_000)
         assert.equal(hotVid.total_charge_micro, 4_394_000)
@@ -723,11 +752,14 @@ try {
         assert.equal(r.json.recommendedMultiplier, 1.2)
         assert.equal(r.json.fallbackMultiplier, 1.25)
 
-        // 校验恢复后的热生效价格：常规模型 1.20x、Seedance 2.5 720p/1080p 正确、通配符 '*' 1.25x
+        // 校验恢复后的热生效价格：常规模型 1.20x、Seedance 2.5 两档正确、kling-v3 显式价目、通配符 '*' 1.25x
         assert.equal(estimateImageBreakdown('seedream-5-0-pro', 1, 'default').total_charge_micro, 432_000)
-        assert.equal(estimateVideoBreakdown('seedance-2.5', 5, '720p').total_charge_micro, 20_280_000)
-        assert.equal(estimateVideoBreakdown('seedance-2.5', 5, '1080p').total_charge_micro, 45_630_000)
-        assert.equal(estimateVideoBreakdown('kling-v3', 5, '720p').total_charge_micro, 6_250_000)
+        assert.equal(estimateVideoBreakdown('seedance-2.5', 5, '720p').total_charge_micro, 12_960_000)
+        assert.equal(estimateVideoBreakdown('seedance-2.5', 5, '1080p').total_charge_micro, 32_076_000)
+        assert.equal(estimateVideoBreakdown('seedance-2.5', 5, '720p', { hasVideoRef: true }).total_charge_micro, 20_280_000)
+        assert.equal(estimateVideoBreakdown('seedance-2.5', 5, '1080p', { hasVideoRef: true }).total_charge_micro, 45_630_000)
+        assert.equal(estimateVideoBreakdown('kling-v3', 5, '720p').total_charge_micro, 4_032_000)
+        assert.equal(estimateVideoBreakdown('custom-unpriced-video-v1', 5, '720p').total_charge_micro, 6_250_000)
         assert.equal(estimateImageBreakdown('flux-unknown', 1, 'default').total_charge_micro, 450_000)
 
         const wildcardRules = r.json.rules.filter((rule) => rule.model_key === '*')
@@ -772,11 +804,14 @@ try {
       .run()
 
     seedPriceCatalogIfEmpty()
-    // 未人工调过的旧 0% 规则应平滑升级到 1.20x，并补齐 Seedance 2.5 与 '*' 兜底
+    // 未人工调过的旧 0% 规则应平滑升级到 1.20x，并补齐 Seedance 2.5 两档与 '*' 兜底
     assert.equal(estimateImageBreakdown('seedream-5-0-pro', 1, 'default').total_charge_micro, 432_000)
-    assert.equal(estimateVideoBreakdown('seedance-2.5', 5, '720p').total_charge_micro, 20_280_000)
-    assert.equal(estimateVideoBreakdown('seedance-2.5', 5, '1080p').total_charge_micro, 45_630_000)
-    assert.equal(estimateVideoBreakdown('kling-v3', 5, '720p').total_charge_micro, 6_250_000)
+    assert.equal(estimateVideoBreakdown('seedance-2.5', 5, '720p').total_charge_micro, 12_960_000)
+    assert.equal(estimateVideoBreakdown('seedance-2.5', 5, '1080p').total_charge_micro, 32_076_000)
+    assert.equal(estimateVideoBreakdown('seedance-2.5', 5, '720p', { hasVideoRef: true }).total_charge_micro, 20_280_000)
+    assert.equal(estimateVideoBreakdown('seedance-2.5', 5, '1080p', { hasVideoRef: true }).total_charge_micro, 45_630_000)
+    assert.equal(estimateVideoBreakdown('kling-v3', 5, '720p').total_charge_micro, 4_032_000)
+    assert.equal(estimateVideoBreakdown('custom-unpriced-video-v1', 5, '720p').total_charge_micro, 6_250_000)
 
     // 含人工改价（updated_by != 'system'）的旧库：不覆盖人工规则，但补齐缺失的新规则与 '*' 兜底
     const manualDbPath = path.join(tmpDir, 'legacy-manual-markup.sqlite')
@@ -798,11 +833,16 @@ try {
     )
     assert.equal(
       estimateVideoBreakdown('seedance-2.5', 5, '720p').total_charge_micro,
-      20_280_000,
-      '缺失的 Seedance 2.5 修正规则应自动补齐',
+      12_960_000,
+      '缺失的 Seedance 2.5 无参视规则应自动补齐',
     )
     assert.equal(
-      estimateVideoBreakdown('kling-v3', 5, '720p').total_charge_micro,
+      estimateVideoBreakdown('seedance-2.5', 5, '720p', { hasVideoRef: true }).total_charge_micro,
+      20_280_000,
+      '缺失的 Seedance 2.5 带参视规则应自动补齐',
+    )
+    assert.equal(
+      estimateVideoBreakdown('custom-unpriced-video-v1', 5, '720p').total_charge_micro,
       6_250_000,
       '缺失的 * 兜底规则应自动补齐',
     )

@@ -38,7 +38,7 @@ import AssetVideoBoard from './AssetVideoBoard'
 import WorkbenchBar from './WorkbenchBar'
 import { assetMediaType } from './mediaPick'
 import type { AssetKind } from './data'
-import { imageCost, money, type Pricing } from './pricing'
+import { estimateImageCreditsFromSettings, type Pricing } from './pricing'
 import { endTask, startTask } from './tasks'
 import { BoardListToolbar } from './BoardListToolbar'
 import { BOARD_LIST_PAGE_SIZE, designListMatch, useBoardListFilter } from './boardListFilter'
@@ -312,7 +312,11 @@ export default function AssetBoard({
     }
     setRunning((x) => ({ ...x, [d.id]: true }))
     const tid = startTask('image', `设定图 ${d.name}`, {
-      cost: price ? imageCost(price, 2) : undefined,
+      cost: estimateImageCreditsFromSettings(settings, 2, {
+        modelKey: imageModelKey,
+        cap: 'image',
+        fallbackPricing: price,
+      }).credits,
     })
     try {
       const res = await generateImage({
@@ -386,7 +390,11 @@ export default function AssetBoard({
     })
     setViewRunning((x) => ({ ...x, [runKey]: true }))
     const tid = startTask('image', `${d.name} · ${vdef.label}`, {
-      cost: price ? imageCost(price, 1) : undefined,
+      cost: estimateImageCreditsFromSettings(settings, 1, {
+        modelKey: imageModelKey,
+        cap: 'image',
+        fallbackPricing: price,
+      }).credits,
     })
     try {
       const res = await generateImage({
@@ -1186,6 +1194,13 @@ export default function AssetBoard({
                   error={errors[d.id]}
                   onCanvas={onCanvasDesignIds.has(d.id)}
                   price={price}
+                  generateCostLabel={
+                    estimateImageCreditsFromSettings(settings, 2, {
+                      modelKey: imageModelKey,
+                      cap: 'image',
+                      fallbackPricing: price,
+                    }).label
+                  }
                   onUpdate={updateDesign}
                   onDelete={() => removeDesign(d)}
                   onGenerate={() => void generate(d)}
@@ -1303,6 +1318,7 @@ function DesignCard({
   error,
   onCanvas,
   price,
+  generateCostLabel,
   onUpdate,
   onDelete,
   onGenerate,
@@ -1323,6 +1339,7 @@ function DesignCard({
   error?: string
   onCanvas: boolean
   price?: Pricing
+  generateCostLabel?: string
   onUpdate: (id: string, p: Partial<DesignSheet>) => void
   onDelete: () => void
   onGenerate: () => void
@@ -1605,7 +1622,7 @@ function DesignCard({
       <div className="char-actions">
         <button className="btn" disabled={running} onClick={onGenerate}>
           {d.image ? '重出设定图' : '生成设定图'}
-          {price ? ` · ¥${money(imageCost(price, 2))}` : ''}
+          {generateCostLabel ? ` · ${generateCostLabel}` : ''}
         </button>
         <button
           className="btn-ghost"

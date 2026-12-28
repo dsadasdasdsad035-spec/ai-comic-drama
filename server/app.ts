@@ -235,6 +235,10 @@ import {
 } from './apimart.mjs'
 import { getApimartFetch, getExternalFetch } from './apimart-network.mjs'
 import { ensureBillingInit, handleBillingHttp, initBilling } from './billing/http.mjs'
+import {
+  startApibPricingSyncScheduler,
+  stopApibPricingSyncScheduler,
+} from './billing/apib-pricing-sync.mjs'
 // @ts-ignore 学院模块 .mjs
 import { ensureAcademySeeded, exportChapterZip, exportCourseZip, handleAcademyHttp, sendAcademyZipResponse } from './academy.mjs'
 // @ts-ignore 复用静态层协商编码与 ETag 匹配工具
@@ -263,15 +267,32 @@ import * as billingGuard from './billing/guard.mjs'
 import {
   billingDecision,
   isPlatformManagedProvider,
+  sessionFromRequest,
   guardApimartText,
   finalizeApimartText,
+  guardApimartVision,
+  finalizeApimartVision,
   releaseApimartHold,
   guardApimartImage,
   finalizeApimartImage,
   guardApimartVideo,
   finalizeApimartVideo,
+  guardApimartLipsync,
+  finalizeApimartLipsync,
+  prepareRecoverVideoBilling,
+  settleRecoverVideoBilling,
+  recordAsyncBillingJob,
+  markAsyncBillingJobStatus,
   upstreamApimartBillingMessage,
 } from './billing/guard.mjs'
+import {
+  envKeyFiles,
+  readEnvKey,
+  providerEnvNames,
+  resolveProviderCredential,
+  registerLegacyArkKeyReader,
+} from './billing/credentials.mjs'
+import { rememberStudioSessionToken } from './billing/session-bridge.mjs'
 import {
   buildStandardModelMeta,
   stripDerivedModelMeta,
@@ -509,65 +530,16 @@ function isContextOverflowText(text: unknown): boolean {
 const CONTEXT_OVERFLOW_HINT = '本次会话上下文已满，建议新建会话（历史仍保留在侧栏）。'
 
 function readApiKey(): string | null {
-  // 设置页里填的 Key 优先于 .env / 环境变量（读持久化设置避免与目录缓存递归）
-  const fromSettings = String(getPersistedAppSettings().apiKey || '').trim()
-  if (fromSettings) return fromSettings
-  for (const f of envKeyFiles()) {
-    try {
-      const txt = fs.readFileSync(f, 'utf8')
-      const m = txt.match(/^\s*ARK_API_KEY\s*=\s*(.+)$/m)
-      if (m) return m[1].trim().replace(/^["']|["']$/g, '')
-    } catch {
-      /* 继续找下一个 */
-    }
-  }
-  return process.env.ARK_API_KEY || null
+  // 统一走单一凭据解析器（provider.apiKey > .canghe-skills/.env > ./.env > process.env > 旧全局 settings.apiKey）
+  const cred = resolveProviderCredential(
+    { id: 'ark', kind: 'ark', apiKey: '' },
+    { legacyArkApiKey: String(getPersistedAppSettings().apiKey || '').trim() },
+  )
+  return cred.apiKey || null
 }
 
-/**
- * 找 Key 的 `.env` 清单。与 providerEnvNames 一起用于「缺 Key」的报错文案：
- * 只写「去设置页填一下」会让人以为 `.env` 不算数，而本仓库的 `.env` 被清掉过，
- * 用户照着提示写进 `.env` 后仍报缺 Key，只能靠猜到底读的是哪个文件。
- */
-function envKeyFiles(): string[] {
-  if (process.env.SB_IGNORE_DOTENV === '1') return []
-  return [
-    path.join(os.homedir(), '.canghe-skills', '.env'),
-    path.join(process.cwd(), '.canghe-skills', '.env'),
-    path.join(process.cwd(), '.env'),
-  ]
-}
-
-/** 从 ~/.canghe-skills/.env 或进程环境里读任意 KEY */
-function readEnvKey(name: string): string | null {
-  const candidates = envKeyFiles()
-  const re = new RegExp(`^\\s*${name}\\s*=\\s*(.+)$`, 'm')
-  for (const f of candidates) {
-    try {
-      const m = fs.readFileSync(f, 'utf8').match(re)
-      if (m) return m[1].trim().replace(/^["']|["']$/g, '')
-    } catch {
-      /* 继续找下一个 */
-    }
-  }
-  return process.env[name] || null
-}
-
-/** 该渠道认哪些环境变量名；顺序与 providerKey 的兜底一致 */
-function providerEnvNames(p?: Provider): string[] {
-  if (!p) return []
-  if (p.kind === 'ark') return ['ARK_API_KEY']
-  if (p.kind === 'ark-plan') return ['ARK_AGENT_PLAN_API_KEY', 'ARK_PLAN_API_KEY', 'VOLC_API_KEY']
-  if (p.kind === 'apimart') return ['APIMART_API_KEY', 'APIB_API_KEY']
-  if (p.kind === 'volc-tts') {
-    return ['VOLC_TTS_API_KEY', 'ARK_AGENT_PLAN_API_KEY', 'ARK_PLAN_API_KEY', 'VOLC_API_KEY']
-  }
-  if (p.kind === 'elevenlabs') return ['ELEVENLABS_API_KEY']
-  if (p.kind === 'minimax') return ['MINIMAX_API_KEY']
-  if (p.id === 'deepseek') return ['DEEPSEEK_API_KEY']
-  if (p.kind === 'openai') return ['OPENAI_API_KEY']
-  return []
-}
+// 注册旧全局 settings.apiKey 读取器给 guard.mjs，确保与 app.ts 的托管 Key 判断完全同源
+registerLegacyArkKeyReader(() => String(getPersistedAppSettings().apiKey || '').trim())
 
 /**
  * 缺 Key 的报错文案：设置页与 `.env` 都是合法来源，两条都要说清。
@@ -2078,20 +2050,13 @@ function pickVideoAnalyzeModel(modelKey?: unknown, model?: unknown): {
   return picked
 }
 
-/** 渠道 Key：设置库里的值优先；没有时再读本地 .env / 环境变量，避免重建库后丢 Key */
+/** 渠道 Key：与 guard.mjs 共享唯一 resolveProviderCredential，彻底消除口径分裂 */
 function providerKey(p?: Provider): string {
-  const own = String(p?.apiKey || '').trim()
-  if (own) return own
-  // 桌面端远端计费模式下严禁回落读取本地平台 APIMart/APIB Key，强制走云端中转
-  if (p?.kind === 'apimart' && remoteBillingBase()) return ''
-  if (!p || p.kind === 'ark') return readApiKey() || ''
-  // 顺序与 providerEnvNames 一致：APIMART_ 是 deploy/.env.example 的主名，APIB_ 是旧名
-  const names = providerEnvNames(p)
-  for (const name of names) {
-    const v = readEnvKey(name)
-    if (v) return v
-  }
-  return ''
+  const target: Provider = p || { id: 'ark', label: 'ark', kind: 'ark', baseUrl: '' }
+  return resolveProviderCredential(target, {
+    blockRemoteApimartEnv: Boolean(remoteBillingBase()),
+    legacyArkApiKey: target.kind === 'ark' ? String(getPersistedAppSettings().apiKey || '').trim() : undefined,
+  }).apiKey
 }
 
 /** DeepSeek Flash 的模型 ID 在官方渠道是 deepseek-flash，在 Agent Plan 是 deepseek-v4-flash */
@@ -2308,6 +2273,11 @@ function resumeApimartVideoJob(opts: {
       const dl = await downloadApimartResult({ url: videoUrl })
       const name = `shot-vid-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.mp4`
       const clipUrl = `/videos/${name}`
+      // 先结算记账、再落盘与写回分镜，杜绝「成片已交付但未记账/坏账」
+      if (apimartVidBill && !apimartVidBill.skipBilling) {
+        finalizeApimartVideo(apimartVidBill, { taskData: data })
+        markAsyncBillingJobStatus(taskId, 'settled')
+      }
       fs.writeFileSync(path.join(outDir, name), dl.bytes)
       videoJobs.set(jobId, {
         status: 'succeeded',
@@ -2326,11 +2296,9 @@ function resumeApimartVideoJob(opts: {
           createdAt: new Date().toISOString(),
         })
       }
-      if (apimartVidBill && !apimartVidBill.skipBilling) {
-        finalizeApimartVideo(apimartVidBill, { taskData: data })
-      }
     } catch (e) {
-      releaseApimartHold(apimartVidBill || undefined)
+      releaseApimartHold(apimartVidBill || undefined, 'video_resume_failed')
+      if (taskId) markAsyncBillingJobStatus(taskId, 'released')
       const err = e as ApimartError & { taskId?: string }
       let message = String(err?.message || e)
       const upstreamId = String(taskId || err?.taskId || '').trim()
@@ -2918,8 +2886,7 @@ async function synthesize(
   if (kind === 'elevenlabs' && ownKey) {
     return synthesizeEleven(text, voice, ownKey, outDir, stamp, entry?.model, performance)
   }
-  const elevenKey = readEnvKey('ELEVENLABS_API_KEY')
-  if (elevenKey) return synthesizeEleven(text, voice, elevenKey, outDir, stamp, entry?.model, performance)
+  // 严禁在此隐式读取 ELEVENLABS_API_KEY 兜底直调外部付费 TTS（会绕过路由层 guardApimartAudio）
   const applied: string[] = []
   return {
     ...(await synthesizeSay(text, voice, rate, outDir, stamp)),
@@ -3889,12 +3856,25 @@ export function runServerStartupTasks(root: string) {
   } catch {
     /* 编排巡检与续推引导失败不阻塞主服务 */
   }
+  try {
+    ensureBillingInit(root)
+    startApibPricingSyncScheduler({
+      log: (line: string) => console.log(line),
+    })
+  } catch (err: any) {
+    console.warn('[apib-pricing-sync] 启动定时同步失败，已降级使用本地价目表:', err?.message || err)
+  }
 }
 
 /** 退出前释放渲染作业与草稿 */
 export function runServerShutdownTasks() {
   shutdownRenderJobs()
   discardAllDrafts()
+  try {
+    stopApibPricingSyncScheduler()
+  } catch {
+    /* ignore */
+  }
   try {
     stopOrchPatrol()
   } catch {
@@ -4844,7 +4824,7 @@ export function createAppHandler({ root }: { root: string }) {
               res.end(JSON.stringify({ ok: false, message: '视觉模型渠道没有 API Key' }))
               return
             }
-            let vlmBill: ReturnType<typeof guardApimartText> | null = guardApimartText({
+            let vlmBill: ReturnType<typeof guardApimartVision> | null = guardApimartVision({
               provider,
               providerKind: provider.kind || '*',
               req,
@@ -4910,7 +4890,11 @@ export function createAppHandler({ root }: { root: string }) {
               const parsed = parseChatBody(raw, r.headers.get('content-type') || '')
               if (vlmBill) {
                 try {
-                  finalizeApimartText(vlmBill, (parsed as any)?.usage, { response: parsed, headers: r.headers })
+                  finalizeApimartVision(vlmBill, (parsed as any)?.usage, {
+                    response: parsed,
+                    headers: r.headers,
+                    outputText: String((parsed as any)?.choices?.[0]?.message?.content ?? ''),
+                  })
                   vlmBill = null
                 } catch (billErr: any) {
                   vlmBill = null
@@ -5569,6 +5553,55 @@ export function createAppHandler({ root }: { root: string }) {
             res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
           }
           return
+        }
+
+        // ---- Bots 路由族统一鉴权与用户 session 透传（防止未登录白嫖与多用户扣费串号） ----
+        if (url === '/api/bots' || url.startsWith('/api/bots/')) {
+          const botReqSessionToken = extractSessionToken(req)
+          if (botReqSessionToken) {
+            rememberStudioSessionToken({ req, sessionToken: botReqSessionToken })
+          }
+          const isInternalBotCall =
+            Boolean(process.env.SB_STUDIO_INTERNAL_TOKEN) &&
+            String(req.headers?.['x-studio-internal'] || '') === String(process.env.SB_STUDIO_INTERNAL_TOKEN)
+          const isExternalWebhook = url.startsWith('/api/bots/webhooks/')
+          const isMutatingOrExecBotReq = req.method !== 'GET' && req.method !== 'HEAD'
+          if (!isInternalBotCall && !isExternalWebhook && isMutatingOrExecBotReq) {
+            const pickedText = pickModel('text')
+            const hasManagedBotText =
+              billingModeInfo().mode === 'remote' ||
+              (pickedText.provider ? isPlatformManagedProvider(pickedText.provider) : false) ||
+              getAppSettings().providers.some((p) => (p.caps || []).includes('text') && isPlatformManagedProvider(p))
+            if (hasManagedBotText) {
+              const botSession = sessionFromRequest(req)
+              if (!botSession) {
+                res.statusCode = 401
+                res.setHeader('Content-Type', 'application/json; charset=utf-8')
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    kind: 'auth',
+                    code: 'login_required',
+                    message: '平台代调用 Bots 需要先登录',
+                  }),
+                )
+                return
+              }
+              if (!botSession.emailVerified) {
+                res.statusCode = 403
+                res.setHeader('Content-Type', 'application/json; charset=utf-8')
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    kind: 'auth',
+                    code: 'email_unverified',
+                    message: '请先完成邮箱验证后再使用 Bots',
+                  }),
+                )
+                return
+              }
+            }
+          }
         }
 
         if (url === '/api/bots/mcp/servers/test' && req.method === 'POST') {
@@ -6367,6 +6400,16 @@ export function createAppHandler({ root }: { root: string }) {
             }
             if (parts.length === 2 && parts[1] === 'messages' && req.method === 'POST') {
               const body = await readJson(req)
+              const reqTok = extractSessionToken(req)
+              if (reqTok) {
+                const grp = getBotGroup(parts[0])
+                rememberStudioSessionToken({
+                  req,
+                  body,
+                  sessionId: String(body?.sessionId || grp?.sessionId || `group:${parts[0]}`),
+                  sessionToken: reqTok,
+                })
+              }
               const modelOverride = String(body?.modelOverride || body?.modelKey || body?.model || '').trim()
               const result = await sendBotGroupMessage({
                 groupId: parts[0],
@@ -7144,6 +7187,10 @@ export function createAppHandler({ root }: { root: string }) {
               const sessionId = String(body?.sessionId || '').trim()
               const botId = String(body?.botId || '').trim()
               if (!sessionId) throw new Error('缺少 sessionId')
+              const reqTok = extractSessionToken(req)
+              if (reqTok) {
+                rememberStudioSessionToken({ req, body, sessionId, sessionToken: reqTok })
+              }
               let bot: any = null
               if (botId) {
                 bot = getExpert(botId)
@@ -7229,6 +7276,15 @@ export function createAppHandler({ root }: { root: string }) {
             }
             if (parts.length === 3 && parts[1] === 'home' && parts[2] === 'messages' && req.method === 'POST') {
               const body = await readJson(req)
+              const reqTok = extractSessionToken(req)
+              if (reqTok) {
+                rememberStudioSessionToken({
+                  req,
+                  body,
+                  sessionId: String(body?.sessionId || `bot-home:${parts[0]}`),
+                  sessionToken: reqTok,
+                })
+              }
               const modelOverride = String(body?.modelOverride || body?.modelKey || body?.model || '').trim()
               const result = await sendBotHomeMessage(parts[0], {
                 content: String(body?.content || ''),
@@ -8114,29 +8170,84 @@ export function createAppHandler({ root }: { root: string }) {
               if (provider.kind === 'elevenlabs') throw new Error('文本渠道不支持对话补全')
               const key = providerKey(provider)
               if (!key) throw new Error('文本模型缺少 API Key')
+              const previsProject = previsMatch
+                ? decodeURIComponent(previsMatch[1])
+                : animaticMatch
+                  ? decodeURIComponent(animaticMatch[1])
+                  : ''
+              let previsBill: ReturnType<typeof guardApimartText> | null = guardApimartText({
+                provider,
+                providerKind: provider.kind || '*',
+                req,
+                model: entry.model,
+                body: {
+                  prompt: `${opts.system || ''}\n${opts.prompt || ''}`,
+                  maxTokens: opts.maxTokens || 1200,
+                  projectId: previsProject,
+                },
+              })
+              if (previsBill?.error) {
+                throw Object.assign(new Error(previsBill.error.message || '计费守卫拦截'), {
+                  statusCode: previsBill.error.status || 402,
+                  kind: previsBill.error.kind,
+                  code: previsBill.error.code,
+                })
+              }
               const base = providerBaseUrl(provider)
               const deepThink = deepSeekThinking(entry, provider, entry.model, Boolean(opts.json))
               const doFetch = provider.kind === 'apimart' ? getApimartFetch() : fetch
               const messages: { role: string; content: string }[] = []
               if (opts.system) messages.push({ role: 'system', content: opts.system })
               messages.push({ role: 'user', content: opts.prompt })
-              const r = await doFetch(`${base}/chat/completions`, {
-                method: 'POST',
-                headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  model: entry.model,
-                  messages,
-                  max_tokens: opts.maxTokens || 1200,
-                  temperature: opts.temperature ?? 0.25,
-                  ...(provider.kind !== 'apimart' && deepThink ? { thinking: { type: deepThink } } : {}),
-                }),
-              })
-              const raw = await r.text()
-              if (!r.ok) throw new Error(`${provider.label || provider.kind} ${r.status}: ${raw.slice(0, 200)}`)
-              const parsed = parseChatBody(raw, r.headers.get('content-type') || '')
-              const txt = String(parsed?.choices?.[0]?.message?.content ?? parsed?.reply ?? '')
-              if (!txt.trim()) throw new Error('文本模型未返回有效内容')
-              return txt
+              try {
+                const r = await doFetch(`${base}/chat/completions`, {
+                  method: 'POST',
+                  headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    model: entry.model,
+                    messages,
+                    max_tokens: opts.maxTokens || 1200,
+                    temperature: opts.temperature ?? 0.25,
+                    ...(provider.kind !== 'apimart' && deepThink ? { thinking: { type: deepThink } } : {}),
+                  }),
+                })
+                const raw = await r.text()
+                if (!r.ok) {
+                  if (previsBill) {
+                    releaseApimartHold(previsBill, 'whitebox_previs_upstream_error')
+                    previsBill = null
+                  }
+                  if (provider.kind === 'apimart' && r.status === 402) {
+                    const up = upstreamApimartBillingMessage(new Error(raw.slice(0, 200)))
+                    throw Object.assign(new Error(up.message), { statusCode: 402, kind: up.kind, code: up.code })
+                  }
+                  throw new Error(`${provider.label || provider.kind} ${r.status}: ${raw.slice(0, 200)}`)
+                }
+                const parsed = parseChatBody(raw, r.headers.get('content-type') || '')
+                const txt = String(parsed?.choices?.[0]?.message?.content ?? parsed?.reply ?? '')
+                if (!txt.trim()) {
+                  if (previsBill) {
+                    releaseApimartHold(previsBill, 'whitebox_previs_empty')
+                    previsBill = null
+                  }
+                  throw new Error('文本模型未返回有效内容')
+                }
+                if (previsBill) {
+                  finalizeApimartText(previsBill, (parsed as any)?.usage, {
+                    response: parsed,
+                    headers: r.headers,
+                    outputText: txt,
+                  })
+                  previsBill = null
+                }
+                return txt
+              } catch (previsErr) {
+                if (previsBill) {
+                  releaseApimartHold(previsBill, 'whitebox_previs_exception')
+                  previsBill = null
+                }
+                throw previsErr
+              }
             }
             try {
               const body = await readJson(req).catch(() => ({}))
@@ -8176,7 +8287,14 @@ export function createAppHandler({ root }: { root: string }) {
               }
             } catch (e: any) {
               res.statusCode = Number(e?.statusCode) || 400
-              res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  ...(e?.kind ? { kind: e.kind } : {}),
+                  ...(e?.code ? { code: e.code } : {}),
+                  message: e?.message || String(e),
+                }),
+              )
               return
             }
           }
@@ -8229,13 +8347,14 @@ export function createAppHandler({ root }: { root: string }) {
               res.end(JSON.stringify({ ok: false, kind: 'no-key', message: `渠道「${provider.label || provider.kind}」没有 API Key` }))
               return
             }
-            let apimartVisionBill: ReturnType<typeof guardApimartText> | null = guardApimartText({
+            let apimartVisionBill: ReturnType<typeof guardApimartVision> | null = guardApimartVision({
               provider,
               providerKind: provider.kind || '*',
               req,
               model: entry.model,
               body: {
                 prompt,
+                image,
                 maxTokens: Number(body.maxTokens) || 1800,
                 projectId: body.projectId || body.project || '',
               },
@@ -8288,7 +8407,11 @@ export function createAppHandler({ root }: { root: string }) {
               if (!text.trim()) throw new Error('视觉模型没有返回内容')
               if (apimartVisionBill) {
                 try {
-                  finalizeApimartText(apimartVisionBill, (j as any)?.usage, { response: j, headers: r.headers })
+                  finalizeApimartVision(apimartVisionBill, (j as any)?.usage, {
+                    response: j,
+                    headers: r.headers,
+                    outputText: text,
+                  })
                   apimartVisionBill = null
                 } catch (billErr: any) {
                   apimartVisionBill = null
@@ -8373,13 +8496,14 @@ export function createAppHandler({ root }: { root: string }) {
               res.end(JSON.stringify({ ok: false, kind: 'no-key', message: `渠道「${provider.label || provider.kind}」没有 API Key` }))
               return
             }
-            let apimartVideoVisionBill: ReturnType<typeof guardApimartText> | null = guardApimartText({
+            let apimartVideoVisionBill: ReturnType<typeof guardApimartVision> | null = guardApimartVision({
               provider,
               providerKind: provider.kind || '*',
               req,
               model: entry.model,
               body: {
                 prompt,
+                video,
                 maxTokens: Number(body.maxTokens) || 1800,
                 projectId: body.projectId || body.project || '',
               },
@@ -8432,7 +8556,11 @@ export function createAppHandler({ root }: { root: string }) {
               if (!text.trim()) throw new Error('视频理解模型没有返回内容')
               if (apimartVideoVisionBill) {
                 try {
-                  finalizeApimartText(apimartVideoVisionBill, (j as any)?.usage, { response: j, headers: r.headers })
+                  finalizeApimartVision(apimartVideoVisionBill, (j as any)?.usage, {
+                    response: j,
+                    headers: r.headers,
+                    outputText: text,
+                  })
                   apimartVideoVisionBill = null
                 } catch (billErr: any) {
                   apimartVideoVisionBill = null
@@ -8599,6 +8727,10 @@ export function createAppHandler({ root }: { root: string }) {
               provider: provider?.label || kind,
             }
             if (isMockTextProvider(provider, entry)) {
+              if (apimartBillingCtx) {
+                releaseApimartHold(apimartBillingCtx, 'mock_text_provider')
+                apimartBillingCtx = null
+              }
               const text = mockAssistantReply({ messages, prompt, toolMode })
               if (body.stream) {
                 res.writeHead(200, {
@@ -8662,13 +8794,28 @@ export function createAppHandler({ root }: { root: string }) {
                 provider: provider?.label || kind,
               }
               send({ type: 'meta', ...streamMeta })
+              let streamParser: ChatStreamParser | null = null
               try {
-                const upstream = await fetch(endpoint, {
+                const streamPayload = apimartResponses
+                  ? providerBody
+                  : { ...providerBody, stream: true, stream_options: { include_usage: true } }
+                let upstream = await fetch(endpoint, {
                   method: 'POST',
                   headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-                  body: JSON.stringify(apimartResponses ? providerBody : { ...providerBody, stream: true }),
+                  body: JSON.stringify(streamPayload),
                   signal: upstreamCtrl.signal,
                 })
+                if (!apimartResponses && upstream.status === 400) {
+                  const errPreview = await upstream.clone().text().catch(() => '')
+                  if (/stream_options|include_usage/i.test(errPreview)) {
+                    upstream = await fetch(endpoint, {
+                      method: 'POST',
+                      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ ...providerBody, stream: true }),
+                      signal: upstreamCtrl.signal,
+                    })
+                  }
+                }
                 if (!upstream.ok) {
                   const raw = await upstream.text()
                   if (apimartBillingCtx) {
@@ -8731,7 +8878,12 @@ export function createAppHandler({ root }: { root: string }) {
                   })
                   try {
                     if (apimartBillingCtx) {
-                      finalizeApimartText(apimartBillingCtx, j?.usage, { response: j, headers: upstream.headers })
+                      finalizeApimartText(apimartBillingCtx, j?.usage, {
+                        response: j,
+                        headers: upstream.headers,
+                        outputText: text,
+                        toolCalls,
+                      })
                       apimartBillingCtx = null
                     }
                   } catch (billErr: any) {
@@ -8742,6 +8894,7 @@ export function createAppHandler({ root }: { root: string }) {
                   return
                 }
                 const parser = new ChatStreamParser()
+                streamParser = parser
                 const reader = upstream.body.getReader()
                 const decoder = new TextDecoder()
                 let lastChars = 0
@@ -8838,6 +8991,9 @@ export function createAppHandler({ root }: { root: string }) {
                     finalizeApimartText(apimartBillingCtx, parser.usage, {
                       costMeta: parser.costMeta,
                       headers: upstream.headers,
+                      outputText: text,
+                      toolCalls,
+                      reasoningChars: parser.reasoningChars || 0,
                     })
                     apimartBillingCtx = null
                   }
@@ -8848,7 +9004,24 @@ export function createAppHandler({ root }: { root: string }) {
                 res.end()
               } catch (e: any) {
                 if (apimartBillingCtx) {
-                  releaseApimartHold(apimartBillingCtx, 'text_stream_exception')
+                  const partialText = streamParser?.text || ''
+                  const partialTools = streamParser ? streamParser.finalToolCalls() : []
+                  const partialReasoning = streamParser?.reasoningChars || 0
+                  if (closed && (partialText.length > 0 || partialTools.length > 0 || partialReasoning > 0)) {
+                    // 客户端流式断连但上游已产出内容：按已产出字符结算，堵住断连全额退款白嫖
+                    try {
+                      finalizeApimartText(apimartBillingCtx, streamParser?.usage, {
+                        costMeta: streamParser?.costMeta,
+                        outputText: partialText,
+                        toolCalls: partialTools,
+                        reasoningChars: partialReasoning,
+                      })
+                    } catch {
+                      /* 结算异常不掩盖断连 */
+                    }
+                  } else {
+                    releaseApimartHold(apimartBillingCtx, 'text_stream_exception')
+                  }
                   apimartBillingCtx = null
                 }
                 if (!closed) {
@@ -8915,7 +9088,12 @@ export function createAppHandler({ root }: { root: string }) {
             }
             try {
               if (apimartBillingCtx) {
-                finalizeApimartText(apimartBillingCtx, j?.usage, { response: j, headers: r.headers })
+                finalizeApimartText(apimartBillingCtx, j?.usage, {
+                  response: j,
+                  headers: r.headers,
+                  outputText: text,
+                  toolCalls,
+                })
                 apimartBillingCtx = null
               }
             } catch (billErr: any) {
@@ -10346,6 +10524,7 @@ export function createAppHandler({ root }: { root: string }) {
         }
         if (url === '/api/voice-library/generate' && req.method === 'POST') {
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          let vlibBill: ReturnType<typeof billingGuard.guardApimartAudio> | null = null
           try {
             const body = (await readJson(req)) || {}
             const projectName = String(body.projectName || '').trim()
@@ -10362,35 +10541,67 @@ export function createAppHandler({ root }: { root: string }) {
             const pickedProvider = audioPick.provider
             const pickedEntry = audioPick.entry
             if (reqModelKey && pickedProvider && pickedProvider.kind !== 'minimax' && providerKey(pickedProvider)) {
+              const voiceModel = pickedEntry?.model || reqModel || 'gpt-4o-mini-tts'
+              vlibBill = billingGuard.guardApimartAudio({
+                provider: pickedProvider,
+                providerKind: pickedProvider.kind || '*',
+                req,
+                model: voiceModel,
+                chars: sampleText.length,
+                text: sampleText,
+                projectId: projectName,
+              })
+              if (vlibBill?.error) {
+                res.statusCode = vlibBill.error.status || 402
+                res.end(JSON.stringify({ ok: false, ...vlibBill.error }))
+                return
+              }
               const outDir = mediaPath(root, 'voices')
               fs.mkdirSync(outDir, { recursive: true })
               const stamp = `vlib-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`
               const synth = await synthesize(sampleText, voiceId, 180, outDir, stamp, pickedEntry?.key || reqModelKey, undefined, true)
+              if (vlibBill && !vlibBill.skipBilling) {
+                billingGuard.finalizeApimartAudio(vlibBill, { chars: sampleText.length })
+                vlibBill = null
+              }
               const src = mediaPathFromUrl(root, synth.url)
               const ext = path.extname(src) || '.mp3'
               const copied = copyIntoProjectMedia(root, projectName, src, `voice-gen-${Date.now()}${ext}`)
-              res.end(JSON.stringify({ ok: true, sampleUrl: copied.url, modelKey: pickedEntry?.key || reqModelKey, model: pickedEntry?.model || reqModel }))
+              res.end(JSON.stringify({ ok: true, sampleUrl: copied.url, modelKey: pickedEntry?.key || reqModelKey, model: voiceModel }))
               return
             }
             const model =
               reqModel ||
               (pickedProvider?.kind === 'minimax' && pickedEntry?.model ? pickedEntry.model : '') ||
               'speech-02-hd'
-            const minimaxProvider =
+            const minimaxProvider: Provider =
               pickedProvider?.kind === 'minimax'
                 ? pickedProvider
-                : getAppSettings().providers.find((p) => p.kind === 'minimax')
-            let apiKey = (minimaxProvider ? providerKey(minimaxProvider) : '') || String(process.env.MINIMAX_API_KEY || '').trim()
-            if (!apiKey) {
-              const envFile = path.join(os.homedir(), '.canghe-skills', '.env')
-              if (fs.existsSync(envFile)) {
-                const m = fs.readFileSync(envFile, 'utf8').match(/^\s*MINIMAX_API_KEY\s*=\s*(.+)\s*$/m)
-                if (m) apiKey = m[1].replace(/^['"]|['"]$/g, '').trim()
-              }
-            }
+                : getAppSettings().providers.find((p) => p.kind === 'minimax') || {
+                    id: 'minimax',
+                    label: 'MiniMax',
+                    kind: 'minimax',
+                    baseUrl: 'https://api.minimaxi.com/v1',
+                    apiKey: '',
+                  }
+            const apiKey = providerKey(minimaxProvider)
             if (!apiKey) {
               res.statusCode = 400
               res.end(JSON.stringify({ ok: false, message: '未配置 MINIMAX_API_KEY，无法调用在线 TTS 生成' }))
+              return
+            }
+            vlibBill = billingGuard.guardApimartAudio({
+              provider: minimaxProvider,
+              providerKind: 'minimax',
+              req,
+              model,
+              chars: sampleText.length,
+              text: sampleText,
+              projectId: projectName,
+            })
+            if (vlibBill?.error) {
+              res.statusCode = vlibBill.error.status || 402
+              res.end(JSON.stringify({ ok: false, ...vlibBill.error }))
               return
             }
             const minimaxBase = String(minimaxProvider?.baseUrl || 'https://api.minimaxi.com/v1').replace(/\/+$/, '')
@@ -10411,9 +10622,21 @@ export function createAppHandler({ root }: { root: string }) {
             const ttsJson: any = await ttsRes.json()
             const hexAudio = ttsJson?.data?.audio
             if (!ttsRes.ok || !hexAudio) {
+              if (vlibBill) {
+                releaseApimartHold(vlibBill, 'voice_library_minimax_error')
+                vlibBill = null
+              }
               res.statusCode = 502
               res.end(JSON.stringify({ ok: false, message: ttsJson?.base_resp?.status_msg || 'MiniMax TTS 生成失败' }))
               return
+            }
+            if (vlibBill && !vlibBill.skipBilling) {
+              billingGuard.finalizeApimartAudio(vlibBill, {
+                chars: sampleText.length,
+                response: ttsJson,
+                headers: ttsRes.headers,
+              })
+              vlibBill = null
             }
             const assetsDir = path.join(resolveRoot(root), projectName, 'assets')
             fs.mkdirSync(assetsDir, { recursive: true })
@@ -10422,6 +10645,10 @@ export function createAppHandler({ root }: { root: string }) {
             const sampleUrl = `/project-assets/${encodeURIComponent(projectName)}/${encodeURIComponent(fname)}`
             res.end(JSON.stringify({ ok: true, sampleUrl, model, ...(pickedEntry?.key ? { modelKey: pickedEntry.key } : {}) }))
           } catch (e: any) {
+            if (vlibBill) {
+              releaseApimartHold(vlibBill, 'voice_library_exception')
+              vlibBill = null
+            }
             res.statusCode = 500
             res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
           }
@@ -10809,11 +11036,7 @@ export function createAppHandler({ root }: { root: string }) {
             }
             const { provider, entry } = picked
             const model = entry.model
-            const guardVision = (billingGuard as any).guardApimartVision
-            apimartAnalyzeBill =
-              typeof guardVision === 'function'
-                ? guardVision({ provider, providerKind: provider.kind || '*', req, model, body })
-                : guardApimartText({ provider, providerKind: provider.kind || '*', req, model, body })
+            apimartAnalyzeBill = guardApimartVision({ provider, providerKind: provider.kind || '*', req, model, body })
             if (apimartAnalyzeBill?.error) {
               res.statusCode = apimartAnalyzeBill.error.status
               res.end(JSON.stringify({ ok: false, ...apimartAnalyzeBill.error }))
@@ -10861,9 +11084,11 @@ export function createAppHandler({ root }: { root: string }) {
             const textOut = String(data?.choices?.[0]?.message?.content || '')
             const usage = data?.usage || parsed?.usage || null
             if (apimartAnalyzeBill && !apimartAnalyzeBill.skipBilling) {
-              const finalizeVision = (billingGuard as any).finalizeApimartVision
-              if (typeof finalizeVision === 'function') finalizeVision(apimartAnalyzeBill, usage)
-              else finalizeApimartText(apimartAnalyzeBill, usage, { response: data, headers: upstream.headers })
+              finalizeApimartVision(apimartAnalyzeBill, usage, {
+                response: data,
+                headers: upstream.headers,
+                outputText: textOut,
+              })
               apimartAnalyzeBill = null
             }
             res.end(
@@ -11532,6 +11757,7 @@ export function createAppHandler({ root }: { root: string }) {
             res.end(JSON.stringify({ ok: false, message: '只支持 POST' }))
             return
           }
+          let lipsyncBill: ReturnType<typeof guardApimartLipsync> | null = null
           try {
             const body = await readJson(req)
             const config = normalizeLipSyncSettings(getAppSettings().lipSync)
@@ -11540,12 +11766,32 @@ export function createAppHandler({ root }: { root: string }) {
               res.end(JSON.stringify({ ok: false, message: '口型 provider 未配置' }))
               return
             }
-            const apiKey = String(config.apiKey || '').trim() || readEnvKey('SYNC_LABS_API_KEY')
+            const lipsyncProvider = {
+              id: 'sync-labs',
+              kind: 'sync-labs',
+              apiKey: String(config.apiKey || '').trim(),
+            }
+            const apiKey = resolveProviderCredential(lipsyncProvider).apiKey
             if (!apiKey) throw new Error('Sync Labs Key 未配置，去设置页填写')
             const project = String(body.project || '').trim()
             if (!project) throw new Error('缺少项目名')
             const video = localMediaFile(root, String(body.video || ''))
             const audio = localMediaFile(root, String(body.audio || ''))
+            const lipsyncModel = String(body.model || 'lipsync-2')
+            const videoSecs = await probeDuration(video).catch(() => 5)
+            lipsyncBill = guardApimartLipsync({
+              provider: lipsyncProvider,
+              providerKind: 'sync-labs',
+              req,
+              model: lipsyncModel,
+              seconds: Math.max(1, Math.ceil(videoSecs || 5)),
+              projectId: project,
+            })
+            if (lipsyncBill?.error) {
+              res.statusCode = lipsyncBill.error.status || 402
+              res.end(JSON.stringify({ ok: false, ...lipsyncBill.error }))
+              return
+            }
             const stamp = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
             const tmp = mediaPath(root, 'videos', `lipsync-${stamp}.mp4`)
             const result = await runSyncLabs({
@@ -11554,8 +11800,12 @@ export function createAppHandler({ root }: { root: string }) {
               videoFile: video,
               audioFile: audio,
               outputFile: tmp,
-              model: String(body.model || 'lipsync-2'),
+              model: lipsyncModel,
             })
+            if (lipsyncBill && !lipsyncBill.skipBilling) {
+              finalizeApimartLipsync(lipsyncBill, { response: result })
+              lipsyncBill = null
+            }
             const copied = copyIntoProjectMedia(root, project, result.outputFile, `lipsync-${stamp}.mp4`)
             try {
               fs.unlinkSync(tmp)
@@ -11571,6 +11821,10 @@ export function createAppHandler({ root }: { root: string }) {
               }),
             )
           } catch (e) {
+            if (lipsyncBill) {
+              releaseApimartHold(lipsyncBill, 'lipsync_failed')
+              lipsyncBill = null
+            }
             res.statusCode = 500
             res.end(JSON.stringify({ ok: false, message: (e as Error).message }))
           }
@@ -11756,6 +12010,24 @@ export function createAppHandler({ root }: { root: string }) {
               )
               return
             }
+            const recoverPrep = prepareRecoverVideoBilling({ provider, req, upstreamTaskId })
+            if (recoverPrep?.error) {
+              res.statusCode = recoverPrep.error.status || 401
+              res.end(JSON.stringify({ ok: false, ...recoverPrep.error }))
+              return
+            }
+            const recoverModel = pick.entry.model
+            const recoverSeconds = Math.max(1, Number(body.seconds) || 5)
+            const rawRecoverRes = String(body.resolution || '').toLowerCase()
+            const recoverRes =
+              rawRecoverRes === '4k'
+                ? '4k'
+                : rawRecoverRes === '1080p'
+                  ? '1080p'
+                  : rawRecoverRes === '480p'
+                    ? '480p'
+                    : '720p'
+            const recoverHasVideoRef = Boolean(body.hasVideoRef)
             const useArk = kindHint === 'ark' || (!kindHint && provider?.kind === 'ark')
             const base = providerBaseUrl(provider)
             const outDir = mediaPath(root, 'videos')
@@ -11794,6 +12066,18 @@ export function createAppHandler({ root }: { root: string }) {
                 res.end(JSON.stringify({ ok: false, message: '上游任务成功但未返回视频地址' }))
                 return
               }
+              const settleRes = settleRecoverVideoBilling(recoverPrep, {
+                model: recoverModel,
+                seconds: recoverSeconds,
+                res: recoverRes,
+                hasVideoRef: recoverHasVideoRef,
+                taskData: task,
+              })
+              if (settleRes?.error) {
+                res.statusCode = settleRes.error.status || 402
+                res.end(JSON.stringify({ ok: false, ...settleRes.error }))
+                return
+              }
               const art = await downloadVideoArtifacts({ videoUrl, videoDir: outDir })
               res.end(JSON.stringify({ ok: true, url: art.url, upstreamTaskId }))
               return
@@ -11828,6 +12112,18 @@ export function createAppHandler({ root }: { root: string }) {
             if (!remoteUrl) {
               res.statusCode = 422
               res.end(JSON.stringify({ ok: false, message: '上游任务已完成但未返回视频地址' }))
+              return
+            }
+            const settleRes = settleRecoverVideoBilling(recoverPrep, {
+              model: recoverModel,
+              seconds: recoverSeconds,
+              res: recoverRes,
+              hasVideoRef: recoverHasVideoRef,
+              taskData: data,
+            })
+            if (settleRes?.error) {
+              res.statusCode = settleRes.error.status || 402
+              res.end(JSON.stringify({ ok: false, ...settleRes.error }))
               return
             }
             const dl = await downloadApimartResult({ url: remoteUrl })
@@ -11893,7 +12189,15 @@ export function createAppHandler({ root }: { root: string }) {
             const ratio = ['16:9', '9:16', '4:3', '1:1', '3:4', '21:9'].includes(String(body.ratio))
               ? String(body.ratio)
               : '16:9'
-            const resolution = body.resolution === '720p' ? '720p' : '480p'
+            const rawRes = String(body.resolution || '').toLowerCase()
+            const resolution =
+              rawRes === '4k'
+                ? '4k'
+                : rawRes === '1080p'
+                  ? '1080p'
+                  : rawRes === '720p'
+                    ? '720p'
+                    : '480p'
             // 正文由前端逐字提交：服务端不追加、不兜底，空正文直接拒绝
             const prompt = String(body.prompt || '').trim()
             if (!prompt) {
@@ -12006,6 +12310,14 @@ export function createAppHandler({ root }: { root: string }) {
                     kind: 'unsupported',
                   }),
                 )
+                return
+              }
+
+              // 上传参考素材前先做鉴权预检，避免未登录/未验证请求消耗上游上传配额
+              const preDecision = billingDecision(provider, req)
+              if (preDecision?.error) {
+                res.statusCode = preDecision.error.status || 401
+                res.end(JSON.stringify({ ok: false, ...preDecision.error }))
                 return
               }
 
@@ -12148,13 +12460,16 @@ export function createAppHandler({ root }: { root: string }) {
                     : textMode
                       ? 'text'
                       : 'first'
+              const effectiveApimartRes =
+                /^omni-flash-ext$/i.test(String(model)) && resolution === '480p' ? '720p' : resolution
               const apimartVidBill = guardApimartVideo({
                 provider,
                 providerKind: provider?.kind || 'apimart',
                 req,
                 model,
                 seconds,
-                res: String(resolution || '480p').includes('720') ? '720p' : '480p',
+                res: effectiveApimartRes,
+                hasVideoRef: videoRefMode,
                 projectId: String(body.project || body.projectName || '').trim(),
               })
               if (apimartVidBill?.error) {
@@ -12200,12 +12515,33 @@ export function createAppHandler({ root }: { root: string }) {
                   taskId = submitted.taskId
                   const running = videoJobs.get(id)
                   if (running) running.taskId = taskId
+                  if (apimartVidBill && !apimartVidBill.skipBilling && apimartVidBill.session?.userId) {
+                    recordAsyncBillingJob({
+                      upstreamTaskId: taskId,
+                      localJobId: id,
+                      userId: apimartVidBill.session.userId,
+                      providerKind: apimartVidBill.providerKind || 'apimart',
+                      model,
+                      seconds,
+                      res: apimartVidBill.specKey || effectiveApimartRes,
+                      holdCreditsVal: apimartVidBill.holdCredits || 0,
+                      status: 'held',
+                      traceId: apimartVidBill.traceId || '',
+                      clientType: apimartVidBill.clientType || 'web',
+                      projectId: apimartVidBill.projectId || '',
+                    })
+                  }
                   const done = await pollApimartTask({ baseUrl: base, apiKey: runKey, taskId })
                   const videoUrl = videoUrlFromTask(done)
                   if (!videoUrl) throw new ApimartError('任务未返回视频地址', { kind: 'api' })
                   const dl = await downloadApimartResult({ url: videoUrl })
                   const name = `shot-vid-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.mp4`
                   const clipUrl = `/videos/${name}`
+                  // 先结算记账，再落盘写回分镜并标记 succeeded
+                  if (apimartVidBill && !apimartVidBill.skipBilling) {
+                    finalizeApimartVideo(apimartVidBill, { taskData: done })
+                    markAsyncBillingJobStatus(taskId, 'settled')
+                  }
                   fs.writeFileSync(path.join(outDir, name), dl.bytes)
                   videoJobs.set(id, {
                     status: 'succeeded',
@@ -12223,9 +12559,6 @@ export function createAppHandler({ root }: { root: string }) {
                       upstreamTaskId: taskId,
                       createdAt: new Date().toISOString(),
                     })
-                  }
-                  if (apimartVidBill && !apimartVidBill.skipBilling) {
-                    finalizeApimartVideo(apimartVidBill, { taskData: done })
                   }
                 } catch (e) {
                   const err = e as ApimartError & { taskId?: string }
@@ -12248,7 +12581,8 @@ export function createAppHandler({ root }: { root: string }) {
                     })
                     return
                   }
-                  releaseApimartHold(apimartVidBill || undefined)
+                  releaseApimartHold(apimartVidBill || undefined, 'video_failed')
+                  if (upstreamId) markAsyncBillingJobStatus(upstreamId, 'released')
                   if (upstreamId && !message.includes(upstreamId)) {
                     message = `${message}\nAPIMart task_id：${upstreamId}`
                   }
@@ -12262,6 +12596,14 @@ export function createAppHandler({ root }: { root: string }) {
                   })
                 }
               })()
+              return
+            }
+
+            // 上传参考视频前先做鉴权预检，避免未登录请求消耗方舟 Files API 配额
+            const arkPreDecision = billingDecision(provider, req)
+            if (arkPreDecision?.error) {
+              res.statusCode = arkPreDecision.error.status || 401
+              res.end(JSON.stringify({ ok: false, ...arkPreDecision.error }))
               return
             }
 
@@ -12372,7 +12714,8 @@ export function createAppHandler({ root }: { root: string }) {
               req,
               model,
               seconds,
-              res: String(resolution || '480p').includes('720') ? '720p' : '480p',
+              res: resolution,
+              hasVideoRef: videoRefMode,
               projectId: String(body.project || body.projectName || '').trim(),
             })
             if (arkVidBill?.error) {
@@ -12413,12 +12756,32 @@ export function createAppHandler({ root }: { root: string }) {
                 taskId = submitted.taskId
                 const running = videoJobs.get(id)
                 if (running) running.taskId = taskId
+                if (arkVidBill && !arkVidBill.skipBilling && arkVidBill.session?.userId) {
+                  recordAsyncBillingJob({
+                    upstreamTaskId: taskId,
+                    localJobId: id,
+                    userId: arkVidBill.session.userId,
+                    providerKind: arkVidBill.providerKind || 'ark',
+                    model,
+                    seconds,
+                    res: arkVidBill.specKey || resolution,
+                    holdCreditsVal: arkVidBill.holdCredits || 0,
+                    status: 'held',
+                    traceId: arkVidBill.traceId || '',
+                    clientType: arkVidBill.clientType || 'web',
+                    projectId: arkVidBill.projectId || '',
+                  })
+                }
 
                 const done = await pollVideoTask({ baseUrl: base, apiKey: runKey, taskId })
                 const art = await downloadVideoArtifacts({
                   videoUrl: done.videoUrl,
                   videoDir: outDir,
                 })
+                if (arkVidBill && !arkVidBill.skipBilling) {
+                  finalizeApimartVideo(arkVidBill, { taskData: done.raw || done })
+                  markAsyncBillingJobStatus(taskId, 'settled')
+                }
                 videoJobs.set(id, {
                   status: 'succeeded',
                   url: art.url,
@@ -12427,11 +12790,9 @@ export function createAppHandler({ root }: { root: string }) {
                   taskId,
                   prompt: finalPrompt,
                 })
-                if (arkVidBill && !arkVidBill.skipBilling) {
-                  finalizeApimartVideo(arkVidBill, { taskData: done })
-                }
               } catch (e) {
                 releaseApimartHold(arkVidBill || undefined, 'video_failed')
+                if (taskId) markAsyncBillingJobStatus(taskId, 'released')
                 const raw = String((e as Error)?.message || e)
                 // 方舟的 Key 会过期/被删，但设置页里仍显示「已配置」。
                 // 直接把上游原话抛给用户，他看不出该怎么处理，所以补一句可操作的出路。
@@ -12616,6 +12977,12 @@ export function createAppHandler({ root }: { root: string }) {
             let taskDataForBilling: unknown = null
 
             if (kind === 'apimart') {
+              const gridPreDecision = billingDecision(imgProvider, req)
+              if (gridPreDecision?.error) {
+                res.statusCode = gridPreDecision.error.status || 401
+                res.end(JSON.stringify({ ok: false, ...gridPreDecision.error }))
+                return
+              }
               const base = resolveApimartBaseUrl(imgProvider?.baseUrl)
               const allRefs: Array<{
                 ref: string
@@ -13169,6 +13536,12 @@ export function createAppHandler({ root }: { root: string }) {
             let imageExt = 'png'
 
             if (kind === 'apimart') {
+              const gridPreDecision = billingDecision(imgProvider, req)
+              if (gridPreDecision?.error) {
+                res.statusCode = gridPreDecision.error.status || 401
+                res.end(JSON.stringify({ ok: false, ...gridPreDecision.error }))
+                return
+              }
               const base = resolveApimartBaseUrl(imgProvider?.baseUrl)
               const featureRef = imgEntry.features?.imageRef
               const maxRefs = featureRef === 'single' ? 1 : 10
@@ -13524,6 +13897,12 @@ export function createAppHandler({ root }: { root: string }) {
             const refUrls: string[] = []
             const dropped: string[] = []
             const maxRefs = featureRef === 'single' ? 1 : 10
+            const imgPreDecision = billingDecision(imgProvider, req)
+            if (imgPreDecision?.error) {
+              res.statusCode = imgPreDecision.error.status || 401
+              res.end(JSON.stringify({ ok: false, ...imgPreDecision.error }))
+              return
+            }
             const needsApimartUpload = rawRefs.some((r) => !/^https?:\/\//i.test(r))
             if (
               needsApimartUpload &&
@@ -13584,6 +13963,7 @@ export function createAppHandler({ root }: { root: string }) {
               req,
               model,
               n,
+              specKey: String(body.resolution || body.size || 'default'),
               projectId: mediaProject,
             })
             if (apimartImgBill?.error) {
@@ -13794,6 +14174,7 @@ export function createAppHandler({ root }: { root: string }) {
             req,
             model,
             n,
+            specKey: String(body.resolution || body.size || 'default'),
             projectId: mediaProject,
           })
           if (otherImgBill?.error) {

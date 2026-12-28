@@ -23,6 +23,7 @@ import {
   bulkUpdateMarkupRate,
   resetToRecommendedPricing,
 } from './price-catalog.mjs'
+import { syncApibPricingNow, getApibPricingSyncStatus } from './apib-pricing-sync.mjs'
 import { getBillingSettings } from './settings.mjs'
 import { queryUserBillingDetails, resolveUsageProviderKind, settlePaymentOrderPaid } from './wallet.mjs'
 import { queryPayment, xunhuConfigured } from './xunhupay.mjs'
@@ -876,6 +877,31 @@ export async function handleBillingAdminHttp(req, res, url, readJson) {
         reason: body.reason || '',
       })
       json(res, 200, { ok: true, ...result })
+      return true
+    }
+
+    if (
+      (pathname === '/api/billing/admin/pricing/sync-apib' ||
+        pathname === '/api/billing/admin/prices/sync-apib') &&
+      req.method === 'POST'
+    ) {
+      const body = (await readJson(req)) || {}
+      const result = await syncApibPricingNow({
+        url: body.url ? String(body.url) : undefined,
+        markupRate: body.markupRate ?? body.markup_rate,
+        operatorEmail: String(admin.email || admin.userId || 'admin'),
+        reason: String(body.reason || 'admin_manual_sync'),
+      })
+      json(res, result.ok ? 200 : 502, result)
+      return true
+    }
+
+    if (
+      (pathname === '/api/billing/admin/pricing/sync-apib/status' ||
+        pathname === '/api/billing/admin/prices/sync-apib/status') &&
+      req.method === 'GET'
+    ) {
+      json(res, 200, { ok: true, status: getApibPricingSyncStatus() })
       return true
     }
 

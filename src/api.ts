@@ -208,7 +208,7 @@ export type VideoOpts = {
   prompt: string
   seconds: number
   ratio: string
-  resolution?: '480p' | '720p'
+  resolution?: '480p' | '720p' | '1080p' | '4k'
   cameraFixed?: boolean
   /** 设置页模型表里的键；不传走默认 */
   modelKey?: string
@@ -1648,6 +1648,8 @@ export interface ModelPricingMeta {
   unitPriceCredits?: number
   unit?: string
   billingMode?: string
+  providerKind?: string
+  bySpec?: Record<string, number>
 }
 
 export type ModelEntry = {

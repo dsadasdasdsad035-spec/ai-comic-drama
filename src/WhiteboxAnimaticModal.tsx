@@ -261,7 +261,7 @@ export default function WhiteboxAnimaticModal({
         updatedAt: res.updatedAt,
       })
       setAnimatic(null)
-      toast?.(`已完成 ${item.no} 白模动作预演（0 积分）`)
+      toast?.(`已完成 ${item.no} 白模动作预演`)
     } catch (e) {
       setError((e as Error).message || `生成 ${item.no} 白模预演失败`)
     } finally {
@@ -285,7 +285,7 @@ export default function WhiteboxAnimaticModal({
       if (onReloadProject) await onReloadProject()
       toast?.(
         res.generatedShotIds.length
-          ? `已补齐 ${res.generatedShotIds.length} 镜并拼接整集白模 Animatic（0 积分）`
+          ? `已补齐 ${res.generatedShotIds.length} 镜并拼接整集白模 Animatic`
           : `已拼接整集白模 Animatic（${res.readyCount} 镜 · ${res.duration.toFixed(1)}s）`,
       )
     } catch (e) {
@@ -336,7 +336,7 @@ export default function WhiteboxAnimaticModal({
               ) : missingCount > 0 ? (
                 <>
                   <Sparkles size={13} aria-hidden="true" />
-                  一键补齐缺失镜 (0 积分)
+                  一键补齐缺失镜（AI 编排）
                 </>
               ) : (
                 <>
@@ -386,7 +386,7 @@ export default function WhiteboxAnimaticModal({
             ) : (
               <div className="wbp-empty">
                 <p className="wbp-empty-hint">
-                  当前第 {epNo} 集还没有已生成的白模预演。点击右上角「一键补齐缺失镜 (0 积分)」即可自动批量渲染并拼接整集 Animatic。
+                  当前第 {epNo} 集还没有已生成的白模预演。点击右上角「一键补齐缺失镜（AI 编排）」即可批量生成并拼接整集 Animatic（Blender 渲染免费，AI 语义编排按文本消耗少量积分）。
                 </p>
                 <button
                   type="button"
@@ -395,7 +395,7 @@ export default function WhiteboxAnimaticModal({
                   onClick={() => void handleBuildAnimatic(true)}
                 >
                   <Sparkles size={13} aria-hidden="true" />
-                  开始 0 积分整集白模预演
+                  开始整集白模预演
                 </button>
               </div>
             )}

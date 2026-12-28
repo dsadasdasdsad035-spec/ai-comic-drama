@@ -537,6 +537,17 @@ export async function generatePrevisJson({ appRoot, shot, aspect = '16:9', overr
     }
     return { previsJson: fallback, source: 'rule', llmNote: '模型输出非合法 JSON，已使用规则模板兜底' }
   } catch (err) {
+    // 鉴权与计费拦截必须向上透传，严禁吞掉错误静默降级或绕过计费守卫
+    const status = Number(err?.statusCode || err?.status || 0)
+    if (
+      err?.kind === 'auth' ||
+      err?.kind === 'billing' ||
+      status === 401 ||
+      status === 402 ||
+      status === 403
+    ) {
+      throw err
+    }
     return {
       previsJson: fallback,
       source: 'rule',

@@ -1,7 +1,11 @@
 import type { ShotData } from './types'
 import { CANDIDATE_COUNTS, effectiveSeconds, MOVES, RATIOS, SHOT_SIZES } from './types'
 import { hasNeighborReference } from './shotReferences'
-import { imageCost, money, videoCost, type Pricing } from './pricing'
+import {
+  estimateVideoCreditsFromSettings,
+  type Pricing,
+  type VideoResolution,
+} from './pricing'
 import type { AppSettings, Cap, Stage } from './api'
 import { listVideoFiles, type VideoFile } from './api'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -795,8 +799,8 @@ type Props = {
   setMarksAsGuide: (v: boolean) => void
   candCount: number
   setCandCount: (v: number) => void
-  vidRes: '480p' | '720p'
-  setVidRes: (v: '480p' | '720p') => void
+  vidRes: VideoResolution
+  setVidRes: (v: VideoResolution) => void
   onGenerateVideo: (id: string) => void
   onRecoverVideo?: (id: string) => void
   projectAspect: string
@@ -1114,6 +1118,17 @@ function InspectorBody({
   const sceneLabel = d.sceneSlug || `场 ${sceneNo}`
   /** 请求秒数只从拼装结果取；拼装缺失时退回本地取整，避免界面出现空值 */
   const requestSeconds = videoRequest?.seconds ?? effectiveSeconds(d.seconds)
+  const hasVideoRef = Boolean(videoRequest?.video)
+  const videoEstimate = useMemo(
+    () =>
+      estimateVideoCreditsFromSettings(settings, requestSeconds, vidRes, {
+        modelKey: selectedVideoModel?.key || selectedVideoKey,
+        cap: hasVideoRef || selectedVideoModel?.cap === 'videoRef' ? 'videoRef' : 'video',
+        hasVideoRef,
+        fallbackPricing: price,
+      }),
+    [settings, requestSeconds, vidRes, selectedVideoModel?.key, selectedVideoModel?.cap, selectedVideoKey, hasVideoRef, price],
+  )
   const requestSecondsText = requestSecondsNote(
     (videoRequest?.shotSeconds ?? Number(d.seconds)) || 0,
     requestSeconds,
@@ -1399,8 +1414,8 @@ function InspectorBody({
         <div className="gen-box vid-settings-block" data-shot-settings>
           <div className="gen-head">
             <span>生成设置</span>
-            <span className="gen-cost">
-              ¥{money(videoCost(price, requestSeconds, vidRes))} / 次
+            <span className="gen-cost" data-shot-video-estimate>
+              {videoEstimate.label}
             </span>
           </div>
           <VideoOutgoingModelRow
@@ -1490,7 +1505,7 @@ function InspectorBody({
               ) : videoReason ? (
                 videoReason
               ) : (
-                `约 ¥${money(videoCost(price, requestSeconds, vidRes))} / 次`
+                `约 ${videoEstimate.label}`
               )}
             </div>
           </>
