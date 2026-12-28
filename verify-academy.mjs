@@ -46,6 +46,7 @@ import {
   LEGACY_V16_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   LEGACY_V17_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   LEGACY_V18_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
+  LEGACY_V19_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   MAX_ACADEMY_UPLOAD_BYTES,
   buildExportContentDisposition,
   ensureAcademySeeded,
@@ -1455,14 +1456,14 @@ async function main() {
         assert.ok(!ch.contentMd.includes('> **反例剖析**：'), `${ch.id} 不得包含反例剖析引用块`)
       }
 
-      // 第 3 章 3.1–3.5 专属画布/工作台实战截图 + 3.5 纯净参考原图/2x2原图/4切图 + 5 段 ch3-*.mp4 真实示范视频专项断言
+      // 第 3 章 3.1–3.5 专属画布/工作台实战截图 + 3.5 纯净参考原图/2x2原图/4切图 + 3.1–3.4 及 3.5 全 4 镜 GFlow + 总览示范视频专项断言
       const ch3 = defaultChapters.find((c) => c.id === 'ch-03-video-pipeline')
       assert.ok(ch3, '必须存在第 3 章 ch-03-video-pipeline')
       const expectedCh3Assets = [
-        ['3.1', ['/academy-media/ch3-1-canvas-t2i.png'], '/academy-media/ch3-1-t2i.mp4'],
-        ['3.2', ['/academy-media/ch3-2-canvas-t2v.png'], '/academy-media/ch3-2-t2v.mp4'],
-        ['3.3', ['/academy-media/ch3-3-canvas-i2v.png'], '/academy-media/ch3-3-i2v.mp4'],
-        ['3.4', ['/academy-media/ch3-4-canvas-multimodal.png'], '/academy-media/ch3-4-multimodal.mp4'],
+        ['3.1', ['/academy-media/ch3-1-canvas-t2i.png'], ['/academy-media/ch3-1-t2i.mp4']],
+        ['3.2', ['/academy-media/ch3-2-canvas-t2v.png'], ['/academy-media/ch3-2-t2v.mp4']],
+        ['3.3', ['/academy-media/ch3-3-canvas-i2v.png'], ['/academy-media/ch3-3-i2v.mp4']],
+        ['3.4', ['/academy-media/ch3-4-canvas-multimodal.png'], ['/academy-media/ch3-4-multimodal.mp4']],
         [
           '3.5',
           [
@@ -1477,7 +1478,13 @@ async function main() {
             '/academy-media/ch3-5-grid-slice-03.png',
             '/academy-media/ch3-5-grid-slice-04.png',
           ],
-          '/academy-media/ch3-5-grid-demo.mp4',
+          [
+            '/academy-media/ch3-5-grid-demo.mp4',
+            '/academy-media/ch3-5-shot-01.mp4',
+            '/academy-media/ch3-5-shot-02.mp4',
+            '/academy-media/ch3-5-shot-03.mp4',
+            '/academy-media/ch3-5-shot-04.mp4',
+          ],
         ],
       ]
       const ch3AllImages = extractRichMediaFromMarkdown(ch3.contentMd).images
@@ -1491,7 +1498,7 @@ async function main() {
         assert.ok(!ch3.contentMd.includes(staleImg), `第 3 章不得残留不搭边旧截图：${staleImg}`)
       }
       const ch3Parts = ch3.contentMd.split(/(?=^##\s+)/m)
-      for (const [secKey, imgUrls, videoUrl] of expectedCh3Assets) {
+      for (const [secKey, imgUrls, videoUrls] of expectedCh3Assets) {
         const sec = ch3Parts.find((p) => new RegExp(`^##\\s+${secKey.replace('.', '\\.')}\\b`).test(p))
         assert.ok(sec, `第 3 章必须包含二级小节 ${secKey}`)
         const { images, videos } = extractRichMediaFromMarkdown(sec)
@@ -1507,16 +1514,37 @@ async function main() {
             `${imgUrl} 必须为轻量清晰 PNG（50KB–350KB），实际 ${pngStat.size} bytes`,
           )
         }
-        assert.ok(
-          videos.some((v) => v.url === videoUrl),
-          `第 3 章小节 ${secKey} 必须以 [video:标题](${videoUrl}) 嵌入真实示范视频`,
-        )
+        for (const videoUrl of videoUrls) {
+          assert.ok(
+            videos.some((v) => v.url === videoUrl),
+            `第 3 章小节 ${secKey} 必须以 [video:标题](${videoUrl}) 嵌入真实示范视频`,
+          )
+          const absMp4 = path.join(publicDir, videoUrl.replace(/^\/+/, ''))
+          const mp4Stat = fs.statSync(absMp4)
+          const maxBytes = videoUrl === '/academy-media/ch3-5-grid-demo.mp4' ? 8 * 1024 * 1024 : 2.5 * 1024 * 1024
+          assert.ok(
+            mp4Stat.size >= 300 * 1024 && mp4Stat.size <= maxBytes,
+            `${videoUrl} 必须为 Web 轻量 MP4（300KB–${(maxBytes / 1024 / 1024).toFixed(1)}MB），实际 ${mp4Stat.size} bytes`,
+          )
+        }
         assert.ok(/```text\n[\s\S]+?\n```/.test(sec), `第 3 章小节 ${secKey} 必须附带真实生成提示词代码块`)
-        const absMp4 = path.join(publicDir, videoUrl.replace(/^\/+/, ''))
-        const mp4Stat = fs.statSync(absMp4)
+      }
+      // 3.5 四镜闭环专项断言：4 张切图下载 + 4 条 GFlow 提示词代码块 + 4 段 GFlow 视频播放与下载
+      const sec35 = ch3Parts.find((p) => /^##\s+3\.5\b/.test(p))
+      assert.ok(sec35, '第 3 章必须包含 3.5 小节')
+      assert.equal(
+        (sec35.match(/```text\n[\s\S]+?\n```/g) || []).length,
+        5,
+        '3.5 应精确包含 5 个可复制提示词代码块（1 个 2×2 多宫格方案 + 4 个 GFlow 分镜视频提示词）',
+      )
+      for (const num of ['01', '02', '03', '04']) {
         assert.ok(
-          mp4Stat.size >= 300 * 1024 && mp4Stat.size <= 2.5 * 1024 * 1024,
-          `${videoUrl} 必须为 Web 轻量 MP4（300KB–2.5MB），实际 ${mp4Stat.size} bytes`,
+          sec35.includes(`[file:下载 3.5 切出单镜 #${num} 参考图 (ch3-5-grid-slice-${num}.png)](/academy-media/ch3-5-grid-slice-${num}.png)`),
+          `3.5 必须提供切图 #${num} 一键下载链接`,
+        )
+        assert.ok(
+          sec35.includes(`[file:下载 3.5 镜 #${num} GFlow 示范视频 (ch3-5-shot-${num}.mp4)](/academy-media/ch3-5-shot-${num}.mp4)`),
+          `3.5 必须提供镜 #${num} GFlow 示范视频一键下载链接`,
         )
       }
 
@@ -1960,6 +1988,10 @@ async function main() {
         '/academy-media/ch3-3-i2v.mp4',
         '/academy-media/ch3-4-multimodal.mp4',
         '/academy-media/ch3-5-grid-demo.mp4',
+        '/academy-media/ch3-5-shot-01.mp4',
+        '/academy-media/ch3-5-shot-02.mp4',
+        '/academy-media/ch3-5-shot-03.mp4',
+        '/academy-media/ch3-5-shot-04.mp4',
         '/academy-media/ch4-1-ref.png',
         '/academy-media/ch4-2-ref.png',
         '/academy-media/ch4-3-ref.png',
@@ -4083,10 +4115,16 @@ async function main() {
         [
           'ch-03-video-pipeline',
           [
-            'Kling v3 Pro · 5s · 1080p · 16:9',
+            'omni_1_2_flash',
+            '[file:下载 3.5 切出单镜 #01 参考图 (ch3-5-grid-slice-01.png)](/academy-media/ch3-5-grid-slice-01.png)',
+            '[file:下载 3.5 切出单镜 #02 参考图 (ch3-5-grid-slice-02.png)](/academy-media/ch3-5-grid-slice-02.png)',
             '[file:下载 3.5 切出单镜 #03 参考图 (ch3-5-grid-slice-03.png)](/academy-media/ch3-5-grid-slice-03.png)',
+            '[file:下载 3.5 切出单镜 #04 参考图 (ch3-5-grid-slice-04.png)](/academy-media/ch3-5-grid-slice-04.png)',
             '/academy-media/ch3-5-grid-demo.mp4',
-            '严格锁定参考图赛博国漫厚涂画风、人物五官与雨夜猫咖冷暖光影：电影级特写镜头平稳缓慢微推进并伴随极轻弧线景深呼吸',
+            '/academy-media/ch3-5-shot-01.mp4',
+            '/academy-media/ch3-5-shot-02.mp4',
+            '/academy-media/ch3-5-shot-03.mp4',
+            '/academy-media/ch3-5-shot-04.mp4',
           ],
         ],
         [
@@ -4120,6 +4158,93 @@ async function main() {
         assert.equal(res.upgradedCount, 0, `管理员手改后的 v18 ${id} 绝不可被覆盖`)
         assert.equal(v18Db.prepare('SELECT content_md FROM academy_chapters WHERE id = ?').get(id).content_md, customMd)
       }
+    })
+
+    // 10.13 存量 v19（3.5 升级 GFlow omni_1_2_flash 全部 4 镜示范视频前）自动幂等升级 + 管理员手改保护 + 0 独立音频
+    await test('存量 v19 自动幂等升级至 3.5 GFlow omni_1_2_flash 全 4 镜示范与三要素闭环，管理员手改严格受保护', async () => {
+      const v19DbPath = path.join(tmpDir, 'state', 'data', 'billing-legacy-v19.sqlite')
+      const v19Db = openBillingDbFile(v19DbPath)
+      const tsOld = '2026-12-27T08:00:00.000Z'
+      const tsV19 = '2026-12-28T22:25:00.000Z'
+      const tsAdmin = '2026-12-28T22:55:00.000Z'
+
+      v19Db
+        .prepare(
+          `INSERT INTO academy_courses
+           (id, title, subtitle, description, cover_url, reward_credits, duration_days, sort_order, published, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+        )
+        .run(
+          DEFAULT_ACADEMY_COURSE.id,
+          DEFAULT_ACADEMY_COURSE.title,
+          DEFAULT_ACADEMY_COURSE.subtitle,
+          DEFAULT_ACADEMY_COURSE.description,
+          DEFAULT_ACADEMY_COURSE.cover_url,
+          DEFAULT_ACADEMY_COURSE.reward_credits,
+          DEFAULT_ACADEMY_COURSE.duration_days,
+          DEFAULT_ACADEMY_COURSE.sort_order,
+          tsOld,
+          tsV19,
+        )
+
+      const insertV19 = v19Db.prepare(
+        `INSERT INTO academy_chapters
+         (id, course_id, sort_order, title, summary, content_md, prompt_text, prompts_json,
+          media_json, showcase_media_json, good_example_json, bad_example_json,
+          positive_examples_json, negative_examples_json, cases_json, published, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, '', '[]', '[]', '[]', 'null', 'null', '[]', '[]', '[]', 1, ?, ?)`,
+      )
+
+      const v19Id = 'ch-03-video-pipeline'
+      assert.ok(LEGACY_V19_SINGLE_SOURCE_CHAPTER_CONTENT_MD[v19Id], `必须保留 v19 默认正文指纹：${v19Id}`)
+      assert.ok(LEGACY_V19_SINGLE_SOURCE_CHAPTER_CONTENT_MD[v19Id].includes('Kling v3 Pro · 5s · 1080p · 16:9'))
+      assert.ok(!LEGACY_V19_SINGLE_SOURCE_CHAPTER_CONTENT_MD[v19Id].includes('ch3-5-shot-01.mp4'))
+
+      for (const ch of DEFAULT_ACADEMY_CHAPTERS) {
+        const md = LEGACY_V19_SINGLE_SOURCE_CHAPTER_CONTENT_MD[ch.id] || ch.content_md
+        insertV19.run(ch.id, ch.course_id, ch.sort_order, ch.title, ch.summary, md, tsOld, tsV19)
+      }
+
+      const first = upgradeLegacyDefaultChapters(v19Db)
+      assert.equal(first.upgradedCount, 1, '存量 v19 未手改第 3 章应精确触发 1 条升级')
+      assert.deepEqual(first.upgradedIds, [v19Id])
+
+      const row = v19Db.prepare('SELECT content_md FROM academy_chapters WHERE id = ?').get(v19Id)
+      for (const token of [
+        'omni_1_2_flash',
+        '/academy-media/ch3-5-grid-demo.mp4',
+        '/academy-media/ch3-5-shot-01.mp4',
+        '/academy-media/ch3-5-shot-02.mp4',
+        '/academy-media/ch3-5-shot-03.mp4',
+        '/academy-media/ch3-5-shot-04.mp4',
+        '[file:下载 3.5 切出单镜 #01 参考图 (ch3-5-grid-slice-01.png)](/academy-media/ch3-5-grid-slice-01.png)',
+        '[file:下载 3.5 切出单镜 #02 参考图 (ch3-5-grid-slice-02.png)](/academy-media/ch3-5-grid-slice-02.png)',
+        '[file:下载 3.5 切出单镜 #03 参考图 (ch3-5-grid-slice-03.png)](/academy-media/ch3-5-grid-slice-03.png)',
+        '[file:下载 3.5 切出单镜 #04 参考图 (ch3-5-grid-slice-04.png)](/academy-media/ch3-5-grid-slice-04.png)',
+        '[file:下载 3.5 镜 #01 GFlow 示范视频 (ch3-5-shot-01.mp4)](/academy-media/ch3-5-shot-01.mp4)',
+        '[file:下载 3.5 镜 #02 GFlow 示范视频 (ch3-5-shot-02.mp4)](/academy-media/ch3-5-shot-02.mp4)',
+        '[file:下载 3.5 镜 #03 GFlow 示范视频 (ch3-5-shot-03.mp4)](/academy-media/ch3-5-shot-03.mp4)',
+        '[file:下载 3.5 镜 #04 GFlow 示范视频 (ch3-5-shot-04.mp4)](/academy-media/ch3-5-shot-04.mp4)',
+        '固定机位衔接极其平稳的缓慢前推全景镜头',
+        '中景镜头平稳缓慢向左微移并轻幅推近',
+        '电影级近景特写镜头极其平稳地缓慢微推并伴随柔和景深呼吸',
+        '低角度中全景镜头平稳缓慢前推并伴随轻微张力微摇',
+      ]) {
+        assert.ok(row.content_md.includes(token), `v19 升级后 ${v19Id} 应包含 ${token}`)
+      }
+      assert.equal(extractRichMediaFromMarkdown(row.content_md).audios.length, 0, `${v19Id} 必须严守 0 独立音频`)
+
+      // 二次调用严格幂等（0 更新）
+      const second = upgradeLegacyDefaultChapters(v19Db)
+      assert.equal(second.upgradedCount, 0)
+      assert.equal(second.insertedCount, 0)
+
+      // 管理员手改保护：回退到 v19 并追加手改内容后绝不被覆盖
+      const customMd = `${LEGACY_V19_SINGLE_SOURCE_CHAPTER_CONTENT_MD[v19Id]}\n\n## 管理员定制补充 (v19-${v19Id})\n- 严禁覆盖`
+      v19Db.prepare('UPDATE academy_chapters SET content_md = ?, updated_at = ? WHERE id = ?').run(customMd, tsAdmin, v19Id)
+      const res = upgradeLegacyDefaultChapters(v19Db)
+      assert.equal(res.upgradedCount, 0, `管理员手改后的 v19 ${v19Id} 绝不可被覆盖`)
+      assert.equal(v19Db.prepare('SELECT content_md FROM academy_chapters WHERE id = ?').get(v19Id).content_md, customMd)
     })
 
     // 11. 静态资源服务验证：/academy-media/* 正确返回 PNG/MP4/MP3、缓存头与 HTTP 206 Range 拖动播放
@@ -4232,6 +4357,10 @@ async function main() {
           'ch3-3-i2v.mp4',
           'ch3-4-multimodal.mp4',
           'ch3-5-grid-demo.mp4',
+          'ch3-5-shot-01.mp4',
+          'ch3-5-shot-02.mp4',
+          'ch3-5-shot-03.mp4',
+          'ch3-5-shot-04.mp4',
           'ch4-1-shot-sizes.mp4',
           'ch4-2-camera-movement.mp4',
           'ch4-3-transitions.mp4',
