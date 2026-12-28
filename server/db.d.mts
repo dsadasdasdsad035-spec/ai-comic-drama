@@ -202,3 +202,98 @@ export declare function listStockImports(
   project: string,
   limit?: number,
 ): StockImportRecord[]
+
+/* ---------------------------------------------------------------- 多宫格提示词方案库 & 切格作业 */
+
+export declare type GridLayout = '2x2' | '2x3' | '3x3'
+export declare type GridAspect = '16:9' | '9:16'
+export declare type GridPlanSource = 'creative' | 'bots' | 'manual'
+
+export declare type GridPlanCell = {
+  index: number
+  shotSize: string
+  prompt: string
+  dialogue: string
+}
+
+export declare type GridPlanRefAsset = {
+  id: string
+  kind: string
+  label: string
+  url: string
+}
+
+export declare type GridSliceRecord = {
+  index: number
+  row: number
+  col: number
+  url: string
+  width: number
+  height: number
+  crop: { x: number; y: number; width: number; height: number }
+}
+
+export declare type GridJobRecord = {
+  id: string
+  projectId: string
+  planId: string
+  layout: GridLayout
+  aspect: GridAspect
+  modelKey: string
+  fullImageUrl: string
+  width: number
+  height: number
+  xSplits: number[]
+  ySplits: number[]
+  outerTrim?: { left: number; top: number; right: number; bottom: number } | null
+  trimBorderPx: number
+  slices: GridSliceRecord[]
+  createdAt: string
+  updatedAt: string
+}
+
+export declare type GridPlanRecord = {
+  id: string
+  projectId: string
+  title: string
+  layout: GridLayout
+  aspect: GridAspect
+  source: GridPlanSource
+  globalStyle: string
+  cells: GridPlanCell[]
+  refAssets: GridPlanRefAsset[]
+  lastJob?: GridJobRecord | null
+  createdAt: string
+  updatedAt: string
+}
+
+export declare function listGridPlans(root: string, projectId: string): GridPlanRecord[]
+export declare function getGridPlan(root: string, projectId: string, planId: string): GridPlanRecord | null
+export declare function createGridPlan(
+  root: string,
+  projectId: string,
+  input?: Record<string, unknown>,
+): GridPlanRecord | null
+export declare function updateGridPlan(
+  root: string,
+  projectId: string,
+  planId: string,
+  patch?: Record<string, unknown>,
+): GridPlanRecord | null
+export declare function deleteGridPlan(root: string, projectId: string, planId: string): boolean
+export declare function saveGridJob(
+  root: string,
+  projectId: string,
+  job?: Record<string, unknown>,
+): GridJobRecord | null
+export declare function getGridJob(
+  root: string,
+  projectId: string,
+  gridJobId: string,
+): GridJobRecord | null
+export declare function updateGridJobSlices(
+  root: string,
+  projectId: string,
+  gridJobId: string,
+  patch?: Record<string, unknown>,
+): GridJobRecord | null

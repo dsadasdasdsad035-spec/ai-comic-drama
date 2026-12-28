@@ -25,6 +25,7 @@ import type { MaterialCropPlan } from './imageMaterialCrop'
 import { materialUploadGateFromFile, releaseMaterialCropPlan } from './materialImageGate'
 import { VideoOutgoingModelRow } from './VideoOutgoingWorkbench'
 import OutgoingVideoPromptPanel from './OutgoingVideoPromptPanel'
+import WhiteboxPrevisPanel from './WhiteboxPrevisPanel'
 import Fold from './Fold'
 import GenErrorNote from './GenErrorNote'
 import { parseUpstreamTaskIdFromError } from './videoRecover'
@@ -819,6 +820,8 @@ type Props = {
   onUnlockHandEdit?: (nodeId: string, fields: string[]) => void
   /** 槽位「添加」把素材直接建成画布素材卡并连线到本镜 */
   onAddAssetRef?: (shotNodeId: string, kind: 'image' | 'video' | 'audio', url: string, title: string) => void
+  /** 一键把白模预演绑定为该镜的首选 reference_video */
+  onBindWhiteboxReferenceVideo?: (shotNodeId: string, videoUrl: string, title: string) => void
   projectStyle: string
   stagePick: StagePick
   onPickStage: (stage: Stage, key: string) => void
@@ -1052,6 +1055,7 @@ function InspectorBody({
   onPickStage,
   onAddAssetCard,
   onAddAssetRef,
+  onBindWhiteboxReferenceVideo,
   hasPrevShot,
   onPublishClipFrame,
   onLinkPrevShotTail,
@@ -1375,6 +1379,22 @@ function InspectorBody({
             />
           ) : null}
         </section>
+
+        <WhiteboxPrevisPanel
+          projectName={projectName}
+          shotNodeId={node.id}
+          data={d}
+          aspect={ratio || projectAspect || '16:9'}
+          boundVideoUrl={videoRequest?.video?.url}
+          onSavePrevis={(previs) => set({ whiteboxPrevis: previs })}
+          onBindReferenceVideo={(videoUrl, title) => {
+            if (onBindWhiteboxReferenceVideo) {
+              onBindWhiteboxReferenceVideo(node.id, videoUrl, title)
+            } else {
+              addAssetFromSlot('video', videoUrl, title)
+            }
+          }}
+        />
 
         <div className="gen-box vid-settings-block" data-shot-settings>
           <div className="gen-head">

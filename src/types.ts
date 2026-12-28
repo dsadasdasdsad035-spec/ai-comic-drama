@@ -1,4 +1,5 @@
 import type { VideoUpstreamRecover } from './videoRecover'
+import type { ShotWhiteboxPrevis } from './whiteboxPrevis'
 
 export type Tool = 'none' | 'pen' | 'rect'
 export type Relation = 'cut' | 'transition' | 'flashback' | 'branch'
@@ -302,6 +303,8 @@ export type ShotData = {
   voiceRate?: number
   /** 配音实际时长（秒） */
   voiceSeconds?: number
+  /** 分镜白模动作预演（0 积分彩排产物与标准化 Previs JSON） */
+  whiteboxPrevis?: ShotWhiteboxPrevis
 }
 
 export const SHOT_SIZES = ['远景', '全景', '中景', '近景', '特写', '大特写']

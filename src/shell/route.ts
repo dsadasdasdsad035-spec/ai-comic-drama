@@ -234,3 +234,52 @@ export function writeLastView(project: string, view: ViewId): void {
     /* 存不了就只在本次会话生效 */
   }
 }
+
+/* ---------------------------------------------------------------- 画布多宫格直达 */
+
+export const STORYBOARD_GRID_OPEN_EVENT = 'sb-open-storyboard-grid'
+const STORYBOARD_GRID_PENDING_KEY = 'sb.pendingStoryboardGrid'
+
+export function openStoryboardGridInCanvas(project: string, planId?: string): void {
+  if (typeof window === 'undefined') return
+  const pid = String(project || '').trim()
+  const plId = String(planId || '').trim()
+  if (!pid) return
+  try {
+    sessionStorage.setItem(
+      STORYBOARD_GRID_PENDING_KEY,
+      JSON.stringify({ project: pid, planId: plId, ts: Date.now() }),
+    )
+  } catch {
+    /* ignore */
+  }
+  const target = projectHash(pid, 'board')
+  navigate(target)
+  window.dispatchEvent(
+    new CustomEvent(STORYBOARD_GRID_OPEN_EVENT, {
+      detail: { project: pid, planId: plId },
+    }),
+  )
+}
+
+export function consumePendingStoryboardGridOpen(
+  project?: string,
+): { project: string; planId: string } | null {
+  if (typeof window === 'undefined') return null
+  try {
+    const raw = sessionStorage.getItem(STORYBOARD_GRID_PENDING_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { project?: string; planId?: string; ts?: number }
+    if (!parsed?.project) return null
+    if (project && parsed.project !== project) return null
+    // 超过 30 秒视为陈旧跳转
+    if (parsed.ts && Date.now() - parsed.ts > 30_000) {
+      sessionStorage.removeItem(STORYBOARD_GRID_PENDING_KEY)
+      return null
+    }
+    sessionStorage.removeItem(STORYBOARD_GRID_PENDING_KEY)
+    return { project: parsed.project, planId: String(parsed.planId || '') }
+  } catch {
+    return null
+  }
+}

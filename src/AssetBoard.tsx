@@ -48,6 +48,27 @@ import PromptLensTab from './promptLens/PromptLensTab'
 import HotspotTab from './hotspot/HotspotTab'
 import VoiceLibraryTab from './voices/VoiceLibraryTab'
 import DepthCapturePanel, { type DepthCaptureProjectVideo } from './assets/DepthCapturePanel'
+import { AssetRefineModal, type AssetRefineApplyPayload } from './assetRefine'
+
+type AssetRefineHistoryEntry = {
+  previousImage?: string
+  previousCandidates?: string[]
+  previousActiveIdx?: number
+  previousSummaryCn: string
+  appliedImage: string
+  summaryNotes?: string
+  appliedAt: number
+}
+
+const MAX_ASSET_REFINE_HISTORY = 10
+
+function mergeAssetRefineSummary(prevSummaryCn: string, summaryNotes: string): string {
+  const clean = summaryNotes.trim()
+  if (!clean) return prevSummaryCn
+  if (prevSummaryCn.includes(clean)) return prevSummaryCn
+  const base = prevSummaryCn.trim().replace(/[。；;，,]+$/, '')
+  return base ? `${base}；标注精修：${clean}` : clean
+}
 
 const LazyMaterial3dStudio = lazy(() => import('./material3d/Material3dStudio'))
 
@@ -153,6 +174,8 @@ export default function AssetBoard({
     candIdx?: number
   } | null>(null)
   const [cropBusy, setCropBusy] = useState(false)
+  const [refineDesignId, setRefineDesignId] = useState<string | null>(null)
+  const [refineHistory, setRefineHistory] = useState<Record<string, AssetRefineHistoryEntry[]>>({})
   const designsRef = useRef(designs)
   const savedSigRef = useRef('')
   const epochRef = useRef(0)
@@ -173,6 +196,8 @@ export default function AssetBoard({
     setProject(null)
     setDesigns([])
     setErrors({})
+    setRefineDesignId(null)
+    setRefineHistory({})
     if (!projectName) {
       setLoading(false)
       return () => {
@@ -579,6 +604,113 @@ export default function AssetBoard({
     // 无图/缺图的卡片交给 App 统一跳过并报告，保留「跳过 N 张」的计数
     onPush(designs)
   }
+
+  const refineTarget = useMemo(
+    () => (refineDesignId ? designs.find((d) => d.id === refineDesignId) ?? null : null),
+    [designs, refineDesignId],
+  )
+  const refineSourceUrl = useMemo(() => {
+    if (!refineTarget?.image || missing.has(refineTarget.image)) return ''
+    return refineTarget.image
+  }, [refineTarget, missing])
+
+  const handleApplyAssetRefine = useCallback(
+    (payload: AssetRefineApplyPayload) => {
+      if (!refineTarget) return
+      const target = refineTarget
+      const entry: AssetRefineHistoryEntry = {
+        previousImage: target.image,
+        previousCandidates: target.candidates ? [...target.candidates] : undefined,
+        previousActiveIdx: target.activeIdx,
+        previousSummaryCn: target.summaryCn,
+        appliedImage: payload.imageUrl,
+        summaryNotes: payload.summaryNotes,
+        appliedAt: Date.now(),
+      }
+      setRefineHistory((prev) => {
+        const existing = prev[target.id] ?? []
+        return {
+          ...prev,
+          [target.id]: [...existing.slice(-(MAX_ASSET_REFINE_HISTORY - 1)), entry],
+        }
+      })
+
+      const prevCandidates = [
+        ...(target.image ? [target.image] : []),
+        ...(target.candidates ?? []),
+      ].filter((u, idx, arr) => Boolean(u) && u !== payload.imageUrl && arr.indexOf(u) === idx)
+
+      const nextSummaryCn =
+        payload.writeBackSummary && payload.summaryNotes.trim()
+          ? mergeAssetRefineSummary(target.summaryCn, payload.summaryNotes)
+          : target.summaryCn
+
+      const next = designsRef.current.map((x) =>
+        x.id === target.id
+          ? {
+              ...x,
+              image: payload.imageUrl,
+              candidates: [payload.imageUrl, ...prevCandidates],
+              activeIdx: 0,
+              summaryCn: nextSummaryCn,
+            }
+          : x,
+      )
+      designsRef.current = next
+      setDesigns(next)
+      setRefineDesignId(null)
+      if (projectName) {
+        const sig = JSON.stringify(next)
+        patchProject(projectName, { designs: next })
+          .then(() => {
+            savedSigRef.current = sig
+          })
+          .catch((e) => toast((e as Error).message || '保存标注精修结果失败'))
+      }
+      toast(`已应用「${target.name}」标注精修结果，可随时在卡片一键撤回`)
+    },
+    [refineTarget, projectName, toast],
+  )
+
+  const handleUndoAssetRefine = useCallback(
+    (d: DesignSheet) => {
+      const stack = refineHistory[d.id]
+      if (!stack || stack.length === 0) return
+      const last = stack[stack.length - 1]
+      const next = designsRef.current.map((x) =>
+        x.id === d.id
+          ? {
+              ...x,
+              image: last.previousImage,
+              candidates: last.previousCandidates,
+              activeIdx: last.previousActiveIdx,
+              summaryCn: last.previousSummaryCn,
+            }
+          : x,
+      )
+      designsRef.current = next
+      setDesigns(next)
+      if (projectName) {
+        const sig = JSON.stringify(next)
+        patchProject(projectName, { designs: next })
+          .then(() => {
+            savedSigRef.current = sig
+          })
+          .catch((e) => toast((e as Error).message || '撤回精修保存失败'))
+      }
+      setRefineHistory((prev) => {
+        const rest = (prev[d.id] ?? []).slice(0, -1)
+        if (rest.length === 0) {
+          const clone = { ...prev }
+          delete clone[d.id]
+          return clone
+        }
+        return { ...prev, [d.id]: rest }
+      })
+      toast(`已撤回「${d.name}」的上次标注精修`)
+    },
+    [refineHistory, projectName, toast],
+  )
 
   /**
    * 在线素材导入落点：
@@ -1035,30 +1167,74 @@ export default function AssetBoard({
         ) : designList.filteredCount === 0 ? (
           <div className="char-empty-board">没有匹配的{kindLabel(tab)}，换个关键词试试。</div>
         ) : (
-          designList.slice.map((d) => (
-            <DesignCard
-              key={d.id}
-              d={d}
-              projectStyle={project?.style}
-              running={Boolean(running[d.id])}
-              viewRunning={viewRunning}
-              error={errors[d.id]}
-              onCanvas={onCanvasDesignIds.has(d.id)}
-              price={price}
-              onUpdate={updateDesign}
-              onDelete={() => removeDesign(d)}
-              onGenerate={() => void generate(d)}
-              onGenerateView={(viewKey) => void generateView(d, viewKey)}
-              onGenerateAllViews={() => void generateAllViews(d)}
-              onUpload={(file) => void uploadDesignImage(d, file)}
-              onUploadView={(viewKey, file) => void uploadDesignViewImage(d, viewKey, file)}
-              onChoose={(idx) => chooseCandidate(d, idx)}
-              onPush={() => pushOne(d)}
-              onPushView={(viewKey, viewLabel, url) => onPushView?.(d, viewKey, viewLabel, url)}
-              missing={missing}
-              onImageMissing={onImageMissing}
-            />
-          ))
+          designList.slice.map((d) => {
+            const isCardRunning = Boolean(running[d.id])
+            const hasUsableImage = Boolean(d.image && !missing.has(d.image))
+            const historyStack = refineHistory[d.id] ?? []
+            const refineDisabledTitle = isCardRunning
+              ? '设定图正在生成中，完成后可进行标注精修'
+              : !hasUsableImage
+                ? `请先生成或上传${KIND_LABEL[d.kind]}主图后再进行标注精修`
+                : '打开标注精修（图钉/框选多处修改、画笔局部重绘、氛围材质预设）'
+            return (
+              <div className="ar-card-wrap" key={d.id}>
+                <DesignCard
+                  d={d}
+                  projectStyle={project?.style}
+                  running={isCardRunning}
+                  viewRunning={viewRunning}
+                  error={errors[d.id]}
+                  onCanvas={onCanvasDesignIds.has(d.id)}
+                  price={price}
+                  onUpdate={updateDesign}
+                  onDelete={() => removeDesign(d)}
+                  onGenerate={() => void generate(d)}
+                  onGenerateView={(viewKey) => void generateView(d, viewKey)}
+                  onGenerateAllViews={() => void generateAllViews(d)}
+                  onUpload={(file) => void uploadDesignImage(d, file)}
+                  onUploadView={(viewKey, file) => void uploadDesignViewImage(d, viewKey, file)}
+                  onChoose={(idx) => chooseCandidate(d, idx)}
+                  onPush={() => pushOne(d)}
+                  onPushView={(viewKey, viewLabel, url) => onPushView?.(d, viewKey, viewLabel, url)}
+                  missing={missing}
+                  onImageMissing={onImageMissing}
+                />
+                <div className="ar-card-bar" data-asset-refine-bar={d.id}>
+                  <div className="ar-card-bar-left">
+                    <button
+                      type="button"
+                      className="ar-trigger-btn"
+                      data-asset-refine-btn={d.id}
+                      disabled={!hasUsableImage || isCardRunning}
+                      title={refineDisabledTitle}
+                      onClick={() => setRefineDesignId(d.id)}
+                    >
+                      标注精修
+                    </button>
+                    {historyStack.length > 0 ? (
+                      <span className="ar-refined-badge" title="本次会话已应用标注精修">
+                        已精修{historyStack.length > 1 ? ` ×${historyStack.length}` : ''}
+                      </span>
+                    ) : null}
+                  </div>
+                  {historyStack.length > 0 ? (
+                    <div className="ar-card-bar-right">
+                      <button
+                        type="button"
+                        className="ar-undo-btn"
+                        data-asset-refine-undo={d.id}
+                        disabled={isCardRunning}
+                        title="恢复到应用上次标注精修前的主图与中文摘要"
+                        onClick={() => handleUndoAssetRefine(d)}
+                      >
+                        撤回上次精修
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            )
+          })
         )}
       </div>
       </>
@@ -1103,6 +1279,18 @@ export default function AssetBoard({
           setCropPending(null)
         }}
       />
+      {refineTarget && refineSourceUrl ? (
+        <AssetRefineModal
+          open
+          design={refineTarget}
+          projectId={projectName}
+          sourceImageUrl={refineSourceUrl}
+          settings={settings}
+          initialModelKey={imageModelKey}
+          onClose={() => setRefineDesignId(null)}
+          onApply={handleApplyAssetRefine}
+        />
+      ) : null}
     </div>
   )
 }

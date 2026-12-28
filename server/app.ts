@@ -26,6 +26,14 @@ import { toolThinkingMode } from '../src/agent/toolCapabilities'
 import { validateContract as validateSkillContract } from '../src/skills/contracts'
 import fs from 'node:fs'
 import { hotspotStatus, runDtkHotspotSearch, runHotspotSearch } from './hotspot.mjs'
+import {
+  applyGridSlicesToProject,
+  buildStoryboardGridPrompt,
+  detectAndSliceGridImage,
+  normalizeGridAspect,
+  normalizeGridLayout,
+  resliceGridImage,
+} from './storyboard-grid.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
@@ -63,6 +71,14 @@ import {
   saveChatThread,
   deleteChatThread,
   listKnowledgeBases,
+  listGridPlans,
+  getGridPlan,
+  createGridPlan,
+  updateGridPlan,
+  deleteGridPlan,
+  saveGridJob,
+  getGridJob,
+  updateGridJobSlices,
   getKnowledgeBase,
   getKnowledgeBaseByName,
   createKnowledgeBase,
@@ -126,6 +142,11 @@ import {
   saveProjectMedia,
 } from './media.mjs'
 import { handleCanvasThumb } from './canvas-thumb.mjs'
+import {
+  handleBuildEpisodeWhiteboxAnimatic,
+  handleGenerateShotWhiteboxPrevis,
+  handleRerenderShotWhiteboxPrevis,
+} from './whitebox-previs.mjs'
 import {
   cc0PropsVendorReady,
   ensurePolyHavenModel,
@@ -365,10 +386,12 @@ import { getSessionBotId, setSessionBotId } from './bot-sessions.mjs'
 import {
   FaceRefineParamError,
   buildFaceRefinePrompt,
+  collectFaceRefineReferenceImages,
   formatMaskRegionHint,
   sanitizeCharacterPrefix,
   validateFaceRefineInput,
 } from './face-refine.mjs'
+import { registerAssetRefineRoutes } from './asset-refine.mjs'
 import {
   blendFaceRefineInpaint,
   inferNearestRatio,
@@ -4060,6 +4083,35 @@ export function createAppHandler({ root }: { root: string }) {
     console.warn(`[billing] 本机账本初始化失败：${(e as Error)?.message || e}`)
   }
 
+  const handleAssetRefine = registerAssetRefineRoutes(null, {
+    root,
+    outDir: mediaPath(root, 'generated'),
+    defaultImageModel: effImageModel('view'),
+    upstreamTimeoutMs: SEEDREAM_TIMEOUT_MS,
+    readJson,
+    safeProjectName,
+    parseProjectMediaUrl,
+    localFileForRef,
+    resolveCreativeFile,
+    saveProjectImage,
+    pickModel: (modelKey?: string) => pickFaceRefineModel(modelKey),
+    billingDecision,
+    guardImage: guardApimartImage,
+    finalizeImage: finalizeApimartImage,
+    releaseHold: releaseApimartHold,
+    providerKey,
+    missingKeyMessage,
+    resolveApimartBaseUrl,
+    probeApimartReachable,
+    resolveApimartHttpsProxy,
+    uploadApimartImage,
+    buildApimartImagePayload,
+    submitApimartImage,
+    pollApimartTask,
+    imageUrlsFromTask,
+    downloadApimartResult,
+  })
+
   return async (req: any, res: any, next: () => void) => {
     // 出图产物目录（原 configureServer 作用域上的闭包变量，搬移后在这里显式声明）
     const outDir = mediaPath(root, 'generated')
@@ -4107,7 +4159,7 @@ export function createAppHandler({ root }: { root: string }) {
         }
 
         if (url.startsWith('/api/canvas-thumb')) {
-          if (await handleCanvasThumb(req, res, url, root, serveFile)) return
+          if (await handleCanvasThumb(req, res, req.url || url, root, serveFile)) return
         }
 
         // 项目媒体：<projects>/<项目>/assets/，和项目数据同生命周期
@@ -8035,6 +8087,99 @@ export function createAppHandler({ root }: { root: string }) {
             res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
           }
           return
+        }
+
+        // ---- 分镜白模动作预演（P0 单镜 0 积分彩排/重渲 + P1 整集 Animatic）----
+        if (url.startsWith('/api/projects/')) {
+          const previsMatch = url.match(/^\/api\/projects\/([^/]+)\/shots\/([^/]+)\/whitebox-previs(\/rerender)?$/)
+          const animaticMatch = url.match(/^\/api\/projects\/([^/]+)\/episodes\/([^/]+)\/whitebox-animatic$/)
+          if (previsMatch || animaticMatch) {
+            res.setHeader('Content-Type', 'application/json; charset=utf-8')
+            if (req.method !== 'POST') {
+              res.statusCode = 405
+              res.end(JSON.stringify({ ok: false, message: '只支持 POST' }))
+              return
+            }
+            const completePrevisText = async (opts: {
+              system?: string
+              prompt: string
+              json?: boolean
+              maxTokens?: number
+              temperature?: number
+            }): Promise<string> => {
+              const picked = pickModel('text')
+              const entry = picked.entry
+              const provider = picked.provider
+              if (!entry || !provider) throw new Error('未配置可用文本模型')
+              if (provider.kind === 'elevenlabs') throw new Error('文本渠道不支持对话补全')
+              const key = providerKey(provider)
+              if (!key) throw new Error('文本模型缺少 API Key')
+              const base = providerBaseUrl(provider)
+              const deepThink = deepSeekThinking(entry, provider, entry.model, Boolean(opts.json))
+              const doFetch = provider.kind === 'apimart' ? getApimartFetch() : fetch
+              const messages: { role: string; content: string }[] = []
+              if (opts.system) messages.push({ role: 'system', content: opts.system })
+              messages.push({ role: 'user', content: opts.prompt })
+              const r = await doFetch(`${base}/chat/completions`, {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  model: entry.model,
+                  messages,
+                  max_tokens: opts.maxTokens || 1200,
+                  temperature: opts.temperature ?? 0.25,
+                  ...(provider.kind !== 'apimart' && deepThink ? { thinking: { type: deepThink } } : {}),
+                }),
+              })
+              const raw = await r.text()
+              if (!r.ok) throw new Error(`${provider.label || provider.kind} ${r.status}: ${raw.slice(0, 200)}`)
+              const parsed = parseChatBody(raw, r.headers.get('content-type') || '')
+              const txt = String(parsed?.choices?.[0]?.message?.content ?? parsed?.reply ?? '')
+              if (!txt.trim()) throw new Error('文本模型未返回有效内容')
+              return txt
+            }
+            try {
+              const body = await readJson(req).catch(() => ({}))
+              if (previsMatch) {
+                const projectName = decodeURIComponent(previsMatch[1])
+                const shotId = decodeURIComponent(previsMatch[2])
+                const isRerender = Boolean(previsMatch[3])
+                const result = isRerender
+                  ? await handleRerenderShotWhiteboxPrevis({
+                      appRoot: root,
+                      projectName,
+                      shotId,
+                      body,
+                    })
+                  : await handleGenerateShotWhiteboxPrevis({
+                      appRoot: root,
+                      projectName,
+                      shotId,
+                      body,
+                      completeText: body?.skipLlm ? undefined : completePrevisText,
+                    })
+                res.end(JSON.stringify(result))
+                return
+              }
+              if (animaticMatch) {
+                const projectName = decodeURIComponent(animaticMatch[1])
+                const epId = decodeURIComponent(animaticMatch[2])
+                const result = await handleBuildEpisodeWhiteboxAnimatic({
+                  appRoot: root,
+                  projectName,
+                  epId,
+                  body,
+                  completeText: body?.skipLlm ? undefined : completePrevisText,
+                })
+                res.end(JSON.stringify(result))
+                return
+              }
+            } catch (e: any) {
+              res.statusCode = Number(e?.statusCode) || 400
+              res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+              return
+            }
+          }
         }
 
         // ---- 视觉理解：只接受声明 vision 能力的模型与参考板 dataURL ----
@@ -12422,6 +12567,21 @@ export function createAppHandler({ root }: { root: string }) {
               validated.ratio ||
               (sourceSize ? inferNearestRatio(sourceSize.width, sourceSize.height) : '3:4')
 
+            // 收集全部参考图（顺序：[角色原图, 可选参考妆容图]），提前校验避免无效图白冻结积分
+            const refInputs = collectFaceRefineReferenceImages(validated)
+            const extraRefs: Array<{
+              ref: string
+              img: { bytes: Buffer; mime: string; ext: string; dataUrl: string } | null
+            }> = []
+            for (const extraRef of refInputs.slice(1)) {
+              if (kind === 'apimart' && /^https?:\/\//i.test(extraRef)) {
+                extraRefs.push({ ref: extraRef, img: null })
+              } else {
+                const extraImg = await loadFaceRefineSourceImage(extraRef, root, routeAbort.signal)
+                extraRefs.push({ ref: extraRef, img: extraImg })
+              }
+            }
+
             // P1 局部涂抹预检：先校验蒙版非空并推导聚焦方位提示
             let maskRegionHint = ''
             if (validated.mode === 'inpaint') {
@@ -12457,45 +12617,61 @@ export function createAppHandler({ root }: { root: string }) {
 
             if (kind === 'apimart') {
               const base = resolveApimartBaseUrl(imgProvider?.baseUrl)
-              let refUrl = ''
-              if (/^https?:\/\//i.test(validated.sourceImageUrl)) {
-                refUrl = validated.sourceImageUrl
-              } else {
-                if (
-                  /apimart\.ai/i.test(base) &&
-                  !(await probeApimartReachable({ baseUrl: base, apiKey: imgKey }))
-                ) {
-                  releaseApimartHold(billCtx || undefined, 'apimart_unreachable')
-                  billCtx = null
-                  const px = resolveApimartHttpsProxy()
-                  res.statusCode = 400
-                  res.end(
-                    JSON.stringify({
-                      ok: false,
-                      kind: 'network',
-                      message: px
-                        ? `无法经代理 ${px} 连接 APIMart，请检查代理规则是否放行 api.apib.ai`
-                        : '无法连接 APIMart：请开启系统 HTTP/HTTPS 代理，或设置环境变量 HTTPS_PROXY（桌面端会自动读取 macOS 系统代理）',
-                    }),
-                  )
-                  return
+              const allRefs: Array<{
+                ref: string
+                img: { bytes: Buffer; mime: string; ext: string; dataUrl: string } | null
+                filenamePrefix: string
+              }> = [
+                { ref: validated.sourceImageUrl, img: sourceImg, filenamePrefix: 'face-source' },
+                ...extraRefs.map((item, idx) => ({
+                  ref: item.ref,
+                  img: item.img,
+                  filenamePrefix: idx === 0 ? 'face-makeup-ref' : `face-makeup-ref-${idx + 1}`,
+                })),
+              ]
+              const refUrls: string[] = []
+              let apimartProbed = false
+              for (const item of allRefs) {
+                if (/^https?:\/\//i.test(item.ref)) {
+                  refUrls.push(item.ref)
+                  continue
                 }
+                if (!apimartProbed && /apimart\.ai/i.test(base)) {
+                  apimartProbed = true
+                  if (!(await probeApimartReachable({ baseUrl: base, apiKey: imgKey }))) {
+                    releaseApimartHold(billCtx || undefined, 'apimart_unreachable')
+                    billCtx = null
+                    const px = resolveApimartHttpsProxy()
+                    res.statusCode = 400
+                    res.end(
+                      JSON.stringify({
+                        ok: false,
+                        kind: 'network',
+                        message: px
+                          ? `无法经代理 ${px} 连接 APIMart，请检查代理规则是否放行 api.apib.ai`
+                          : '无法连接 APIMart：请开启系统 HTTP/HTTPS 代理，或设置环境变量 HTTPS_PROXY（桌面端会自动读取 macOS 系统代理）',
+                      }),
+                    )
+                    return
+                  }
+                }
+                const refImg = item.img || (await loadFaceRefineSourceImage(item.ref, root, routeAbort.signal))
                 const up = await uploadApimartImage({
                   baseUrl: base,
                   apiKey: imgKey,
-                  buffer: sourceImg.bytes,
-                  mime: sourceImg.mime,
-                  filename: `face-source.${sourceImg.ext}`,
+                  buffer: refImg.bytes,
+                  mime: refImg.mime,
+                  filename: `${item.filenamePrefix}.${refImg.ext}`,
                   signal: routeAbort.signal,
                 })
-                refUrl = up.url
+                refUrls.push(up.url)
               }
 
               const payload = buildApimartImagePayload({
                 model,
                 prompt: appliedPrompt,
                 ratio,
-                refUrls: [refUrl],
+                refUrls,
                 n: 1,
               })
               const submitted = await submitApimartImage({
@@ -12528,13 +12704,17 @@ export function createAppHandler({ root }: { root: string }) {
               ).replace(/\/+$/, '')
               const imgEndpoint = `${base}/images/generations`
               const size = RATIO_SIZE[ratio] || RATIO_SIZE['3:4']
+              const arkImageList = [
+                sourceImg.dataUrl,
+                ...extraRefs.map((item) => item.img?.dataUrl).filter((v): v is string => Boolean(v)),
+              ]
               const payload: Record<string, unknown> = {
                 model,
                 prompt: appliedPrompt,
                 size,
                 response_format: 'url',
                 watermark: false,
-                image: sourceImg.dataUrl,
+                image: arkImageList.length > 1 ? arkImageList : arkImageList[0],
               }
               const lt = linkedTimeout(routeAbort.signal, SEEDREAM_TIMEOUT_MS)
               let rawResp: any
@@ -12713,6 +12893,527 @@ export function createAppHandler({ root }: { root: string }) {
             res.socket?.off('close', onClientClose)
           }
           return
+        }
+
+        // ---- 素材-场景/道具「标注精修」：/api/asset/refine & /api/asset/refine/presets ----
+        if (url === '/api/asset/refine' || url === '/api/asset/refine/presets') {
+          if (await handleAssetRefine(req, res, url)) return
+        }
+
+        // ---- 项目级「多宫格提示词方案库」CRUD：/api/projects/:id/grid-plans(/:planId) ----
+        const gridPlansMatch = url.match(/^\/api\/projects\/([^/]+)\/grid-plans(?:\/([^/]+))?$/)
+        if (gridPlansMatch) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const rootDir = resolveRoot(root)
+            const projectId = safeProjectName(decodeURIComponent(gridPlansMatch[1]))
+            const planId = gridPlansMatch[2] ? decodeURIComponent(gridPlansMatch[2]) : ''
+
+            if (!planId) {
+              if (req.method === 'GET') {
+                const plans = listGridPlans(rootDir, projectId)
+                res.end(JSON.stringify({ ok: true, projectId, plans }))
+                return
+              }
+              if (req.method === 'POST') {
+                const body = await readJson(req)
+                const plan = createGridPlan(rootDir, projectId, body || {})
+                res.statusCode = 201
+                res.end(JSON.stringify({ ok: true, plan }))
+                return
+              }
+              res.statusCode = 405
+              res.end(JSON.stringify({ ok: false, message: '只支持 GET / POST' }))
+              return
+            }
+
+            if (req.method === 'GET') {
+              const plan = getGridPlan(rootDir, projectId, planId)
+              if (!plan) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: '方案不存在' }))
+                return
+              }
+              res.end(JSON.stringify({ ok: true, plan }))
+              return
+            }
+            if (req.method === 'PUT' || req.method === 'PATCH') {
+              const body = await readJson(req)
+              const plan = updateGridPlan(rootDir, projectId, planId, body || {})
+              if (!plan) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: '方案不存在' }))
+                return
+              }
+              res.end(JSON.stringify({ ok: true, plan }))
+              return
+            }
+            if (req.method === 'DELETE') {
+              const deleted = deleteGridPlan(rootDir, projectId, planId)
+              if (!deleted) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: '方案不存在' }))
+                return
+              }
+              res.end(JSON.stringify({ ok: true, deleted: true, id: planId }))
+              return
+            }
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '只支持 GET / PUT / DELETE' }))
+            return
+          } catch (e: any) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e), kind: 'bad-request' }))
+            return
+          }
+        }
+
+        // ---- 多宫格无损重切（0 积分，不触碰计费与大模型）：POST /api/storyboard-grid/reslice ----
+        if (url === '/api/storyboard-grid/reslice') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          if (req.method !== 'POST') {
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '只支持 POST' }))
+            return
+          }
+          try {
+            const body = await readJson(req)
+            const rootDir = resolveRoot(root)
+            const projectId = safeProjectName(String(body.projectId || body.project || '').trim())
+            const gridJobId = String(body.gridJobId || '').trim()
+            if (!gridJobId) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: '缺少 gridJobId', kind: 'bad-request' }))
+              return
+            }
+            const job = getGridJob(rootDir, projectId, gridJobId)
+            if (!job) {
+              res.statusCode = 404
+              res.end(JSON.stringify({ ok: false, message: '未找到对应的多宫格任务记录', kind: 'not-found' }))
+              return
+            }
+            const resliced = await resliceGridImage({
+              appRoot: root,
+              projectId,
+              fullImageUrl: job.fullImageUrl,
+              layout: job.layout,
+              aspect: job.aspect,
+              xSplits: Array.isArray(body.xSplits) ? body.xSplits : job.xSplits,
+              ySplits: Array.isArray(body.ySplits) ? body.ySplits : job.ySplits,
+              outerTrim: body.outerTrim !== undefined ? body.outerTrim : job.outerTrim,
+              trimBorderPx: body.trimBorderPx !== undefined ? Number(body.trimBorderPx) : job.trimBorderPx,
+              jobTag: gridJobId.slice(-8),
+            })
+            const updatedJob = updateGridJobSlices(rootDir, projectId, gridJobId, {
+              xSplits: resliced.xSplits,
+              ySplits: resliced.ySplits,
+              trimBorderPx: resliced.trimBorderPx,
+              slices: resliced.slices,
+            })
+            if (job.planId && updatedJob) {
+              updateGridPlan(rootDir, projectId, job.planId, { lastJob: updatedJob })
+            }
+            res.end(
+              JSON.stringify({
+                ok: true,
+                gridJobId,
+                fullImageUrl: job.fullImageUrl,
+                width: resliced.width,
+                height: resliced.height,
+                cols: resliced.cols,
+                rows: resliced.rows,
+                detectedSplits: {
+                  x: resliced.xSplits,
+                  y: resliced.ySplits,
+                  outerTrim: job.outerTrim || null,
+                },
+                trimBorderPx: resliced.trimBorderPx,
+                slices: resliced.slices,
+                creditsCharged: 0,
+              }),
+            )
+            return
+          } catch (e: any) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e), kind: 'bad-request' }))
+            return
+          }
+        }
+
+        // ---- 多宫格一键应用到画布（新建连续分镜 / 回填已有分镜首帧）：POST /api/storyboard-grid/apply ----
+        if (url === '/api/storyboard-grid/apply') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          if (req.method !== 'POST') {
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '只支持 POST' }))
+            return
+          }
+          try {
+            const body = await readJson(req)
+            const projectId = safeProjectName(String(body.projectId || body.project || '').trim())
+            const result = applyGridSlicesToProject({
+              appRoot: root,
+              projectId,
+              episode: Number(body.episode) || 1,
+              mode: body.mode === 'fill_existing' ? 'fill_existing' : 'create_new',
+              mappings: Array.isArray(body.mappings) ? body.mappings : [],
+            })
+            res.end(JSON.stringify(result))
+            return
+          } catch (e: any) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e), kind: 'bad-request' }))
+            return
+          }
+        }
+
+        // ---- 多宫格一次出图 + 智能切格：POST /api/storyboard-grid/generate ----
+        if (url === '/api/storyboard-grid/generate') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          if (req.method !== 'POST') {
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '只支持 POST' }))
+            return
+          }
+          const t0 = Date.now()
+          const routeAbort = new AbortController()
+          const onClientClose = () => {
+            if (!res.writableEnded) routeAbort.abort()
+          }
+          res.on('close', onClientClose)
+          req.on('aborted', onClientClose)
+          res.socket?.on('close', onClientClose)
+
+          try {
+            const body = await readJson(req)
+            const rootDir = resolveRoot(root)
+            const projectId = safeProjectName(String(body.projectId || body.project || '').trim())
+            const planId = String(body.planId || '').trim()
+            const layout = normalizeGridLayout(body.layout)
+            const aspect = normalizeGridAspect(body.aspect)
+            const globalStyle = String(body.globalStyle || '').trim()
+            const cells = Array.isArray(body.cells) ? body.cells : []
+            const refAssets = Array.isArray(body.refAssets) ? body.refAssets : []
+            const rawRefUrls: string[] = [
+              ...(Array.isArray(body.refImageUrls) ? body.refImageUrls : []),
+              ...refAssets.map((a: any) => a?.url),
+            ]
+              .filter(Boolean)
+              .map(String)
+              .filter((r) => !r.startsWith('data:image/svg'))
+            const dedupRefUrls = [...new Set(rawRefUrls)].slice(0, 10)
+
+            const hasAnyCellPrompt = cells.some((c: any) => c && String(c.prompt || '').trim())
+            if (!hasAnyCellPrompt && !globalStyle) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: '请至少填写一格画面提示词', kind: 'bad-request' }))
+              return
+            }
+
+            const prompt = buildStoryboardGridPrompt({
+              layout,
+              aspect,
+              globalStyle,
+              cells,
+              refAssets,
+            })
+
+            const { entry: imgEntry, provider: imgProvider } = pickModel('image', String(body.modelKey || body.model || ''))
+            if (body.dryRun) {
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  dryRun: true,
+                  projectId,
+                  layout,
+                  aspect,
+                  model: imgEntry?.model || effImageModel('image'),
+                  modelKey: imgEntry?.key || '',
+                  prompt,
+                  refImageUrls: dedupRefUrls,
+                }),
+              )
+              return
+            }
+
+            if (!imgEntry) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: '没有可用的图像模型，请到设置页配置', kind: 'no-image-model' }))
+              return
+            }
+            if (!isRunnableModel(imgEntry)) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: `模型「${imgEntry.label}」尚未接入运行时`, kind: 'unsupported' }))
+              return
+            }
+            const kind: ProviderKind = imgProvider?.kind || 'ark'
+            const model = imgEntry?.model || effImageModel('image')
+            const imgKey = providerKey(imgProvider)
+            if (!imgKey) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: missingKeyMessage(imgProvider), kind: 'no-key' }))
+              return
+            }
+
+            const refAccepted =
+              kind === 'apimart'
+                ? imgEntry.features?.imageRef !== 'none'
+                : kind === 'ark' || kind === 'ark-plan'
+            const effectiveRefs = refAccepted ? dedupRefUrls : []
+            const droppedRefWarning =
+              dedupRefUrls.length > 0 && !refAccepted
+                ? `当前模型「${imgEntry.label}」不支持参考图，已自动降级为纯提示词出图`
+                : ''
+
+            let imageBytes: Buffer | null = null
+            let imageExt = 'png'
+
+            if (kind === 'apimart') {
+              const base = resolveApimartBaseUrl(imgProvider?.baseUrl)
+              const featureRef = imgEntry.features?.imageRef
+              const maxRefs = featureRef === 'single' ? 1 : 10
+              const refUrls: string[] = []
+              const needsUpload = effectiveRefs.some((r) => !/^https?:\/\//i.test(r))
+              if (needsUpload && !(await probeApimartReachable({ baseUrl: base, apiKey: imgKey }))) {
+                const px = resolveApimartHttpsProxy()
+                res.statusCode = 400
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    kind: 'network',
+                    message: px
+                      ? `无法经代理 ${px} 连接 APIMart，请检查代理规则`
+                      : '无法连接 APIMart：请开启系统 HTTP/HTTPS 代理，或设置环境变量 HTTPS_PROXY',
+                  }),
+                )
+                return
+              }
+              for (const ref of effectiveRefs) {
+                if (refUrls.length >= maxRefs) break
+                try {
+                  if (/^https?:\/\//i.test(ref)) {
+                    refUrls.push(ref)
+                    continue
+                  }
+                  const dataUrl = resolveRef(ref, root)
+                  const m = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.*)$/)
+                  if (!m) continue
+                  const ext = /png/i.test(m[1]) ? 'png' : /webp/i.test(m[1]) ? 'webp' : 'jpg'
+                  const up = await uploadApimartImage({
+                    baseUrl: base,
+                    apiKey: imgKey,
+                    buffer: Buffer.from(m[2], 'base64'),
+                    mime: m[1],
+                    filename: `grid-ref-${refUrls.length}.${ext}`,
+                    signal: routeAbort.signal,
+                  })
+                  refUrls.push(up.url)
+                } catch {
+                  /* 单张参考图上传失败继续其余参考图 */
+                }
+              }
+
+              const bill = guardApimartImage({
+                provider: imgProvider,
+                providerKind: 'apimart',
+                req,
+                model,
+                n: 1,
+                projectId,
+              })
+              if (bill?.error) {
+                res.statusCode = bill.error.status || 402
+                res.end(JSON.stringify({ ok: false, ...bill.error }))
+                return
+              }
+
+              try {
+                const payload = buildApimartImagePayload({ model, prompt, ratio: aspect, refUrls, n: 1 })
+                const submitted = await submitApimartImage({
+                  baseUrl: base,
+                  apiKey: imgKey,
+                  payload,
+                  signal: routeAbort.signal,
+                })
+                const taskData = submitted.url
+                  ? { result: { images: [{ url: [submitted.url] }] } }
+                  : await pollApimartTask({
+                      baseUrl: base,
+                      apiKey: imgKey,
+                      taskId: submitted.taskId || '',
+                      signal: routeAbort.signal,
+                    })
+                const urls = imageUrlsFromTask(taskData)
+                if (!urls.length) throw new ApimartError('任务未返回图片', { kind: 'api' })
+                const dl = await downloadApimartResult({ url: urls[0], signal: routeAbort.signal })
+                imageBytes = dl.bytes
+                imageExt = /jpeg|jpg/i.test(dl.contentType) ? 'jpg' : /webp/i.test(dl.contentType) ? 'webp' : 'png'
+
+                if (bill && !bill.skipBilling) {
+                  finalizeApimartImage(bill, { produced: 1, taskDatas: [taskData] })
+                }
+              } catch (err) {
+                releaseApimartHold(bill || undefined, routeAbort.signal.aborted ? 'client_aborted' : 'grid_generate_failed')
+                throw err
+              }
+            } else {
+              const base = String(imgProvider?.baseUrl || 'https://ark.cn-beijing.volces.com/api/v3').replace(/\/+$/, '')
+              const imgEndpoint = `${base}/images/generations`
+              const size = RATIO_SIZE[aspect] || RATIO_SIZE['16:9']
+              const payload: Record<string, unknown> = {
+                model,
+                prompt,
+                size,
+                response_format: 'url',
+                ...(refAccepted ? { watermark: false } : {}),
+              }
+              if (refAccepted && effectiveRefs.length) {
+                payload.image = effectiveRefs.map((r) => resolveRef(r, root)).slice(0, 10)
+              }
+
+              let bill: ReturnType<typeof guardApimartImage> | null = guardApimartImage({
+                provider: imgProvider,
+                providerKind: kind || '*',
+                req,
+                model,
+                n: 1,
+                projectId,
+              })
+              if (bill?.error) {
+                res.statusCode = bill.error.status || 402
+                res.end(JSON.stringify({ ok: false, ...bill.error }))
+                return
+              }
+
+              try {
+                const lt = linkedTimeout(routeAbort.signal, SEEDREAM_TIMEOUT_MS)
+                let upstreamJson: any
+                try {
+                  const r = await fetch(imgEndpoint, {
+                    method: 'POST',
+                    headers: { Authorization: `Bearer ${imgKey}`, 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload),
+                    signal: lt.signal,
+                  })
+                  const text = await r.text()
+                  if (!r.ok) {
+                    let msg = text.slice(0, 300)
+                    try {
+                      const j = JSON.parse(text)
+                      msg = `${j?.error?.code ?? ''} — ${j?.error?.message ?? msg}`
+                    } catch {
+                      /* ignore */
+                    }
+                    const err = new Error(msg) as Error & { kind?: string; status?: number }
+                    err.status = r.status
+                    err.kind = r.status === 401 ? 'auth' : 'api'
+                    throw err
+                  }
+                  upstreamJson = JSON.parse(text)
+                } finally {
+                  lt.dispose()
+                }
+
+                const firstItem = (upstreamJson?.data || []).find((it: any) => it?.url || it?.b64_json)
+                if (!firstItem) throw new Error('模型接口未返回图片')
+                if (firstItem.url) {
+                  const lt2 = linkedTimeout(routeAbort.signal, SEEDREAM_DOWNLOAD_TIMEOUT_MS)
+                  try {
+                    const ir = await fetch(firstItem.url, { signal: lt2.signal })
+                    if (!ir.ok) throw new Error(`下载多宫格大图失败 HTTP ${ir.status}`)
+                    const ct = ir.headers.get('content-type') || ''
+                    imageExt = ct.includes('jpeg') || ct.includes('jpg') ? 'jpg' : ct.includes('webp') ? 'webp' : 'png'
+                    imageBytes = Buffer.from(await ir.arrayBuffer())
+                  } finally {
+                    lt2.dispose()
+                  }
+                } else {
+                  imageBytes = Buffer.from(firstItem.b64_json, 'base64')
+                }
+
+                if (bill && !bill.skipBilling) {
+                  finalizeApimartImage(bill, { produced: 1, taskDatas: [upstreamJson] })
+                  bill = null
+                }
+              } catch (err) {
+                if (bill) {
+                  releaseApimartHold(bill, routeAbort.signal.aborted ? 'client_aborted' : 'grid_generate_failed')
+                  bill = null
+                }
+                throw err
+              }
+            }
+
+            if (!imageBytes || imageBytes.length === 0) {
+              res.statusCode = 502
+              res.end(JSON.stringify({ ok: false, message: '多宫格图片为空，请重试', kind: 'download' }))
+              return
+            }
+
+            const savedFull = saveProjectImage(root, projectId, imageBytes, imageExt, 'grid-full')
+            const gridJobId = `gj_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`
+            const sliced = await detectAndSliceGridImage({
+              appRoot: root,
+              projectId,
+              fullImageUrl: savedFull.url,
+              layout,
+              aspect,
+              jobTag: gridJobId.slice(-8),
+            })
+
+            const savedJob = saveGridJob(rootDir, projectId, {
+              id: gridJobId,
+              planId,
+              layout,
+              aspect,
+              modelKey: imgEntry.key,
+              fullImageUrl: savedFull.url,
+              width: sliced.width,
+              height: sliced.height,
+              xSplits: sliced.detectedSplits.x,
+              ySplits: sliced.detectedSplits.y,
+              outerTrim: sliced.detectedSplits.outerTrim,
+              trimBorderPx: sliced.trimBorderPx,
+              slices: sliced.slices,
+            })
+
+            if (planId && savedJob) {
+              updateGridPlan(rootDir, projectId, planId, { lastJob: savedJob })
+            }
+
+            res.end(
+              JSON.stringify({
+                ok: true,
+                gridJobId,
+                fullImageUrl: savedFull.url,
+                width: sliced.width,
+                height: sliced.height,
+                cols: sliced.cols,
+                rows: sliced.rows,
+                detectedSplits: sliced.detectedSplits,
+                trimBorderPx: sliced.trimBorderPx,
+                slices: sliced.slices,
+                model,
+                modelKey: imgEntry.key,
+                provider: imgProvider?.label || kind,
+                ...(droppedRefWarning ? { warning: droppedRefWarning } : {}),
+                elapsed: Date.now() - t0,
+              }),
+            )
+            return
+          } catch (e: any) {
+            if (res.writableEnded || res.destroyed) return
+            const status = e?.status || (e?.kind === 'timeout' ? 504 : 500)
+            res.statusCode = status
+            res.end(
+              JSON.stringify({
+                ok: false,
+                message: e?.message || String(e),
+                kind: e?.kind || 'api',
+              }),
+            )
+            return
+          }
         }
 
         if (url !== '/api/seedream') return next()

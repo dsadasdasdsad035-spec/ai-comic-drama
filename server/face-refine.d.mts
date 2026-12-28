@@ -14,6 +14,17 @@ export interface FaceRefineCatalogEntry {
   custom?: boolean
 }
 
+export interface ValidatedFaceRefineMakeup {
+  style: FaceRefineCatalogEntry | null
+  lipColor: FaceRefineCatalogEntry | null
+  lipFinish: FaceRefineCatalogEntry | null
+  eyeMakeup: FaceRefineCatalogEntry | null
+  blush: FaceRefineCatalogEntry | null
+  eyebrow: FaceRefineCatalogEntry | null
+  intensity: number | { customText: string } | null
+  referenceImage: string
+}
+
 export interface ValidatedFaceRefineInput {
   projectId: string
   characterId: string
@@ -30,6 +41,8 @@ export interface ValidatedFaceRefineInput {
   maskDataUrl: string
   ratio: string
   featherRadius: number | null
+  makeup: ValidatedFaceRefineMakeup | null
+  makeupRefImageUrl: string
 }
 
 export interface FaceRefinePromptResult {
@@ -41,8 +54,18 @@ export interface FaceRefinePromptResult {
 export const FACE_REFINE_PRESETS: Record<string, FaceRefineCatalogEntry>
 export const FACE_REFINE_BLEMISHES: Record<string, FaceRefineCatalogEntry>
 export const FACE_REFINE_LIGHTING: Record<string, FaceRefineCatalogEntry>
+export const FACE_REFINE_MAKEUP_STYLES: Record<string, FaceRefineCatalogEntry>
+export const FACE_REFINE_LIP_COLORS: Record<string, FaceRefineCatalogEntry>
+export const FACE_REFINE_LIP_FINISHES: Record<string, FaceRefineCatalogEntry>
+export const FACE_REFINE_EYE_MAKEUP: Record<string, FaceRefineCatalogEntry>
+export const FACE_REFINE_BLUSH: Record<string, FaceRefineCatalogEntry>
+export const FACE_REFINE_EYEBROW: Record<string, FaceRefineCatalogEntry>
 
 export function validateFaceRefineInput(body: unknown): ValidatedFaceRefineInput
+
+export function collectFaceRefineReferenceImages(
+  validated: Pick<ValidatedFaceRefineInput, 'sourceImageUrl' | 'makeupRefImageUrl' | 'makeup'> | null | undefined,
+): string[]
 
 export function formatMaskRegionHint(
   bbox: { minX: number; minY: number; maxX: number; maxY: number } | null | undefined,

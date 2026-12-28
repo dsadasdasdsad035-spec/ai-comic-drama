@@ -9,6 +9,12 @@ export type FaceRefineMode = 'global' | 'inpaint'
 export type SkinTextureLevel = 'off' | 'subtle' | 'pronounced'
 
 export type FaceRefinePresetId = 'natural' | 'cinematic' | 'mature' | 'gritty'
+export type MakeupStylePresetId =
+  | 'bare_makeup'
+  | 'hongkong_retro'
+  | 'ancient_huadian'
+  | 'cyber_neon'
+  | 'battle_damaged'
 
 export type FaceRefineResponse = {
   imageUrl: string
@@ -120,7 +126,118 @@ const INPAINT_PROMPT_EXAMPLES = [
   '嘴唇改薄一点，增加自然唇纹',
   '眼下增加淡淡泪沟与真实肌理',
   '鼻翼两侧增加轻微雀斑',
+  '眉心添加精致朱红古风花钿',
+  '嘴唇改为复古正红丝绒哑光唇妆',
 ]
+
+type MakeupPresetConfig = {
+  id: MakeupStylePresetId
+  label: string
+  desc: string
+  lipColor: string
+  lipFinish: string
+  eyeMakeup: string
+  blush: string
+  eyebrow: string
+}
+
+const MAKEUP_STYLE_PRESETS: MakeupPresetConfig[] = [
+  {
+    id: 'bare_makeup',
+    label: '伪素颜',
+    desc: '清透贴肤底妆、内眼线与裸粉唇颊',
+    lipColor: 'nude_peach',
+    lipFinish: 'glossy',
+    eyeMakeup: 'natural_inner',
+    blush: 'natural_flush',
+    eyebrow: 'wild_natural',
+  },
+  {
+    id: 'hongkong_retro',
+    label: '港风复古',
+    desc: '柔雾哑光底妆、英气剑眉与正红丝绒唇',
+    lipColor: 'classic_red',
+    lipFinish: 'velvet_matte',
+    eyeMakeup: 'smoky_brown',
+    blush: 'sculpt_contour',
+    eyebrow: 'arched_sword',
+  },
+  {
+    id: 'ancient_huadian',
+    label: '古风花钿',
+    desc: '眉心朱红花钿、远山黛眉与嫣红眼尾',
+    lipColor: 'classic_red',
+    lipFinish: 'sheer_mist',
+    eyeMakeup: 'red_tail',
+    blush: 'under_eye',
+    eyebrow: 'distant_willow',
+  },
+  {
+    id: 'cyber_neon',
+    label: '赛博霓虹',
+    desc: '金属高光、几何霓虹眼线与冷调科技唇',
+    lipColor: 'berry_plum',
+    lipFinish: 'glossy',
+    eyeMakeup: 'neon_graphic',
+    blush: 'sculpt_contour',
+    eyebrow: 'sharp_sculpt',
+  },
+  {
+    id: 'battle_damaged',
+    label: '战损妆',
+    desc: '写实擦伤血痕、烟熏尘灰与汗湿肌理',
+    lipColor: 'bare_balm',
+    lipFinish: 'sheer_mist',
+    eyeMakeup: 'smoky_brown',
+    blush: '',
+    eyebrow: 'wild_natural',
+  },
+]
+
+const LIP_COLOR_OPTIONS: Array<{ id: string; label: string }> = [
+  { id: 'nude_peach', label: '裸杏蜜桃' },
+  { id: 'rose_bean', label: '温柔豆沙' },
+  { id: 'coral_orange', label: '元气珊瑚橘' },
+  { id: 'classic_red', label: '复古正红' },
+  { id: 'berry_plum', label: '浆果梅子' },
+  { id: 'brick_terracotta', label: '焦糖红棕' },
+  { id: 'bare_balm', label: '原生润唇' },
+]
+
+const LIP_FINISH_OPTIONS: Array<{ id: string; label: string }> = [
+  { id: 'velvet_matte', label: '丝绒哑光' },
+  { id: 'satin', label: '缎光柔润' },
+  { id: 'glossy', label: '镜面水光' },
+  { id: 'sheer_mist', label: '轻薄柔雾' },
+]
+
+const EYE_MAKEUP_OPTIONS: Array<{ id: string; label: string }> = [
+  { id: 'natural_inner', label: '自然内眼线' },
+  { id: 'cat_wing', label: '上扬猫眼线' },
+  { id: 'smoky_brown', label: '大地烟熏' },
+  { id: 'peach_shimmer', label: '细闪卧蚕' },
+  { id: 'red_tail', label: '嫣红眼尾' },
+  { id: 'neon_graphic', label: '霓虹线条眼线' },
+]
+
+const BLUSH_OPTIONS: Array<{ id: string; label: string }> = [
+  { id: 'natural_flush', label: '微醺自然红晕' },
+  { id: 'sun_kissed', label: '日晒晒伤腮红' },
+  { id: 'under_eye', label: '眼下氛围腮红' },
+  { id: 'sculpt_contour', label: '颧骨修容腮红' },
+  { id: 'peach_apple', label: '苹果肌元气粉' },
+]
+
+const EYEBROW_OPTIONS: Array<{ id: string; label: string }> = [
+  { id: 'wild_natural', label: '野生绒感眉' },
+  { id: 'arched_sword', label: '利落英气剑眉' },
+  { id: 'distant_willow', label: '细长远山黛眉' },
+  { id: 'soft_flat', label: '温柔平直眉' },
+  { id: 'sharp_sculpt', label: '立体欧美挑眉' },
+]
+
+const MAX_MAKEUP_REF_FILE_BYTES = 10 * 1024 * 1024
+const ACCEPTED_MAKEUP_REF_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp'])
 
 type BrushTool = 'brush' | 'eraser'
 
@@ -251,6 +368,19 @@ export function FaceRefineModal({
   const [identityLock, setIdentityLock] = useState<number>(defaultPreset.identityLock)
   const [customPrompt, setCustomPrompt] = useState<string>('')
 
+  // 妆容 / 美妆参数（复用于全局精修与局部涂抹）
+  const [makeupStyle, setMakeupStyle] = useState<MakeupStylePresetId | ''>('')
+  const [lipColor, setLipColor] = useState<string>('')
+  const [lipFinish, setLipFinish] = useState<string>('')
+  const [eyeMakeup, setEyeMakeup] = useState<string>('')
+  const [blush, setBlush] = useState<string>('')
+  const [eyebrow, setEyebrow] = useState<string>('')
+  const [makeupRefImageUrl, setMakeupRefImageUrl] = useState<string>('')
+  const [makeupRefName, setMakeupRefName] = useState<string>('')
+  const [makeupRefDragOver, setMakeupRefDragOver] = useState<boolean>(false)
+  const [makeupPanelOpen, setMakeupPanelOpen] = useState<boolean>(true)
+  const makeupFileInputRef = useRef<HTMLInputElement | null>(null)
+
   // P1 局部涂抹参数
   const [brushTool, setBrushTool] = useState<BrushTool>('brush')
   const [brushSize, setBrushSize] = useState<number>(42)
@@ -287,6 +417,16 @@ export function FaceRefineModal({
     setStrokes([])
     setSubmitting(false)
     setElapsedSec(0)
+    setMakeupStyle('')
+    setLipColor('')
+    setLipFinish('')
+    setEyeMakeup('')
+    setBlush('')
+    setEyebrow('')
+    setMakeupRefImageUrl('')
+    setMakeupRefName('')
+    setMakeupRefDragOver(false)
+    setMakeupPanelOpen(true)
   }, [open, character.id, sourceImageUrl])
 
   // 组件卸载时中止在途请求
@@ -484,6 +624,79 @@ export function FaceRefineModal({
     setIdentityLock(p.identityLock)
   }
 
+  // 妆容风格预设切换（支持再点取消，并联动填充推荐局部妆容参数）
+  const toggleMakeupStyle = (mp: MakeupPresetConfig) => {
+    if (makeupStyle === mp.id) {
+      setMakeupStyle('')
+      return
+    }
+    setMakeupStyle(mp.id)
+    setLipColor(mp.lipColor)
+    setLipFinish(mp.lipFinish)
+    setEyeMakeup(mp.eyeMakeup)
+    setBlush(mp.blush)
+    setEyebrow(mp.eyebrow)
+  }
+
+  const clearAllMakeup = () => {
+    setMakeupStyle('')
+    setLipColor('')
+    setLipFinish('')
+    setEyeMakeup('')
+    setBlush('')
+    setEyebrow('')
+    setMakeupRefImageUrl('')
+    setMakeupRefName('')
+    if (makeupFileInputRef.current) {
+      makeupFileInputRef.current.value = ''
+    }
+  }
+
+  const handleMakeupRefFile = (file: File | null | undefined) => {
+    if (!file) return
+    if (!ACCEPTED_MAKEUP_REF_TYPES.has(file.type)) {
+      setError('参考妆容图仅支持 PNG / JPG / WebP 格式。')
+      return
+    }
+    if (file.size > MAX_MAKEUP_REF_FILE_BYTES) {
+      setError('参考妆容图大小不能超过 10MB，请压缩后重新上传。')
+      return
+    }
+    setError('')
+    const reader = new FileReader()
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : ''
+      if (!dataUrl.startsWith('data:image/')) {
+        setError('参考妆容图读取失败，请重试。')
+        return
+      }
+      setMakeupRefImageUrl(dataUrl)
+      setMakeupRefName(file.name || '参考妆容图')
+    }
+    reader.onerror = () => {
+      setError('参考妆容图读取失败，请重新选择图片。')
+    }
+    reader.readAsDataURL(file)
+  }
+
+  const clearMakeupRef = () => {
+    setMakeupRefImageUrl('')
+    setMakeupRefName('')
+    if (makeupFileInputRef.current) {
+      makeupFileInputRef.current.value = ''
+    }
+  }
+
+  const activeMakeupCount =
+    (makeupStyle ? 1 : 0) +
+    (lipColor ? 1 : 0) +
+    (lipFinish ? 1 : 0) +
+    (eyeMakeup ? 1 : 0) +
+    (blush ? 1 : 0) +
+    (eyebrow ? 1 : 0) +
+    (makeupRefImageUrl ? 1 : 0)
+  const hasMakeupConfig = activeMakeupCount > 0
+
   // 提交面部微调请求
   const handleGenerate = async () => {
     if (submitting) return
@@ -501,8 +714,8 @@ export function FaceRefineModal({
         setError('请先在左侧画面涂抹需要局部重绘的区域，再提交生成。')
         return
       }
-      if (!customPrompt.trim()) {
-        setError('请输入局部修改指令（例如“左脸颊加一道浅疤”或“嘴唇改薄一点”）。')
+      if (!customPrompt.trim() && !hasMakeupConfig) {
+        setError('请输入局部修改指令，或在「妆容 / 美妆」区块中选择目标妆容参数。')
         return
       }
       maskDataUrl = exportMaskDataUrl()
@@ -547,6 +760,18 @@ export function FaceRefineModal({
               ? '去影楼磨皮高光，真实皮肤漫反射'
               : ''
 
+      const makeupPayload = hasMakeupConfig
+        ? {
+            ...(makeupStyle ? { style: makeupStyle } : {}),
+            ...(lipColor ? { lipColor } : {}),
+            ...(lipFinish ? { lipFinish } : {}),
+            ...(eyeMakeup ? { eyeMakeup } : {}),
+            ...(blush ? { blush } : {}),
+            ...(eyebrow ? { eyebrow } : {}),
+            ...(makeupRefImageUrl ? { referenceImage: makeupRefImageUrl } : {}),
+          }
+        : undefined
+
       const body = {
         projectId,
         characterId: character.id,
@@ -560,6 +785,8 @@ export function FaceRefineModal({
         lighting: lightingPayload,
         identityLock,
         customPrompt: customPrompt.trim(),
+        ...(makeupPayload ? { makeup: makeupPayload } : {}),
+        ...(makeupRefImageUrl ? { makeupRefImageUrl } : {}),
         ...(maskDataUrl ? { maskDataUrl } : {}),
       }
 
@@ -633,6 +860,262 @@ export function FaceRefineModal({
 
   const tier = identityLockTier(identityLock)
   const hasStrokes = strokes.length > 0
+
+  const renderMakeupSection = () => (
+    <section className="fr-makeup-card" aria-label="妆容与美妆精调">
+      <div className="fr-makeup-header">
+        <button
+          type="button"
+          className="fr-makeup-toggle"
+          aria-expanded={makeupPanelOpen}
+          disabled={submitting}
+          onClick={() => setMakeupPanelOpen((v) => !v)}
+        >
+          <span className="fr-section-title">妆容 / 美妆</span>
+          {hasMakeupConfig ? (
+            <span className="fr-makeup-badge">已选 {activeMakeupCount} 项</span>
+          ) : (
+            <span className="fr-section-hint">可选 · 预设 / 局部精调 / 参考图</span>
+          )}
+          <span className="fr-makeup-chevron" aria-hidden="true">
+            {makeupPanelOpen ? '收起' : '展开'}
+          </span>
+        </button>
+        {hasMakeupConfig ? (
+          <button
+            type="button"
+            className="fr-mini-pill"
+            disabled={submitting}
+            onClick={clearAllMakeup}
+            title="清空全部妆容设置与参考妆容图"
+          >
+            清空妆容
+          </button>
+        ) : null}
+      </div>
+
+      {makeupPanelOpen ? (
+        <div className="fr-makeup-body">
+          {/* 1. 妆容风格预设 */}
+          <div className="fr-makeup-sub">
+            <div className="fr-section-head">
+              <span className="fr-makeup-sub-title">妆容风格预设</span>
+              <span className="fr-section-hint">点击联动推荐局部妆容，再点取消</span>
+            </div>
+            <div className="fr-preset-grid fr-makeup-preset-grid">
+              {MAKEUP_STYLE_PRESETS.map((mp) => {
+                const active = makeupStyle === mp.id
+                return (
+                  <button
+                    key={mp.id}
+                    type="button"
+                    aria-pressed={active}
+                    className={`fr-preset-pill${active ? ' is-active' : ''}`}
+                    disabled={submitting}
+                    onClick={() => toggleMakeupStyle(mp)}
+                  >
+                    <span className="fr-preset-name">{mp.label}</span>
+                    <span className="fr-preset-desc">{mp.desc}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          {/* 2. 局部妆容精调：口红色号与质地、眼妆/眼线、腮红、眉形 */}
+          <div className="fr-makeup-sub">
+            <div className="fr-section-head">
+              <span className="fr-makeup-sub-title">口红色号与质地</span>
+              <span className="fr-section-hint">单选可取消，可与风格预设叠用</span>
+            </div>
+            <div className="fr-chips" role="group" aria-label="口红色号">
+              {LIP_COLOR_OPTIONS.map((item) => {
+                const active = lipColor === item.id
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={active}
+                    className={`fr-chip${active ? ' is-active' : ''}`}
+                    disabled={submitting}
+                    onClick={() => setLipColor((prev) => (prev === item.id ? '' : item.id))}
+                  >
+                    {item.label}
+                  </button>
+                )
+              })}
+            </div>
+            <div className="fr-segmented fr-segmented-4" role="group" aria-label="口红质地">
+              {LIP_FINISH_OPTIONS.map((item) => {
+                const active = lipFinish === item.id
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={active}
+                    className={`fr-seg-btn${active ? ' is-active' : ''}`}
+                    disabled={submitting}
+                    onClick={() => setLipFinish((prev) => (prev === item.id ? '' : item.id))}
+                  >
+                    {item.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="fr-makeup-sub">
+            <div className="fr-section-head">
+              <span className="fr-makeup-sub-title">眼妆 / 眼线</span>
+              <span className="fr-section-hint">单选可取消</span>
+            </div>
+            <div className="fr-chips" role="group" aria-label="眼妆与眼线">
+              {EYE_MAKEUP_OPTIONS.map((item) => {
+                const active = eyeMakeup === item.id
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={active}
+                    className={`fr-chip${active ? ' is-active' : ''}`}
+                    disabled={submitting}
+                    onClick={() => setEyeMakeup((prev) => (prev === item.id ? '' : item.id))}
+                  >
+                    {item.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="fr-makeup-sub">
+            <div className="fr-section-head">
+              <span className="fr-makeup-sub-title">腮红</span>
+              <span className="fr-section-hint">单选可取消</span>
+            </div>
+            <div className="fr-chips" role="group" aria-label="腮红">
+              {BLUSH_OPTIONS.map((item) => {
+                const active = blush === item.id
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={active}
+                    className={`fr-chip${active ? ' is-active' : ''}`}
+                    disabled={submitting}
+                    onClick={() => setBlush((prev) => (prev === item.id ? '' : item.id))}
+                  >
+                    {item.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="fr-makeup-sub">
+            <div className="fr-section-head">
+              <span className="fr-makeup-sub-title">眉形</span>
+              <span className="fr-section-hint">单选可取消</span>
+            </div>
+            <div className="fr-chips" role="group" aria-label="眉形">
+              {EYEBROW_OPTIONS.map((item) => {
+                const active = eyebrow === item.id
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={active}
+                    className={`fr-chip${active ? ' is-active' : ''}`}
+                    disabled={submitting}
+                    onClick={() => setEyebrow((prev) => (prev === item.id ? '' : item.id))}
+                  >
+                    {item.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          {/* 3. 可选上传 1 张参考妆容图 */}
+          <div className="fr-makeup-sub">
+            <div className="fr-section-head">
+              <span className="fr-makeup-sub-title">参考妆容图（可选 · 最多 1 张）</span>
+              <span className="fr-section-hint">透传至生图编辑通道，仅迁移妆效</span>
+            </div>
+            <input
+              ref={makeupFileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              className="fr-file-input-hidden"
+              disabled={submitting}
+              onChange={(e) => {
+                handleMakeupRefFile(e.target.files?.[0])
+                e.currentTarget.value = ''
+              }}
+            />
+            {makeupRefImageUrl ? (
+              <div className="fr-makeup-ref-preview">
+                <img
+                  className="fr-makeup-ref-thumb"
+                  src={makeupRefImageUrl}
+                  alt="参考妆容图预览"
+                />
+                <div className="fr-makeup-ref-meta">
+                  <span className="fr-makeup-ref-name" title={makeupRefName}>
+                    {makeupRefName || '已上传参考妆容图'}
+                  </span>
+                  <span className="fr-section-hint">
+                    将随本次请求透传给后端编辑通道，保持原角色身份不变
+                  </span>
+                  <div className="fr-makeup-ref-actions">
+                    <button
+                      type="button"
+                      className="fr-mini-pill"
+                      disabled={submitting}
+                      onClick={() => makeupFileInputRef.current?.click()}
+                    >
+                      更换图片
+                    </button>
+                    <button
+                      type="button"
+                      className="fr-mini-pill is-danger"
+                      disabled={submitting}
+                      onClick={clearMakeupRef}
+                    >
+                      移除
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className={`fr-makeup-dropzone${makeupRefDragOver ? ' is-dragover' : ''}`}
+                disabled={submitting}
+                onClick={() => makeupFileInputRef.current?.click()}
+                onDragOver={(e) => {
+                  e.preventDefault()
+                  if (!submitting) setMakeupRefDragOver(true)
+                }}
+                onDragLeave={() => setMakeupRefDragOver(false)}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  setMakeupRefDragOver(false)
+                  if (submitting) return
+                  handleMakeupRefFile(e.dataTransfer.files?.[0])
+                }}
+              >
+                <span className="fr-makeup-dropzone-title">+ 上传参考妆容图</span>
+                <span className="fr-section-hint">
+                  点击或拖拽 PNG / JPG / WebP（≤ 10MB），学习妆面配色与晕染质地
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+      ) : null}
+    </section>
+  )
 
   return createPortal(
     <div
@@ -981,6 +1464,9 @@ export function FaceRefineModal({
                     </div>
                   </div>
 
+                  {/* 妆容 / 美妆（风格预设 + 局部精调 + 参考妆容图） */}
+                  {renderMakeupSection()}
+
                   {/* 皮肤肌理强度 */}
                   <div className="fr-section">
                     <div className="fr-section-head">
@@ -1180,7 +1666,9 @@ export function FaceRefineModal({
                   <div className="fr-section">
                     <div className="fr-section-head">
                       <span className="fr-section-title">局部修改指令</span>
-                      <span className="fr-section-hint">必填 · 说明涂抹区要改成什么</span>
+                      <span className="fr-section-hint">
+                        {hasMakeupConfig ? '可选 · 已选择下方妆容参数' : '必填 · 或在下方选择妆容参数'}
+                      </span>
                     </div>
                     <textarea
                       className="fr-textarea"
@@ -1188,7 +1676,7 @@ export function FaceRefineModal({
                       value={customPrompt}
                       disabled={submitting}
                       onChange={(e) => setCustomPrompt(e.target.value)}
-                      placeholder="例如：左脸颊加一道浅疤、嘴唇改薄一点、眼尾增加细微笑纹、鼻梁增加自然雀斑…"
+                      placeholder="例如：左脸颊加一道浅疤、嘴唇改为复古正红丝绒哑光、眉心添加朱红花钿…"
                     />
                     <div className="fr-chips">
                       {INPAINT_PROMPT_EXAMPLES.map((example) => (
@@ -1208,6 +1696,9 @@ export function FaceRefineModal({
                       ))}
                     </div>
                   </div>
+
+                  {/* 局部涂抹同样可复用结构化妆容精调与参考妆容图 */}
+                  {renderMakeupSection()}
 
                   {/* 身份锁定强度（局部模式同样支持控制融合度） */}
                   <div className="fr-section">

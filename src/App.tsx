@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Clapperboard } from 'lucide-react'
 import {
   Background,
   BackgroundVariant,
@@ -17,6 +18,7 @@ import {
 
 import '@xyflow/react/dist/style.css'
 import './theme.css'
+import './whiteboxPrevis.css'
 // 聊天层的 Tailwind/shadcn token 是全局一次加载的；不能只在 3D 工作台懒加载，
 // 否则五个工作台的聊天在没打开过 3D 时拿不到工具类。
 import './chat-ui/chat.css'
@@ -36,10 +38,12 @@ import DownloadAppModal, { DownloadClientButton } from './shell/DownloadAppModal
 import { EPISODE_VIEWS, type ViewId } from './shell/nav'
 import {
   ROUTE_EVENT,
+  STORYBOARD_GRID_OPEN_EVENT,
   academyHash,
   accountHash,
   billingAdminHash,
   clearLastView,
+  consumePendingStoryboardGridOpen,
   hubHash,
   botsHash,
   knowledgeHash,
@@ -237,11 +241,15 @@ const LazyStudioFrame = lazy(() => import('./creative/StudioFrame'))
 const LazyOverviewPage = lazy(() => import('./shell/OverviewPage'))
 const LazyBoardEpisodeGrid = lazy(() => import('./board/BoardEpisodeGrid'))
 const LazyIntakeDialog = lazy(() => import('./intake/IntakeDialog'))
+const LazyStoryboardGridModal = lazy(() =>
+  import('./StoryboardGridModal').then((m) => ({ default: m.StoryboardGridModal })),
+)
 const LazyPreview = lazy(() => import('./Preview'))
 const LazyInspector = lazy(() => import('./Inspector'))
 const LazyTimeline = lazy(() => import('./Timeline'))
 const LazyTransitionPanel = lazy(() => import('./TransitionPanel'))
 const LazyTaskCenter = lazy(() => import('./TaskCenter'))
+const LazyWhiteboxAnimaticModal = lazy(() => import('./WhiteboxAnimaticModal'))
 
 const VIEW_FALLBACK = <div className="wb-empty">加载中…</div>
 
@@ -843,10 +851,34 @@ function Shell() {
   const [episodes, setEpisodes] = useState<ProjectEpisode[]>([])
   /** 画布导入对话框 */
   const [intakeOpen, setIntakeOpen] = useState(false)
+  const [whiteboxAnimaticOpen, setWhiteboxAnimaticOpen] = useState(false)
   /** 工作台保存后自增，用来刷新集栏的镜数 */
   const [epVersion, setEpVersion] = useState(0)
   /** 画布两阶段：集目录 → 单集 Flow；不持久化，刷新与左栏进画布回落目录 */
   const [boardPhase, setBoardPhase] = useState<'episodes' | 'canvas'>('episodes')
+  const [gridModalOpen, setGridModalOpen] = useState(false)
+  const [gridModalPlanId, setGridModalPlanId] = useState<string | null>(null)
+
+  useEffect(() => {
+    const onOpenGrid = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ project?: string; planId?: string }>).detail
+      if (!detail?.project) return
+      setBoardPhase('canvas')
+      setGridModalPlanId(detail.planId || null)
+      setGridModalOpen(true)
+    }
+    window.addEventListener(STORYBOARD_GRID_OPEN_EVENT, onOpenGrid)
+    return () => window.removeEventListener(STORYBOARD_GRID_OPEN_EVENT, onOpenGrid)
+  }, [])
+
+  useEffect(() => {
+    if (view !== 'board' || !readyProject) return
+    const pending = consumePendingStoryboardGridOpen(readyProject)
+    if (!pending) return
+    setBoardPhase('canvas')
+    setGridModalPlanId(pending.planId || null)
+    setGridModalOpen(true)
+  }, [view, readyProject])
   const [addEpisodeBusy, setAddEpisodeBusy] = useState(false)
   const [addEpisodePromptOpen, setAddEpisodePromptOpen] = useState(false)
   /** 清空画布的二次确认：要求手打当前集号 */
@@ -3312,6 +3344,50 @@ function Shell() {
     [setNodes],
   )
 
+  /**
+   * 一键将白模动作预演绑定为该分镜的首选参考视频（reference_video）：
+   * 复用或新建该镜专属的白模视频素材卡，并将其置于 refIds 首位确保成为 primaryVideo。
+   */
+  const bindWhiteboxReferenceVideo = useCallback(
+    (shotNodeId: string, videoUrl: string, title: string) => {
+      if (!videoUrl) return
+      setNodes((prev) => {
+        const target = prev.find((n) => n.id === shotNodeId)
+        if (!target) return prev
+        const existingRefIds = ((target.data as { refIds?: string[] }).refIds ?? []).filter(Boolean)
+        const reusable = prev.find((n) => {
+          if ((n as unknown as { type?: string }).type !== 'asset') return false
+          const d = n.data as unknown as { kind?: string; url?: string; title?: string }
+          if (d.kind !== 'video') return false
+          return (
+            d.url === videoUrl ||
+            (existingRefIds.includes(n.id) && String(d.title || '').startsWith('白模预演'))
+          )
+        })
+        if (reusable) {
+          const nextRefIds = [reusable.id, ...existingRefIds.filter((id) => id !== reusable.id)]
+          return prev.map((n) => {
+            if (n.id === reusable.id) {
+              return { ...n, data: { ...n.data, title, kind: 'video', url: videoUrl } } as typeof n
+            }
+            if (n.id === shotNodeId) {
+              return { ...n, data: { ...n.data, refIds: nextRefIds } } as typeof n
+            }
+            return n
+          })
+        }
+        const card = newAssetCard(prev, { title, kind: 'video', url: videoUrl })
+        const nextRefIds = [card.id, ...existingRefIds.filter((id) => id !== card.id)]
+        return prev
+          .map((n) => (n.id === shotNodeId ? { ...n, data: { ...n.data, refIds: nextRefIds } } : n))
+          .concat(card)
+      })
+      setToast('已绑定至参考视频，可直接生成正式视频')
+      window.setTimeout(() => setToast(''), 2800)
+    },
+    [setNodes],
+  )
+
   /** 从分镜成片抽首/尾帧并发布为溯源素材卡（同镜同角色覆盖） */
   const publishClipFrameForNode = useCallback(
     async (shotNodeId: string, role: ClipFrameRole): Promise<{ token: string; title: string; notice?: string }> => {
@@ -5210,6 +5286,23 @@ function Shell() {
               actions={
                 <>
                   <button
+                    type="button"
+                    className="btn wbp-topbar-trigger"
+                    disabled={!readyProject || epProjectShots.length === 0}
+                    title={
+                      !readyProject
+                        ? '先在顶栏选择项目'
+                        : epProjectShots.length === 0
+                          ? '当前集没有镜头，无法预演'
+                          : '0 积分整集白模动作预演（Animatic 连续拼接与时间轴审查）'
+                    }
+                    onClick={() => setWhiteboxAnimaticOpen(true)}
+                    data-whitebox-animatic-trigger
+                  >
+                    <Clapperboard size={14} aria-hidden="true" />
+                    整集白模预演 (Animatic)
+                  </button>
+                  <button
                     className="btn"
                     disabled={!readyProject || epProjectShots.length === 0}
                     title={
@@ -5222,6 +5315,18 @@ function Shell() {
                     onClick={exportEpisode}
                   >
                     导出
+                  </button>
+                  <button
+                    className="btn"
+                    disabled={!readyProject}
+                    data-open-storyboard-grid
+                    title={readyProject ? '打开分镜多宫格生成与智能切格工作台' : '先在顶栏选择项目'}
+                    onClick={() => {
+                      setGridModalPlanId(null)
+                      setGridModalOpen(true)
+                    }}
+                  >
+                    多宫格出图
                   </button>
                   <button
                     className="btn"
@@ -5296,6 +5401,17 @@ function Shell() {
               />
               <button
                 className="btn-mini"
+                disabled={!readyProject}
+                onClick={() => {
+                  setGridModalPlanId(null)
+                  setGridModalOpen(true)
+                }}
+                title="一次生成 4/6/9 格一致分镜并智能切格落盘到画布"
+              >
+                ⊞ 多宫格出图
+              </button>
+              <button
+                className="btn-mini"
                 onClick={addAsset}
                 title="添加素材卡：场景图 / 道具图 / 参考图 / 视频素材，连线到分镜卡即为参考"
               >
@@ -5340,6 +5456,17 @@ function Shell() {
             {selectedNodes.length > 0 && (
               <div className="selbar">
                 <b>{selectedNodes.length} 张已选</b>
+                <button
+                  className="btn-mini"
+                  disabled={!readyProject || !!selBusy}
+                  onClick={() => {
+                    setGridModalPlanId(null)
+                    setGridModalOpen(true)
+                  }}
+                  title="用选中的连续分镜打开多宫格出图工作台"
+                >
+                  多宫格出图
+                </button>
                 <button className="btn-mini" onClick={() => void runOnSelected()} disabled={!!selBusy}>
                   出图
                 </button>
@@ -5615,6 +5742,7 @@ function Shell() {
             onPick={pickModelKey}
             onAddAssetCard={addAssetCardFromStock}
             onAddAssetRef={addAssetRefFromSlot}
+            onBindWhiteboxReferenceVideo={bindWhiteboxReferenceVideo}
             hasPrevShot={selectedHasPrevShot}
             onPublishClipFrame={handlePublishClipFrame}
             onLinkPrevShotTail={handleLinkPrevShotTail}
@@ -5641,6 +5769,65 @@ function Shell() {
         ) : null}
       </AppShell>
       )}
+
+        {gridModalOpen && readyProject ? (
+          <Suspense fallback={null}>
+            <LazyStoryboardGridModal
+              open={gridModalOpen}
+              projectId={readyProject}
+              episode={epNo}
+              projectAspect={ratio}
+              settings={appSettings}
+              characters={characters}
+              designs={Array.isArray(projectSnapRef.current?.designs) ? (projectSnapRef.current.designs as any[]) : []}
+              canvasAssets={nodes
+                .filter((n) => (n as any).type === 'asset' && String((n.data as any)?.url || '').trim())
+                .map((n) => ({
+                  id: n.id,
+                  title: String((n.data as any)?.title || '素材'),
+                  url: String((n.data as any)?.url || ''),
+                  kind: String((n.data as any)?.kind || 'image'),
+                }))}
+              episodeShots={epProjectShots}
+              selectedShotIds={selectedNodes
+                .map((n) => String((n.data as any)?.shotId || ''))
+                .filter(Boolean)}
+              initialPlanId={gridModalPlanId}
+              onClose={() => {
+                setGridModalOpen(false)
+                setGridModalPlanId(null)
+              }}
+              onApplied={async () => {
+                await refreshProjectSnapshot({ fit: true })
+              }}
+              onToast={(m) => {
+                setToast(m)
+                window.setTimeout(() => setToast(''), 3000)
+              }}
+            />
+          </Suspense>
+        ) : null}
+
+        {whiteboxAnimaticOpen ? (
+          <Suspense fallback={null}>
+            <LazyWhiteboxAnimaticModal
+              open={whiteboxAnimaticOpen}
+              projectName={readyProject}
+              epNo={epNo}
+              aspect={ratio || projectAspect || '16:9'}
+              shotNodes={allShotNodes}
+              onClose={() => setWhiteboxAnimaticOpen(false)}
+              onShotPrevisUpdated={(nodeId, previs) => patch(nodeId, { whiteboxPrevis: previs })}
+              onReloadProject={async () => {
+                await refreshProjectSnapshot()
+              }}
+              toast={(m) => {
+                setToast(m)
+                window.setTimeout(() => setToast(''), 2800)
+              }}
+            />
+          </Suspense>
+        ) : null}
 
         {intakeOpen ? (
           <Suspense fallback={null}>

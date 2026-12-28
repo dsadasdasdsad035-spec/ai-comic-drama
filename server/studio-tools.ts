@@ -17,4 +17,5 @@ export { modelFacingResult } from '../src/agent/agentToolResult'
  * 复用按项目缓存的那张工具表会让并发会话互相串库）。导出的是同一个工厂，不是副本。
  */
 export { createKnowledgeTools, KNOWLEDGE_TOOL_NAMES } from '../src/agent/knowledgeTools'
+export { createGridPlanTools, GRID_PLAN_TOOL_NAMES } from '../src/agent/gridPlanTools'
 export type { ToolDef } from '../src/agent/tool'

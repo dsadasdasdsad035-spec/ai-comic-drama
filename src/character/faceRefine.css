@@ -947,6 +947,196 @@
   color: var(--accent);
 }
 
+.fr-mini-pill.is-danger:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: var(--danger-dim);
+  color: var(--danger);
+}
+
+/* ---------- 妆容 / 美妆扩展区块 ---------- */
+
+.fr-makeup-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+}
+
+.fr-makeup-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fr-makeup-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+
+.fr-makeup-toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-radius: var(--r-sm);
+}
+
+.fr-makeup-toggle:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.fr-makeup-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--accent-line);
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.fr-makeup-chevron {
+  margin-left: auto;
+  font-size: var(--fs-2xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.fr-makeup-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.fr-makeup-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.fr-makeup-sub-title {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.fr-makeup-preset-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.fr-segmented-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.fr-file-input-hidden {
+  display: none;
+}
+
+.fr-makeup-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  padding: 14px 12px;
+  border-radius: var(--r-md);
+  border: 1px dashed var(--line-2);
+  background: var(--panel);
+  color: var(--text);
+  font-family: var(--font-sans);
+  text-align: center;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fast) var(--ease),
+    background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.fr-makeup-dropzone:hover:not(:disabled),
+.fr-makeup-dropzone.is-dragover {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+
+.fr-makeup-dropzone:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.fr-makeup-dropzone:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.fr-makeup-dropzone-title {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.fr-makeup-ref-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--accent-line);
+  background: var(--panel);
+}
+
+.fr-makeup-ref-thumb {
+  flex: 0 0 auto;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--media-bg);
+  object-fit: cover;
+}
+
+.fr-makeup-ref-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fr-makeup-ref-name {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fr-makeup-ref-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
 /* 文本框 */
 .fr-textarea {
   width: 100%;

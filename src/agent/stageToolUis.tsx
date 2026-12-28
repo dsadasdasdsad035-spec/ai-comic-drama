@@ -1,8 +1,11 @@
 import { useState } from 'react'
 import { makeAssistantToolUI } from '@assistant-ui/react'
+import { ArrowUpRight, LayoutGrid } from 'lucide-react'
 import { ToolCard, type ToolCardStatus } from '@/chat-ui/tools/ToolCard'
 import { useWorkbenchChatContext } from './workbenchChatContext'
 import type { WorkbenchSaveMode } from './workbenchChat'
+import { openStoryboardGridInCanvas } from '../shell/route'
+import '../storyboardGrid.css'
 
 const LABELS: Record<string, string> = {
   read_source: '原著',
@@ -25,6 +28,9 @@ const LABELS: Record<string, string> = {
   submit_joins: '接缝草稿',
   submit_prompts: '提示词草稿',
   submit_prompt_renders: '模板出片提示词',
+  list_grid_prompt_plans: '多宫格方案库',
+  save_grid_prompt_plan: '多宫格方案',
+  update_grid_prompt_plan: '多宫格方案',
   builtin_action: '内置动作',
 }
 
@@ -174,6 +180,40 @@ function StageToolCard({
       setSaved(false)
     } finally {
       setSaving(false)
+    }
+  }
+
+  if (toolName === 'save_grid_prompt_plan' || toolName === 'update_grid_prompt_plan') {
+    const planObj = record(r.plan)
+    const planId = String(r.planId || planObj.id || '')
+    const projectId = String(r.projectId || planObj.projectId || '')
+    const planTitle = String(r.title || planObj.title || (args?.title as string) || '多宫格方案')
+    const planLayout = String(r.layout || planObj.layout || (args?.layout as string) || '2x2').replace('x', '×')
+    const cellCount = Number(r.cellCount) || (Array.isArray(planObj.cells) ? planObj.cells.length : 0)
+    if (!running && !error && planId && projectId) {
+      return (
+        <div className="sg-chat-card" data-grid-plan-card={planId}>
+          <div className="sg-chat-card-left">
+            <span className="sg-chat-card-ico" aria-hidden="true">
+              <LayoutGrid size={15} />
+            </span>
+            <div className="sg-chat-card-info">
+              <span className="sg-chat-card-title">{planTitle}</span>
+              <span className="sg-chat-card-meta">
+                {planLayout} · {cellCount || 4} 格已入库
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="sg-chat-card-btn"
+            onClick={() => openStoryboardGridInCanvas(projectId, planId)}
+          >
+            <span>在画布多宫格中打开</span>
+            <ArrowUpRight size={13} />
+          </button>
+        </div>
+      )
     }
   }
 

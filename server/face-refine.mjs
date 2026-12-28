@@ -6,6 +6,7 @@
 
 const MAX_CUSTOM_PROMPT_CHARS = 2000
 const MAX_MASK_DATA_URL_BYTES = 30 * 1024 * 1024
+const MAX_MAKEUP_REF_DATA_URL_BYTES = 20 * 1024 * 1024
 const DATA_IMAGE_RE = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=\s]+)$/i
 
 export class FaceRefineParamError extends Error {
@@ -229,6 +230,253 @@ export const FACE_REFINE_LIGHTING = {
   },
 }
 
+export const FACE_REFINE_MAKEUP_STYLES = {
+  bare_makeup: {
+    id: 'bare_makeup',
+    label: '伪素颜',
+    aliases: ['bare_makeup', 'no_makeup', 'pseudo_bare', 'clean_girl', '伪素颜', '伪素颜妆', '白开水妆', '裸妆'],
+    prompt:
+      '清透高级伪素颜妆感，轻薄贴肤底妆保留真实皮肤毛孔与细腻肌理，自然野生绒感眉、柔和内眼线与低饱和清透裸粉唇颊，宛如天生好气色且零假面粉感',
+    summary: '伪素颜妆',
+  },
+  hongkong_retro: {
+    id: 'hongkong_retro',
+    label: '港风复古',
+    aliases: ['hongkong_retro', 'hk_retro', 'retro_hk', 'vintage_hk', '港风复古', '港风', '港风妆', '复古港风'],
+    prompt:
+      '90年代经典港风复古妆容，柔雾高级哑光底妆保留自然骨相与肌理，利落毛流感野生剑眉、深棕烟熏微晕染眼妆与浓郁复古正红丝绒唇妆，极具胶片电影氛围感',
+    summary: '港风复古妆',
+  },
+  ancient_huadian: {
+    id: 'ancient_huadian',
+    label: '古风花钿',
+    aliases: ['ancient_huadian', 'huadian', 'guofeng', 'chinese_ancient', '古风花钿', '古风妆', '花钿妆', '古典妆'],
+    prompt:
+      '典雅东方古风花钿妆容，温润清透玉瓷底妆不失真实肤质纹理，细长远山黛眉、眼尾嫣红轻晕染与眉心精致朱红古典花钿纹饰，配柔和胭脂咬唇妆，清雅灵动',
+    summary: '古风花钿妆',
+  },
+  cyber_neon: {
+    id: 'cyber_neon',
+    label: '赛博霓虹',
+    aliases: ['cyber_neon', 'cyberpunk', 'neon', 'cyber', '赛博霓虹', '赛博妆', '霓虹妆', '赛博朋克妆'],
+    prompt:
+      '先锋赛博霓虹未来感妆容，冷调微光金属质感高光点缀颧骨与眼头，锐利上扬几何感荧光眼线与电光霓虹眼影细节，搭配冷调镜面科技感唇妆，光影锐利且保留皮肤真实微纹理',
+    summary: '赛博霓虹妆',
+  },
+  battle_damaged: {
+    id: 'battle_damaged',
+    label: '战损妆',
+    aliases: ['battle_damaged', 'battle_worn', 'damaged', 'wounded', '战损妆', '战损', '伤痕妆', '废土战损'],
+    prompt:
+      '写实电影级战损特效妆容，颧骨鼻梁与额角分布克制逼真的细微擦伤血痕、干涸暗红血迹、烟熏尘灰与凌乱汗湿肌理，眼周微红疲惫却眼神坚毅，极具银幕故事张力且不破坏面部辨识度',
+    summary: '电影写实战损妆',
+  },
+}
+
+export const FACE_REFINE_LIP_COLORS = {
+  nude_peach: {
+    id: 'nude_peach',
+    label: '裸杏蜜桃',
+    aliases: ['nude_peach', 'nude', 'peach', '裸杏蜜桃', '裸杏', '蜜桃裸', '裸色'],
+    prompt: '低饱和裸杏蜜桃色唇妆，自然提气色且贴合原生唇色过渡',
+    summary: '裸杏蜜桃',
+  },
+  rose_bean: {
+    id: 'rose_bean',
+    label: '温柔豆沙',
+    aliases: ['rose_bean', 'dusty_rose', 'rose', '温柔豆沙', '豆沙', '干枯玫瑰', '玫瑰豆沙'],
+    prompt: '温柔干枯玫瑰豆沙色唇妆，沉稳显气质且唇缘自然柔化',
+    summary: '温柔豆沙',
+  },
+  coral_orange: {
+    id: 'coral_orange',
+    label: '元气珊瑚橘',
+    aliases: ['coral_orange', 'coral', 'tomato', '元气珊瑚橘', '珊瑚橘', '橘红', '烂番茄'],
+    prompt: '明快元气珊瑚橘红唇妆，提亮肤色且不显荧光生硬',
+    summary: '珊瑚橘',
+  },
+  classic_red: {
+    id: 'classic_red',
+    label: '复古正红',
+    aliases: ['classic_red', 'vintage_red', 'red', '复古正红', '正红', '复古红', '红唇'],
+    prompt: '浓郁饱和复古正红唇妆，唇峰清晰立体、色彩高级醇正',
+    summary: '复古正红',
+  },
+  berry_plum: {
+    id: 'berry_plum',
+    label: '浆果梅子',
+    aliases: ['berry_plum', 'berry', 'plum', '浆果梅子', '梅子色', '浆果色', '暗红'],
+    prompt: '冷调浓郁浆果梅子色唇妆，极具先锋冷艳与戏剧氛围感',
+    summary: '浆果梅子',
+  },
+  brick_terracotta: {
+    id: 'brick_terracotta',
+    label: '焦糖红棕',
+    aliases: ['brick_terracotta', 'brick', 'terracotta', '焦糖红棕', '红棕', '砖红', '棕红'],
+    prompt: '醇厚焦糖红棕色唇妆，自带胶片复古与高级轮廓感',
+    summary: '焦糖红棕',
+  },
+  bare_balm: {
+    id: 'bare_balm',
+    label: '原生润唇',
+    aliases: ['bare_balm', 'balm', 'sheer_bare', '原生润唇', '无色润唇', '透明润唇'],
+    prompt: '近乎原生唇色的清透润唇妆感，保留真实自然唇纹与柔和血色',
+    summary: '原生润唇',
+  },
+}
+
+export const FACE_REFINE_LIP_FINISHES = {
+  velvet_matte: {
+    id: 'velvet_matte',
+    label: '丝绒哑光',
+    aliases: ['velvet_matte', 'matte', 'velvet', '丝绒哑光', '哑光', '雾面', '丝绒'],
+    prompt: '高级丝绒哑光柔雾质地，细腻服帖且保留真实自然唇纹',
+    summary: '丝绒哑光',
+  },
+  satin: {
+    id: 'satin',
+    label: '缎光柔润',
+    aliases: ['satin', 'creamy', 'semi_matte', '缎光柔润', '缎光', '奶油质地', '半哑光'],
+    prompt: '细腻缎光柔润质地，自带克制高级的自然柔焦微光',
+    summary: '缎光柔润',
+  },
+  glossy: {
+    id: 'glossy',
+    label: '镜面水光',
+    aliases: ['glossy', 'glass', 'dewy', '镜面水光', '水光', '镜面', '唇釉'],
+    prompt: '清透饱满镜面水光质地，唇珠呈现真实晶莹高光反射',
+    summary: '镜面水光',
+  },
+  sheer_mist: {
+    id: 'sheer_mist',
+    label: '轻薄柔雾',
+    aliases: ['sheer_mist', 'sheer', 'mist', 'gradient', '轻薄柔雾', '柔雾', '咬唇', '轻薄'],
+    prompt: '轻薄晕染柔雾咬唇质地，唇周边界柔和自然过渡',
+    summary: '轻薄柔雾',
+  },
+}
+
+export const FACE_REFINE_EYE_MAKEUP = {
+  natural_inner: {
+    id: 'natural_inner',
+    label: '自然内眼线',
+    aliases: ['natural_inner', 'inner_liner', 'bare_eye', '自然内眼线', '内眼线', '心机内眼线', '裸眼妆'],
+    prompt: '极细贴合睫毛根部的自然内眼线配清透大地微阴影与根根分明纤长睫毛，放大双眼神采却不显浓妆',
+    summary: '自然内眼线',
+  },
+  cat_wing: {
+    id: 'cat_wing',
+    label: '上扬猫眼线',
+    aliases: ['cat_wing', 'winged', 'cat_eye', '上扬猫眼线', '猫眼线', '上挑眼线'],
+    prompt: '利落精致的微上扬猫眼眼线，流畅拉长眼尾轮廓，搭配层次分明的深邃眼窝晕染',
+    summary: '上扬猫眼线',
+  },
+  smoky_brown: {
+    id: 'smoky_brown',
+    label: '大地烟熏',
+    aliases: ['smoky_brown', 'smoky', 'brown_smoky', '大地烟熏', '烟熏眼妆', '棕调烟熏'],
+    prompt: '电影感深棕大地色微烟熏眼妆，上下眼睑自然深邃晕染并强化眼神光，高级不显脏',
+    summary: '大地烟熏眼妆',
+  },
+  peach_shimmer: {
+    id: 'peach_shimmer',
+    label: '细闪卧蚕',
+    aliases: ['peach_shimmer', 'shimmer', 'aegyo_sal', '细闪卧蚕', '卧蚕眼妆', '桃花眼妆'],
+    prompt: '柔和杏粉眼影打底配眼头与下眼睑细腻珠光提亮卧蚕，眼神清澈灵动有光泽',
+    summary: '细闪卧蚕眼妆',
+  },
+  red_tail: {
+    id: 'red_tail',
+    label: '嫣红眼尾',
+    aliases: ['red_tail', 'ancient_eye', 'phoenix_red', '嫣红眼尾', '红眼尾', '丹凤红晕', '古风眼妆'],
+    prompt: '古典东方嫣红与暖棕渐变晕染眼尾，微挑细长墨色眼线勾勒丹凤韵味，清丽含情',
+    summary: '嫣红眼尾眼妆',
+  },
+  neon_graphic: {
+    id: 'neon_graphic',
+    label: '霓虹线条眼线',
+    aliases: ['neon_graphic', 'graphic_liner', 'cyber_eye', '霓虹线条眼线', '霓虹眼线', '几何眼线', '赛博眼妆'],
+    prompt: '前卫赛博几何感电光霓虹线条眼线与冷调金属微闪眼影，锐利精准极具未来科技感',
+    summary: '霓虹线条眼线',
+  },
+}
+
+export const FACE_REFINE_BLUSH = {
+  natural_flush: {
+    id: 'natural_flush',
+    label: '微醺自然红晕',
+    aliases: ['natural_flush', 'natural', 'soft_blush', '微醺自然红晕', '自然腮红', '微醺腮红'],
+    prompt: '面颊由内而外透出的微醺低饱和自然红晕，与真实皮肤肌理无缝融合',
+    summary: '自然微醺腮红',
+  },
+  sun_kissed: {
+    id: 'sun_kissed',
+    label: '日晒晒伤腮红',
+    aliases: ['sun_kissed', 'sunkissed', 'sunburn', '日晒晒伤腮红', '晒伤妆', '晒伤腮红', '横扫腮红'],
+    prompt: '横扫鼻梁与双颊高点的暖调日晒晒伤氛围腮红，呈现通透真实阳光气色',
+    summary: '日晒晒伤腮红',
+  },
+  under_eye: {
+    id: 'under_eye',
+    label: '眼下氛围腮红',
+    aliases: ['under_eye', 'igari', 'drunk_blush', '眼下氛围腮红', '眼下腮红', '宿醉腮红'],
+    prompt: '柔和落于眼下与颧骨上方的清透氛围感腮红，过渡细腻自带娇柔故事感',
+    summary: '眼下氛围腮红',
+  },
+  sculpt_contour: {
+    id: 'sculpt_contour',
+    label: '颧骨修容腮红',
+    aliases: ['sculpt_contour', 'contour', 'cheekbone', '颧骨修容腮红', '颧骨修容', '收缩色腮红'],
+    prompt: '沿颧骨斜向轻扫的克制收缩色修容腮红，强化立体骨相与侧颜光影层次',
+    summary: '颧骨修容腮红',
+  },
+  peach_apple: {
+    id: 'peach_apple',
+    label: '苹果肌元气粉',
+    aliases: ['peach_apple', 'apple', 'peach_blush', '苹果肌元气粉', '苹果肌腮红', '蜜桃粉腮红'],
+    prompt: '轻扫苹果肌的清透蜜桃粉红晕，饱满减龄且保留真实皮肤颗粒感',
+    summary: '苹果肌蜜桃腮红',
+  },
+}
+
+export const FACE_REFINE_EYEBROW = {
+  wild_natural: {
+    id: 'wild_natural',
+    label: '野生绒感眉',
+    aliases: ['wild_natural', 'wild', 'feathery', '野生绒感眉', '野生眉', '原生眉', '自然毛流'],
+    prompt: '根根分明立体毛流感的自然野生绒感眉，眉头微耸舒展、宛如原生浓密眉毛',
+    summary: '野生绒感眉',
+  },
+  arched_sword: {
+    id: 'arched_sword',
+    label: '利落英气剑眉',
+    aliases: ['arched_sword', 'sword', 'hk_brow', '利落英气剑眉', '剑眉', '英气眉', '港风眉'],
+    prompt: '浓淡得宜、眉峰利落微挑的英气剑眉，保留真实毛流质感，凸显港风与电影骨相气场',
+    summary: '英气剑眉',
+  },
+  distant_willow: {
+    id: 'distant_willow',
+    label: '细长远山黛眉',
+    aliases: ['distant_willow', 'willow', 'ancient_brow', '细长远山黛眉', '远山眉', '柳叶眉', '古风眉'],
+    prompt: '纤细柔长、弧度清雅如黛的古典远山柳叶眉，眉尾轻挑收尖，极具东方温婉韵味',
+    summary: '远山黛眉',
+  },
+  soft_flat: {
+    id: 'soft_flat',
+    label: '温柔平直眉',
+    aliases: ['soft_flat', 'flat', 'straight', '温柔平直眉', '平眉', '柔雾平眉', '温婉眉'],
+    prompt: '舒缓柔和的低落差柔雾平直眉，线条温润自然、弱化锐利攻击感',
+    summary: '温柔平直眉',
+  },
+  sharp_sculpt: {
+    id: 'sharp_sculpt',
+    label: '立体欧美挑眉',
+    aliases: ['sharp_sculpt', 'arched', 'western_brow', '立体欧美挑眉', '欧美挑眉', '高挑眉', '锋利眉'],
+    prompt: '眉峰鲜明利落的立体高挑眉形，清晰提拉眉眼走势，增强深邃混血与先锋轮廓感',
+    summary: '立体挑眉',
+  },
+}
+
 function lookupCatalog(catalog, raw) {
   const s = String(raw ?? '').trim()
   if (!s) return null
@@ -406,6 +654,115 @@ function validateMaskDataUrl(raw) {
   return s
 }
 
+function validateOptionalMakeupRefImageUrl(raw) {
+  if (raw === undefined || raw === null || raw === '') return ''
+  if (typeof raw !== 'string') {
+    throw new FaceRefineParamError('参考妆容图地址 makeupRefImageUrl 必须是字符串')
+  }
+  const s = raw.trim()
+  if (!s) return ''
+  if (/^data:image\/svg/i.test(s)) {
+    throw new FaceRefineParamError('不支持 SVG 图片作为参考妆容图，请上传 png / jpg / webp 位图')
+  }
+  if (/^javascript:/i.test(s) || /^file:/i.test(s)) {
+    throw new FaceRefineParamError('参考妆容图包含非法协议')
+  }
+  if (s.startsWith('data:')) {
+    const m = s.match(DATA_IMAGE_RE)
+    if (!m) {
+      throw new FaceRefineParamError('参考妆容图的 dataURL 格式不支持，仅支持 png / jpg / webp')
+    }
+    const b64 = m[2].replace(/\s+/g, '')
+    if (!b64) {
+      throw new FaceRefineParamError('参考妆容图 dataURL 内容为空')
+    }
+    const approxBytes = Math.floor((b64.length * 3) / 4)
+    if (approxBytes > MAX_MAKEUP_REF_DATA_URL_BYTES) {
+      throw new FaceRefineParamError('参考妆容图超过 20MB 上限')
+    }
+    return s
+  }
+  if (/^https?:\/\//i.test(s)) {
+    try {
+      new URL(s)
+    } catch {
+      throw new FaceRefineParamError('参考妆容图不是合法的 HTTP(S) 地址')
+    }
+    return s
+  }
+  if (s.startsWith('/')) {
+    const bare = s.split('?')[0]
+    let decoded = bare
+    try {
+      decoded = decodeURIComponent(bare)
+    } catch {
+      throw new FaceRefineParamError('参考妆容图包含非法的 URL 编码')
+    }
+    if (decoded.includes('..') || decoded.includes('\\') || decoded.includes('\0')) {
+      throw new FaceRefineParamError('参考妆容图包含非法路径字符')
+    }
+    return s
+  }
+  throw new FaceRefineParamError('参考妆容图必须是站内路径、HTTP(S) 地址或图片 dataURL')
+}
+
+function validateOptionalCatalogString(catalog, raw, fieldName) {
+  if (raw === undefined || raw === null || raw === '') return null
+  if (typeof raw !== 'string') {
+    throw new FaceRefineParamError(`makeup.${fieldName} 必须是字符串`)
+  }
+  return lookupCatalog(catalog, raw)
+}
+
+function normalizeMakeup(rawMakeup, rawTopLevelRef) {
+  if (rawMakeup !== undefined && rawMakeup !== null && (typeof rawMakeup !== 'object' || Array.isArray(rawMakeup))) {
+    throw new FaceRefineParamError('makeup 必须是 JSON 对象')
+  }
+  const m = rawMakeup && typeof rawMakeup === 'object' ? rawMakeup : {}
+  const style = validateOptionalCatalogString(FACE_REFINE_MAKEUP_STYLES, m.style, 'style')
+  const lipColor = validateOptionalCatalogString(FACE_REFINE_LIP_COLORS, m.lipColor, 'lipColor')
+  const lipFinish = validateOptionalCatalogString(FACE_REFINE_LIP_FINISHES, m.lipFinish, 'lipFinish')
+  const eyeMakeup = validateOptionalCatalogString(FACE_REFINE_EYE_MAKEUP, m.eyeMakeup, 'eyeMakeup')
+  const blush = validateOptionalCatalogString(FACE_REFINE_BLUSH, m.blush, 'blush')
+  const eyebrow = validateOptionalCatalogString(FACE_REFINE_EYEBROW, m.eyebrow, 'eyebrow')
+  const intensity = normalizeLevel(m.intensity, null)
+
+  const rawRef =
+    rawTopLevelRef !== undefined && rawTopLevelRef !== null && rawTopLevelRef !== ''
+      ? rawTopLevelRef
+      : m.referenceImage !== undefined
+        ? m.referenceImage
+        : m.refImageUrl
+  const referenceImage = validateOptionalMakeupRefImageUrl(rawRef)
+
+  const hasAny = Boolean(
+    style ||
+      lipColor ||
+      lipFinish ||
+      eyeMakeup ||
+      blush ||
+      eyebrow ||
+      referenceImage ||
+      (intensity !== null && intensity !== 0),
+  )
+
+  return {
+    makeupRefImageUrl: referenceImage,
+    makeup: hasAny
+      ? {
+          style,
+          lipColor,
+          lipFinish,
+          eyeMakeup,
+          blush,
+          eyebrow,
+          intensity,
+          referenceImage,
+        }
+      : null,
+  }
+}
+
 /**
  * 校验并归一化 POST /api/character/face-refine 请求体。
  */
@@ -483,6 +840,12 @@ export function validateFaceRefineInput(body) {
     featherRadius = Math.round(fr)
   }
 
+  const rawTopLevelMakeupRef =
+    body.makeupRefImageUrl !== undefined
+      ? body.makeupRefImageUrl
+      : body.makeupReferenceImage
+  const { makeup, makeupRefImageUrl } = normalizeMakeup(body.makeup, rawTopLevelMakeupRef)
+
   return {
     projectId,
     characterId,
@@ -499,7 +862,30 @@ export function validateFaceRefineInput(body) {
     maskDataUrl,
     ratio,
     featherRadius,
+    makeup,
+    makeupRefImageUrl,
   }
+}
+
+/**
+ * 汇总需要透传给上游生图编辑通道的参考图序列（底图始终首位，参考妆容图紧随其后）。
+ */
+export function collectFaceRefineReferenceImages(validated) {
+  if (!validated || typeof validated !== 'object') return []
+  const refs = []
+  if (typeof validated.sourceImageUrl === 'string' && validated.sourceImageUrl.trim()) {
+    refs.push(validated.sourceImageUrl.trim())
+  }
+  const makeupRef =
+    typeof validated.makeupRefImageUrl === 'string' && validated.makeupRefImageUrl.trim()
+      ? validated.makeupRefImageUrl.trim()
+      : typeof validated.makeup?.referenceImage === 'string' && validated.makeup.referenceImage.trim()
+        ? validated.makeup.referenceImage.trim()
+        : ''
+  if (makeupRef && makeupRef !== refs[0]) {
+    refs.push(makeupRef)
+  }
+  return refs
 }
 
 /**
@@ -592,6 +978,70 @@ function describeBoneAsymmetry(boneAsymmetry) {
   }
 }
 
+function describeMakeup(makeup) {
+  if (!makeup || typeof makeup !== 'object') return { prompts: [], summaries: [] }
+  const prompts = []
+  const summaries = []
+
+  if (makeup.style) {
+    prompts.push(`妆容风格基调（${makeup.style.label}）：${makeup.style.prompt}`)
+    summaries.push(makeup.style.summary)
+  }
+
+  if (makeup.lipColor && makeup.lipFinish) {
+    prompts.push(`口红与唇妆：${makeup.lipColor.prompt}，并呈现${makeup.lipFinish.prompt}`)
+    summaries.push(`${makeup.lipColor.summary}${makeup.lipFinish.summary}唇妆`)
+  } else if (makeup.lipColor) {
+    prompts.push(`口红与唇妆：${makeup.lipColor.prompt}`)
+    summaries.push(`${makeup.lipColor.summary}唇妆`)
+  } else if (makeup.lipFinish) {
+    prompts.push(`唇妆质地：${makeup.lipFinish.prompt}`)
+    summaries.push(`${makeup.lipFinish.summary}唇妆`)
+  }
+
+  if (makeup.eyeMakeup) {
+    prompts.push(`眼妆与眼线：${makeup.eyeMakeup.prompt}`)
+    summaries.push(makeup.eyeMakeup.summary)
+  }
+
+  if (makeup.blush) {
+    prompts.push(`腮红晕染：${makeup.blush.prompt}`)
+    summaries.push(makeup.blush.summary)
+  }
+
+  if (makeup.eyebrow) {
+    prompts.push(`眉形刻画：${makeup.eyebrow.prompt}`)
+    summaries.push(makeup.eyebrow.summary)
+  }
+
+  if (makeup.intensity !== null && makeup.intensity !== undefined) {
+    if (typeof makeup.intensity === 'object' && makeup.intensity.customText) {
+      prompts.push(`妆感浓度控制：${makeup.intensity.customText}`)
+    } else if (typeof makeup.intensity === 'number' && makeup.intensity > 0) {
+      if (makeup.intensity <= 35) {
+        prompts.push('妆感浓度控制：轻透克制、贴近皮肤原生透光感')
+      } else if (makeup.intensity <= 70) {
+        prompts.push('妆感浓度控制：层次适中、立体自然不厚重')
+      } else {
+        prompts.push('妆感浓度控制：妆效鲜明饱满、极具镜头表现力')
+      }
+    }
+  }
+
+  if (makeup.referenceImage) {
+    prompts.push(
+      '参考妆容图迁移约束：以附带的妆容参考图为视觉参照，精准提取其妆面色彩搭配、眼唇晕染层次、腮红落位与质地光泽并自然贴合到原图人物面部，严禁复制参考图人物的五官、脸型、发型或替换角色身份',
+    )
+    summaries.push('含参考妆容图迁移')
+  }
+
+  if (prompts.length > 0) {
+    prompts.push('妆面质感要求：粉质与色彩自然贴合真实皮肤肌理与毛孔起伏，杜绝浮粉厚重、假面滤镜与五官失真')
+  }
+
+  return { prompts, summaries }
+}
+
 /**
  * 拼装高质量「去 AI 塑料感 + 锁身份」图像编辑提示词，并生成简短中文特征摘要 summaryTraits。
  *
@@ -603,7 +1053,8 @@ export function buildFaceRefinePrompt(rawInput, opts = {}) {
     typeof rawInput === 'object' &&
     (rawInput.preset === null || typeof rawInput.preset === 'object') &&
     Array.isArray(rawInput.blemishes) &&
-    (rawInput.blemishes.length === 0 || typeof rawInput.blemishes[0] === 'object')
+    (rawInput.blemishes.length === 0 || typeof rawInput.blemishes[0] === 'object') &&
+    'makeupRefImageUrl' in rawInput
       ? rawInput
       : validateFaceRefineInput(rawInput)
 
@@ -661,6 +1112,13 @@ export function buildFaceRefinePrompt(rawInput, opts = {}) {
     traits.push(`${input.lighting.summary}质感`)
   } else {
     segments.push('面部光影：保持参考图原有主光方向与环境色温，强化真实皮下散射与柔和皮肤漫反射高光，避免僵硬塑料反光')
+  }
+
+  // 7.5 妆容 / 美妆结构化精调与参考妆容图
+  const makeupDesc = describeMakeup(input.makeup)
+  if (makeupDesc.prompts.length > 0) {
+    segments.push(...makeupDesc.prompts)
+    traits.push(...makeupDesc.summaries)
   }
 
   // 8. 自定义补充指令

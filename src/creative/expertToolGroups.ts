@@ -44,6 +44,7 @@ const READ = new Set([
   'list_knowledge_bases',
   'search_knowledge',
   'read_knowledge_doc',
+  'list_grid_prompt_plans',
 ])
 
 const SKILL = new Set<string>(SKILL_READ_TOOL_NAMES)
@@ -55,6 +56,8 @@ const WRITE = new Set([
   'submit_shots',
   'submit_joins',
   'submit_prompts',
+  'save_grid_prompt_plan',
+  'update_grid_prompt_plan',
 ])
 
 const PROJECT = new Set([
@@ -124,6 +127,9 @@ export const DEFAULT_EXPERT_PLATFORM_TOOLS = [
   'list_knowledge_bases',
   'search_knowledge',
   'read_knowledge_doc',
+  'list_grid_prompt_plans',
+  'save_grid_prompt_plan',
+  'update_grid_prompt_plan',
   'read_skill',
   'read_skill_text',
   'read_skill_file',

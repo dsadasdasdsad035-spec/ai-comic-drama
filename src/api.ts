@@ -17,6 +17,7 @@ import type {
   VideoPromptRenderMeta,
   VoiceMeta,
 } from './types'
+import type { ShotWhiteboxPrevis } from './whiteboxPrevis'
 export type GenResult = {
   urls: string[]
   url: string
@@ -811,6 +812,8 @@ export type ProjectShot = {
    * shots 表没有专列，服务端把它原样收进 shots.extra 落库，读项目时展开。
    */
   candidates?: string[]
+  /** 分镜白模动作预演结果与 Previs JSON（存 shots.extra） */
+  whitebox_previs?: ShotWhiteboxPrevis | null
 }
 
 export type ProjectEpisode = {
@@ -2130,4 +2133,247 @@ export async function extractFrames(
     // 老服务端没有 stats 时按空数组兜底，调用方无需判空
     stats: Array.isArray(r.stats) ? (r.stats as FrameStat[]) : [],
   }
+}
+
+// ---------- 分镜多宫格提示词方案库 & 智能切格 ----------
+
+export type GridLayout = '2x2' | '2x3' | '3x3'
+export type GridAspect = '16:9' | '9:16'
+export type GridPlanSource = 'creative' | 'bots' | 'manual'
+
+export type GridPlanCell = {
+  index: number
+  shotSize: string
+  prompt: string
+  dialogue: string
+}
+
+export type GridPlanRefAsset = {
+  id: string
+  kind: string
+  label: string
+  url: string
+}
+
+export type GridSliceRecord = {
+  index: number
+  row: number
+  col: number
+  url: string
+  width: number
+  height: number
+  crop: { x: number; y: number; width: number; height: number }
+}
+
+export type GridJobRecord = {
+  id: string
+  projectId: string
+  planId: string
+  layout: GridLayout
+  aspect: GridAspect
+  modelKey: string
+  fullImageUrl: string
+  width: number
+  height: number
+  xSplits: number[]
+  ySplits: number[]
+  outerTrim?: { left: number; top: number; right: number; bottom: number } | null
+  trimBorderPx: number
+  slices: GridSliceRecord[]
+  createdAt?: string
+  updatedAt?: string
+}
+
+export type GridPlanRecord = {
+  id: string
+  projectId: string
+  title: string
+  layout: GridLayout
+  aspect: GridAspect
+  source: GridPlanSource
+  globalStyle: string
+  cells: GridPlanCell[]
+  refAssets: GridPlanRefAsset[]
+  lastJob?: GridJobRecord | null
+  createdAt: string
+  updatedAt: string
+}
+
+export async function listGridPromptPlans(projectId: string): Promise<GridPlanRecord[]> {
+  const r = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/grid-plans`, {
+    cache: 'no-store',
+  })
+  const j = await r.json()
+  if (!r.ok || !j.ok) throw new Error(proxyErrorMessage(j, j.message || '读取多宫格方案库失败'))
+  return Array.isArray(j.plans) ? (j.plans as GridPlanRecord[]) : []
+}
+
+export async function createGridPromptPlan(
+  projectId: string,
+  input: {
+    title: string
+    layout: GridLayout
+    aspect?: GridAspect
+    source?: GridPlanSource
+    globalStyle?: string
+    cells?: Array<Partial<GridPlanCell> & { index?: number }>
+    refAssets?: GridPlanRefAsset[]
+  },
+): Promise<GridPlanRecord> {
+  const r = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/grid-plans`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+  const j = await r.json()
+  if (!r.ok || !j.ok) throw new Error(proxyErrorMessage(j, j.message || '新建多宫格方案失败'))
+  return j.plan as GridPlanRecord
+}
+
+export async function updateGridPromptPlan(
+  projectId: string,
+  planId: string,
+  patch: {
+    title?: string
+    layout?: GridLayout
+    aspect?: GridAspect
+    source?: GridPlanSource
+    globalStyle?: string
+    cells?: Array<Partial<GridPlanCell> & { index?: number }>
+    replaceCells?: boolean
+    mergeCells?: boolean
+    refAssets?: GridPlanRefAsset[]
+  },
+): Promise<GridPlanRecord> {
+  const r = await apiFetch(
+    `/api/projects/${encodeURIComponent(projectId)}/grid-plans/${encodeURIComponent(planId)}`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    },
+  )
+  const j = await r.json()
+  if (!r.ok || !j.ok) throw new Error(proxyErrorMessage(j, j.message || '更新多宫格方案失败'))
+  return j.plan as GridPlanRecord
+}
+
+export async function deleteGridPromptPlan(projectId: string, planId: string): Promise<void> {
+  const r = await apiFetch(
+    `/api/projects/${encodeURIComponent(projectId)}/grid-plans/${encodeURIComponent(planId)}`,
+    { method: 'DELETE' },
+  )
+  const j = await r.json()
+  if (!r.ok || !j.ok) throw new Error(proxyErrorMessage(j, j.message || '删除多宫格方案失败'))
+}
+
+export type StoryboardGridGenerateResult = {
+  ok: true
+  gridJobId: string
+  fullImageUrl: string
+  width: number
+  height: number
+  cols: number
+  rows: number
+  detectedSplits: {
+    x: number[]
+    y: number[]
+    outerTrim?: { left: number; top: number; right: number; bottom: number } | null
+    gutterPx?: number
+  }
+  trimBorderPx: number
+  slices: GridSliceRecord[]
+  model?: string
+  modelKey?: string
+  provider?: string
+  warning?: string
+  elapsed?: number
+}
+
+export async function generateStoryboardGrid(
+  input: {
+    projectId: string
+    planId?: string
+    layout: GridLayout
+    aspect: GridAspect
+    modelKey?: string
+    globalStyle?: string
+    cells: GridPlanCell[]
+    refImageUrls?: string[]
+    refAssets?: GridPlanRefAsset[]
+  },
+  signal?: AbortSignal,
+): Promise<StoryboardGridGenerateResult> {
+  const r = await apiFetch('/api/storyboard-grid/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+    signal,
+  })
+  const j = await r.json()
+  if (!r.ok || !j.ok) {
+    throw new Error(proxyErrorMessage(j, j.message || '多宫格出图失败'))
+  }
+  return j as StoryboardGridGenerateResult
+}
+
+export async function resliceStoryboardGrid(input: {
+  projectId: string
+  gridJobId: string
+  xSplits: number[]
+  ySplits: number[]
+  trimBorderPx?: number
+}): Promise<{
+  ok: true
+  gridJobId: string
+  fullImageUrl: string
+  width: number
+  height: number
+  cols: number
+  rows: number
+  detectedSplits: { x: number[]; y: number[] }
+  trimBorderPx: number
+  slices: GridSliceRecord[]
+  creditsCharged: number
+}> {
+  const r = await apiFetch('/api/storyboard-grid/reslice', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+  const j = await r.json()
+  if (!r.ok || !j.ok) throw new Error(proxyErrorMessage(j, j.message || '重新切格失败'))
+  return j
+}
+
+export async function applyStoryboardGrid(input: {
+  projectId: string
+  episode: number
+  mode: 'fill_existing' | 'create_new'
+  mappings: Array<{
+    cellIndex: number
+    shotId?: string
+    imageUrl: string
+    prompt?: string
+    shotSize?: string
+    dialogue?: string
+    updatePrompt?: boolean
+  }>
+}): Promise<{
+  ok: true
+  projectId: string
+  episode: number
+  mode: 'fill_existing' | 'create_new'
+  appliedCount: number
+  shotIds: string[]
+  shots: ProjectShot[]
+}> {
+  const r = await apiFetch('/api/storyboard-grid/apply', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+  const j = await r.json()
+  if (!r.ok || !j.ok) throw new Error(proxyErrorMessage(j, j.message || '应用到画布失败'))
+  return j
 }

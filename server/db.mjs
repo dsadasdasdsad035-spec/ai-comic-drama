@@ -437,6 +437,44 @@ CREATE INDEX IF NOT EXISTS idx_publish_jobs_key ON publish_jobs(idempotency_key)
 CREATE INDEX IF NOT EXISTS idx_publish_jobs_project ON publish_jobs(project, episode);
 CREATE INDEX IF NOT EXISTS idx_publish_events_job ON publish_events(job_id);
 CREATE INDEX IF NOT EXISTS idx_publish_intents_state ON publish_intents(state, expires_at);
+
+-- 项目级「多宫格提示词方案库」：按 project_id 隔离，支持创意会话 / Bots / 手动读写
+CREATE TABLE IF NOT EXISTS grid_prompt_plans (
+  id           TEXT PRIMARY KEY,
+  project_id   TEXT NOT NULL,
+  title        TEXT NOT NULL,
+  layout       TEXT NOT NULL DEFAULT '2x2',
+  aspect       TEXT NOT NULL DEFAULT '16:9',
+  source       TEXT NOT NULL DEFAULT 'manual',
+  global_style TEXT DEFAULT '',
+  cells        TEXT NOT NULL DEFAULT '[]',
+  ref_assets   TEXT NOT NULL DEFAULT '[]',
+  last_job     TEXT DEFAULT '',
+  created_at   TEXT NOT NULL,
+  updated_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_grid_prompt_plans_project ON grid_prompt_plans(project_id, updated_at DESC);
+
+-- 多宫格生图与智能切格任务记录：保留原大图与分割坐标，供 0 积分无损重切
+CREATE TABLE IF NOT EXISTS grid_jobs (
+  id              TEXT PRIMARY KEY,
+  project_id      TEXT NOT NULL,
+  plan_id         TEXT DEFAULT '',
+  layout          TEXT NOT NULL DEFAULT '2x2',
+  aspect          TEXT NOT NULL DEFAULT '16:9',
+  model_key       TEXT DEFAULT '',
+  full_image_url  TEXT NOT NULL,
+  image_width     INTEGER DEFAULT 0,
+  image_height    INTEGER DEFAULT 0,
+  x_splits        TEXT NOT NULL DEFAULT '[]',
+  y_splits        TEXT NOT NULL DEFAULT '[]',
+  outer_trim      TEXT DEFAULT '',
+  trim_border_px  INTEGER DEFAULT 0,
+  slices          TEXT NOT NULL DEFAULT '[]',
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_grid_jobs_project ON grid_jobs(project_id, created_at DESC);
 `
 
 /** 固定列之外的 shot 字段全部收进 extra，读写时展开合并 */
@@ -2515,4 +2553,328 @@ export function findDuplicateShotNos(shots = []) {
     else seen.set(key, String(s.id))
   }
   return dups
+}
+
+// ---------------------------------------------------------------- 多宫格提示词方案库 & 切格作业
+
+const GRID_LAYOUTS = new Set(['2x2', '2x3', '3x3'])
+const GRID_ASPECTS = new Set(['16:9', '9:16'])
+const GRID_SOURCES = new Set(['creative', 'bots', 'manual'])
+
+function normGridLayout(raw) {
+  const s = String(raw || '2x2').trim().toLowerCase().replace(/×/g, 'x')
+  return GRID_LAYOUTS.has(s) ? s : '2x2'
+}
+
+function normGridAspect(raw) {
+  const s = String(raw || '16:9').trim()
+  return GRID_ASPECTS.has(s) ? s : '16:9'
+}
+
+function normGridSource(raw) {
+  const s = String(raw || 'manual').trim().toLowerCase()
+  return GRID_SOURCES.has(s) ? s : 'manual'
+}
+
+function gridCellTargetCount(layout) {
+  if (layout === '3x3') return 9
+  if (layout === '2x3') return 6
+  return 4
+}
+
+function normGridCells(cells, layout) {
+  const target = gridCellTargetCount(layout)
+  const list = Array.isArray(cells) ? cells : []
+  const byIdx = new Map()
+  for (let i = 0; i < list.length; i++) {
+    const c = list[i]
+    if (!c || typeof c !== 'object') continue
+    const rawIdx = Number(c.index)
+    const idx = Number.isInteger(rawIdx) && rawIdx >= 1 && rawIdx <= target ? rawIdx : i + 1
+    if (idx < 1 || idx > target) continue
+    byIdx.set(idx, {
+      index: idx,
+      shotSize: String(c.shotSize ?? c.shot_size ?? '').trim(),
+      prompt: String(c.prompt ?? '').trim(),
+      dialogue: String(c.dialogue ?? '').trim(),
+    })
+  }
+  const out = []
+  for (let i = 1; i <= target; i++) {
+    out.push(byIdx.get(i) || { index: i, shotSize: '', prompt: '', dialogue: '' })
+  }
+  return out
+}
+
+function normGridRefAssets(raw) {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set()
+  const out = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const url = String(item.url || '').trim()
+    if (!url || seen.has(url)) continue
+    seen.add(url)
+    out.push({
+      id: String(item.id || url).trim(),
+      kind: String(item.kind || 'asset').trim(),
+      label: String(item.label || item.name || '参考图').trim(),
+      url,
+    })
+  }
+  return out.slice(0, 10)
+}
+
+function formatGridPlanRow(row) {
+  if (!row) return null
+  const layout = normGridLayout(row.layout)
+  const cells = normGridCells(safeJsonParse(row.cells, []), layout)
+  const refAssets = normGridRefAssets(safeJsonParse(row.ref_assets, []))
+  const lastJob = row.last_job ? safeJsonParse(row.last_job, null) : null
+  return {
+    id: String(row.id),
+    projectId: String(row.project_id),
+    title: String(row.title || '未命名方案'),
+    layout,
+    aspect: normGridAspect(row.aspect),
+    source: normGridSource(row.source),
+    globalStyle: String(row.global_style || ''),
+    cells,
+    refAssets,
+    ...(lastJob ? { lastJob } : {}),
+    createdAt: String(row.created_at || ''),
+    updatedAt: String(row.updated_at || ''),
+  }
+}
+
+export function listGridPlans(root, projectId) {
+  const pid = safeProjectName(projectId)
+  const d = open(root)
+  const rows = d
+    .prepare('SELECT * FROM grid_prompt_plans WHERE project_id = ? ORDER BY updated_at DESC, rowid DESC')
+    .all(pid)
+  return rows.map(formatGridPlanRow).filter(Boolean)
+}
+
+export function getGridPlan(root, projectId, planId) {
+  const pid = safeProjectName(projectId)
+  const id = String(planId || '').trim()
+  if (!id) return null
+  const d = open(root)
+  const row = d
+    .prepare('SELECT * FROM grid_prompt_plans WHERE project_id = ? AND id = ?')
+    .get(pid, id)
+  return formatGridPlanRow(row)
+}
+
+export function createGridPlan(root, projectId, input = {}) {
+  const pid = safeProjectName(projectId)
+  const d = open(root)
+  const id = String(input.id || '').trim() || `gp_${Date.now().toString(36)}_${randomBytes(3).toString('hex')}`
+  const layout = normGridLayout(input.layout)
+  const aspect = normGridAspect(input.aspect)
+  const source = normGridSource(input.source)
+  const title = String(input.title || '').trim() || `未命名 ${layout.replace('x', '×')} 方案`
+  const globalStyle = String(input.globalStyle ?? input.global_style ?? '').trim()
+  const cells = normGridCells(input.cells, layout)
+  const refAssets = normGridRefAssets(input.refAssets ?? input.ref_assets)
+  const now = new Date().toISOString()
+  d.prepare(
+    `INSERT INTO grid_prompt_plans
+      (id, project_id, title, layout, aspect, source, global_style, cells, ref_assets, last_job, created_at, updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+  ).run(
+    id,
+    pid,
+    title,
+    layout,
+    aspect,
+    source,
+    globalStyle,
+    JSON.stringify(cells),
+    JSON.stringify(refAssets),
+    input.lastJob ? JSON.stringify(input.lastJob) : '',
+    now,
+    now,
+  )
+  return getGridPlan(root, pid, id)
+}
+
+export function updateGridPlan(root, projectId, planId, patch = {}) {
+  const pid = safeProjectName(projectId)
+  const id = String(planId || '').trim()
+  const existing = getGridPlan(root, pid, id)
+  if (!existing) return null
+  const layout = patch.layout !== undefined ? normGridLayout(patch.layout) : existing.layout
+  const aspect = patch.aspect !== undefined ? normGridAspect(patch.aspect) : existing.aspect
+  const source = patch.source !== undefined ? normGridSource(patch.source) : existing.source
+  const title = patch.title !== undefined ? (String(patch.title || '').trim() || existing.title) : existing.title
+  const globalStyle =
+    patch.globalStyle !== undefined || patch.global_style !== undefined
+      ? String(patch.globalStyle ?? patch.global_style ?? '').trim()
+      : existing.globalStyle
+
+  let cells = existing.cells
+  if (Array.isArray(patch.cells)) {
+    // 支持局部按 index 合并更新（如对话只修改第 3 格），也支持整表替换
+    const target = gridCellTargetCount(layout)
+    const mergeMode = patch.mergeCells === true || (patch.cells.length < target && patch.replaceCells !== true)
+    if (mergeMode) {
+      const byIdx = new Map(normGridCells(existing.cells, layout).map((c) => [c.index, { ...c }]))
+      for (const raw of patch.cells) {
+        if (!raw || typeof raw !== 'object') continue
+        const idx = Number(raw.index)
+        if (!Number.isInteger(idx) || idx < 1 || idx > target) continue
+        const prev = byIdx.get(idx) || { index: idx, shotSize: '', prompt: '', dialogue: '' }
+        byIdx.set(idx, {
+          index: idx,
+          shotSize: raw.shotSize !== undefined || raw.shot_size !== undefined
+            ? String(raw.shotSize ?? raw.shot_size ?? '').trim()
+            : prev.shotSize,
+          prompt: raw.prompt !== undefined ? String(raw.prompt ?? '').trim() : prev.prompt,
+          dialogue: raw.dialogue !== undefined ? String(raw.dialogue ?? '').trim() : prev.dialogue,
+        })
+      }
+      cells = normGridCells([...byIdx.values()], layout)
+    } else {
+      cells = normGridCells(patch.cells, layout)
+    }
+  } else if (layout !== existing.layout) {
+    cells = normGridCells(existing.cells, layout)
+  }
+
+  const refAssets =
+    patch.refAssets !== undefined || patch.ref_assets !== undefined
+      ? normGridRefAssets(patch.refAssets ?? patch.ref_assets)
+      : existing.refAssets
+
+  const lastJob = patch.lastJob !== undefined ? patch.lastJob : existing.lastJob ?? null
+  const now = new Date().toISOString()
+  const d = open(root)
+  d.prepare(
+    `UPDATE grid_prompt_plans
+     SET title = ?, layout = ?, aspect = ?, source = ?, global_style = ?, cells = ?, ref_assets = ?, last_job = ?, updated_at = ?
+     WHERE project_id = ? AND id = ?`,
+  ).run(
+    title,
+    layout,
+    aspect,
+    source,
+    globalStyle,
+    JSON.stringify(cells),
+    JSON.stringify(refAssets),
+    lastJob ? JSON.stringify(lastJob) : '',
+    now,
+    pid,
+    id,
+  )
+  return getGridPlan(root, pid, id)
+}
+
+export function deleteGridPlan(root, projectId, planId) {
+  const pid = safeProjectName(projectId)
+  const id = String(planId || '').trim()
+  if (!id) return false
+  const d = open(root)
+  const r = d.prepare('DELETE FROM grid_prompt_plans WHERE project_id = ? AND id = ?').run(pid, id)
+  return Number(r.changes || 0) > 0
+}
+
+function formatGridJobRow(row) {
+  if (!row) return null
+  return {
+    id: String(row.id),
+    projectId: String(row.project_id),
+    planId: String(row.plan_id || ''),
+    layout: normGridLayout(row.layout),
+    aspect: normGridAspect(row.aspect),
+    modelKey: String(row.model_key || ''),
+    fullImageUrl: String(row.full_image_url || ''),
+    width: Number(row.image_width) || 0,
+    height: Number(row.image_height) || 0,
+    xSplits: safeJsonParse(row.x_splits, []),
+    ySplits: safeJsonParse(row.y_splits, []),
+    outerTrim: row.outer_trim ? safeJsonParse(row.outer_trim, null) : null,
+    trimBorderPx: Number(row.trim_border_px) || 0,
+    slices: safeJsonParse(row.slices, []),
+    createdAt: String(row.created_at || ''),
+    updatedAt: String(row.updated_at || ''),
+  }
+}
+
+export function saveGridJob(root, projectId, job = {}) {
+  const pid = safeProjectName(projectId)
+  const d = open(root)
+  const id = String(job.id || '').trim() || `gj_${Date.now().toString(36)}_${randomBytes(3).toString('hex')}`
+  const now = new Date().toISOString()
+  d.prepare(
+    `INSERT INTO grid_jobs
+      (id, project_id, plan_id, layout, aspect, model_key, full_image_url, image_width, image_height, x_splits, y_splits, outer_trim, trim_border_px, slices, created_at, updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+     ON CONFLICT(id) DO UPDATE SET
+       x_splits = excluded.x_splits,
+       y_splits = excluded.y_splits,
+       outer_trim = excluded.outer_trim,
+       trim_border_px = excluded.trim_border_px,
+       slices = excluded.slices,
+       updated_at = excluded.updated_at`,
+  ).run(
+    id,
+    pid,
+    String(job.planId || ''),
+    normGridLayout(job.layout),
+    normGridAspect(job.aspect),
+    String(job.modelKey || ''),
+    String(job.fullImageUrl || ''),
+    Math.round(Number(job.width) || 0),
+    Math.round(Number(job.height) || 0),
+    JSON.stringify(Array.isArray(job.xSplits) ? job.xSplits : []),
+    JSON.stringify(Array.isArray(job.ySplits) ? job.ySplits : []),
+    job.outerTrim ? JSON.stringify(job.outerTrim) : '',
+    Math.max(0, Math.round(Number(job.trimBorderPx) || 0)),
+    JSON.stringify(Array.isArray(job.slices) ? job.slices : []),
+    now,
+    now,
+  )
+  return getGridJob(root, pid, id)
+}
+
+export function getGridJob(root, projectId, gridJobId) {
+  const pid = safeProjectName(projectId)
+  const id = String(gridJobId || '').trim()
+  if (!id) return null
+  const d = open(root)
+  const row = d
+    .prepare('SELECT * FROM grid_jobs WHERE project_id = ? AND id = ?')
+    .get(pid, id)
+  return formatGridJobRow(row)
+}
+
+export function updateGridJobSlices(root, projectId, gridJobId, patch = {}) {
+  const pid = safeProjectName(projectId)
+  const existing = getGridJob(root, pid, gridJobId)
+  if (!existing) return null
+  const now = new Date().toISOString()
+  const d = open(root)
+  const xSplits = Array.isArray(patch.xSplits) ? patch.xSplits : existing.xSplits
+  const ySplits = Array.isArray(patch.ySplits) ? patch.ySplits : existing.ySplits
+  const outerTrim = patch.outerTrim !== undefined ? patch.outerTrim : existing.outerTrim
+  const trimBorderPx =
+    patch.trimBorderPx !== undefined ? Math.max(0, Math.round(Number(patch.trimBorderPx) || 0)) : existing.trimBorderPx
+  const slices = Array.isArray(patch.slices) ? patch.slices : existing.slices
+  d.prepare(
+    `UPDATE grid_jobs
+     SET x_splits = ?, y_splits = ?, outer_trim = ?, trim_border_px = ?, slices = ?, updated_at = ?
+     WHERE project_id = ? AND id = ?`,
+  ).run(
+    JSON.stringify(xSplits),
+    JSON.stringify(ySplits),
+    outerTrim ? JSON.stringify(outerTrim) : '',
+    trimBorderPx,
+    JSON.stringify(slices),
+    now,
+    pid,
+    existing.id,
+  )
+  return getGridJob(root, pid, existing.id)
 }

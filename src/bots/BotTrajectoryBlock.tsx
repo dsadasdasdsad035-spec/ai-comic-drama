@@ -1,14 +1,18 @@
 import React, { useMemo, useState } from 'react'
 import {
+  ArrowUpRight,
   Brain,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  LayoutGrid,
   Loader2,
   Wrench,
   XCircle,
 } from 'lucide-react'
 import type { GroupToolCallRecord, GroupToolSubCallRecord } from './botP1Types'
+import { openStoryboardGridInCanvas } from '../shell/route'
+import '../storyboardGrid.css'
 
 export interface BotTrajectoryBlockProps {
   reasoning?: string
@@ -331,6 +335,41 @@ export const BotTrajectoryBlock: React.FC<BotTrajectoryBlockProps> = React.memo(
 
     const isReasoningExpanded = userToggled ? reasoningOpen : isStreaming || reasoningOpen
 
+    const savedGridPlans = useMemo(() => {
+      const found: Array<{
+        planId: string
+        projectId: string
+        title: string
+        layout: string
+        cellCount: number
+      }> = []
+      const seen = new Set<string>()
+      const inspectOutput = (rawName: string, rawOut: unknown) => {
+        if (rawName !== 'save_grid_prompt_plan' && rawName !== 'update_grid_prompt_plan') return
+        const obj = parseInputObject(rawOut)
+        if (!obj || obj.ok === false) return
+        const planObj = parseInputObject(obj.plan)
+        const planId = String(obj.planId || planObj?.id || '').trim()
+        const projectId = String(obj.projectId || planObj?.projectId || '').trim()
+        if (!planId || !projectId || seen.has(planId)) return
+        seen.add(planId)
+        const title = String(obj.title || planObj?.title || '多宫格方案').trim()
+        const layout = String(obj.layout || planObj?.layout || '2x2').replace('x', '×')
+        const cellCount =
+          Number(obj.cellCount) || (Array.isArray(planObj?.cells) ? planObj.cells.length : 4)
+        found.push({ planId, projectId, title, layout, cellCount })
+      }
+      for (const call of safeToolCalls) {
+        inspectOutput(resolveRawToolName(call), call.result !== undefined ? call.result : call.output)
+        if (Array.isArray(call.subCalls)) {
+          for (const sub of call.subCalls) {
+            inspectOutput(resolveSubCallName(sub), sub.result !== undefined ? sub.result : sub.output)
+          }
+        }
+      }
+      return found
+    }, [safeToolCalls])
+
     const toolsSummary = useMemo(() => {
       const total = safeToolCalls.length
       if (total === 0) return null
@@ -481,6 +520,30 @@ export const BotTrajectoryBlock: React.FC<BotTrajectoryBlockProps> = React.memo(
             )}
           </div>
         )}
+
+        {savedGridPlans.map((gp) => (
+          <div key={gp.planId} className="sg-chat-card" data-grid-plan-card={gp.planId}>
+            <div className="sg-chat-card-left">
+              <span className="sg-chat-card-ico" aria-hidden="true">
+                <LayoutGrid size={15} />
+              </span>
+              <div className="sg-chat-card-info">
+                <span className="sg-chat-card-title">{gp.title}</span>
+                <span className="sg-chat-card-meta">
+                  {gp.layout} · {gp.cellCount} 格已入库
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="sg-chat-card-btn"
+              onClick={() => openStoryboardGridInCanvas(gp.projectId, gp.planId)}
+            >
+              <span>在画布多宫格中打开</span>
+              <ArrowUpRight size={13} />
+            </button>
+          </div>
+        ))}
       </div>
     )
   },

@@ -19,8 +19,10 @@ import path from 'node:path'
 import http from 'node:http'
 import { DatabaseSync } from 'node:sqlite'
 import {
+  FACE_REFINE_MAKEUP_STYLES,
   FaceRefineParamError,
   buildFaceRefinePrompt,
+  collectFaceRefineReferenceImages,
   formatMaskRegionHint,
   sanitizeCharacterPrefix,
   validateFaceRefineInput,
@@ -262,6 +264,136 @@ console.log('\n--- [1/3] P0 参数校验、提示词拼装与 summaryTraits 断�
     '过长',
   )
   check('characterId 安全文件名前缀清理', sanitizeCharacterPrefix('char/01?bad*name') === 'face-refine-char01badname')
+}
+
+{
+  // 1b. 妆容 / 美妆扩展：5 套风格预设、4 类局部精调、可选参考妆容图与向后兼容断言
+  check('妆容风格预设完整覆盖 5 套', Object.keys(FACE_REFINE_MAKEUP_STYLES).length === 5)
+
+  for (const [id, expectedLabel, alias] of [
+    ['bare_makeup', '伪素颜', '伪素颜妆'],
+    ['hongkong_retro', '港风复古', '港风'],
+    ['ancient_huadian', '古风花钿', '花钿妆'],
+    ['cyber_neon', '赛博霓虹', '赛博妆'],
+    ['battle_damaged', '战损妆', '废土战损'],
+  ]) {
+    const rId = buildFaceRefinePrompt({
+      sourceImageUrl: '/generated/makeup-base.png',
+      makeup: { style: id },
+    })
+    const rAlias = buildFaceRefinePrompt({
+      sourceImageUrl: '/generated/makeup-base.png',
+      makeup: { style: alias },
+    })
+    check(
+      `妆容预设 ${id} (${expectedLabel}) 与别名 ${alias} 正常解析入词`,
+      rId.normalized.makeup?.style?.id === id &&
+        rId.normalized.makeup?.style?.label === expectedLabel &&
+        rAlias.normalized.makeup?.style?.id === id &&
+        rId.appliedPrompt.includes(expectedLabel) &&
+        rId.summaryTraits.includes(rId.normalized.makeup.style.summary),
+    )
+  }
+
+  const refPngDataUrl = pngToDataUrl(makeRectMaskPng(16, 16, { x0: 2, y0: 2, x1: 12, y1: 12 }))
+  const rMakeupFull = buildFaceRefinePrompt({
+    sourceImageUrl: '/project-assets/demo-proj/lin.png',
+    preset: '电影纪实感',
+    makeup: {
+      style: 'hongkong_retro',
+      lipColor: 'classic_red',
+      lipFinish: 'velvet_matte',
+      eyeMakeup: 'smoky_brown',
+      blush: 'sculpt_contour',
+      eyebrow: 'arched_sword',
+      intensity: 75,
+      referenceImage: refPngDataUrl,
+    },
+  })
+  check(
+    '结构化局部妆容精调（口红色号与质地、眼妆、腮红、眉形）准确写入 appliedPrompt 与 summaryTraits',
+    rMakeupFull.appliedPrompt.includes('复古正红') &&
+      rMakeupFull.appliedPrompt.includes('丝绒哑光') &&
+      rMakeupFull.appliedPrompt.includes('大地色微烟熏') &&
+      rMakeupFull.appliedPrompt.includes('颧骨') &&
+      rMakeupFull.appliedPrompt.includes('剑眉') &&
+      rMakeupFull.appliedPrompt.includes('参考妆容图迁移约束') &&
+      rMakeupFull.summaryTraits.includes('港风复古妆') &&
+      rMakeupFull.summaryTraits.includes('复古正红丝绒哑光唇妆') &&
+      rMakeupFull.summaryTraits.includes('大地烟熏眼妆') &&
+      rMakeupFull.summaryTraits.includes('含参考妆容图迁移'),
+    rMakeupFull.summaryTraits,
+  )
+
+  const collectedWithRef = collectFaceRefineReferenceImages(rMakeupFull.normalized)
+  check(
+    'collectFaceRefineReferenceImages 按 [原图, 参考妆容图] 顺序透传',
+    collectedWithRef.length === 2 &&
+      collectedWithRef[0] === '/project-assets/demo-proj/lin.png' &&
+      collectedWithRef[1] === refPngDataUrl &&
+      rMakeupFull.normalized.makeupRefImageUrl === refPngDataUrl,
+  )
+
+  const rNoMakeup = buildFaceRefinePrompt({
+    sourceImageUrl: '/project-assets/demo-proj/lin.png',
+    preset: '自然素颜肌',
+  })
+  check(
+    '未传妆容参数时完全向后兼容且不污染提示词',
+    rNoMakeup.normalized.makeup === null &&
+      rNoMakeup.normalized.makeupRefImageUrl === '' &&
+      collectFaceRefineReferenceImages(rNoMakeup.normalized).length === 1 &&
+      !rNoMakeup.appliedPrompt.includes('妆容风格基调') &&
+      !rNoMakeup.appliedPrompt.includes('参考妆容图迁移约束'),
+  )
+
+  const rTopRef = validateFaceRefineInput({
+    sourceImageUrl: '/generated/base.png',
+    makeupRefImageUrl: 'https://cdn.example.com/makeup-ref.webp',
+  })
+  check(
+    '支持顶层 makeupRefImageUrl 独立透传 HTTP(S) 参考妆容图',
+    rTopRef.makeupRefImageUrl === 'https://cdn.example.com/makeup-ref.webp' &&
+      rTopRef.makeup?.referenceImage === 'https://cdn.example.com/makeup-ref.webp',
+  )
+
+  expectThrowsParamError(
+    'makeup 非对象报错',
+    () => validateFaceRefineInput({ sourceImageUrl: '/generated/a.png', makeup: ['bare_makeup'] }),
+    'makeup 必须是 JSON 对象',
+  )
+  expectThrowsParamError(
+    'makeup.lipColor 非字符串报错',
+    () => validateFaceRefineInput({ sourceImageUrl: '/generated/a.png', makeup: { lipColor: 123 } }),
+    'makeup.lipColor',
+  )
+  expectThrowsParamError(
+    '参考妆容图拒绝 SVG',
+    () =>
+      validateFaceRefineInput({
+        sourceImageUrl: '/generated/a.png',
+        makeupRefImageUrl: 'data:image/svg+xml;base64,PHN2Zz4=',
+      }),
+    'SVG',
+  )
+  expectThrowsParamError(
+    '参考妆容图拒绝路径穿越',
+    () =>
+      validateFaceRefineInput({
+        sourceImageUrl: '/generated/a.png',
+        makeup: { referenceImage: '/project-assets/demo/../../secret.png' },
+      }),
+    '非法路径',
+  )
+  expectThrowsParamError(
+    '参考妆容图拒绝非法协议',
+    () =>
+      validateFaceRefineInput({
+        sourceImageUrl: '/generated/a.png',
+        makeupRefImageUrl: 'javascript:alert(1)',
+      }),
+    '非法协议',
+  )
 }
 
 // =========================================================================
@@ -879,6 +1011,41 @@ try {
       arkRes.body?.ok === true &&
       String(lastArkCall?.body?.image || '').startsWith('data:image/png;base64,') &&
       String(lastArkCall?.body?.prompt || '').includes('硬朗写实风'),
+  )
+
+  // 3e. 端到端验证结构化妆容预设、局部精调与参考妆容图经 /api/character/face-refine 正常执行
+  const makeupRefDataUrl = pngToDataUrl(ORIG_E2E_PNG)
+  const makeupE2eRes = await api('/api/character/face-refine', {
+    method: 'POST',
+    body: {
+      projectId: 'face-demo',
+      characterId: 'hero_makeup',
+      sourceImageUrl: '/project-assets/face-demo/hero-orig.png',
+      modelKey: 'face-byok-model',
+      mode: 'global',
+      preset: '自然素颜肌',
+      makeup: {
+        style: 'ancient_huadian',
+        lipColor: 'classic_red',
+        lipFinish: 'sheer_mist',
+        eyeMakeup: 'red_tail',
+        blush: 'under_eye',
+        eyebrow: 'distant_willow',
+        referenceImage: makeupRefDataUrl,
+      },
+      makeupRefImageUrl: makeupRefDataUrl,
+    },
+  })
+  check(
+    '端到端路由支持结构化妆容预设 + 局部精调 + 参考妆容图并产出中文特征摘要',
+    makeupE2eRes.status === 200 &&
+      makeupE2eRes.body?.ok === true &&
+      String(makeupE2eRes.body?.appliedPrompt || '').includes('古风花钿') &&
+      String(makeupE2eRes.body?.appliedPrompt || '').includes('复古正红') &&
+      String(makeupE2eRes.body?.appliedPrompt || '').includes('参考妆容图迁移约束') &&
+      String(makeupE2eRes.body?.summaryTraits || '').includes('古风花钿妆') &&
+      String(makeupE2eRes.body?.summaryTraits || '').includes('含参考妆容图迁移'),
+    makeupE2eRes.body?.summaryTraits,
   )
 } finally {
   if (appServer) await new Promise((r) => appServer.close(r))

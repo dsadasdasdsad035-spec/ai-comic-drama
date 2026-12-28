@@ -36,6 +36,7 @@ import type { CharacterExpressionSheet, CharacterSheet } from '../characters'
 import { readCharacters, type ProjectChar } from '../charMap'
 import { createMaterialTools } from './materialTools'
 import { createKnowledgeTools, KNOWLEDGE_TOOL_NAMES } from './knowledgeTools'
+import { createGridPlanTools } from './gridPlanTools'
 import { defineTool, type ToolDef } from './tool'
 import { collectShotReferences, limitReferences } from '../shotReferences'
 import {
@@ -306,6 +307,8 @@ export const PLATFORM_ACTION_TOOL_NAMES = [
   'link_prev_shot_tail_frame',
   'generate_character_views',
   'generate_expression_sheet',
+  'save_grid_prompt_plan',
+  'update_grid_prompt_plan',
 ] as const
 
 /** 确认通道缺失或用户取消时统一的失败形状 */
@@ -1070,6 +1073,14 @@ export function createBuiltinPlatformTools(input: BuiltinPlatformCtx): ToolDef[]
   for (const t of createKnowledgeTools({ sessionId: () => input.sessionId || '' })) {
     byName.set(t.name, t)
   }
+  // 项目级多宫格提示词方案库（创意会话 & Bots 共用）
+  for (const t of createGridPlanTools({
+    projectName: () => input.projectName,
+    sessionId: () => input.sessionId || '',
+    onChanged: () => input.onProjectDataChanged?.(),
+  })) {
+    byName.set(t.name, t)
+  }
   for (const t of createMaterialTools({
     projectName: () => input.projectName,
     epNo: () => resolveEpNo(input),
@@ -1125,6 +1136,7 @@ const PLATFORM_READ_TOOL_NAMES = [
   'list_installed_skills',
   'list_experts',
   'list_projects',
+  'list_grid_prompt_plans',
   ...KNOWLEDGE_TOOL_NAMES,
 ]
 

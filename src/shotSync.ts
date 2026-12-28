@@ -21,6 +21,7 @@ export function mergeGenerated(existing: ProjectShot[], generated: ProjectShot[]
     if (old.audio_ref && !g.audio_ref) merged.audio_ref = old.audio_ref
     if (old.audio_meta && !g.audio_meta) merged.audio_meta = old.audio_meta
     if (old.video_meta && !g.video_meta) merged.video_meta = old.video_meta
+    if (old.whitebox_previs && !g.whitebox_previs) merged.whitebox_previs = old.whitebox_previs
     if (old.use_expression_ref !== undefined && g.use_expression_ref === undefined) {
       merged.use_expression_ref = old.use_expression_ref
     }
@@ -293,6 +294,8 @@ export function bizSignature(d: ShotData): string {
     lexiconRefUrl: d.lexiconRefUrl ?? '',
     motionLexiconAsRef: Boolean(d.motionLexiconAsRef),
     useExpressionRef: d.useExpressionRef ? 1 : 0,
+    whiteboxPrevis: d.whiteboxPrevis?.videoUrl ?? '',
+    whiteboxPrevisAt: d.whiteboxPrevis?.updatedAt ?? '',
   })
 }
 
@@ -350,6 +353,7 @@ export function nodeToShot(
     motion_lexicon_as_ref: Boolean(d.motionLexiconAsRef),
     use_expression_ref: Boolean(d.useExpressionRef),
     prod_kind: d.prodKind,
+    ...(d.whiteboxPrevis ? { whitebox_previs: d.whiteboxPrevis } : {}),
     ...(d.handEdited?.length ? { handEdited: d.handEdited } : {}),
     ...(unlocked.length ? { handEditedUnlocked: unlocked } : {}),
   }
@@ -413,6 +417,8 @@ export function shotToData(s: ProjectShot, fallback: ShotData): ShotData {
     shotId: s.id,
     episode: s.episode,
     handEdited: s.handEdited ?? fallback.handEdited,
+    whiteboxPrevis:
+      s.whitebox_previs === undefined ? fallback.whiteboxPrevis : s.whitebox_previs ?? undefined,
     orphan: false,
     prodKind: resolveProdKind(s, {
       refImage: fallback.refImage,
