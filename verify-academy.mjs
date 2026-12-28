@@ -45,6 +45,7 @@ import {
   LEGACY_V15_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   LEGACY_V16_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   LEGACY_V17_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
+  LEGACY_V18_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   MAX_ACADEMY_UPLOAD_BYTES,
   buildExportContentDisposition,
   ensureAcademySeeded,
@@ -4022,6 +4023,102 @@ async function main() {
         const res = upgradeLegacyDefaultChapters(v17Db)
         assert.equal(res.upgradedCount, 0, `管理员手改后的 v17 ${id} 绝不可被覆盖`)
         assert.equal(v17Db.prepare('SELECT content_md FROM academy_chapters WHERE id = ?').get(id).content_md, customMd)
+      }
+    })
+
+    // 10.12 存量 v18（3.5 与 4.4 升级 Kling v3 Pro 1080p 高阶模型重制示范视频前）自动幂等升级 + 管理员手改保护 + 0 独立音频
+    await test('存量 v18 自动幂等升级至 3.5 与 4.4 的 Kling v3 Pro 1080p 高阶示范与一键复现提示词，管理员手改严格受保护', async () => {
+      const v18DbPath = path.join(tmpDir, 'state', 'data', 'billing-legacy-v18.sqlite')
+      const v18Db = openBillingDbFile(v18DbPath)
+      const tsOld = '2026-12-27T08:00:00.000Z'
+      const tsV18 = '2026-12-28T21:30:00.000Z'
+      const tsAdmin = '2026-12-28T22:20:00.000Z'
+
+      v18Db
+        .prepare(
+          `INSERT INTO academy_courses
+           (id, title, subtitle, description, cover_url, reward_credits, duration_days, sort_order, published, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+        )
+        .run(
+          DEFAULT_ACADEMY_COURSE.id,
+          DEFAULT_ACADEMY_COURSE.title,
+          DEFAULT_ACADEMY_COURSE.subtitle,
+          DEFAULT_ACADEMY_COURSE.description,
+          DEFAULT_ACADEMY_COURSE.cover_url,
+          DEFAULT_ACADEMY_COURSE.reward_credits,
+          DEFAULT_ACADEMY_COURSE.duration_days,
+          DEFAULT_ACADEMY_COURSE.sort_order,
+          tsOld,
+          tsV18,
+        )
+
+      const insertV18 = v18Db.prepare(
+        `INSERT INTO academy_chapters
+         (id, course_id, sort_order, title, summary, content_md, prompt_text, prompts_json,
+          media_json, showcase_media_json, good_example_json, bad_example_json,
+          positive_examples_json, negative_examples_json, cases_json, published, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, '', '[]', '[]', '[]', 'null', 'null', '[]', '[]', '[]', 1, ?, ?)`,
+      )
+
+      const v18Ids = ['ch-03-video-pipeline', 'ch-04-director-camera']
+      for (const id of v18Ids) {
+        assert.ok(LEGACY_V18_SINGLE_SOURCE_CHAPTER_CONTENT_MD[id], `必须保留 v18 默认正文指纹：${id}`)
+      }
+      assert.ok(LEGACY_V18_SINGLE_SOURCE_CHAPTER_CONTENT_MD['ch-03-video-pipeline'].includes('seedance-1-0-pro-fast'))
+      assert.ok(!LEGACY_V18_SINGLE_SOURCE_CHAPTER_CONTENT_MD['ch-03-video-pipeline'].includes('Kling v3 Pro · 5s · 1080p'))
+      assert.ok(LEGACY_V18_SINGLE_SOURCE_CHAPTER_CONTENT_MD['ch-04-director-camera'].includes('高速撑桌飞跃滑行'))
+      assert.ok(!LEGACY_V18_SINGLE_SOURCE_CHAPTER_CONTENT_MD['ch-04-director-camera'].includes('Kling v3 Pro · 6s · 1080p'))
+
+      for (const ch of DEFAULT_ACADEMY_CHAPTERS) {
+        const md = LEGACY_V18_SINGLE_SOURCE_CHAPTER_CONTENT_MD[ch.id] || ch.content_md
+        insertV18.run(ch.id, ch.course_id, ch.sort_order, ch.title, ch.summary, md, tsOld, tsV18)
+      }
+
+      const first = upgradeLegacyDefaultChapters(v18Db)
+      assert.equal(first.upgradedCount, 2, '存量 v18 未手改第 3/4 章应精确触发 2 条升级')
+      assert.deepEqual([...first.upgradedIds].sort(), [...v18Ids].sort())
+
+      for (const [id, mustInclude] of [
+        [
+          'ch-03-video-pipeline',
+          [
+            'Kling v3 Pro · 5s · 1080p · 16:9',
+            '[file:下载 3.5 切出单镜 #03 参考图 (ch3-5-grid-slice-03.png)](/academy-media/ch3-5-grid-slice-03.png)',
+            '/academy-media/ch3-5-grid-demo.mp4',
+            '严格锁定参考图赛博国漫厚涂画风、人物五官与雨夜猫咖冷暖光影：电影级特写镜头平稳缓慢微推进并伴随极轻弧线景深呼吸',
+          ],
+        ],
+        [
+          'ch-04-director-camera',
+          [
+            'Kling v3 Pro · 6s · 1080p · 16:9',
+            '[file:下载 4.4 纯净首帧参考图 (ch4-4-ref.png)](/academy-media/ch4-4-ref.png)',
+            '/academy-media/ch4-4-action-vfx.mp4',
+            '动作与流体粒子特效融合示范：低角度 24mm 广角高速动态追拍',
+            'Speed Ramp',
+          ],
+        ],
+      ]) {
+        const row = v18Db.prepare('SELECT content_md FROM academy_chapters WHERE id = ?').get(id)
+        for (const token of mustInclude) {
+          assert.ok(row.content_md.includes(token), `v18 升级后 ${id} 应包含 ${token}`)
+        }
+        assert.equal(extractRichMediaFromMarkdown(row.content_md).audios.length, 0, `${id} 必须严守 0 独立音频`)
+      }
+
+      // 二次调用严格幂等（0 更新）
+      const second = upgradeLegacyDefaultChapters(v18Db)
+      assert.equal(second.upgradedCount, 0)
+      assert.equal(second.insertedCount, 0)
+
+      // 管理员手改保护：回退到 v18 并追加手改内容后绝不被覆盖
+      for (const id of v18Ids) {
+        const customMd = `${LEGACY_V18_SINGLE_SOURCE_CHAPTER_CONTENT_MD[id]}\n\n## 管理员定制补充 (v18-${id})\n- 严禁覆盖`
+        v18Db.prepare('UPDATE academy_chapters SET content_md = ?, updated_at = ? WHERE id = ?').run(customMd, tsAdmin, id)
+        const res = upgradeLegacyDefaultChapters(v18Db)
+        assert.equal(res.upgradedCount, 0, `管理员手改后的 v18 ${id} 绝不可被覆盖`)
+        assert.equal(v18Db.prepare('SELECT content_md FROM academy_chapters WHERE id = ?').get(id).content_md, customMd)
       }
     })
 
