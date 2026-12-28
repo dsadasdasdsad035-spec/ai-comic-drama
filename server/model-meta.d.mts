@@ -6,6 +6,7 @@ export type ModelPricingInfo = {
   unit: string
   billingMode: string
   providerKind?: string
+  bySpec?: Record<string, number>
 }
 
 export type StandardModelMeta = {

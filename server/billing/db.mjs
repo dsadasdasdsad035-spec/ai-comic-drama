@@ -120,6 +120,24 @@ CREATE TABLE IF NOT EXISTS signup_gifts (
   granted_at TEXT NOT NULL,
   FOREIGN KEY (user_id) REFERENCES users(id)
 );
+CREATE TABLE IF NOT EXISTS async_billing_jobs (
+  upstream_task_id TEXT PRIMARY KEY,
+  local_job_id TEXT NOT NULL DEFAULT '',
+  user_id INTEGER NOT NULL,
+  provider_kind TEXT NOT NULL DEFAULT '*',
+  model TEXT NOT NULL DEFAULT '',
+  seconds REAL NOT NULL DEFAULT 5,
+  res TEXT NOT NULL DEFAULT '480p',
+  hold_micro INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'held' CHECK (status IN ('held', 'settled', 'released')),
+  trace_id TEXT NOT NULL DEFAULT '',
+  client_type TEXT NOT NULL DEFAULT 'web',
+  project_id TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (user_id) REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS idx_async_billing_user ON async_billing_jobs(user_id, created_at DESC);
 ${buildPriceRulesTableSql('price_rules', true)};
 CREATE TABLE IF NOT EXISTS price_audit_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

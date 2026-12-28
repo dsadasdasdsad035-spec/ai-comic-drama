@@ -23,7 +23,15 @@ import { getWalletSummary, listLedger, settlePaymentOrderPaid } from './wallet.m
 import { microFromCredits, testPackEnabled, TEST_RECHARGE_PACK } from './constants.mjs'
 import { createPayment, verifyNotify, xunhuConfigured, queryPayment } from './xunhupay.mjs'
 import { getBillingDb, withBillingTxn } from './db.mjs'
-import { seedPriceCatalogIfEmpty } from './price-catalog.mjs'
+import {
+  seedPriceCatalogIfEmpty,
+  estimateTextBreakdown,
+  estimateVisionBreakdown,
+  estimateImageBreakdown,
+  estimateVideoBreakdown,
+  estimateAudioBreakdown,
+  estimateMusicBreakdown,
+} from './price-catalog.mjs'
 import { buildReconciliationReport, simulatePaymentPaid } from './reconcile.mjs'
 import { sendTestEmail, resolveEmailConfig, resetEmailTransport } from './email.mjs'
 import { handleBillingAdminHttp, registerBillingAdminRoutes } from './admin-routes.mjs'
@@ -294,6 +302,52 @@ export async function handleBillingHttp(req, res, url, readJson, appRoot) {
     if (url === '/api/billing/packs' && req.method === 'GET') {
       const packs = getBillingSettings().recharge_packs.filter((p) => p.enabled !== false)
       json(res, 200, { ok: true, packs })
+      return true
+    }
+
+    // 公开只读积分试算接口：供前端消费前预估直接与后端 price_rules 对齐
+    if (url === '/api/billing/estimate' && req.method === 'POST') {
+      const body = (await readJson(req)) || {}
+      const cap = String(body.capability || body.cap || 'image').trim().toLowerCase()
+      const model = String(body.model || '').trim()
+      const providerKind = String(body.providerKind || body.provider_kind || '*').trim().toLowerCase() || '*'
+      const specKey = String(body.specKey || body.spec_key || body.resolution || body.res || 'default').trim() || 'default'
+      let breakdown
+      if (cap === 'image' || cap === 'view') {
+        const n = Math.max(1, Number(body.n ?? body.qty ?? body.count ?? 1) || 1)
+        breakdown = estimateImageBreakdown(model, n, specKey, { providerKind })
+      } else if (cap === 'video' || cap === 'videoref' || cap === 'lipsync') {
+        const seconds = Math.max(1, Number(body.seconds ?? body.qty ?? 5) || 5)
+        const resKey = cap === 'lipsync' ? 'default' : specKey === 'default' ? '720p' : specKey
+        const hasVideoRef = Boolean(body.hasVideoRef || body.videoRefMode || cap === 'videoref')
+        breakdown = estimateVideoBreakdown(model || (cap === 'lipsync' ? 'lipsync-2' : ''), seconds, resKey, {
+          providerKind: cap === 'lipsync' && providerKind === '*' ? 'sync-labs' : providerKind,
+          hasVideoRef: cap === 'lipsync' ? false : hasVideoRef,
+        })
+      } else if (cap === 'music') {
+        const count = Math.max(1, Number(body.count ?? body.qty ?? 1) || 1)
+        breakdown = estimateMusicBreakdown(model || 'flowmusic', count, specKey, { providerKind })
+      } else if (cap === 'audio' || cap === 'voice') {
+        const chars = Math.max(1, Number(body.chars ?? body.qty ?? String(body.text || '').length ?? 100) || 100)
+        breakdown = estimateAudioBreakdown(model || 'gpt-4o-mini-tts', chars, specKey, { providerKind })
+      } else if (cap === 'vision' || cap === 'videovision') {
+        const inTok = Math.max(1, Number(body.inputTokens ?? body.inTokens ?? 1500) || 1500)
+        const outTok = Math.max(1, Number(body.outputTokens ?? body.outTokens ?? 1800) || 1800)
+        breakdown = estimateVisionBreakdown(model, inTok, outTok, { providerKind })
+      } else {
+        const inTok = Math.max(1, Number(body.inputTokens ?? body.inTokens ?? 1000) || 1000)
+        const outTok = Math.max(1, Number(body.outputTokens ?? body.outTokens ?? 1000) || 1000)
+        breakdown = estimateTextBreakdown(model, inTok, outTok, { providerKind })
+      }
+      json(res, 200, {
+        ok: true,
+        capability: cap,
+        model,
+        providerKind: breakdown.providerKind,
+        credits: breakdown.total_charged,
+        total_charge_micro: breakdown.total_charge_micro,
+        breakdown,
+      })
       return true
     }
 

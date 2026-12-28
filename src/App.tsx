@@ -150,7 +150,14 @@ import {
   resolveCharacterAudioModelKey,
   resolveVoiceForSpeaker,
 } from './voiceCatalog'
-import { audioCost, imageCost, money, normalizePricing, videoCost, type Pricing } from './pricing'
+import {
+  estimateImageCreditsFromSettings,
+  estimateVideoCreditsFromSettings,
+  formatCreditNumber,
+  normalizePricing,
+  type Pricing,
+  type VideoResolution,
+} from './pricing'
 import {
   collectShotReferences,
   currentShotImage,
@@ -898,7 +905,7 @@ function Shell() {
   const [marksAsGuide, setMarksAsGuide] = useState(true)
   const [candCount, setCandCount] = useState(1)
   const [batch, setBatch] = useState<{ total: number; done: number } | null>(null)
-  const [vidRes, setVidRes] = useState<'480p' | '720p'>('480p')
+  const [vidRes, setVidRes] = useState<VideoResolution>('480p')
   const [preview, setPreview] = useState(false)
   const [hasKey, setHasKey] = useState<boolean | null>(null)
   const [assReady, setAssReady] = useState(false)
@@ -3670,8 +3677,13 @@ function Shell() {
       const token = ++imgTokenRef.current
       patch(id, { genState: 'running', genError: undefined })
       // 单镜也要记账：之前只有批量才记，导致右上角金额偏低
+      const imgEst = estimateImageCreditsFromSettings(appSettings, candCount, {
+        modelKey: modelPick.image,
+        cap: 'image',
+        fallbackPricing: price,
+      })
       const tid = startTask('image', `${assetData.title || '素材卡'} 出图`, {
-        cost: imageCost(price, candCount),
+        cost: imgEst.credits,
         retry: () => void generateOne(id),
         cancel: () => cancelGenerate(id),
       })
@@ -4067,8 +4079,13 @@ function Shell() {
           }
         : null
       const modelKey = selectedVideoModel?.key || ''
+      const vidEst = estimateVideoCreditsFromSettings(appSettings, request.seconds, vidRes, {
+        modelKey,
+        cap: 'video',
+        fallbackPricing: price,
+      })
       const tid = startTask('video', `${node.data.no} 出片`, {
-        cost: videoCost(price, request.seconds, vidRes),
+        cost: vidEst.credits,
         retry: () => void generateVideoOne(id),
       })
       try {
@@ -5294,7 +5311,7 @@ function Shell() {
                         ? '先在顶栏选择项目'
                         : epProjectShots.length === 0
                           ? '当前集没有镜头，无法预演'
-                          : '0 积分整集白模动作预演（Animatic 连续拼接与时间轴审查）'
+                          : '整集白模动作预演（Blender 渲染免费，AI 编排消耗少量文本积分）'
                     }
                     onClick={() => setWhiteboxAnimaticOpen(true)}
                     data-whitebox-animatic-trigger
@@ -5373,7 +5390,13 @@ function Shell() {
                 setRelation={setRelation}
               />
               <BoardMenu
-                perImage={money(price.image)}
+                perImage={`${formatCreditNumber(
+                  estimateImageCreditsFromSettings(appSettings, 1, {
+                    modelKey: modelPick.image,
+                    cap: 'image',
+                    fallbackPricing: price,
+                  }).credits,
+                )} 积分`}
                 canGen={hasKey !== false}
                 batch={batch}
                 charsOn={charsOn}

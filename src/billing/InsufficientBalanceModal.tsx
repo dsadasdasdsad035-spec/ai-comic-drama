@@ -31,7 +31,7 @@ export const InsufficientBalanceModal: React.FC<InsufficientBalanceModalProps> =
   availableBalance,
   estimatedCost,
   actionLabel,
-  currencySymbol = '¥',
+  currencySymbol = '积分',
   onClose,
   onRecharge,
   onRetry,

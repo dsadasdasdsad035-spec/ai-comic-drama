@@ -37,18 +37,36 @@ export const REMOTE_MODEL_ROUTES = [
   '/api/seedance',
   '/api/voice',
   '/api/voice-timeline',
+  '/api/voice-library/generate',
   '/api/music',
   '/api/vision',
+  '/api/video-vision',
+  '/api/video/analyze',
+  '/api/lipsync',
+  '/api/character/face-refine',
+  '/api/asset/refine',
+  '/api/storyboard-grid/generate',
   '/api/sculta/generate',
   '/api/prompt-cases/vlm-proxy',
   '/api/stock/search',
-  '/api/video/analyze',
+  '/api/bots',
   '/api/uploads',
   '/v1/chat/completions',
 ]
 
+/** 动态路径但会触发托管 LLM 计费的路由（例如白模预演与整集 Animatic，排除纯本地 /rerender） */
+export const REMOTE_MODEL_PATTERNS = [
+  /^\/api\/projects\/[^/]+\/shots\/[^/]+\/whitebox-previs$/,
+  /^\/api\/projects\/[^/]+\/episodes\/[^/]+\/whitebox-animatic$/,
+]
+
 /** 不应误走远程计费中转的纯本地子路由 */
-const REMOTE_MODEL_EXCLUDES = new Set(['/api/voice-timeline/export'])
+const REMOTE_MODEL_EXCLUDES = new Set(['/api/voice-timeline/export', '/api/lipsync/qa'])
+
+function isRemoteModelPath(pathOnly) {
+  if (REMOTE_MODEL_ROUTES.some((r) => pathOnly === r || pathOnly.startsWith(`${r}/`))) return true
+  return REMOTE_MODEL_PATTERNS.some((re) => re.test(pathOnly))
+}
 
 /**
  * 线上产出的媒体目录。
@@ -113,8 +131,8 @@ export function shouldProxyRemoteBilling(url) {
   if (!remoteBillingBase()) return false
   const path = String(url || '').split('?')[0]
   if (REMOTE_MODEL_EXCLUDES.has(path)) return false
-  // /api/seedance 还有 /recover、/api/prompt-cases/vlm-proxy 还有 /v1/chat/completions，按前缀判断
-  if (REMOTE_MODEL_ROUTES.some((r) => path === r || path.startsWith(`${r}/`))) return true
+  // /api/seedance 还有 /recover、/api/prompt-cases/vlm-proxy 还有 /v1/chat/completions，按前缀或模式判断
+  if (isRemoteModelPath(path)) return true
   return REMOTE_PREFIXES.some((p) => path.startsWith(p))
 }
 
@@ -174,7 +192,7 @@ export function proxyRemoteBilling(req, res, url) {
   const client = target.protocol === 'https:' ? https : http
   const authHeader = remoteBillingAuthHeader()
   const pathOnly = String(url || '').split('?')[0]
-  const idleTimeout = REMOTE_MODEL_ROUTES.some((r) => pathOnly === r || pathOnly.startsWith(`${r}/`))
+  const idleTimeout = isRemoteModelPath(pathOnly)
     ? MODEL_IDLE_TIMEOUT_MS
     : UPSTREAM_IDLE_TIMEOUT_MS
 

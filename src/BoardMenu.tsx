@@ -35,7 +35,7 @@ type Props = {
  * 批量任务在跑时，触发器上直接显示进度 —— 收进菜单也不能丢可见性。
  */
 export default function BoardMenu({
-  perImage = '0.22',
+  perImage = '0.45 积分',
   canGen,
   batch,
   charsOn,
@@ -102,10 +102,10 @@ export default function BoardMenu({
             className="bm-item"
             onClick={act(onGenAll)}
             disabled={busy || !canGen}
-            title={canGen ? `按顺序对已填提示词的图片素材卡出图（约 ¥${perImage}/张）` : '未配置 ARK_API_KEY'}
+            title={canGen ? `按顺序对已填提示词的图片素材卡出图（约 ${perImage}/张）` : '未配置可用生图渠道 Key'}
           >
             批量出图（素材卡）
-            <span className="bm-hint">{batch ? `${batch.done}/${batch.total}` : `¥${perImage}/张`}</span>
+            <span className="bm-hint">{batch ? `${batch.done}/${batch.total}` : `${perImage}/张`}</span>
           </button>
           <button
             className="bm-item"

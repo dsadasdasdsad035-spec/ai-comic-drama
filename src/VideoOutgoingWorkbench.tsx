@@ -12,8 +12,8 @@ export function VideoOutgoingModelRow({
   settings: AppSettings | null
   pick: Partial<Record<Cap, string>>
   onPick: (cap: Cap, key: string) => void
-  vidRes: '480p' | '720p'
-  onVidResChange: (v: '480p' | '720p') => void
+  vidRes: '480p' | '720p' | '1080p' | '4k'
+  onVidResChange: (v: '480p' | '720p' | '1080p' | '4k') => void
 }) {
   return (
   <>
@@ -26,9 +26,15 @@ export function VideoOutgoingModelRow({
       onChange={(key) => onPick('video', key)}
     />
     <div className="gen-controls">
-      <select value={vidRes} onChange={(e) => onVidResChange(e.target.value as '480p' | '720p')} title="分辨率">
+      <select
+        value={vidRes}
+        onChange={(e) => onVidResChange(e.target.value as '480p' | '720p' | '1080p' | '4k')}
+        title="分辨率"
+      >
         <option value="480p">480p</option>
         <option value="720p">720p</option>
+        <option value="1080p">1080p</option>
+        <option value="4k">4K</option>
       </select>
     </div>
   </>

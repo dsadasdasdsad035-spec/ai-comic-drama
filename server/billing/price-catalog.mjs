@@ -20,7 +20,7 @@ export const BULK_MULTIPLIER_MAX = 5.0
 
 const SCALE = 1_000_000n
 const HALF_SCALE = 500_000n
-const SEED_SCHEMA_VERSION = 2
+const SEED_SCHEMA_VERSION = 4
 
 /**
  * 推荐定价模板（Credits）；与 apib.ai / apimart.ai 真实成本对齐：
@@ -29,7 +29,7 @@ const SEED_SCHEMA_VERSION = 2
  * - 未配价模型通配符 '*'：按能力维度统一 +25%（markup_rate = 0.25, 1.25x）保底防倒挂
  */
 export const SEED_ROWS = [
-  // --- 图像 ---
+  // --- 图像（显式覆盖主流在用生图模型） ---
   {
     capability: 'image',
     model_key: 'seedream-5-0-pro',
@@ -45,12 +45,122 @@ export const SEED_ROWS = [
     model_key: 'seedream-5-0-pro',
     metric: 'image',
     spec_key: '1K',
-    credits_per_unit: 0.2925,
+    credits_per_unit: 0.36,
     markup_mode: 'rate_add',
     markup_rate: RECOMMENDED_MARKUP_RATE,
-    note: 'Seedream 5.0 Pro 1K 生图（推荐 1.20x）',
+    note: 'Seedream 5.0 Pro 1K 生图（apib.ai $0.036/张，推荐 1.20x）',
   },
-  // --- 文本 ---
+  {
+    capability: 'image',
+    model_key: 'seedream-5-0-pro',
+    metric: 'image',
+    spec_key: '2K',
+    credits_per_unit: 0.72,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedream 5.0 Pro 2K 生图（apib.ai $0.072/张，推荐 1.20x）',
+  },
+  {
+    capability: 'image',
+    model_key: 'seedream-4-5',
+    metric: 'image',
+    spec_key: 'default',
+    credits_per_unit: 0.32,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedream 4.5 默认生图（推荐 1.20x）',
+  },
+  {
+    capability: 'image',
+    model_key: 'seedream-4-0',
+    metric: 'image',
+    spec_key: 'default',
+    credits_per_unit: 0.28,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedream 4.0 默认生图（推荐 1.20x）',
+  },
+  {
+    capability: 'image',
+    model_key: 'gpt-image-1',
+    metric: 'image',
+    spec_key: 'default',
+    credits_per_unit: 0.8,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'GPT Image 1 生图（推荐 1.20x）',
+  },
+  {
+    capability: 'image',
+    model_key: 'flux-2-pro',
+    metric: 'image',
+    spec_key: 'default',
+    credits_per_unit: 0.55,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Flux 2 Pro 生图（推荐 1.20x）',
+  },
+  {
+    capability: 'image',
+    model_key: 'flux-pro',
+    metric: 'image',
+    spec_key: 'default',
+    credits_per_unit: 0.45,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Flux Pro 生图（推荐 1.20x）',
+  },
+  {
+    capability: 'image',
+    model_key: 'imagen-4',
+    metric: 'image',
+    spec_key: 'default',
+    credits_per_unit: 0.4,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Imagen 4 生图（推荐 1.20x）',
+  },
+  {
+    capability: 'image',
+    model_key: 'qwen-image',
+    metric: 'image',
+    spec_key: 'default',
+    credits_per_unit: 0.25,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Qwen Image 生图（推荐 1.20x）',
+  },
+  {
+    capability: 'image',
+    model_key: 'midjourney',
+    metric: 'image',
+    spec_key: 'default',
+    credits_per_unit: 0.6,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Midjourney 生图（推荐 1.20x）',
+  },
+  {
+    capability: 'image',
+    model_key: 'ideogram',
+    metric: 'image',
+    spec_key: 'default',
+    credits_per_unit: 0.5,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Ideogram 生图（推荐 1.20x）',
+  },
+  {
+    capability: 'image',
+    model_key: 'grok-imagine-image',
+    metric: 'image',
+    spec_key: 'default',
+    credits_per_unit: 0.5,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Grok Imagine 生图（推荐 1.20x）',
+  },
+  // --- 文本（显式覆盖主流在用文本/推理模型，防高价模型倒挂） ---
   {
     capability: 'text',
     model_key: 'nano-banana-2-lite',
@@ -76,63 +186,664 @@ export const SEED_ROWS = [
     model_key: 'gpt-5.1',
     metric: 'text_in',
     spec_key: 'default',
-    credits_per_unit: 0.000004,
+    credits_per_unit: 0.00001,
     markup_mode: 'rate_add',
     markup_rate: RECOMMENDED_MARKUP_RATE,
-    note: 'GPT-5.1 输入 token（推荐 1.20x）',
+    note: 'GPT-5.1 输入 token（apib.ai $1.00/1M，推荐 1.20x）',
   },
   {
     capability: 'text',
     model_key: 'gpt-5.1',
     metric: 'text_out',
     spec_key: 'default',
-    credits_per_unit: 0.000024,
+    credits_per_unit: 0.00008,
     markup_mode: 'rate_add',
     markup_rate: RECOMMENDED_MARKUP_RATE,
-    note: 'GPT-5.1 输出 token（推荐 1.20x）',
+    note: 'GPT-5.1 输出 token（apib.ai $8.00/1M，推荐 1.20x）',
   },
-  // --- 视频：Seedance 2.5（修正 22.5 倍低估及 1080p 穿透） ---
+  {
+    capability: 'text',
+    model_key: 'gpt-5.4-pro',
+    metric: 'text_in',
+    spec_key: 'default',
+    credits_per_unit: 0.00024,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'GPT-5.4 Pro 输入 token（apib.ai $24/1M，推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'gpt-5.4-pro',
+    metric: 'text_out',
+    spec_key: 'default',
+    credits_per_unit: 0.00144,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'GPT-5.4 Pro 输出 token（apib.ai $144/1M，推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'gpt-5.2-pro',
+    metric: 'text_in',
+    spec_key: 'default',
+    credits_per_unit: 0.000168,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'GPT-5.2 Pro 输入 token（apib.ai $16.8/1M，推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'gpt-5.2-pro',
+    metric: 'text_out',
+    spec_key: 'default',
+    credits_per_unit: 0.001344,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'GPT-5.2 Pro 输出 token（apib.ai $134.4/1M，推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'gpt-5.5',
+    metric: 'text_in',
+    spec_key: 'default',
+    credits_per_unit: 0.00004,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'GPT-5.5 输入 token（apib.ai $4/1M，推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'gpt-5.5',
+    metric: 'text_out',
+    spec_key: 'default',
+    credits_per_unit: 0.00024,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'GPT-5.5 输出 token（apib.ai $24/1M，推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'gpt-5.4',
+    metric: 'text_in',
+    spec_key: 'default',
+    credits_per_unit: 0.00002,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'GPT-5.4 输入 token（apib.ai $2/1M，推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'gpt-5.4',
+    metric: 'text_out',
+    spec_key: 'default',
+    credits_per_unit: 0.00012,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'GPT-5.4 输出 token（apib.ai $12/1M，推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'gpt-5.2',
+    metric: 'text_in',
+    spec_key: 'default',
+    credits_per_unit: 0.000014,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'GPT-5.2 输入 token（apib.ai $1.4/1M，推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'gpt-5.2',
+    metric: 'text_out',
+    spec_key: 'default',
+    credits_per_unit: 0.000112,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'GPT-5.2 输出 token（apib.ai $11.2/1M，推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'o3-pro',
+    metric: 'text_in',
+    spec_key: 'default',
+    credits_per_unit: 0.00016,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'o3-pro 输入 token（apib.ai $16/1M，推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'o3-pro',
+    metric: 'text_out',
+    spec_key: 'default',
+    credits_per_unit: 0.00064,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'o3-pro 输出 token（apib.ai $64/1M，推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'gpt-6.1-sol',
+    metric: 'text_in',
+    spec_key: 'default',
+    credits_per_unit: 0.000016,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'GPT-6.1-Sol 推理输入 token（apib.ai $1.6/1M，推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'gpt-6.1-sol',
+    metric: 'text_out',
+    spec_key: 'default',
+    credits_per_unit: 0.00008,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'GPT-6.1-Sol 推理输出 token（apib.ai $8/1M，推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'gpt-4o',
+    metric: 'text_in',
+    spec_key: 'default',
+    credits_per_unit: 0.000025,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'GPT-4o 输入 token（推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'gpt-4o',
+    metric: 'text_out',
+    spec_key: 'default',
+    credits_per_unit: 0.0001,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'GPT-4o 输出 token（推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'gpt-4.1',
+    metric: 'text_in',
+    spec_key: 'default',
+    credits_per_unit: 0.00002,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'GPT-4.1 输入 token（推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'gpt-4.1',
+    metric: 'text_out',
+    spec_key: 'default',
+    credits_per_unit: 0.00008,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'GPT-4.1 输出 token（推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'claude-opus-4',
+    metric: 'text_in',
+    spec_key: 'default',
+    credits_per_unit: 0.00015,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Claude Opus 4 输入 token（$15/1M，推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'claude-opus-4',
+    metric: 'text_out',
+    spec_key: 'default',
+    credits_per_unit: 0.00075,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Claude Opus 4 输出 token（$75/1M，推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'claude-sonnet-4',
+    metric: 'text_in',
+    spec_key: 'default',
+    credits_per_unit: 0.00003,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Claude Sonnet 4 输入 token（$3/1M，推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'claude-sonnet-4',
+    metric: 'text_out',
+    spec_key: 'default',
+    credits_per_unit: 0.00015,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Claude Sonnet 4 输出 token（$15/1M，推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'gemini-2.5-pro',
+    metric: 'text_in',
+    spec_key: 'default',
+    credits_per_unit: 0.0000125,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Gemini 2.5 Pro 输入 token（推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'gemini-2.5-pro',
+    metric: 'text_out',
+    spec_key: 'default',
+    credits_per_unit: 0.0001,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Gemini 2.5 Pro 输出 token（推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'gemini-3.5-flash',
+    metric: 'text_in',
+    spec_key: 'default',
+    credits_per_unit: 0.000003,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Gemini Flash 输入 token（推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'gemini-3.5-flash',
+    metric: 'text_out',
+    spec_key: 'default',
+    credits_per_unit: 0.000025,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Gemini Flash 输出 token（推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'deepseek-chat',
+    metric: 'text_in',
+    spec_key: 'default',
+    credits_per_unit: 0.0000027,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'DeepSeek Chat 输入 token（推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'deepseek-chat',
+    metric: 'text_out',
+    spec_key: 'default',
+    credits_per_unit: 0.000011,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'DeepSeek Chat 输出 token（推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'deepseek-reasoner',
+    metric: 'text_in',
+    spec_key: 'default',
+    credits_per_unit: 0.0000055,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'DeepSeek Reasoner 输入 token（推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'deepseek-reasoner',
+    metric: 'text_out',
+    spec_key: 'default',
+    credits_per_unit: 0.000022,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'DeepSeek Reasoner 输出 token（推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'deepseek-v4-flash',
+    metric: 'text_in',
+    spec_key: 'default',
+    credits_per_unit: 0.000002,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'DeepSeek Flash 输入 token（推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'deepseek-v4-flash',
+    metric: 'text_out',
+    spec_key: 'default',
+    credits_per_unit: 0.000008,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'DeepSeek Flash 输出 token（推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'doubao-seed-1.6',
+    metric: 'text_in',
+    spec_key: 'default',
+    credits_per_unit: 0.000003,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: '豆包 Seed 1.6/2.0 输入 token（推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'doubao-seed-1.6',
+    metric: 'text_out',
+    spec_key: 'default',
+    credits_per_unit: 0.000012,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: '豆包 Seed 1.6/2.0 输出 token（推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'minimax-m3',
+    metric: 'text_in',
+    spec_key: 'default',
+    credits_per_unit: 0.000004,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'MiniMax M1/M3 输入 token（推荐 1.20x）',
+  },
+  {
+    capability: 'text',
+    model_key: 'minimax-m3',
+    metric: 'text_out',
+    spec_key: 'default',
+    credits_per_unit: 0.000016,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'MiniMax M1/M3 输出 token（推荐 1.20x）',
+  },
+  // --- 视频：Seedance 2.5 两档精确计价（无参考视频官价 ~2.16/s vs 带参考视频 -ref 实测防穿仓 ~3.38/s，补齐 4K） ---
   {
     capability: 'video',
     model_key: 'seedance-2.5',
     metric: 'video_second',
     spec_key: '480p',
-    credits_per_unit: 1.5,
+    credits_per_unit: 0.9608,
     markup_mode: 'rate_add',
     markup_rate: RECOMMENDED_MARKUP_RATE,
-    note: 'Seedance 2.5 480p（按 720p 实测像素比折算，推荐 1.20x）',
+    note: 'Seedance 2.5 480p 无参考视频（apib.ai $0.0961/s，推荐 1.20x）',
   },
   {
     capability: 'video',
     model_key: 'seedance-2.5',
     metric: 'video_second',
     spec_key: '720p',
-    credits_per_unit: 3.38,
+    credits_per_unit: 2.16,
     markup_mode: 'rate_add',
     markup_rate: RECOMMENDED_MARKUP_RATE,
-    note: 'Seedance 2.5 720p（实测 5s=16.902 Credits → 3.38/秒，推荐 1.20x）',
+    note: 'Seedance 2.5 720p 无参考视频（apib.ai $0.216/s，推荐 1.20x）',
   },
   {
     capability: 'video',
     model_key: 'seedance-2.5',
     metric: 'video_second',
     spec_key: '1080p',
-    credits_per_unit: 7.605,
+    credits_per_unit: 5.346,
     markup_mode: 'rate_add',
     markup_rate: RECOMMENDED_MARKUP_RATE,
-    note: 'Seedance 2.5 1080p（720p × 2.25 像素比防穿透，推荐 1.20x）',
+    note: 'Seedance 2.5 1080p 无参考视频（apib.ai $0.5346/s，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance-2.5',
+    metric: 'video_second',
+    spec_key: '4k',
+    credits_per_unit: 8.609,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.5 4K 无参考视频（apib.ai $0.8609/s，推荐 1.20x）',
   },
   {
     capability: 'video',
     model_key: 'seedance-2.5',
     metric: 'video_second',
     spec_key: 'default',
+    credits_per_unit: 2.16,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.5 默认按 720p 无参考视频计价（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance-2.5',
+    metric: 'video_second',
+    spec_key: '480p-ref',
+    credits_per_unit: 1.5,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.5 480p 带参考视频防穿仓分档（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance-2.5',
+    metric: 'video_second',
+    spec_key: '720p-ref',
     credits_per_unit: 3.38,
     markup_mode: 'rate_add',
     markup_rate: RECOMMENDED_MARKUP_RATE,
-    note: 'Seedance 2.5 默认按 720p 计价（推荐 1.20x）',
+    note: 'Seedance 2.5 720p 带参考视频（实测 5s=16.902 Credits → 3.38/s，推荐 1.20x）',
   },
-  // --- 视频：Seedance 1.x / 2.0 兼容规则（补齐 1080p 防穿透） ---
+  {
+    capability: 'video',
+    model_key: 'seedance-2.5',
+    metric: 'video_second',
+    spec_key: '1080p-ref',
+    credits_per_unit: 7.605,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.5 1080p 带参考视频（720p × 2.25 像素比防穿仓，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance-2.5',
+    metric: 'video_second',
+    spec_key: '4k-ref',
+    credits_per_unit: 12.168,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.5 4K 带参考视频防穿仓分档（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance-2.5',
+    metric: 'video_second',
+    spec_key: 'default-ref',
+    credits_per_unit: 3.38,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.5 默认带参考视频分档（推荐 1.20x）',
+  },
+  // --- 视频：Seedance 2.5 Flash / 2.6 / 2.6 Flash / 2.0 独立显式价目（防误归低价） ---
+  {
+    capability: 'video',
+    model_key: 'seedance-2-5-flash',
+    metric: 'video_second',
+    spec_key: '480p',
+    credits_per_unit: 0.631,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.5 Flash 480p（apib.ai $0.0631/s，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance-2-5-flash',
+    metric: 'video_second',
+    spec_key: '720p',
+    credits_per_unit: 1.419,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.5 Flash 720p（apib.ai $0.1419/s，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance-2-5-flash',
+    metric: 'video_second',
+    spec_key: 'default',
+    credits_per_unit: 1.419,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.5 Flash 默认 720p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance-2-6',
+    metric: 'video_second',
+    spec_key: '720p',
+    credits_per_unit: 2.527,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.6 720p（apib.ai $0.2527/s，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance-2-6',
+    metric: 'video_second',
+    spec_key: '1080p',
+    credits_per_unit: 6.221,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.6 1080p（apib.ai $0.6221/s，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance-2-6',
+    metric: 'video_second',
+    spec_key: '4k',
+    credits_per_unit: 10.109,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.6 4K（apib.ai $1.0109/s，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance-2-6',
+    metric: 'video_second',
+    spec_key: 'default',
+    credits_per_unit: 2.527,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.6 默认 720p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance-2-6-flash',
+    metric: 'video_second',
+    spec_key: '480p',
+    credits_per_unit: 0.399,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.6 Flash 480p（apib.ai $0.0399/s，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance-2-6-flash',
+    metric: 'video_second',
+    spec_key: '720p',
+    credits_per_unit: 0.812,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.6 Flash 720p（apib.ai $0.0812/s，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance-2-6-flash',
+    metric: 'video_second',
+    spec_key: '1080p',
+    credits_per_unit: 1.633,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.6 Flash 1080p（apib.ai $0.1633/s，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance-2.0',
+    metric: 'video_second',
+    spec_key: '480p',
+    credits_per_unit: 0.66,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.0 480p（apib.ai $0.066/s，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance-2.0',
+    metric: 'video_second',
+    spec_key: '720p',
+    credits_per_unit: 1.42,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.0 720p（apib.ai $0.142/s，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance-2.0',
+    metric: 'video_second',
+    spec_key: '1080p',
+    credits_per_unit: 3.544,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.0 1080p（apib.ai $0.3544/s，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance-2.0',
+    metric: 'video_second',
+    spec_key: '4k',
+    credits_per_unit: 7.22,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.0 4K（apib.ai $0.722/s，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance-2.0',
+    metric: 'video_second',
+    spec_key: 'default',
+    credits_per_unit: 1.42,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.0 默认 720p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance-2.0-face',
+    metric: 'video_second',
+    spec_key: '480p',
+    credits_per_unit: 0.992,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.0 Face 480p（apib.ai $0.0992/s，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance-2.0-face',
+    metric: 'video_second',
+    spec_key: '720p',
+    credits_per_unit: 2.136,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.0 Face 720p（apib.ai $0.2136/s，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'seedance-2.0-face',
+    metric: 'video_second',
+    spec_key: '1080p',
+    credits_per_unit: 5.0,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Seedance 2.0 Face 1080p（apib.ai $0.50/s，推荐 1.20x）',
+  },
+  // --- 视频：Seedance 1.x 兼容规则（补齐 1080p 防穿透） ---
   {
     capability: 'video',
     model_key: 'seedance',
@@ -141,7 +852,7 @@ export const SEED_ROWS = [
     credits_per_unit: 0.08,
     markup_mode: 'rate_add',
     markup_rate: RECOMMENDED_MARKUP_RATE,
-    note: 'Seedance 1.x/2.0 480p（推荐 1.20x）',
+    note: 'Seedance 1.x 480p（推荐 1.20x）',
   },
   {
     capability: 'video',
@@ -151,7 +862,7 @@ export const SEED_ROWS = [
     credits_per_unit: 0.15,
     markup_mode: 'rate_add',
     markup_rate: RECOMMENDED_MARKUP_RATE,
-    note: 'Seedance 1.x/2.0 720p（推荐 1.20x）',
+    note: 'Seedance 1.x 720p（推荐 1.20x）',
   },
   {
     capability: 'video',
@@ -161,28 +872,482 @@ export const SEED_ROWS = [
     credits_per_unit: 0.34,
     markup_mode: 'rate_add',
     markup_rate: RECOMMENDED_MARKUP_RATE,
-    note: 'Seedance 1.x/2.0 1080p（防穿透，推荐 1.20x）',
+    note: 'Seedance 1.x 1080p（防穿透，推荐 1.20x）',
   },
-  // --- 音频 / 音乐 ---
+  // --- 视频：Kling v3 / v3-pro / v3-omni / v2.6 等全量显式价目（对齐 apib.ai 黄金价并补 4K） ---
+  {
+    capability: 'video',
+    model_key: 'kling-v3',
+    metric: 'video_second',
+    spec_key: '480p',
+    credits_per_unit: 0.672,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Kling v3 标准 480p（apib.ai $0.0672/s，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'kling-v3',
+    metric: 'video_second',
+    spec_key: '720p',
+    credits_per_unit: 0.672,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Kling v3 标准 720p（apib.ai $0.0672/s，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'kling-v3',
+    metric: 'video_second',
+    spec_key: '1080p',
+    credits_per_unit: 0.896,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Kling v3 Pro 1080p（apib.ai $0.0896/s，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'kling-v3',
+    metric: 'video_second',
+    spec_key: '4k',
+    credits_per_unit: 4.286,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Kling v3 4K（apib.ai $0.4286/s，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'kling-v3',
+    metric: 'video_second',
+    spec_key: 'default',
+    credits_per_unit: 0.672,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Kling v3 默认 720p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'kling-v3-pro',
+    metric: 'video_second',
+    spec_key: '480p',
+    credits_per_unit: 0.896,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Kling v3 Pro 480p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'kling-v3-pro',
+    metric: 'video_second',
+    spec_key: '720p',
+    credits_per_unit: 0.896,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Kling v3 Pro 720p（apib.ai $0.0896/s，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'kling-v3-pro',
+    metric: 'video_second',
+    spec_key: '1080p',
+    credits_per_unit: 1.344,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Kling v3 Pro 1080p（含音频高档 $0.1344/s，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'kling-v3-pro',
+    metric: 'video_second',
+    spec_key: '4k',
+    credits_per_unit: 4.286,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Kling v3 Pro 4K（apib.ai $0.4286/s，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'kling-v3-pro',
+    metric: 'video_second',
+    spec_key: 'default',
+    credits_per_unit: 0.896,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Kling v3 Pro 默认 720p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'kling-v3-omni',
+    metric: 'video_second',
+    spec_key: '480p',
+    credits_per_unit: 0.672,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Kling v3 Omni 480p（apib.ai $0.0672/s，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'kling-v3-omni',
+    metric: 'video_second',
+    spec_key: '720p',
+    credits_per_unit: 0.672,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Kling v3 Omni 720p（apib.ai $0.0672/s，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'kling-v3-omni',
+    metric: 'video_second',
+    spec_key: '1080p',
+    credits_per_unit: 0.896,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Kling v3 Omni 1080p（apib.ai $0.0896/s，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'kling-v3-omni',
+    metric: 'video_second',
+    spec_key: '4k',
+    credits_per_unit: 4.286,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Kling v3 Omni 4K（apib.ai $0.4286/s，推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'kling-v3-omni',
+    metric: 'video_second',
+    spec_key: 'default',
+    credits_per_unit: 0.672,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Kling v3 Omni 默认 720p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'kling-v2-6',
+    metric: 'video_second',
+    spec_key: '480p',
+    credits_per_unit: 0.7,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Kling v2.6 480p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'kling-v2-6',
+    metric: 'video_second',
+    spec_key: '720p',
+    credits_per_unit: 1.1,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Kling v2.6 720p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'kling-v2-6',
+    metric: 'video_second',
+    spec_key: '1080p',
+    credits_per_unit: 1.9,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Kling v2.6 1080p（推荐 1.20x）',
+  },
+  // --- 视频：Veo 3 / Veo 3.1 / Sora 2 / Sora 2 Pro / Vidu / Hailuo / Wan / Pixverse / Omni-Flash-Ext ---
+  {
+    capability: 'video',
+    model_key: 'veo3',
+    metric: 'video_second',
+    spec_key: '480p',
+    credits_per_unit: 2.0,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Veo 3 480p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'veo3',
+    metric: 'video_second',
+    spec_key: '720p',
+    credits_per_unit: 3.5,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Veo 3 720p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'veo3',
+    metric: 'video_second',
+    spec_key: '1080p',
+    credits_per_unit: 5.0,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Veo 3 1080p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'veo3.1',
+    metric: 'video_second',
+    spec_key: '720p',
+    credits_per_unit: 4.0,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Veo 3.1 720p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'veo3.1',
+    metric: 'video_second',
+    spec_key: '1080p',
+    credits_per_unit: 6.0,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Veo 3.1 1080p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'sora-2',
+    metric: 'video_second',
+    spec_key: '480p',
+    credits_per_unit: 1.0,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Sora 2 480p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'sora-2',
+    metric: 'video_second',
+    spec_key: '720p',
+    credits_per_unit: 2.0,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Sora 2 720p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'sora-2',
+    metric: 'video_second',
+    spec_key: '1080p',
+    credits_per_unit: 3.5,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Sora 2 1080p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'sora-2-pro',
+    metric: 'video_second',
+    spec_key: '720p',
+    credits_per_unit: 3.5,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Sora 2 Pro 720p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'sora-2-pro',
+    metric: 'video_second',
+    spec_key: '1080p',
+    credits_per_unit: 5.5,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Sora 2 Pro 1080p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'vidu-q2',
+    metric: 'video_second',
+    spec_key: '720p',
+    credits_per_unit: 1.0,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Vidu Q2 720p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'vidu-q2',
+    metric: 'video_second',
+    spec_key: '1080p',
+    credits_per_unit: 2.0,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Vidu Q2 1080p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'hailuo-2.3',
+    metric: 'video_second',
+    spec_key: '720p',
+    credits_per_unit: 0.9,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Hailuo 2.3 720p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'hailuo-2.3',
+    metric: 'video_second',
+    spec_key: '1080p',
+    credits_per_unit: 1.8,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Hailuo 2.3 1080p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'wan2.6',
+    metric: 'video_second',
+    spec_key: '720p',
+    credits_per_unit: 0.85,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Wan 2.6/2.7 720p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'wan2.6',
+    metric: 'video_second',
+    spec_key: '1080p',
+    credits_per_unit: 1.7,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Wan 2.6/2.7 1080p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'pixverse-v4.5',
+    metric: 'video_second',
+    spec_key: '720p',
+    credits_per_unit: 0.8,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Pixverse 720p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'pixverse-v4.5',
+    metric: 'video_second',
+    spec_key: '1080p',
+    credits_per_unit: 1.6,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Pixverse 1080p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'omni-flash-ext',
+    metric: 'video_second',
+    spec_key: '720p',
+    credits_per_unit: 1.2,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Omni-Flash-Ext 720p（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'omni-flash-ext',
+    metric: 'video_second',
+    spec_key: '1080p',
+    credits_per_unit: 2.4,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Omni-Flash-Ext 1080p（推荐 1.20x）',
+  },
+  // --- 口型同步（Sync Labs lipsync-2） ---
+  {
+    provider_kind: 'sync-labs',
+    capability: 'video',
+    model_key: 'lipsync-2',
+    metric: 'video_second',
+    spec_key: 'default',
+    credits_per_unit: 0.8,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Sync Labs lipsync-2 口型同步按秒计费（推荐 1.20x）',
+  },
+  {
+    capability: 'video',
+    model_key: 'lipsync-2',
+    metric: 'video_second',
+    spec_key: 'default',
+    credits_per_unit: 0.8,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Sync Labs lipsync-2 通用按秒计费（推荐 1.20x）',
+  },
+  // --- 音频 / 配音 / 音乐 ---
   {
     capability: 'audio',
     model_key: 'gpt-4o-mini-tts',
     metric: 'audio_char',
     spec_key: 'default',
-    credits_per_unit: 0.00005,
+    credits_per_unit: 0.00058,
     markup_mode: 'rate_add',
     markup_rate: RECOMMENDED_MARKUP_RATE,
-    note: 'GPT-4o mini TTS 按字符计费（推荐 1.20x）',
+    note: 'GPT-4o mini TTS 按中文折算防倒挂（0.58 Credits/千字，推荐 1.20x）',
+  },
+  {
+    capability: 'audio',
+    model_key: 'speech-02-hd',
+    metric: 'audio_char',
+    spec_key: 'default',
+    credits_per_unit: 0.0005,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'MiniMax Speech-02 HD / 2.8 HD 配音（0.5 Credits/千字，推荐 1.20x）',
+  },
+  {
+    capability: 'audio',
+    model_key: 'speech-02-turbo',
+    metric: 'audio_char',
+    spec_key: 'default',
+    credits_per_unit: 0.0003,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'MiniMax Speech-02 Turbo 配音（0.3 Credits/千字，推荐 1.20x）',
+  },
+  {
+    capability: 'audio',
+    model_key: 'eleven_multilingual_v2',
+    metric: 'audio_char',
+    spec_key: 'default',
+    credits_per_unit: 0.0025,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'ElevenLabs Multilingual v2 / v3 配音（2.5 Credits/千字，推荐 1.20x）',
+  },
+  {
+    capability: 'audio',
+    model_key: 'eleven_turbo_v2_5',
+    metric: 'audio_char',
+    spec_key: 'default',
+    credits_per_unit: 0.0015,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'ElevenLabs Turbo v2.5 配音（1.5 Credits/千字，推荐 1.20x）',
+  },
+  {
+    capability: 'audio',
+    model_key: 'seed-tts-2.0',
+    metric: 'audio_char',
+    spec_key: 'default',
+    credits_per_unit: 0.00025,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: '火山 Seed TTS 配音（0.25 Credits/千字，推荐 1.20x）',
   },
   {
     capability: 'audio',
     model_key: 'flowmusic',
     metric: 'request',
     spec_key: 'default',
-    credits_per_unit: 0.2,
+    credits_per_unit: 0.6,
     markup_mode: 'rate_add',
     markup_rate: RECOMMENDED_MARKUP_RATE,
-    note: 'Flow Music 文生音乐按次计费（推荐 1.20x）',
+    note: 'Flow Music 文生音乐按次计费（apib.ai $0.06/次，推荐 1.20x）',
   },
   // --- 未显式配价模型通配符 '*' 兜底规则（统一 +25% 保底防倒挂） ---
   {
@@ -214,6 +1379,26 @@ export const SEED_ROWS = [
     markup_mode: 'rate_add',
     markup_rate: FALLBACK_MARKUP_RATE,
     note: '未配价生图模型兜底（+25% 保底防倒挂）',
+  },
+  {
+    capability: 'image',
+    model_key: '*',
+    metric: 'image',
+    spec_key: '2K',
+    credits_per_unit: 0.72,
+    markup_mode: 'rate_add',
+    markup_rate: FALLBACK_MARKUP_RATE,
+    note: '未配价生图模型 2K 兜底（+25% 保底防倒挂）',
+  },
+  {
+    capability: 'image',
+    model_key: '*',
+    metric: 'image',
+    spec_key: '4K',
+    credits_per_unit: 1.0,
+    markup_mode: 'rate_add',
+    markup_rate: FALLBACK_MARKUP_RATE,
+    note: '未配价生图模型 4K 兜底（+25% 保底防倒挂）',
   },
   {
     capability: 'video',
@@ -249,6 +1434,16 @@ export const SEED_ROWS = [
     capability: 'video',
     model_key: '*',
     metric: 'video_second',
+    spec_key: '4k',
+    credits_per_unit: 5.0,
+    markup_mode: 'rate_add',
+    markup_rate: FALLBACK_MARKUP_RATE,
+    note: '未配价视频模型 4K 兜底（+25% 保底防倒挂）',
+  },
+  {
+    capability: 'video',
+    model_key: '*',
+    metric: 'video_second',
     spec_key: 'default',
     credits_per_unit: 1.0,
     markup_mode: 'rate_add',
@@ -260,7 +1455,7 @@ export const SEED_ROWS = [
     model_key: '*',
     metric: 'audio_char',
     spec_key: 'default',
-    credits_per_unit: 0.00005,
+    credits_per_unit: 0.00058,
     markup_mode: 'rate_add',
     markup_rate: FALLBACK_MARKUP_RATE,
     note: '未配价配音模型兜底（+25% 保底防倒挂）',
@@ -270,7 +1465,7 @@ export const SEED_ROWS = [
     model_key: '*',
     metric: 'request',
     spec_key: 'default',
-    credits_per_unit: 0.2,
+    credits_per_unit: 0.68,
     markup_mode: 'rate_add',
     markup_rate: FALLBACK_MARKUP_RATE,
     note: '未配价音乐/音频按次兜底（+25% 保底防倒挂）',
@@ -417,29 +1612,41 @@ export function seedPriceCatalogIfEmpty() {
       changed = true
     }
 
-    // 补齐缺失的新增默认规则（Seedance 2.5 修正、seedance 1080p、flowmusic、全能力 '*' 兜底规则）
+    // 补齐缺失的新增默认规则，并上修存量未被管理员手工改动的 system 倒挂规则（保留管理员覆盖）
     const insLegacy = d.prepare(
       `INSERT OR IGNORE INTO price_catalog (model_key, metric, spec_key, credits_per_unit, synced_at)
        VALUES (?, ?, ?, ?, datetime('now'))`,
+    )
+    const updSystemRule = d.prepare(
+      `UPDATE price_rules
+       SET upstream_unit_micro = ?, note = ?, updated_at = datetime('now')
+       WHERE provider_kind = ? AND capability = ? AND model_key = ? AND metric = ? AND spec_key = ?
+         AND updated_by = 'system'`,
     )
     for (const r of SEED_ROWS) {
       const pk = normalizeProviderKind(r.provider_kind ?? r.providerKind, '*')
       const cap = r.capability || capabilityForMetric(r.metric)
       const mode = r.markup_mode || 'rate_add'
       const rate = r.markup_rate ?? (r.model_key === '*' ? FALLBACK_MARKUP_RATE : RECOMMENDED_MARKUP_RATE)
+      const microVal = microFromCredits(r.credits_per_unit)
       const res = insRule.run(
         pk,
         cap,
         r.model_key,
         r.metric,
         r.spec_key,
-        microFromCredits(r.credits_per_unit),
+        microVal,
         mode,
         rate,
         r.note || 'seed',
       )
       insLegacy.run(r.model_key, r.metric, r.spec_key, r.credits_per_unit)
-      if (Number(res.changes) > 0) changed = true
+      if (Number(res.changes) > 0) {
+        changed = true
+      } else {
+        const updRes = updSystemRule.run(microVal, r.note || 'seed', pk, cap, r.model_key, r.metric, r.spec_key)
+        if (Number(updRes.changes) > 0) changed = true
+      }
     }
 
     writeSeedVersion(d, SEED_SCHEMA_VERSION)
@@ -667,31 +1874,101 @@ function resolveRuleOrFallback(capability, modelKey, metric, specKey, fallbackMo
   }
 }
 
-/** 从 ModelEntry.model 字符串归一化价目键 */
+/**
+ * 从 ModelEntry.model 字符串归一化价目键（严格防误匹配）：
+ * 仅对明确日期快照/规范别名做收敛，严禁宽泛模糊归并（避免 seedance-2.0/2-6 误归 1.x，
+ * 避免 gpt-5.4-pro/gpt-5.2-pro/gpt-5.5 误归 gpt-5.1，避免 seedance-2-5-flash 误归 seedance-2.5）。
+ */
 export function modelKeyFromId(model) {
-  const m = String(model || '').toLowerCase()
-  if (/seedream.*5.*0.*pro/i.test(m)) return 'seedream-5-0-pro'
-  if (/nano-banana.*lite/i.test(m)) return 'nano-banana-2-lite'
-  if (/gpt-5/i.test(m)) return 'gpt-5.1'
-  if (/seedance[-_ ]?v?2[.\-_ ]5(?=$|[^0-9])|seedance[-_ ]?v?2\.5/i.test(m)) return 'seedance-2.5'
-  if (/seedance|doubao-seedance/i.test(m)) return 'seedance'
-  if (/flowmusic/i.test(m)) return 'flowmusic'
-  return m.split('/').pop().split(':')[0] || 'default'
+  const m = String(model || '').trim().toLowerCase()
+  const rawBase = m.split('/').pop().split(':')[0] || ''
+  if (!rawBase) return 'default'
+  // 剥离本仓库预设条目常见前缀（如 apimart-video-seedance-2-5、ark-image-seedream-5-0-pro）
+  const base = rawBase.replace(
+    /^(?:apimart|ark|openai|anthropic|deepseek|minimax|elevenlabs)-(?:text|image|view|video|videoref|audio|vision|music)-/i,
+    '',
+  )
+  // 音频 / 音乐优先（避免 gpt-4o-mini-tts 被 gpt-4o 吞掉）
+  if (/^gpt-4o-mini-tts(?:[-_ .].*)?$/i.test(base)) return 'gpt-4o-mini-tts'
+  if (/^flowmusic$/i.test(base)) return 'flowmusic'
+  if (/^speech[-_ .]*(?:02|2[.\-_ ]?8)[-_ .]*turbo$/i.test(base)) return 'speech-02-turbo'
+  if (/^speech[-_ .]*(?:02|2[.\-_ ]?8)[-_ .]*hd$/i.test(base)) return 'speech-02-hd'
+  if (/^eleven[_-]?turbo/i.test(base)) return 'eleven_turbo_v2_5'
+  if (/^eleven[_-]?(?:multilingual|v3)/i.test(base)) return 'eleven_multilingual_v2'
+  if (/^(?:seed[-_ .]*tts|volc[-_ .]*tts)/i.test(base)) return 'seed-tts-2.0'
+
+  // 图像：仅收敛明确日期后缀，不吞掉 5-5 / 5-0-flash / 5-0-lite 等不同型号
+  if (/^(?:doubao-)?seedream[-_ .]*5[-_ .]*0[-_ .]*pro(?:-\d{4,8})?$/i.test(base)) return 'seedream-5-0-pro'
+  if (/^(?:doubao-)?seedream[-_ .]*4[-_ .]*5(?:-\d{4,8})?$/i.test(base)) return 'seedream-4-5'
+  if (/^(?:doubao-)?seedream[-_ .]*4[-_ .]*0(?:-\d{4,8})?$/i.test(base)) return 'seedream-4-0'
+
+  // 视频：严格区分每一代与 flash / face / pro 变体，彻底消除 seedance 2.0/2.6 误归 1.x 倒挂
+  if (/^(?:doubao-)?seedance[-_ ]?v?2[.\-_ ]5[-_ .]*flash$/i.test(base)) return 'seedance-2-5-flash'
+  if (/^(?:doubao-)?seedance[-_ ]?v?2[.\-_ ]5(?:[-_ .]*(?:pro|hd|std|standard|\d{6,8}))?$/i.test(base)) return 'seedance-2.5'
+  if (/^(?:doubao-)?seedance[-_ ]?v?2[.\-_ ]6[-_ .]*flash$/i.test(base)) return 'seedance-2-6-flash'
+  if (/^(?:doubao-)?seedance[-_ ]?v?2[.\-_ ]6(?:-\d{6,8})?$/i.test(base)) return 'seedance-2-6'
+  if (/^(?:doubao-)?seedance[-_ ]?v?2[.\-_ ]0[-_ .]*fast[-_ .]*face$/i.test(base)) return 'seedance-2.0-fast-face'
+  if (/^(?:doubao-)?seedance[-_ ]?v?2[.\-_ ]0[-_ .]*fast$/i.test(base)) return 'seedance-2.0-fast'
+  if (/^(?:doubao-)?seedance[-_ ]?v?2[.\-_ ]0[-_ .]*face$/i.test(base)) return 'seedance-2.0-face'
+  if (/^(?:doubao-)?seedance[-_ ]?v?2[.\-_ ]0[-_ .]*mini$/i.test(base)) return 'seedance-2.0-mini'
+  if (/^(?:doubao-)?seedance[-_ ]?v?2[.\-_ ]0(?:[-_ .]*(?:pro|std|\d{6,8}))?$/i.test(base)) return 'seedance-2.0'
+  // 仅 1.x 系列或裸 'seedance' 才归入旧 seedance 规则，严禁捕获 2.x/3.x！
+  if (/^(?:doubao-)?seedance(?:[-_ ]?v?1(?:[.\-_ ][0-9]+)?(?:[-_ .].*)?)?$/i.test(base)) return 'seedance'
+  if (/^kling[-_ .]*v?3[-_ .]*omni$/i.test(base)) return 'kling-v3-omni'
+  if (/^kling[-_ .]*v?3[-_ .]*pro$/i.test(base)) return 'kling-v3-pro'
+  if (/^kling[-_ .]*v?3$/i.test(base)) return 'kling-v3'
+  if (/^kling[-_ .]*v?2[.\-_ ]?6$/i.test(base)) return 'kling-v2-6'
+  if (/^lipsync[-_ .]*2$/i.test(base)) return 'lipsync-2'
+
+  // 文本：仅收敛明确日期快照，严禁把 gpt-5.4-pro / gpt-5.2-pro / gpt-5.5 归入 gpt-5.1
+  if (/^nano-banana-2-lite$/i.test(base)) return 'nano-banana-2-lite'
+  if (/^gpt-5\.1(?:-\d{4}-\d{2}-\d{2})?$/i.test(base)) return 'gpt-5.1'
+  if (/^gpt-5\.2(?:-\d{4}-\d{2}-\d{2})?$/i.test(base)) return 'gpt-5.2'
+  if (/^gpt-4o(?:-\d{4}-\d{2}-\d{2})?$/i.test(base)) return 'gpt-4o'
+  if (/^gpt-4\.1(?:-\d{4}-\d{2}-\d{2})?$/i.test(base)) return 'gpt-4.1'
+  if (/^claude[-_ .]*opus(?:[-_ .]*4(?:[-_ .]*(?:[0-9]+|latest))?)?$/i.test(base)) return 'claude-opus-4'
+  if (/^claude[-_ .]*sonnet(?:[-_ .]*4(?:[-_ .]*(?:[0-9]+|latest))?)?$/i.test(base)) return 'claude-sonnet-4'
+  if (/^doubao[-_ .]*seed[-_ .]*1[.\-_ ]?6/i.test(base)) return 'doubao-seed-1.6'
+  return base
 }
 
-function normalizeVideoSpec(res) {
-  const r = String(res || '480p').trim().toLowerCase()
-  if (r.includes('1080')) return '1080p'
-  if (r.includes('720')) return '720p'
-  if (r.includes('480')) return '480p'
-  return 'default'
+/** 归一化图像规格键（支持 1K / 2K / 4K / 8K 与像素尺寸自动识别） */
+export function normalizeImageSpec(rawSpec) {
+  const s = String(rawSpec || '').trim()
+  if (!s) return 'default'
+  const lower = s.toLowerCase()
+  if (lower === 'default') return 'default'
+  if (lower === '1k' || lower === '1024' || lower === '1024x1024') return '1K'
+  if (lower === '2k' || lower === '2048' || lower === '2048x2048') return '2K'
+  if (lower === '4k' || lower === '4096' || lower === '4096x4096') return '4K'
+  if (lower === '8k') return '8K'
+  const dimMatch = lower.match(/^(\d{3,5})\s*[x×]\s*(\d{3,5})$/)
+  if (dimMatch) {
+    const maxDim = Math.max(Number(dimMatch[1]), Number(dimMatch[2]))
+    if (maxDim >= 3840) return '4K'
+    if (maxDim >= 1920) return '2K'
+    if (maxDim >= 768) return '1K'
+  }
+  return s
+}
+
+export function normalizeVideoSpec(res, opts = {}) {
+  const raw = String(res || '480p').trim().toLowerCase()
+  const hasRef = Boolean(opts?.hasVideoRef) || raw.endsWith('-ref')
+  const clean = raw.replace(/-ref$/, '')
+  let base = 'default'
+  if (clean.includes('4k') || clean.includes('2160')) base = '4k'
+  else if (clean.includes('1080')) base = '1080p'
+  else if (clean.includes('720')) base = '720p'
+  else if (clean.includes('480')) base = '480p'
+  return hasRef ? `${base}-ref` : base
 }
 
 export function estimateTextBreakdown(model, promptTokensEst, maxOutputTokens, opts = {}) {
   const providerKind = normalizeProviderKind(opts?.providerKind ?? opts?.provider_kind, '*')
   const key = modelKeyFromId(model)
-  const inRule = resolveRuleOrFallback('text', key, 'text_in', 'default', 'gpt-5.1', 0.000004, { providerKind })
-  const outRule = resolveRuleOrFallback('text', key, 'text_out', 'default', 'gpt-5.1', 0.000024, { providerKind })
+  const inRule = resolveRuleOrFallback('text', key, 'text_in', 'default', 'gpt-5.1', 0.00001, { providerKind })
+  const outRule = resolveRuleOrFallback('text', key, 'text_out', 'default', 'gpt-5.1', 0.00008, { providerKind })
   const inTok = Math.max(1, Number(promptTokensEst) || 500)
   const outTok = Math.max(1, Number(maxOutputTokens) || 1024)
   const inCharge = calculateRuleCharge(inRule, inTok)
@@ -714,11 +1991,13 @@ export function estimateTextBreakdown(model, promptTokensEst, maxOutputTokens, o
 
 export function settleTextBreakdown(model, usage, opts = {}) {
   const providerKind = normalizeProviderKind(opts?.providerKind ?? opts?.provider_kind, '*')
+  const cap = opts?.capability === 'vision' ? 'vision' : 'text'
   const key = modelKeyFromId(model)
-  const inRule = resolveRuleOrFallback('text', key, 'text_in', 'default', 'gpt-5.1', 0.000004, { providerKind })
-  const outRule = resolveRuleOrFallback('text', key, 'text_out', 'default', 'gpt-5.1', 0.000024, { providerKind })
-  const inTok = Math.max(0, Number(usage?.prompt_tokens) || 0)
-  const outTok = Math.max(0, Number(usage?.completion_tokens) || 0)
+  const inRule = resolveRuleOrFallback(cap, key, 'text_in', 'default', 'gpt-5.1', 0.000004, { providerKind })
+  const outRule = resolveRuleOrFallback(cap, key, 'text_out', 'default', 'gpt-5.1', 0.000024, { providerKind })
+  // 兼容 chat/completions (prompt_tokens/completion_tokens) 与 /responses (input_tokens/output_tokens)
+  const inTok = Math.max(0, Number(usage?.prompt_tokens ?? usage?.input_tokens) || 0)
+  const outTok = Math.max(0, Number(usage?.completion_tokens ?? usage?.output_tokens) || 0)
   const inCharge = calculateRuleCharge(inRule, inTok)
   const outCharge = calculateRuleCharge(outRule, outTok)
   const upstreamMicro = inCharge.upstream_cost_micro + outCharge.upstream_cost_micro
@@ -737,10 +2016,46 @@ export function settleTextBreakdown(model, usage, opts = {}) {
   }
 }
 
+export function estimateVisionBreakdown(model, promptTokensEst, maxOutputTokens, opts = {}) {
+  const providerKind = normalizeProviderKind(opts?.providerKind ?? opts?.provider_kind, '*')
+  const key = modelKeyFromId(model)
+  const inRule =
+    lookupPriceRule('vision', key, 'text_in', 'default', { providerKind, includeWildcard: false }) ||
+    lookupPriceRule('text', key, 'text_in', 'default', { providerKind, includeWildcard: false }) ||
+    resolveRuleOrFallback('vision', key, 'text_in', 'default', 'gpt-5.1', 0.000004, { providerKind })
+  const outRule =
+    lookupPriceRule('vision', key, 'text_out', 'default', { providerKind, includeWildcard: false }) ||
+    lookupPriceRule('text', key, 'text_out', 'default', { providerKind, includeWildcard: false }) ||
+    resolveRuleOrFallback('vision', key, 'text_out', 'default', 'gpt-5.1', 0.000024, { providerKind })
+  const inTok = Math.max(1, Number(promptTokensEst) || 1500)
+  const outTok = Math.max(1, Number(maxOutputTokens) || 1800)
+  const inCharge = calculateRuleCharge(inRule, inTok)
+  const outCharge = calculateRuleCharge(outRule, outTok)
+  const upstreamMicro = inCharge.upstream_cost_micro + outCharge.upstream_cost_micro
+  const markupMicro = inCharge.platform_markup_micro + outCharge.platform_markup_micro
+  const totalMicro = upstreamMicro + markupMicro
+  return {
+    provider_kind: providerKind,
+    providerKind,
+    upstream_cost_micro: upstreamMicro,
+    platform_markup_micro: markupMicro,
+    platform_margin_micro: markupMicro,
+    total_charge_micro: totalMicro,
+    upstream_cost: upstreamMicro / CREDIT_MICRO,
+    platform_margin: markupMicro / CREDIT_MICRO,
+    total_charged: totalMicro / CREDIT_MICRO,
+  }
+}
+
+export function settleVisionBreakdown(model, usage, opts = {}) {
+  return settleTextBreakdown(model, usage, { ...opts, capability: 'vision' })
+}
+
 export function estimateImageBreakdown(model, n = 1, specKey = 'default', opts = {}) {
   const providerKind = normalizeProviderKind(opts?.providerKind ?? opts?.provider_kind, '*')
   const key = modelKeyFromId(model)
-  const rule = resolveRuleOrFallback('image', key, 'image', specKey, 'seedream-5-0-pro', 0.36, { providerKind })
+  const normSpec = normalizeImageSpec(specKey)
+  const rule = resolveRuleOrFallback('image', key, 'image', normSpec, 'seedream-5-0-pro', 0.36, { providerKind })
   return {
     provider_kind: providerKind,
     providerKind,
@@ -751,31 +2066,53 @@ export function estimateImageBreakdown(model, n = 1, specKey = 'default', opts =
 export function estimateVideoBreakdown(model, seconds, res = '480p', opts = {}) {
   const providerKind = normalizeProviderKind(opts?.providerKind ?? opts?.provider_kind, '*')
   const key = modelKeyFromId(model)
-  const spec = normalizeVideoSpec(res)
+  const hasVideoRef = Boolean(opts?.hasVideoRef) || String(res || '').trim().toLowerCase().endsWith('-ref')
+  const spec = normalizeVideoSpec(res, { hasVideoRef })
+  const baseSpec = spec.replace(/-ref$/, '')
   const isSeedance25 = key === 'seedance-2.5'
   const fallbackUnit = isSeedance25
-    ? spec === '1080p'
-      ? 7.605
-      : spec === '720p' || spec === 'default'
-        ? 3.38
-        : 1.5
-    : spec === '1080p'
-      ? 2.25
-      : spec === '720p' || spec === 'default'
-        ? 1.0
-        : 0.5
-  const rule = resolveRuleOrFallback(
-    'video',
-    key,
-    'video_second',
-    spec,
-    isSeedance25 ? 'seedance-2.5' : null,
-    fallbackUnit,
-    { providerKind },
-  )
+    ? hasVideoRef
+      ? baseSpec === '4k'
+        ? 12.168
+        : baseSpec === '1080p'
+          ? 7.605
+          : baseSpec === '720p' || baseSpec === 'default'
+            ? 3.38
+            : 1.5
+      : baseSpec === '4k'
+        ? 8.609
+        : baseSpec === '1080p'
+          ? 5.346
+          : baseSpec === '720p' || baseSpec === 'default'
+            ? 2.16
+            : 0.9608
+    : baseSpec === '4k'
+      ? 5.0
+      : baseSpec === '1080p'
+        ? 2.25
+        : baseSpec === '720p' || baseSpec === 'default'
+          ? 1.0
+          : 0.5
+  // 若带 -ref 请求但该模型没有专属 -ref 规则，优先回退到同模型无 -ref 的同分辨率规则，避免误落到 default 或 '*'
+  const exactRefRule =
+    hasVideoRef
+      ? lookupPriceRule('video', key, 'video_second', spec, { providerKind, includeWildcard: false })
+      : null
+  const rule =
+    exactRefRule ||
+    resolveRuleOrFallback(
+      'video',
+      key,
+      'video_second',
+      baseSpec,
+      isSeedance25 ? 'seedance-2.5' : null,
+      fallbackUnit,
+      { providerKind },
+    )
   return {
     provider_kind: providerKind,
     providerKind,
+    spec_key: exactRefRule ? spec : baseSpec,
     ...calculateRuleCharge(rule, Math.max(1, Number(seconds) || 5)),
   }
 }
@@ -904,12 +2241,16 @@ function collectCandidateObjects(source) {
     if (item.result?.usage && typeof item.result.usage === 'object') addUsage(item.result.usage, 'result.usage')
     if (item.response?.usage && typeof item.response.usage === 'object') addUsage(item.response.usage, 'response.usage')
     if (item.taskData?.usage && typeof item.taskData.usage === 'object') addUsage(item.taskData.usage, 'taskData.usage')
+    if (item.taskData?.raw?.usage && typeof item.taskData.raw.usage === 'object') addUsage(item.taskData.raw.usage, 'taskData.raw.usage')
+    if (item.raw?.usage && typeof item.raw.usage === 'object') addUsage(item.raw.usage, 'raw.usage')
 
     addTop(item, '')
     if (item.data && typeof item.data === 'object') addTop(item.data, 'data')
     if (item.result && typeof item.result === 'object') addTop(item.result, 'result')
     if (item.response && typeof item.response === 'object') addTop(item.response, 'response')
     if (item.taskData && typeof item.taskData === 'object') addTop(item.taskData, 'taskData')
+    if (item.taskData?.raw && typeof item.taskData.raw === 'object') addTop(item.taskData.raw, 'taskData.raw')
+    if (item.raw && typeof item.raw === 'object') addTop(item.raw, 'raw')
     if (item.upstream && typeof item.upstream === 'object') addTop(item.upstream, 'upstream')
   }
 

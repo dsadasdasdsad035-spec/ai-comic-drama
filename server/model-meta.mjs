@@ -204,8 +204,9 @@ function describeCapPricingTarget(cap, musicOnly) {
     case 'view':
       return { billingCap: 'image', metrics: ['image'], specKey: 'default', unit: '张' }
     case 'video':
-    case 'videoRef':
       return { billingCap: 'video', metrics: ['video_second'], specKey: '720p', unit: '秒' }
+    case 'videoRef':
+      return { billingCap: 'video', metrics: ['video_second'], specKey: '720p-ref', fallbackSpecKey: '720p', unit: '秒' }
     case 'music':
       return { billingCap: 'audio', metrics: ['request'], specKey: 'default', unit: '首' }
     case 'voice':
@@ -235,6 +236,9 @@ function resolveCapPricingEntry(cap, { modelKeys, musicOnly, providerKind, billi
   }
 
   let rule = matchRule4Level(rules, target.billingCap, modelKeys, target.metrics, target.specKey, pk)
+  if (!rule && target.fallbackSpecKey) {
+    rule = matchRule4Level(rules, target.billingCap, modelKeys, target.metrics, target.fallbackSpecKey, pk)
+  }
   if (!rule && target.fallbackCap) {
     rule = matchRule4Level(rules, target.fallbackCap, modelKeys, target.metrics, target.specKey, pk)
   }
@@ -258,12 +262,43 @@ function resolveCapPricingEntry(cap, { modelKeys, musicOnly, providerKind, billi
   const baseLabel = `${formatCreditsAmount(unitPriceCredits)} 积分/${target.unit}`
   const label = billingMode === 'byok' ? `BYOK · ${baseLabel}` : baseLabel
 
+  let bySpec
+  if (target.billingCap === 'video') {
+    bySpec = {}
+    for (const sp of ['480p', '720p', '1080p', '4k', '480p-ref', '720p-ref', '1080p-ref', '4k-ref']) {
+      // 对 -ref 规格只采精确命中（不把普通 default 回退错当成 -ref 专属价）
+      if (sp.endsWith('-ref')) {
+        const exactRef = rules.find(
+          (r) =>
+            r.enabled &&
+            r.capability === 'video' &&
+            (r.provider_kind === pk || r.provider_kind === '*') &&
+            modelKeys.includes(r.model_key) &&
+            target.metrics.includes(r.metric) &&
+            r.spec_key === sp,
+        )
+        if (exactRef) {
+          const spCharge = calculateRuleCharge(exactRef, 1)
+          bySpec[sp] = Math.round(spCharge.total_charged * 1_000_000) / 1_000_000
+        }
+        continue
+      }
+      const spRule = matchRule4Level(rules, 'video', modelKeys, target.metrics, sp, pk)
+      if (spRule) {
+        const spCharge = calculateRuleCharge(spRule, 1)
+        bySpec[sp] = Math.round(spCharge.total_charged * 1_000_000) / 1_000_000
+      }
+    }
+    if (Object.keys(bySpec).length === 0) bySpec = undefined
+  }
+
   return {
     label,
     unitPriceCredits,
     unit: target.unit,
     billingMode,
     providerKind: pk,
+    ...(bySpec ? { bySpec } : {}),
   }
 }
 

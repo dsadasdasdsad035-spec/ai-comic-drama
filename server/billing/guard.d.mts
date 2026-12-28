@@ -8,6 +8,7 @@ export type BillingGuardError = {
 }
 
 export type BillingProviderLike = {
+  id?: string
   apiKey?: string
   kind?: string
   local?: boolean
@@ -18,13 +19,17 @@ export type BillingProviderLike = {
 export type ApimartBillingCtx = {
   skipBilling?: boolean
   providerKind?: string
-  session?: { userId: number; email: string; emailVerified: boolean }
+  session?: { userId: number; email: string; emailVerified: boolean; role?: string }
   error?: BillingGuardError
   cap?: string
   model?: string
+  specKey?: string
+  promptEst?: number
   holdCredits?: number
   estimateCredits?: number
   traceId?: string
+  clientType?: string
+  projectId?: string
   qty?: number
   seconds?: number
 }
@@ -32,17 +37,12 @@ export type ApimartBillingCtx = {
 export const PROVIDER_MANAGED_ENV_KEYS: Record<string, string[]>
 export function isPlatformManagedProvider(provider: BillingProviderLike | undefined): boolean
 export function isPlatformApimartKey(provider: BillingProviderLike | undefined): boolean
+export function sessionFromRequest(req: IncomingMessage): { userId: number; email: string; emailVerified: boolean; role?: string } | null
 export function billingDecision(
   provider: BillingProviderLike | undefined,
   req: IncomingMessage,
 ): ApimartBillingCtx & { reason?: string }
-export function guardApimartText(args: {
-  provider?: BillingProviderLike
-  providerKind?: string
-  req: IncomingMessage
-  model: string
-  body: Record<string, unknown>
-}): ApimartBillingCtx
+
 export type UpstreamSettlementMeta = {
   response?: unknown
   upstream?: unknown
@@ -51,13 +51,39 @@ export type UpstreamSettlementMeta = {
   costMeta?: unknown
   usage?: unknown
   headers?: unknown
+  outputText?: string
+  fallbackOutputChars?: number
+  fallbackPromptTokens?: number
+  reasoningChars?: number
+  toolCalls?: unknown[]
 }
 
+export function guardApimartText(args: {
+  provider?: BillingProviderLike
+  providerKind?: string
+  req: IncomingMessage
+  model: string
+  body: Record<string, unknown>
+}): ApimartBillingCtx
 export function finalizeApimartText(
   ctx: ApimartBillingCtx | null | undefined,
   usage: unknown,
   upstreamMeta?: UpstreamSettlementMeta | null,
 ): void
+
+export function guardApimartVision(args: {
+  provider?: BillingProviderLike
+  providerKind?: string
+  req: IncomingMessage
+  model: string
+  body: Record<string, unknown>
+}): ApimartBillingCtx
+export function finalizeApimartVision(
+  ctx: ApimartBillingCtx | null | undefined,
+  usage: unknown,
+  upstreamMeta?: UpstreamSettlementMeta | null,
+): void
+
 export function guardApimartImage(args: {
   provider?: BillingProviderLike
   providerKind?: string
@@ -74,6 +100,7 @@ export function finalizeApimartImage(
     | ({ produced?: number; actualCredits?: number | null } & UpstreamSettlementMeta)
     | null,
 ): void
+
 export function guardApimartVideo(args: {
   provider?: BillingProviderLike
   providerKind?: string
@@ -81,6 +108,7 @@ export function guardApimartVideo(args: {
   model: string
   seconds: number
   res?: string
+  hasVideoRef?: boolean
   projectId?: string
 }): ApimartBillingCtx
 export function finalizeApimartVideo(
@@ -90,6 +118,57 @@ export function finalizeApimartVideo(
     | ({ actualCredits?: number | null } & UpstreamSettlementMeta)
     | null,
 ): void
+
+export function prepareRecoverVideoBilling(args: {
+  provider?: BillingProviderLike
+  req: IncomingMessage
+  upstreamTaskId: string
+}): ApimartBillingCtx & { upstreamTaskId?: string; job?: Record<string, unknown> | null }
+export function settleRecoverVideoBilling(
+  prep: (ApimartBillingCtx & { upstreamTaskId?: string; job?: Record<string, unknown> | null }) | null | undefined,
+  opts?: {
+    model?: string
+    seconds?: number
+    res?: string
+    hasVideoRef?: boolean
+    taskData?: unknown
+    headers?: unknown
+  },
+): { charged?: boolean; alreadySettled?: boolean; totalCharged?: number; error?: BillingGuardError }
+
+export function recordAsyncBillingJob(args: {
+  upstreamTaskId: string
+  localJobId?: string
+  userId: number
+  providerKind?: string
+  model?: string
+  seconds?: number
+  res?: string
+  holdCreditsVal?: number
+  status?: 'held' | 'settled' | 'released'
+  traceId?: string
+  clientType?: string
+  projectId?: string
+}): Record<string, unknown> | null
+export function getAsyncBillingJob(upstreamTaskId: string): Record<string, unknown> | null
+export function markAsyncBillingJobStatus(upstreamTaskId: string, status: 'held' | 'settled' | 'released'): boolean
+
+export function guardApimartLipsync(args: {
+  provider?: BillingProviderLike
+  providerKind?: string
+  req: IncomingMessage
+  model?: string
+  seconds?: number
+  projectId?: string
+}): ApimartBillingCtx
+export function finalizeApimartLipsync(
+  ctx: ApimartBillingCtx | null | undefined,
+  actualCreditsOrOpts?:
+    | number
+    | ({ actualCredits?: number | null } & UpstreamSettlementMeta)
+    | null,
+): void
+
 export function guardApimartAudio(args: {
   provider?: BillingProviderLike
   providerKind?: string
@@ -104,6 +183,7 @@ export function finalizeApimartAudio(
   ctx: ApimartBillingCtx | null | undefined,
   usageOrChars?: number | ({ chars?: number } & UpstreamSettlementMeta) | null,
 ): void
+
 export function guardApimartMusic(args: {
   provider?: BillingProviderLike
   providerKind?: string
@@ -120,5 +200,6 @@ export function finalizeApimartMusic(
     | ({ count?: number; qty?: number; actualCredits?: number | null } & UpstreamSettlementMeta)
     | null,
 ): void
+
 export function releaseApimartHold(ctx: ApimartBillingCtx | null | undefined, reason?: string): void
 export function upstreamApimartBillingMessage(err: Error): BillingGuardError & { kind: string }

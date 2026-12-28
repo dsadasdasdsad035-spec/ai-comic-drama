@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from 'react'
 import { BoardListToolbar } from './BoardListToolbar'
 import { BOARD_LIST_PAGE_SIZE, characterListMatch, useBoardListFilter } from './boardListFilter'
 import { generateImage, type AppSettings } from './api'
-import { imageCost, type Pricing } from './pricing'
+import { estimateImageCreditsFromSettings, type Pricing } from './pricing'
 import { TURNAROUND_SUFFIX, type CharacterSheet } from './characters'
 import CharacterCard from './CharacterCard'
 import { CapModelSelect } from './ModelSelect'
@@ -124,7 +124,11 @@ export default function CharacterBoard({
       const anchor = lookEn.trim() || lookCn.trim() || c.name
       patch(c.id, { state: 'running', error: undefined })
       const tid = startTask('image', `四视图重生成 ${c.name}`, {
-        cost: price ? imageCost(price, 2) : undefined,
+        cost: estimateImageCreditsFromSettings(settings, 2, {
+          modelKey: viewModel,
+          cap: 'view',
+          fallbackPricing: price,
+        }).credits,
       })
       try {
         const extraRefs = (c.referenceImages ?? []).filter((u) => u && u !== newFaceUrl)

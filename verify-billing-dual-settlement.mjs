@@ -196,7 +196,14 @@ try {
     finalizeApimartVideo(vCtx2, { taskData: { status: 'completed' } })
     const l2 = listLedger(uid, 1, 0)[0]
     assert.equal(l2.meta.pricingSource, 'local_catalog')
-    assert.equal(l2.total_charge_micro, 20_280_000)
+    assert.equal(l2.total_charge_micro, 12_960_000)
+
+    const vCtx3 = guardApimartVideo({ provider, req, model: 'seedance-2.5', seconds: 5, res: '720p', hasVideoRef: true })
+    assert.ok(!vCtx3.error)
+    finalizeApimartVideo(vCtx3, { taskData: { status: 'completed' } })
+    const l3 = listLedger(uid, 1, 0)[0]
+    assert.equal(l3.meta.pricingSource, 'local_catalog')
+    assert.equal(l3.total_charge_micro, 20_280_000)
   }
 
   // 6. 生图第 1 层（多图 taskDatas 聚合 + 1.20x）与第 2 层回退

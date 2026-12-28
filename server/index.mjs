@@ -27,6 +27,7 @@ import { dbPath, listProjects, resolveRoot } from './db.mjs'
 import { assertNodeVersion } from './runtime-version.mjs'
 import { createCreativeHost } from './creative-host.mjs'
 import { createOpenAIGateway, createSessionTokenStore } from './openai-gateway.mjs'
+import { registerStudioSessionStore } from './billing/session-bridge.mjs'
 import { createStudioProxy, isStudioPath } from './studio-proxy.mjs'
 import { createStudioStarter } from './studio-start.mjs'
 import {
@@ -170,6 +171,7 @@ let studioProxy = null
 let gateway = null
 /** 按 sessionId 隔离的操作员会话令牌表：多用户并发不串号 */
 const studioSessionStore = createSessionTokenStore()
+registerStudioSessionStore(studioSessionStore)
 /**
  * 创意会话的当前项目：宿主是一个进程服务所有会话，拿不到浏览器里顶栏选了什么，
  * 所以由前端在进入创意视图与切项目时推上来，工具执行时作为默认上下文（后写覆盖）。

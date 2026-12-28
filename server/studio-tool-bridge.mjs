@@ -12,7 +12,12 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
+
+const TOOL_CTX_STORAGE_KEY = Symbol.for('storyboard.studioToolCallContextStorage')
+const toolCallContextStorage =
+  globalThis[TOOL_CTX_STORAGE_KEY] || (globalThis[TOOL_CTX_STORAGE_KEY] = new AsyncLocalStorage())
 import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
 import { getSessionBotId } from './bot-sessions.mjs'
@@ -366,18 +371,22 @@ export const INTERNAL_TOKEN_HEADER = 'x-studio-internal'
  * 所以这个包装器只处理以 `/` 开头的字符串，其余原样转交。
  */
 function installFetchShim(baseUrl, getContext) {
+  globalThis.__sbStudioFetchFallback = { baseUrl, getContext }
   if (globalThis.__sbStudioFetchShimmed) return
   globalThis.__sbStudioFetchShimmed = true
   const original = globalThis.fetch
   globalThis.fetch = (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input?.url
     if (typeof url === 'string' && url.startsWith('/')) {
-      const ctx = getContext()
+      const fb = globalThis.__sbStudioFetchFallback || { baseUrl, getContext }
+      const store = toolCallContextStorage.getStore()
+      const ctx = store || (typeof fb.getContext === 'function' ? fb.getContext() : null)
+      const effectiveBaseUrl = store?.baseUrl || fb.baseUrl || baseUrl
       const headers = new Headers(init?.headers || (typeof input === 'object' && input?.headers) || {})
       if (ctx?.internalToken) headers.set(INTERNAL_TOKEN_HEADER, ctx.internalToken)
-      // 工具里的 apiFetch 会显式带 credentials:'include'，这里换成真实会话 Cookie
+      // 工具里的 apiFetch 会显式带 credentials:'include'，这里换成当前并发请求的隔离会话 Cookie
       if (ctx?.sessionToken) headers.set('cookie', `sb_session=${encodeURIComponent(ctx.sessionToken)}`)
-      const target = `${baseUrl}${url}`
+      const target = `${effectiveBaseUrl}${url}`
       const nextInit = { ...(init || {}), headers }
       if (typeof input === 'object' && input && 'method' in input) {
         return original(target, {
@@ -853,13 +862,16 @@ export class StudioToolBridge {
       // 知识库工具的作用域依赖会话标识；每次 invoke 还会现建一份（见 invoke 里的说明）
       sessionId: this.invokeSessionId,
       onProjectDataChanged: notifyWrite,
-      expertAllowlist: () => this.invokeExpertAllowlist,
+      expertAllowlist: () => {
+        const st = toolCallContextStorage.getStore()
+        return st ? st.expertAllowlist : this.invokeExpertAllowlist
+      },
       ...this.canvasHooks(projectName),
     })
     this.resetReadSnapshot =
       typeof platform.resetReadSnapshot === 'function' ? platform.resetReadSnapshot : null
     const pi = [
-      ...this.module.createPiNativeToolSet({ expertAllowlist: () => this.invokeExpertAllowlist }).byName.values(),
+      ...this.module.createPiNativeToolSet({ expertAllowlist: () => { const st = toolCallContextStorage.getStore(); return st ? st.expertAllowlist : this.invokeExpertAllowlist } }).byName.values(),
     ]
     const all = this.module.mergeBuiltinWithSkillTools(platform, pi)
     this.tools = new Map(all.map((tool) => [tool.name, tool]))
@@ -895,6 +907,19 @@ export class StudioToolBridge {
    * 错误文本里带字段名，模型据此补齐后重试。
    */
   async invoke(name, args, { projectName, epNo, sessionToken, expertId, sessionId } = {}) {
+    const callStore = {
+      baseUrl: this.baseUrl,
+      internalToken: this.internalToken,
+      sessionToken: String(sessionToken || this.context.sessionToken || ''),
+      sessionId: String(sessionId || '').trim(),
+      expertAllowlist: null,
+    }
+    return toolCallContextStorage.run(callStore, () =>
+      this._invokeInContext(name, args, { projectName, epNo, sessionToken, expertId, sessionId, callStore }),
+    )
+  }
+
+  async _invokeInContext(name, args, { projectName, epNo, sessionToken, expertId, sessionId, callStore } = {}) {
     const tools = await this.ensureLoaded(projectName, epNo)
     if (typeof this.resetReadSnapshot === 'function') this.resetReadSnapshot()
     const resolvedName = resolveStudioToolName(name)
@@ -1319,7 +1344,7 @@ export class StudioToolBridge {
     /*
      * 知识库工具按本次会话**现建**，不复用工具表里的那份。
      *
-     * 工具表按 `${projectName} ${epNo}` 缓存，而知识库作用域是会话级的：
+     * 工具表按 `${projectName}\u0000${epNo}` 缓存，而知识库作用域是会话级的：
      * 同一项目里两个标签页各选一个库，复用缓存表就会让后选的那个覆盖先选的，
      * 先选的会话拿到**另一个库**的结果 —— 这不是账目误差，是错误答案。
      * 三个 zod 工具的创建代价是微秒级，换一个不会串味的闭包值得。
@@ -1335,7 +1360,7 @@ export class StudioToolBridge {
     // 动态 Bot 优先：会话在 /studio/ 头部切换 Bot 或修改配置后无需重启 dsh，立即按 sessionId -> botId 生效
     const sessionBotId = getSessionBotId(sessionId)
     const expert = sessionBotId || String(expertId || '').trim()
-    this.invokeExpertAllowlist = expert ? resolveExpertSkillAllowlist(expert, this.root).ids : null
+    if (callStore) callStore.expertAllowlist = expert ? resolveExpertSkillAllowlist(expert, this.root).ids : null
     if (expert) {
       const allowedTools = resolveExpertToolNames(expert, [...tools.keys()])
       if (
@@ -1359,7 +1384,7 @@ export class StudioToolBridge {
         }
       }
     }
-    if (sessionToken) this.setSessionToken(sessionToken)
+    // sessionToken 已绑定在 AsyncLocalStorage callStore，绝不覆写共享 this.context.sessionToken
     let parsed
     try {
       parsed = tool.schema.parse(args ?? {})

@@ -32,28 +32,32 @@ export interface AuthMeResponse {
 export const MICRO_PER_UNIT = 1_000_000
 export const DEFAULT_LOW_BALANCE_THRESHOLD = 2.0
 
-/** 按规范格式化金额：极小额 (< ¥0.0001) 显示 "< ¥0.0001"，小额保留 4 位，常规保留 2 位 */
+/** 按规范格式化积分/金额：默认以「积分」展示，支持传 currencySymbol（如 '¥'）前缀兼容 */
 export function formatBillingAmount(
   amount: number,
   options?: { symbol?: string; showSign?: boolean },
 ): string {
-  const symbol = options?.symbol ?? '¥'
+  const symbol = options?.symbol ?? '积分'
+  const isSuffixUnit = symbol === '积分' || symbol === 'Credits' || symbol === 'credits'
   const showSign = options?.showSign ?? false
   const safe = Number.isFinite(amount) ? amount : 0
   const abs = Math.abs(safe)
   const sign = safe < 0 ? '-' : showSign && safe > 0 ? '+' : ''
 
-  if (abs === 0) return `${sign}${symbol}0.00`
-  if (abs < 0.0001) return `${sign}< ${symbol}0.0001`
-  if (abs < 0.01) return `${sign}${symbol}${abs.toFixed(4)}`
-  return `${sign}${symbol}${abs.toFixed(2)}`
+  if (abs === 0) return isSuffixUnit ? `${sign}0.00 ${symbol}` : `${sign}${symbol}0.00`
+  if (abs < 0.0001) return isSuffixUnit ? `${sign}< 0.0001 ${symbol}` : `${sign}< ${symbol}0.0001`
+  if (abs < 0.01) return isSuffixUnit ? `${sign}${abs.toFixed(4)} ${symbol}` : `${sign}${symbol}${abs.toFixed(4)}`
+  return isSuffixUnit ? `${sign}${abs.toFixed(2)} ${symbol}` : `${sign}${symbol}${abs.toFixed(2)}`
 }
 
 /** 悬浮 title 展示内部 6 位小数精确值 */
-export function formatBillingExact(amount: number, symbol = '¥'): string {
+export function formatBillingExact(amount: number, symbol = '积分'): string {
   const safe = Number.isFinite(amount) ? amount : 0
   const sign = safe < 0 ? '-' : ''
-  return `${sign}${symbol}${Math.abs(safe).toFixed(6)}`
+  const isSuffixUnit = symbol === '积分' || symbol === 'Credits' || symbol === 'credits'
+  return isSuffixUnit
+    ? `${sign}${Math.abs(safe).toFixed(6)} ${symbol}`
+    : `${sign}${symbol}${Math.abs(safe).toFixed(6)}`
 }
 
 export function microToAmount(micro?: number | null): number {
@@ -133,7 +137,7 @@ export const BalanceBadge: React.FC<BalanceBadgeProps> = ({
   userEmail: controlledEmail,
   todaySpent: controlledTodaySpent,
   lowBalanceThreshold = DEFAULT_LOW_BALANCE_THRESHOLD,
-  currencySymbol = '¥',
+  currencySymbol = '积分',
   onLogin,
   onRecharge,
   onOpenLedger,

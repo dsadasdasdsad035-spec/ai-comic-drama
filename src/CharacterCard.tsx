@@ -25,7 +25,7 @@ import {
   isSheetUsable,
 } from './expressionSheet'
 import { EMOTION_OPTIONS } from './performance'
-import { imageCost, money, type Pricing } from './pricing'
+import { estimateImageCreditsFromSettings, type Pricing } from './pricing'
 import { endTask, startTask } from './tasks'
 import type { PerformanceEmotion } from './types'
 import {
@@ -264,9 +264,20 @@ export default function CharacterCard({
           ? '待三视图'
           : '就绪'
 
+  const twoViewEst = estimateImageCreditsFromSettings(settings, 2, {
+    modelKey: viewModel,
+    cap: 'view',
+    fallbackPricing: price,
+  })
+  const oneImgEst = estimateImageCreditsFromSettings(settings, 1, {
+    modelKey: viewModel,
+    cap: 'image',
+    fallbackPricing: price,
+  })
+
   const primary = {
     label: c.image ? '重生成三视图' : '生成三视图',
-    cost: price ? imageCost(price, 2) : 0,
+    cost: twoViewEst.credits,
     run: () => void generateTurnaround(),
     disabled: c.state === 'running',
   }
@@ -329,7 +340,7 @@ export default function CharacterCard({
     }
     patch(c.id, { state: 'running', error: undefined })
     const tid = startTask('image', `三视图 ${c.name}`, {
-      cost: price ? imageCost(price, 2) : undefined,
+      cost: twoViewEst.credits,
     })
     try {
       const refs = c.referenceImages ?? []
@@ -373,7 +384,7 @@ export default function CharacterCard({
     setSheetErrors([])
     setSheetBusy(true)
     const tid = startTask('image', `表情总图 ${c.name}`, {
-      cost: price ? imageCost(price, 1) : undefined,
+      cost: oneImgEst.credits,
     })
     try {
       const refs = c.referenceImages ?? []
@@ -866,7 +877,7 @@ export default function CharacterCard({
             <span>还没有三视图</span>
             <span className="char-empty-sub">生成正/侧/背全身三视图 + 喜怒哀乐惊恐厌 7 种情绪表情</span>
             <button className="char-empty-cta" onClick={() => void generateTurnaround()}>
-              生成三视图{price ? ` · ¥${money(imageCost(price, 2))}` : ''}
+              生成三视图{` · ${twoViewEst.label}`}
             </button>
           </div>
         )}
@@ -916,7 +927,7 @@ export default function CharacterCard({
               disabled={sheetBusy || !canGenExpressionSheet}
               onClick={() => void generateSheet()}
             >
-              生成表情总图{price ? ` · 1 张 · ¥${money(imageCost(price, 1))}` : ''}
+              生成表情总图{` · 1 张 · ${oneImgEst.label}`}
             </button>
             {legacyCount > 0 && (
               <span className="char-empty-sub">检测到 {legacyCount} 张旧表情单图，继续作为只读回退</span>
@@ -983,7 +994,7 @@ export default function CharacterCard({
         <div className="char-expr-actions">
           <button className="btn-mini" disabled={sheetBusy} onClick={() => void generateSheet()}>
             {sheetBusy ? '生成中…' : sheet ? '重生成总图' : '生成总图'}
-            {price && !sheetBusy ? ` · 1 张 · ¥${money(imageCost(price, 1))}` : ''}
+            {!sheetBusy ? ` · 1 张 · ${oneImgEst.label}` : ''}
           </button>
           <button className="btn-mini ghost" onClick={() => exprFileRef.current?.click()}>
             上传 4×2 总图
@@ -1171,7 +1182,7 @@ export default function CharacterCard({
     setOrbitError('')
     setOrbitBusy(true)
     const tid = startTask('image', `转盘总图 ${c.name}`, {
-      cost: price ? imageCost(price, 1) : undefined,
+      cost: oneImgEst.credits,
     })
     try {
       const refs = c.referenceImages ?? []
@@ -1253,7 +1264,7 @@ export default function CharacterCard({
           title="一次生成 4×2 八角度总图，用于预览拖动旋转"
         >
           {orbitBusy ? '生成中…' : c.orbitSheet ? '重新生成转盘' : '生成八角度转盘'}
-          {price && !orbitBusy ? ` · ¥${money(imageCost(price, 1))}` : ''}
+          {!orbitBusy ? ` · ${oneImgEst.label}` : ''}
         </button>
         <button
           type="button"
@@ -1368,7 +1379,7 @@ export default function CharacterCard({
       <div className="char-primary">
         <button className="btn" disabled={primary.disabled} onClick={primary.run}>
           {primary.label}
-          {price && primary.cost > 0 ? ` · ¥${money(primary.cost)}` : ''}
+          {` · ${twoViewEst.label}`}
         </button>
       </div>
 

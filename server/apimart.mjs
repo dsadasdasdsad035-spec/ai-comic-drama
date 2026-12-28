@@ -643,7 +643,8 @@ export function buildVideoPayload({
       throw new ApimartError('Seedance 2.5 原生音频最短 4 秒', { kind: 'bad-request' })
     }
     const duration = clampDuration(seconds, 4, 30, 'Seedance 2.5')
-    const res = ['480p', '720p', '1080p'].includes(String(resolution)) ? String(resolution) : '720p'
+    const rawRes = String(resolution || '').toLowerCase()
+    const res = ['480p', '720p', '1080p', '4k'].includes(rawRes) ? rawRes : '720p'
     // 首尾帧任务输出跟随首帧画幅，官方只接受 adaptive；普通图生视频才用显式比例
     const hasBoundary = Boolean(first || last)
     const ratioValue = hasBoundary
@@ -1041,6 +1042,22 @@ export function apimartResponseToChatCompletion(response) {
   for (const k of ['credits_cost', 'cost_credits', 'credits', 'actual_credits', 'credits_used', 'total_credits', 'cost_usd', 'usd_cost', 'total_cost', 'cost']) {
     if (j?.[k] !== undefined && j[k] !== null) costMeta[k] = j[k]
   }
+  const rawUsage = j?.usage && typeof j.usage === 'object' ? j.usage : null
+  const normalizedUsage = rawUsage
+    ? {
+        ...rawUsage,
+        ...(rawUsage.prompt_tokens === undefined && rawUsage.input_tokens !== undefined
+          ? { prompt_tokens: Number(rawUsage.input_tokens) || 0 }
+          : {}),
+        ...(rawUsage.completion_tokens === undefined && rawUsage.output_tokens !== undefined
+          ? { completion_tokens: Number(rawUsage.output_tokens) || 0 }
+          : {}),
+        ...(rawUsage.total_tokens === undefined &&
+        (rawUsage.input_tokens !== undefined || rawUsage.output_tokens !== undefined)
+          ? { total_tokens: (Number(rawUsage.input_tokens) || 0) + (Number(rawUsage.output_tokens) || 0) }
+          : {}),
+      }
+    : null
   return {
     choices: [
       {
@@ -1053,7 +1070,7 @@ export function apimartResponseToChatCompletion(response) {
         finish_reason: finishReason,
       },
     ],
-    ...(j?.usage && typeof j.usage === 'object' ? { usage: j.usage } : {}),
+    ...(normalizedUsage ? { usage: normalizedUsage } : {}),
     ...costMeta,
   }
 }

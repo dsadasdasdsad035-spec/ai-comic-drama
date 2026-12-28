@@ -200,6 +200,7 @@ try {
   const dbPath = path.join(tmpDir, 'main-billing.sqlite')
   process.env.BILLING_DB_PATH = dbPath
   process.env.BILLING_ADMIN_EMAIL = 'admin-mp@example.com'
+  process.env.SB_IGNORE_DOTENV = '1'
   clearProviderEnv()
 
   openBillingDbFile(dbPath)
@@ -228,6 +229,7 @@ try {
 
     // 配置各非 apimart 渠道托管环境变量
     process.env.ARK_API_KEY = 'plat-ark-key'
+    process.env.ARK_AGENT_PLAN_API_KEY = 'plat-ark-plan-key'
     process.env.OPENAI_API_KEY = 'plat-openai-key'
     process.env.MINIMAX_API_KEY = 'plat-minimax-key'
     process.env.ELEVENLABS_API_KEY = 'plat-eleven-key'
@@ -353,8 +355,8 @@ try {
 
     const settleArk = settleTextBreakdown('gpt-5.1', { prompt_tokens: 0, completion_tokens: 1000 }, { providerKind: 'ark' })
     assert.equal(settleArk.providerKind, 'ark')
-    assert.equal(settleArk.upstream_cost_micro, 24_000)
-    assert.equal(settleArk.platform_markup_micro, 4_800)
+    assert.equal(settleArk.upstream_cost_micro, 80_000)
+    assert.equal(settleArk.platform_markup_micro, 16_000)
 
     // 上游实报实销按渠道取对应规则倍率（openai gpt-5.1 为 +50%）
     const upOpenai = settleUpstreamActualBreakdown(1.0, {
