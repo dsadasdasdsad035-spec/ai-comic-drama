@@ -43,6 +43,7 @@ import {
   LEGACY_V13_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   LEGACY_V14_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   LEGACY_V15_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
+  LEGACY_V16_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   MAX_ACADEMY_UPLOAD_BYTES,
   buildExportContentDisposition,
   ensureAcademySeeded,
@@ -1543,7 +1544,9 @@ async function main() {
         ['1.1', '/academy-media/ch1-1-makeup-ui.png', 100, 280],
         ['1.1', '/academy-media/ch1-1-makeup-before-after.png', 100, 280],
         ['1.2', '/academy-media/ch1-2-scene-panorama.png', 100, 280],
+        ['1.2', '/academy-media/ch1-2-scene-refine-ui.png', 100, 280],
         ['1.3', '/academy-media/ch1-3-prop-turnaround.png', 100, 280],
+        ['1.3', '/academy-media/ch1-3-prop-refine-ui.png', 100, 280],
         ['1.5', '/academy-media/ch1-5-art-style.png', 120, 280],
         ['1.6', '/academy-media/ch1-6-lighting-tone.png', 120, 280],
         ['1.7', '/academy-media/ch1-7-costume-state.png', 120, 280],
@@ -1862,8 +1865,10 @@ async function main() {
         '/academy-media/ch1-1-makeup-before-after.png',
         '/academy-media/ch1-2-scene-assets.png',
         '/academy-media/ch1-2-scene-panorama.png',
+        '/academy-media/ch1-2-scene-refine-ui.png',
         '/academy-media/ch1-3-prop-assets.png',
         '/academy-media/ch1-3-prop-turnaround.png',
+        '/academy-media/ch1-3-prop-refine-ui.png',
         '/academy-media/ch1-5-art-style.png',
         '/academy-media/ch1-6-lighting-tone.png',
         '/academy-media/ch1-7-costume-state.png',
@@ -3749,6 +3754,86 @@ async function main() {
       }
     })
 
+    // 10.10 存量 v16（第 1 章 1.2/1.3 增补场景/道具标注精修前）自动幂等升级 + 管理员手改保护 + 第 1 章严守 0 音频
+    await test('存量 v16 自动幂等升级至含第 1 章 1.2/1.3 场景与道具标注精修实战教程，管理员手改严格受保护', async () => {
+      const v16DbPath = path.join(tmpDir, 'state', 'data', 'billing-legacy-v16.sqlite')
+      const v16Db = openBillingDbFile(v16DbPath)
+      const tsOld = '2026-12-27T08:00:00.000Z'
+      const tsV16 = '2026-12-28T16:40:00.000Z'
+      const tsAdmin = '2026-12-28T18:30:00.000Z'
+
+      v16Db
+        .prepare(
+          `INSERT INTO academy_courses
+           (id, title, subtitle, description, cover_url, reward_credits, duration_days, sort_order, published, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+        )
+        .run(
+          DEFAULT_ACADEMY_COURSE.id,
+          DEFAULT_ACADEMY_COURSE.title,
+          DEFAULT_ACADEMY_COURSE.subtitle,
+          DEFAULT_ACADEMY_COURSE.description,
+          DEFAULT_ACADEMY_COURSE.cover_url,
+          DEFAULT_ACADEMY_COURSE.reward_credits,
+          DEFAULT_ACADEMY_COURSE.duration_days,
+          DEFAULT_ACADEMY_COURSE.sort_order,
+          tsOld,
+          tsV16,
+        )
+
+      const insertV16 = v16Db.prepare(
+        `INSERT INTO academy_chapters
+         (id, course_id, sort_order, title, summary, content_md, prompt_text, prompts_json,
+          media_json, showcase_media_json, good_example_json, bad_example_json,
+          positive_examples_json, negative_examples_json, cases_json, published, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, '', '[]', '[]', '[]', 'null', 'null', '[]', '[]', '[]', 1, ?, ?)`,
+      )
+
+      assert.ok(
+        LEGACY_V16_SINGLE_SOURCE_CHAPTER_CONTENT_MD['ch-01-visual-consistency'],
+        '必须保留 v16 第 1 章默认正文指纹',
+      )
+      assert.ok(!LEGACY_V16_SINGLE_SOURCE_CHAPTER_CONTENT_MD['ch-01-visual-consistency'].includes('ch1-2-scene-refine-ui.png'))
+      assert.ok(!LEGACY_V16_SINGLE_SOURCE_CHAPTER_CONTENT_MD['ch-01-visual-consistency'].includes('ch1-3-prop-refine-ui.png'))
+
+      for (const ch of DEFAULT_ACADEMY_CHAPTERS) {
+        const md = LEGACY_V16_SINGLE_SOURCE_CHAPTER_CONTENT_MD[ch.id] || ch.content_md
+        insertV16.run(ch.id, ch.course_id, ch.sort_order, ch.title, ch.summary, md, tsOld, tsV16)
+      }
+
+      const first = upgradeLegacyDefaultChapters(v16Db)
+      assert.equal(first.upgradedCount, 1, '存量 v16 未手改第 1 章应精确触发 1 条升级')
+      assert.deepEqual(first.upgradedIds, ['ch-01-visual-consistency'])
+
+      const row = v16Db.prepare('SELECT content_md FROM academy_chapters WHERE id = ?').get('ch-01-visual-consistency')
+      for (const token of [
+        '### 场景标注精修',
+        '/academy-media/ch1-2-scene-refine-ui.png',
+        '### 道具标注精修',
+        '/academy-media/ch1-3-prop-refine-ui.png',
+      ]) {
+        assert.ok(row.content_md.includes(token), `v16 升级后第 1 章应包含 ${token}`)
+      }
+      assert.equal(extractRichMediaFromMarkdown(row.content_md).audios.length, 0, '第 1 章必须严守 0 音频')
+
+      // 二次调用严格幂等（0 更新）
+      const second = upgradeLegacyDefaultChapters(v16Db)
+      assert.equal(second.upgradedCount, 0)
+      assert.equal(second.insertedCount, 0)
+
+      // 管理员手改保护：回退到 v16 并追加手改内容后绝不被覆盖
+      const customMd = `${LEGACY_V16_SINGLE_SOURCE_CHAPTER_CONTENT_MD['ch-01-visual-consistency']}\n\n## 管理员定制补充 (v16)\n- 严禁覆盖`
+      v16Db
+        .prepare('UPDATE academy_chapters SET content_md = ?, updated_at = ? WHERE id = ?')
+        .run(customMd, tsAdmin, 'ch-01-visual-consistency')
+      const protectedRes = upgradeLegacyDefaultChapters(v16Db)
+      assert.equal(protectedRes.upgradedCount, 0, '管理员手改后的 v16 第 1 章绝不可被覆盖')
+      assert.equal(
+        v16Db.prepare('SELECT content_md FROM academy_chapters WHERE id = ?').get('ch-01-visual-consistency').content_md,
+        customMd,
+      )
+    })
+
     // 11. 静态资源服务验证：/academy-media/* 正确返回 PNG/MP4/MP3、缓存头与 HTTP 206 Range 拖动播放
     await test('static-serve 正确托管 /academy-media/*（PNG/MP4/MP3、Cache-Control、Range 206 与 404 防回退）', async () => {
       const emptyDist = path.join(tmpDir, 'empty-dist')
@@ -3774,7 +3859,9 @@ async function main() {
           'ch1-1-makeup-ui.png',
           'ch1-1-makeup-before-after.png',
           'ch1-2-scene-panorama.png',
+          'ch1-2-scene-refine-ui.png',
           'ch1-3-prop-turnaround.png',
+          'ch1-3-prop-refine-ui.png',
           'ch1-5-art-style.png',
           'ch1-6-lighting-tone.png',
           'ch1-7-costume-state.png',
