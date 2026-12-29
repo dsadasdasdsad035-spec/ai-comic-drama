@@ -240,6 +240,9 @@ export async function generateShotWhiteboxPrevis(opts: {
   aspect?: string
   shot?: Record<string, unknown>
   previsJson?: Partial<PrevisJson>
+  modelKey?: string
+  skillId?: string
+  customPrompt?: string
 }): Promise<ShotWhiteboxPrevis & { elapsedMs?: number; llmNote?: string }> {
   const url = `/api/projects/${encodeURIComponent(opts.projectName)}/shots/${encodeURIComponent(opts.shotId)}/whitebox-previs`
   const res = await fetch(url, {
@@ -250,6 +253,9 @@ export async function generateShotWhiteboxPrevis(opts: {
       aspect: opts.aspect || '16:9',
       ...(opts.shot ? { shot: opts.shot } : {}),
       ...(opts.previsJson ? { previsJson: opts.previsJson } : {}),
+      ...(opts.modelKey ? { modelKey: opts.modelKey } : {}),
+      ...(opts.skillId !== undefined ? { skillId: opts.skillId } : {}),
+      ...(opts.customPrompt !== undefined ? { customPrompt: opts.customPrompt } : {}),
     }),
   })
   const j = await res.json().catch(() => ({ ok: false, message: `HTTP ${res.status}` }))

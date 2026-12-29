@@ -3,18 +3,25 @@ import { listSkillTexts } from './skills/api'
 import type { SkillTextRecord } from './skills/types'
 import './skillSelect.css'
 
-export type SkillAssetKind = 'character' | 'scene' | 'prop'
+export type SkillAssetKind = 'character' | 'scene' | 'prop' | 'whitebox'
 
 export const RECOMMENDED_SKILL_IDS: Record<SkillAssetKind, readonly string[]> = {
   character: ['character-refs', 'hell-grind-ai-cinema-suite', 'short-drama-assets'],
   scene: ['novel-art', 'short-drama-assets', 'hell-grind-ai-cinema-suite'],
   prop: ['novel-art', 'short-drama-assets', 'hell-grind-ai-cinema-suite'],
+  whitebox: [
+    'whitebox-to-video-pipeline',
+    'scenario-blender-previs-storyboard',
+    'scenario-blender-blockout',
+    'shot-by-shot-visualization',
+  ],
 }
 
 export const SKILL_STORAGE_KEYS: Record<SkillAssetKind, string> = {
   character: 'storyboard-skill-select-character',
   scene: 'storyboard-skill-select-scene',
   prop: 'storyboard-skill-select-prop',
+  whitebox: 'storyboard-skill-select-whitebox',
 }
 
 export type SkillOptionItem = {

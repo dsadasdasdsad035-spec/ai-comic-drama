@@ -12,6 +12,7 @@ export type CompleteTextFn = (opts: {
   json?: boolean
   maxTokens?: number
   temperature?: number
+  modelKey?: string
 }) => Promise<string>
 
 export declare function handleGenerateShotWhiteboxPrevis(opts: {
