@@ -103,6 +103,10 @@ mac:
       to: app/blender-bridge
       filter:
         - '**/*'
+    - from: desktop/bin/depth-runtime
+      to: depth-runtime
+      filter:
+        - '**/*'
   # Hardened Runtime 是公证的前提；entitlements 见 desktop/build/entitlements.mac.plist
   hardenedRuntime: true
   gatekeeperAssess: false
@@ -131,6 +135,10 @@ win:
       to: bin/ffmpeg.exe
     - from: desktop/bin/ffprobe.exe
       to: bin/ffprobe.exe
+    - from: desktop/bin/depth-runtime
+      to: depth-runtime
+      filter:
+        - '**/*'
 
 nsis:
   oneClick: false

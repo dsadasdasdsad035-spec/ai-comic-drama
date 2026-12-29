@@ -23,6 +23,17 @@ import {
   saveProjectMedia,
   saveProjectMediaStream,
 } from './media.mjs'
+import {
+  BUILTIN_DEPTH_GRADIO_URL,
+  DEPTH_MODEL_SPECS,
+  getDepthModelsStatus,
+  inferVideoDepthLocal,
+  normalizeDepthModelId,
+  resolveBundledDepthRuntime,
+  startDepthModelDownload,
+} from './depth-local-onnx.mjs'
+
+export { getDepthModelsStatus, startDepthModelDownload }
 
 export const DEFAULT_DEPTH_GRADIO_URL = 'https://depth-anything-video-depth-anything.hf.space'
 export const LOCAL_DEPTH_GRADIO_URL = 'http://127.0.0.1:7869'
@@ -106,6 +117,7 @@ function createGradioFetch(overrideProxy = '') {
 export function resolveGradioUrl(overrideUrl = '') {
   const raw = String(overrideUrl || process.env.DEPTH_GRADIO_URL || DEFAULT_DEPTH_GRADIO_URL).trim()
   if (!raw) return DEFAULT_DEPTH_GRADIO_URL
+  if (raw === BUILTIN_DEPTH_GRADIO_URL) return BUILTIN_DEPTH_GRADIO_URL
   let parsed
   try {
     parsed = new URL(raw)
@@ -118,14 +130,42 @@ export function resolveGradioUrl(overrideUrl = '') {
   return parsed.toString().replace(/\/+$/, '')
 }
 
+function buildBuiltinProbe(runtime) {
+  const activeSpec = DEPTH_MODEL_SPECS[runtime.modelId || 'small'] || DEPTH_MODEL_SPECS.small
+  return {
+    ok: runtime.ready,
+    reachable: runtime.ready,
+    status: runtime.ready ? 200 : 503,
+    latencyMs: 0,
+    endpointFound: runtime.ready,
+    parameters: [],
+    returns: [],
+    model: activeSpec.label,
+    runtimeDir: runtime.runtimeDir,
+    error: runtime.ready ? null : runtime.reason,
+  }
+}
+
 /**
- * 解析最终生效的 Gradio 地址：
- * 1) 显式传入 overrideUrl；
+ * 解析最终生效的深度推理服务地址：
+ * 1) 显式传入 overrideUrl（支持 builtin://local 强制走内置离线推理）；
  * 2) 环境变量 DEPTH_GRADIO_URL；
- * 3) 自动探测本机 http://127.0.0.1:7869/gradio_api/info（短超时 1.2s）：在线则优先走本机，离线回退官方 HF Space。
+ * 3) 优先检测随包内置 ONNX 深度推理运行时（零配置开箱即用离线推理）；
+ * 4) 自动探测本机 http://127.0.0.1:7869/gradio_api/info（兼容原有本地 Python/PyTorch 环境）；
+ * 5) 回退官方 HF Space。
  */
 export async function resolveEffectiveGradioUrl(options = {}) {
+  const appRoot = options?.appRoot || process.cwd()
   const explicitOverride = String(options?.gradioUrl || '').trim()
+  if (explicitOverride === BUILTIN_DEPTH_GRADIO_URL) {
+    const runtime = resolveBundledDepthRuntime(appRoot)
+    return {
+      gradioUrl: BUILTIN_DEPTH_GRADIO_URL,
+      source: 'builtin',
+      localOnline: runtime.ready,
+      localProbe: buildBuiltinProbe(runtime),
+    }
+  }
   if (explicitOverride) {
     return {
       gradioUrl: resolveGradioUrl(explicitOverride),
@@ -142,6 +182,19 @@ export async function resolveEffectiveGradioUrl(options = {}) {
       source: 'env',
       localOnline: false,
       localProbe: null,
+    }
+  }
+
+  // 优先检测随包内置离线深度捕捉运行时
+  if (!options?.skipBuiltin) {
+    const runtime = resolveBundledDepthRuntime(appRoot)
+    if (runtime.ready) {
+      return {
+        gradioUrl: BUILTIN_DEPTH_GRADIO_URL,
+        source: 'builtin',
+        localOnline: true,
+        localProbe: buildBuiltinProbe(runtime),
+      }
     }
   }
 
@@ -265,6 +318,7 @@ export function normalizeDepthParams(raw = {}) {
     target_fps: parseNumberRange(rawTargetFps, 'target_fps', DEPTH_PARAM_LIMITS.target_fps),
     max_res: parseNumberRange(rawMaxRes, 'max_res', DEPTH_PARAM_LIMITS.max_res),
     grayscale: parseBooleanInput(rawGrayscale, DEPTH_PARAM_LIMITS.grayscale.default),
+    model: normalizeDepthModelId(merged.model),
   }
 }
 
@@ -1284,6 +1338,59 @@ async function runDepthCaptureJob(appRoot, jobId, sourceInfo, { gradioUrl, hfTok
   }
 
   try {
+    // 内置离线 ONNX 深度推理分支（零配置开箱即用，无需网络与外部 Python）
+    if (gradioUrl === BUILTIN_DEPTH_GRADIO_URL) {
+      if (!isStillAlive()) return
+      updateJob(appRoot, jobId, { status: 'processing', progress: 15 })
+
+      const targetFile = `depth-out-${jobId}.mp4`
+      let outFilePath = ''
+      let outUrl = ''
+      if (projectId) {
+        outFilePath = resolveProjectMediaPath(appRoot, projectId, targetFile)
+        outUrl = projectMediaUrl(projectId, targetFile)
+      } else {
+        const dir = ensureMediaDir(appRoot, 'generated', 'depth')
+        outFilePath = path.join(dir, targetFile)
+        outUrl = `/generated/depth/${encodeURIComponent(targetFile)}`
+      }
+
+      await inferVideoDepthLocal({
+        appRoot,
+        inputPath: sourceInfo.filePath,
+        outputPath: outFilePath,
+        model: params.model,
+        maxLen: params.max_len,
+        targetFps: params.target_fps,
+        maxRes: params.max_res,
+        grayscale: params.grayscale,
+        signal,
+        onProgress: (doneFrames, totalFrames) => {
+          if (!isStillAlive()) return
+          const ratio = totalFrames > 0 ? Math.min(1, doneFrames / totalFrames) : 0
+          const pct = Math.min(95, Math.max(20, Math.round(20 + ratio * 75)))
+          updateJob(appRoot, jobId, { status: 'processing', progress: pct })
+        },
+      })
+
+      if (!isStillAlive()) return
+      const finishedAt = new Date().toISOString()
+      const { jobs } = loadJobsStore(appRoot)
+      const cur = jobs.find((j) => j.id === jobId)
+      const prevOwned = Array.isArray(cur?._ownedFiles) ? cur._ownedFiles : []
+      updateJob(appRoot, jobId, {
+        status: 'done',
+        progress: 100,
+        depthVideoUrl: outUrl,
+        grayVideoUrl: params.grayscale ? outUrl : null,
+        durationMs: Math.max(0, Date.now() - startedAtMs),
+        error: null,
+        finishedAt,
+        _ownedFiles: [...new Set([...prevOwned, outFilePath])],
+      })
+      return
+    }
+
     // a) uploading
     if (!isStillAlive()) return
     updateJob(appRoot, jobId, { status: 'uploading', progress: 15 })
@@ -1407,6 +1514,7 @@ export async function getDepthCaptureConfig(options = {}) {
   const shouldProbe = Boolean(options?.probe)
   const fetchFn = options?.fetchImpl || createGradioFetch(options?.proxy || '')
   const resolved = await resolveEffectiveGradioUrl({
+    appRoot: options?.appRoot || process.cwd(),
     gradioUrl: options?.gradioUrl || '',
     localGradioUrl: options?.localGradioUrl || '',
     localProbeTimeoutMs: options?.localProbeTimeoutMs,
@@ -1414,6 +1522,8 @@ export async function getDepthCaptureConfig(options = {}) {
   })
   const gradioUrl = resolved.gradioUrl
 
+  const appRoot = options?.appRoot || process.cwd()
+  const modelsStatus = getDepthModelsStatus(appRoot)
   const config = {
     gradioUrl,
     defaultGradioUrl: DEFAULT_DEPTH_GRADIO_URL,
@@ -1422,11 +1532,13 @@ export async function getDepthCaptureConfig(options = {}) {
     localOnline: resolved.localOnline,
     endpoint: DEPTH_GRADIO_ENDPOINT,
     hasHfToken: Boolean(hfToken),
+    models: modelsStatus.models,
     defaults: {
       max_len: DEPTH_PARAM_LIMITS.max_len.default,
       target_fps: DEPTH_PARAM_LIMITS.target_fps.default,
       max_res: DEPTH_PARAM_LIMITS.max_res.default,
       grayscale: DEPTH_PARAM_LIMITS.grayscale.default,
+      model: 'small',
     },
     limits: {
       max_len: { min: DEPTH_PARAM_LIMITS.max_len.min, max: DEPTH_PARAM_LIMITS.max_len.max },
@@ -1438,7 +1550,7 @@ export async function getDepthCaptureConfig(options = {}) {
 
   if (!shouldProbe) return config
 
-  if (resolved.source === 'local' && resolved.localProbe) {
+  if ((resolved.source === 'local' || resolved.source === 'builtin') && resolved.localProbe) {
     return {
       ...config,
       probe: resolved.localProbe,
@@ -1547,6 +1659,7 @@ export async function createDepthCaptureJob(appRoot, input = {}, options = {}) {
   const params = normalizeDepthParams(input)
   const fetchFn = options?.fetchImpl || createGradioFetch(options?.proxy || '')
   const resolved = await resolveEffectiveGradioUrl({
+    appRoot,
     gradioUrl: input?.gradioUrl || options?.gradioUrl || '',
     localGradioUrl: options?.localGradioUrl || '',
     localProbeTimeoutMs: options?.localProbeTimeoutMs,

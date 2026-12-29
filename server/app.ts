@@ -365,7 +365,7 @@ import {
 // @ts-ignore 宿主导块 .mjs
 import { compileScultaModel, extractScultaCodeBlock, getScultaSpecText, getScultaStatus } from './sculta.mjs'
 // @ts-ignore 宿主导块 .mjs
-import { createDepthCaptureJob, deleteDepthCaptureJob, getDepthCaptureConfig, getDepthCaptureJob, listDepthCaptureJobs, parseMultipartFormData } from './depth-capture.mjs'
+import { createDepthCaptureJob, deleteDepthCaptureJob, getDepthCaptureConfig, getDepthCaptureJob, getDepthModelsStatus, listDepthCaptureJobs, parseMultipartFormData, startDepthModelDownload } from './depth-capture.mjs'
 // @ts-ignore 宿主导块 .mjs
 import { ingestShot3dReference } from './shot3d-ingest.mjs'
 import {
@@ -9570,8 +9570,31 @@ export function createAppHandler({ root }: { root: string }) {
               const probeRaw = sp.get('probe')
               const probe = probeRaw === '1' || probeRaw === 'true'
               const gradioUrl = sp.get('gradioUrl') || ''
-              const config = await getDepthCaptureConfig({ probe, gradioUrl })
+              const config = await getDepthCaptureConfig({ probe, gradioUrl, appRoot: root })
               res.end(JSON.stringify({ ok: true, ...config }))
+              return
+            }
+
+            if (tail === 'models') {
+              if (req.method !== 'GET') {
+                res.statusCode = 405
+                res.end(JSON.stringify({ ok: false, message: '只支持 GET' }))
+                return
+              }
+              res.end(JSON.stringify({ ok: true, ...getDepthModelsStatus(root) }))
+              return
+            }
+
+            if (tail === 'models/download') {
+              if (req.method !== 'POST') {
+                res.statusCode = 405
+                res.end(JSON.stringify({ ok: false, message: '只支持 POST' }))
+                return
+              }
+              const body = (await readJson(req, 64 * 1024)) || {}
+              const model = startDepthModelDownload(root, body.model || 'large')
+              res.statusCode = 202
+              res.end(JSON.stringify({ ok: true, model, ...getDepthModelsStatus(root) }))
               return
             }
 

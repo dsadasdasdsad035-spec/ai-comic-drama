@@ -32,6 +32,16 @@ const NODE_SHASUMS_URL = `https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.tx
 
 const FFMPEG_URL = 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip'
 
+const DEPTH_MODEL_REPO = 'onnx-community/depth-anything-v2-small'
+const DEPTH_MODEL_FILENAME = 'depth-anything-v2-small.onnx'
+const DEPTH_ORT_VERSION = '1.21.0'
+const DEPTH_MODEL_MIN_BYTES = 90_000_000
+
+function resolveDepthModelUrl() {
+  const endpoint = String(process.env.HF_ENDPOINT || 'https://huggingface.co').trim().replace(/\/+$/, '')
+  return `${endpoint}/${DEPTH_MODEL_REPO}/resolve/main/onnx/model.onnx`
+}
+
 function log(msg) {
   console.log(`[runtime-win] ${msg}`)
 }
@@ -183,6 +193,102 @@ async function installFfmpeg({ force }) {
   log(`ffmpeg.exe / ffprobe.exe 就绪：${BIN}`)
 }
 
+function pruneOnnxRuntimeBins(runtimeDir, keepPlatform, keepArch) {
+  const napiRoot = path.join(runtimeDir, 'node_modules', 'onnxruntime-node', 'bin', 'napi-v3')
+  if (!fs.existsSync(napiRoot)) return
+  for (const plat of fs.readdirSync(napiRoot)) {
+    const platDir = path.join(napiRoot, plat)
+    if (!fs.statSync(platDir).isDirectory()) continue
+    if (plat !== keepPlatform) {
+      fs.rmSync(platDir, { recursive: true, force: true })
+      continue
+    }
+    for (const arch of fs.readdirSync(platDir)) {
+      if (arch !== keepArch) {
+        fs.rmSync(path.join(platDir, arch), { recursive: true, force: true })
+      }
+    }
+  }
+}
+
+async function installDepthRuntime({ force }) {
+  const runtimeDir = path.join(BIN, 'depth-runtime')
+  const ortPkg = path.join(runtimeDir, 'node_modules', 'onnxruntime-node', 'package.json')
+  const modelDir = path.join(runtimeDir, 'models')
+  const modelPath = path.join(modelDir, DEPTH_MODEL_FILENAME)
+
+  if (force) {
+    fs.rmSync(path.join(runtimeDir, 'node_modules'), { recursive: true, force: true })
+  }
+
+  ensureDir(runtimeDir)
+  ensureDir(modelDir)
+
+  if (!fs.existsSync(ortPkg)) {
+    const pkgJson = path.join(runtimeDir, 'package.json')
+    fs.writeFileSync(
+      pkgJson,
+      JSON.stringify(
+        {
+          name: 'sb-depth-runtime',
+          private: true,
+          dependencies: { 'onnxruntime-node': DEPTH_ORT_VERSION },
+        },
+        null,
+        2,
+      ) + '\n',
+    )
+    log(`安装 onnxruntime-node@${DEPTH_ORT_VERSION}（win32-x64）...`)
+    const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm'
+    execFileSync(npmCmd, ['install', '--omit=dev', '--no-audit', '--no-fund'], {
+      cwd: runtimeDir,
+      stdio: 'inherit',
+      env: { ...process.env, npm_config_arch: 'x64', npm_config_platform: 'win32' },
+    })
+  } else {
+    log('onnxruntime-node 已存在，跳过安装')
+  }
+
+  pruneOnnxRuntimeBins(runtimeDir, 'win32', 'x64')
+
+  const cachedModel = path.join(CACHE, DEPTH_MODEL_FILENAME)
+  if (!force && fs.existsSync(modelPath) && fs.statSync(modelPath).size >= DEPTH_MODEL_MIN_BYTES) {
+    log(`深度模型已存在（${(fs.statSync(modelPath).size / 1024 / 1024).toFixed(1)} MB），跳过`)
+  } else {
+    if (!fs.existsSync(cachedModel) || fs.statSync(cachedModel).size < DEPTH_MODEL_MIN_BYTES) {
+      const part = `${cachedModel}.part`
+      await download(resolveDepthModelUrl(), part)
+      fs.renameSync(part, cachedModel)
+    } else {
+      log(`使用缓存模型 ${cachedModel}`)
+    }
+    fs.copyFileSync(cachedModel, modelPath)
+  }
+
+  const modelBytes = fs.statSync(modelPath).size
+  if (modelBytes < DEPTH_MODEL_MIN_BYTES) {
+    throw new Error(`深度模型文件不完整（${modelBytes} 字节）：${modelPath}`)
+  }
+
+  fs.writeFileSync(
+    path.join(runtimeDir, 'manifest.json'),
+    JSON.stringify(
+      {
+        generatedAt: new Date().toISOString(),
+        platform: 'win32',
+        arch: 'x64',
+        onnxruntimeNode: DEPTH_ORT_VERSION,
+        modelRepo: DEPTH_MODEL_REPO,
+        modelFile: DEPTH_MODEL_FILENAME,
+        modelBytes,
+      },
+      null,
+      2,
+    ) + '\n',
+  )
+  log(`深度捕捉运行时就绪：${runtimeDir}（模型 ${(modelBytes / 1024 / 1024).toFixed(1)} MB）`)
+}
+
 function rebuildNativeIfNeeded() {
   const betterSqliteDir = path.join(ROOT, 'node_modules', 'better-sqlite3')
   if (!fs.existsSync(betterSqliteDir)) {
@@ -206,6 +312,7 @@ function writeManifest() {
         node: NODE_VERSION,
         ffmpeg: fs.existsSync(path.join(BIN, 'ffmpeg.exe')),
         ffprobe: fs.existsSync(path.join(BIN, 'ffprobe.exe')),
+        depthRuntime: fs.existsSync(path.join(BIN, 'depth-runtime', 'models', DEPTH_MODEL_FILENAME)),
       },
       null,
       2,
@@ -233,6 +340,7 @@ try {
   cleanNonWindowsBinaries()
   if (wants('node')) await installNode({ force })
   if (wants('ffmpeg')) await installFfmpeg({ force })
+  if (wants('depth')) await installDepthRuntime({ force })
   rebuildNativeIfNeeded()
   writeManifest()
   log('全部完成')

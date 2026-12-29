@@ -276,6 +276,128 @@ async function installBlender({ force, targetArch, RUNTIMES }) {
   log(`blender 就绪：${binPath}`)
 }
 
+const DEPTH_MODEL_REPO = 'onnx-community/depth-anything-v2-small'
+const DEPTH_MODEL_FILENAME = 'depth-anything-v2-small.onnx'
+const DEPTH_ORT_VERSION = '1.21.0'
+const DEPTH_MODEL_MIN_BYTES = 90_000_000
+
+function resolveDepthModelUrl() {
+  const endpoint = String(process.env.HF_ENDPOINT || 'https://huggingface.co').trim().replace(/\/+$/, '')
+  return `${endpoint}/${DEPTH_MODEL_REPO}/resolve/main/onnx/model.onnx`
+}
+
+async function downloadWithProxy(url, dest) {
+  ensureDir(path.dirname(dest))
+  const part = `${dest}.part`
+  log(`下载 ${url}`)
+  const proxy = String(process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy || '').trim()
+  const curlArgs = ['-fL', '--http1.1', '-C', '-', '--retry', '5', '--retry-delay', '3']
+  if (proxy) curlArgs.push('-x', proxy)
+  curlArgs.push('-o', part, url)
+  run('curl', curlArgs, { stdio: 'inherit' })
+  const size = fs.statSync(part).size
+  if (size < 1024) {
+    fs.rmSync(part, { force: true })
+    throw new Error(`下载内容过小（${size} 字节）：${url}`)
+  }
+  fs.renameSync(part, dest)
+  return dest
+}
+
+function pruneOnnxRuntimeBins(runtimeDir, keepPlatform, keepArch) {
+  const napiRoot = path.join(runtimeDir, 'node_modules', 'onnxruntime-node', 'bin', 'napi-v3')
+  if (!fs.existsSync(napiRoot)) return
+  for (const plat of fs.readdirSync(napiRoot)) {
+    const platDir = path.join(napiRoot, plat)
+    if (!fs.statSync(platDir).isDirectory()) continue
+    if (plat !== keepPlatform) {
+      fs.rmSync(platDir, { recursive: true, force: true })
+      continue
+    }
+    for (const arch of fs.readdirSync(platDir)) {
+      if (arch !== keepArch) {
+        fs.rmSync(path.join(platDir, arch), { recursive: true, force: true })
+      }
+    }
+  }
+}
+
+async function installDepthRuntime({ force, targetArch }) {
+  const runtimeDir = path.join(BIN, 'depth-runtime')
+  const ortPkg = path.join(runtimeDir, 'node_modules', 'onnxruntime-node', 'package.json')
+  const modelDir = path.join(runtimeDir, 'models')
+  const modelPath = path.join(modelDir, DEPTH_MODEL_FILENAME)
+
+  if (force) {
+    fs.rmSync(path.join(runtimeDir, 'node_modules'), { recursive: true, force: true })
+  }
+
+  ensureDir(runtimeDir)
+  ensureDir(modelDir)
+
+  if (!fs.existsSync(ortPkg)) {
+    const pkgJson = path.join(runtimeDir, 'package.json')
+    fs.writeFileSync(
+      pkgJson,
+      JSON.stringify(
+        {
+          name: 'sb-depth-runtime',
+          private: true,
+          dependencies: { 'onnxruntime-node': DEPTH_ORT_VERSION },
+        },
+        null,
+        2,
+      ) + '\n',
+    )
+    log(`安装 onnxruntime-node@${DEPTH_ORT_VERSION}（darwin-${targetArch}）...`)
+    execFileSync('npm', ['install', '--omit=dev', '--no-audit', '--no-fund', '--ignore-scripts=false'], {
+      cwd: runtimeDir,
+      stdio: 'inherit',
+      env: { ...process.env, npm_config_arch: targetArch, npm_config_platform: 'darwin' },
+    })
+  } else {
+    log('onnxruntime-node 已存在，跳过安装')
+  }
+
+  pruneOnnxRuntimeBins(runtimeDir, 'darwin', targetArch)
+  clearQuarantine(path.join(runtimeDir, 'node_modules', 'onnxruntime-node'))
+
+  const cachedModel = path.join(CACHE, DEPTH_MODEL_FILENAME)
+  if (!force && fs.existsSync(modelPath) && fs.statSync(modelPath).size >= DEPTH_MODEL_MIN_BYTES) {
+    log(`深度模型已存在（${(fs.statSync(modelPath).size / 1024 / 1024).toFixed(1)} MB），跳过`)
+  } else {
+    if (!fs.existsSync(cachedModel) || fs.statSync(cachedModel).size < DEPTH_MODEL_MIN_BYTES) {
+      await downloadWithProxy(resolveDepthModelUrl(), cachedModel)
+    } else {
+      log(`使用缓存模型 ${cachedModel}`)
+    }
+    fs.copyFileSync(cachedModel, modelPath)
+  }
+
+  const modelBytes = fs.statSync(modelPath).size
+  if (modelBytes < DEPTH_MODEL_MIN_BYTES) {
+    throw new Error(`深度模型文件不完整（${modelBytes} 字节）：${modelPath}`)
+  }
+
+  fs.writeFileSync(
+    path.join(runtimeDir, 'manifest.json'),
+    JSON.stringify(
+      {
+        generatedAt: new Date().toISOString(),
+        platform: 'darwin',
+        arch: targetArch,
+        onnxruntimeNode: DEPTH_ORT_VERSION,
+        modelRepo: DEPTH_MODEL_REPO,
+        modelFile: DEPTH_MODEL_FILENAME,
+        modelBytes,
+      },
+      null,
+      2,
+    ) + '\n',
+  )
+  log(`深度捕捉运行时就绪：${runtimeDir}（模型 ${(modelBytes / 1024 / 1024).toFixed(1)} MB）`)
+}
+
 /** 随包 DSH Blender Bridge 扩展（与 npm dsh-blender-plugin 同源） */
 function installBlenderBridgeZip() {
   const src = path.join(ROOT, 'node_modules', 'dsh-blender-plugin', 'extension', 'dsh_blender_bridge.zip')
@@ -311,6 +433,7 @@ function cleanMismatchedArch(targetArch) {
         fs.rmSync(path.join(BIN, name), { force: true })
       }
       fs.rmSync(path.join(BIN, 'blender', 'Blender.app'), { recursive: true, force: true })
+      fs.rmSync(path.join(BIN, 'depth-runtime', 'node_modules'), { recursive: true, force: true })
       return true
     }
   } catch {
@@ -332,6 +455,7 @@ function writeManifest(targetArch, RUNTIMES) {
         ffprobe: RUNTIMES.ffprobe.version,
         blender: RUNTIMES.blender.version,
         blenderBridge: fs.existsSync(path.join(BIN, 'blender-bridge', 'dsh_blender_bridge.zip')),
+        depthRuntime: fs.existsSync(path.join(BIN, 'depth-runtime', 'models', DEPTH_MODEL_FILENAME)),
       },
       null,
       2,
@@ -373,6 +497,7 @@ try {
     installBlenderBridgeZip()
   }
   if (wants('bridge') && !wants('blender')) installBlenderBridgeZip()
+  if (wants('depth')) await installDepthRuntime({ force, targetArch })
   rebuildNativeIfNeeded()
   writeManifest(targetArch, RUNTIMES)
   log(`全部完成（darwin-${targetArch}）`)

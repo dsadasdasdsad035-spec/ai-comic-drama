@@ -38,7 +38,7 @@ jobs:
       - name: Install dependencies
         run: npm ci --legacy-peer-deps
 
-      - name: Prepare Windows x64 runtime binaries & native modules
+      - name: Prepare Windows x64 runtime binaries & depth ONNX model
         run: node desktop/scripts/fetch-runtime-win.mjs
 
       - name: Build frontend and server bundles
@@ -97,7 +97,7 @@ jobs:
       - name: Install dependencies
         run: npm ci --legacy-peer-deps
 
-      - name: Prepare macOS arm64 runtime binaries & native modules
+      - name: Prepare macOS arm64 runtime binaries & depth ONNX model
         run: node desktop/scripts/fetch-runtime.mjs --arch arm64
 
       - name: Build frontend and server bundles
@@ -149,7 +149,7 @@ jobs:
       - name: Install dependencies
         run: npm ci --legacy-peer-deps
 
-      - name: Prepare macOS x64 runtime binaries & native modules
+      - name: Prepare macOS x64 runtime binaries & depth ONNX model
         run: node desktop/scripts/fetch-runtime.mjs --arch x64
 
       - name: Build frontend and server bundles

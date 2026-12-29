@@ -233,11 +233,24 @@ export function bundledRuntimeEnv(root) {
   const ffmpeg = pick(path.join(dir, `ffmpeg${ext}`))
   const ffprobe = pick(path.join(dir, `ffprobe${ext}`))
   const blender = blenderCandidates.map(pick).find(Boolean) || ''
+  const depthRuntimeCandidates = [
+    path.join(dir, 'depth-runtime'),
+    path.join(dir, '..', 'depth-runtime'),
+  ]
+  const depthRuntimeDir =
+    depthRuntimeCandidates.find((p) => {
+      try {
+        return fs.existsSync(p) && fs.statSync(p).isDirectory()
+      } catch {
+        return false
+      }
+    }) || ''
   if (ffmpeg) env.FFMPEG_PATH = ffmpeg
   if (ffprobe) env.FFPROBE_PATH = ffprobe
   if (blender) {
     env.BLENDER_BIN = blender
     env.DSH_BLENDER_EXE = blender
   }
+  if (depthRuntimeDir) env.DEPTH_RUNTIME_DIR = depthRuntimeDir
   return env
 }

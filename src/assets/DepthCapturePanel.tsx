@@ -37,6 +37,20 @@ type Props = {
 }
 
 type JobStatus = 'queued' | 'uploading' | 'processing' | 'downloading' | 'done' | 'failed'
+type DepthModelId = 'small' | 'large'
+
+type DepthModelStatus = {
+  id: DepthModelId
+  label: string
+  ready: boolean
+  sizeBytes: number
+  source: 'bundled' | 'downloaded' | null
+  downloading: boolean
+  progress: number
+  downloadedBytes: number
+  totalBytes: number
+  error: string | null
+}
 
 type DepthCaptureConfig = {
   defaultGradioUrl: string
@@ -45,6 +59,7 @@ type DepthCaptureConfig = {
   status: string
   message: string
   latencyMs?: number
+  models?: Record<DepthModelId, DepthModelStatus>
 }
 
 type DepthCaptureJob = {
@@ -158,6 +173,11 @@ function normalizeConfig(raw: Record<string, unknown>): DepthCaptureConfig {
         ? raw.latencyMs
         : undefined
 
+  const rawModels =
+    raw.models && typeof raw.models === 'object'
+      ? (raw.models as Record<DepthModelId, DepthModelStatus>)
+      : undefined
+
   return {
     defaultGradioUrl,
     gradioUrl,
@@ -165,6 +185,7 @@ function normalizeConfig(raw: Record<string, unknown>): DepthCaptureConfig {
     status: statusStr || (reachable ? 'connected' : 'unreachable'),
     message,
     latencyMs,
+    models: rawModels,
   }
 }
 
@@ -369,6 +390,8 @@ export default function DepthCapturePanel({
   const [maxLen, setMaxLen] = useState(0)
   const [targetFps, setTargetFps] = useState(-1)
   const [grayscale, setGrayscale] = useState(false)
+  const [depthModel, setDepthModel] = useState<DepthModelId>('small')
+  const [modelsState, setModelsState] = useState<Record<DepthModelId, DepthModelStatus> | null>(null)
   const [jobTitle, setJobTitle] = useState('')
 
   // ---- 输入区 ----
@@ -442,6 +465,7 @@ export default function DepthCapturePanel({
         const data = await readJson(res)
         const normalized = normalizeConfig(data)
         setConfig(normalized)
+        if (normalized.models) setModelsState(normalized.models)
         if (!customUrl && !gradioUrlInput) {
           setGradioUrlInput(normalized.gradioUrl)
         }
@@ -504,6 +528,54 @@ export default function DepthCapturePanel({
 
   const selectedIsActive = Boolean(selectedJob && isActiveStatus(selectedJob.status))
   const anyJobActive = useMemo(() => jobs.some((j) => isActiveStatus(j.status)), [jobs])
+
+  const anyModelDownloading = Boolean(
+    modelsState?.small?.downloading || modelsState?.large?.downloading,
+  )
+
+  useEffect(() => {
+    if (!anyModelDownloading) return
+    let alive = true
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await apiFetch('/api/depth-capture/models')
+        const data = await readJson(res)
+        if (!alive) return
+        if (data.models && typeof data.models === 'object') {
+          const next = data.models as Record<DepthModelId, DepthModelStatus>
+          setModelsState(next)
+          if (!next.large?.downloading && next.large?.ready) {
+            toast('Depth Anything V2 Large 模型下载完成，可直接切换使用')
+          } else if (!next.large?.downloading && next.large?.error) {
+            toast(`Large 模型下载失败：${next.large.error}`)
+          }
+        }
+      } catch {
+        /* ignore transient poll error */
+      }
+    }, 1500)
+    return () => {
+      alive = false
+      window.clearInterval(timer)
+    }
+  }, [anyModelDownloading, toast])
+
+  const handleDownloadModel = async (modelId: DepthModelId) => {
+    try {
+      const res = await apiFetch('/api/depth-capture/models/download', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: modelId }),
+      })
+      const data = await readJson(res)
+      if (data.models && typeof data.models === 'object') {
+        setModelsState(data.models as Record<DepthModelId, DepthModelStatus>)
+      }
+      toast('已开始后台下载 Depth Anything V2 Large 模型…')
+    } catch (e) {
+      toast((e as Error).message || '触发模型下载失败')
+    }
+  }
 
   useEffect(() => {
     if (!anyJobActive) return
@@ -625,6 +697,7 @@ export default function DepthCapturePanel({
         fd.append('maxLen', String(safeMaxLen))
         fd.append('targetFps', String(safeTargetFps))
         fd.append('grayscale', String(grayscale))
+        fd.append('model', depthModel)
         if (projectName) {
           fd.append('projectId', projectName)
           fd.append('project', projectName)
@@ -647,6 +720,7 @@ export default function DepthCapturePanel({
             maxLen: safeMaxLen,
             targetFps: safeTargetFps,
             grayscale,
+            model: depthModel,
           }),
         })
       } else {
@@ -787,9 +861,11 @@ export default function DepthCapturePanel({
             {configLoading
               ? '检测中…'
               : config?.reachable
-                ? config.latencyMs != null
-                  ? `已连通 ${config.latencyMs}ms`
-                  : '已连通'
+                ? config.gradioUrl === 'builtin://local'
+                  ? '内置离线就绪'
+                  : config.latencyMs != null
+                    ? `已连通 ${config.latencyMs}ms`
+                    : '已连通'
                 : '未连通'}
           </span>
           <button
@@ -890,6 +966,46 @@ export default function DepthCapturePanel({
                 </button>
               ))}
             </div>
+          </div>
+
+          <div className="dc-field">
+            <span className="dc-field-label">深度模型</span>
+            <div className="dc-seg">
+              <button
+                type="button"
+                className={`dc-seg-btn ${depthModel === 'small' ? 'is-active' : ''}`}
+                onClick={() => setDepthModel('small')}
+              >
+                V2 Small（内置极速）
+              </button>
+              <button
+                type="button"
+                className={`dc-seg-btn ${depthModel === 'large' ? 'is-active' : ''}`}
+                onClick={() => setDepthModel('large')}
+              >
+                V2 Large（高精度）
+              </button>
+            </div>
+            {depthModel === 'large' && modelsState && !modelsState.large?.ready ? (
+              <div className="dc-input-row" style={{ marginTop: 6 }}>
+                <button
+                  type="button"
+                  className="dc-btn dc-btn-sm dc-btn-accent"
+                  disabled={Boolean(modelsState.large?.downloading)}
+                  onClick={() => void handleDownloadModel('large')}
+                >
+                  <Download size={12} />
+                  <span>
+                    {modelsState.large?.downloading
+                      ? `下载中 ${modelsState.large.progress}%`
+                      : '一键下载 Large (~1.3 GB)'}
+                  </span>
+                </button>
+                {modelsState.large?.error ? (
+                  <span className="dc-status-text">{modelsState.large.error}</span>
+                ) : null}
+              </div>
+            ) : null}
           </div>
 
           <div className="dc-field">
