@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { MoreHorizontal } from 'lucide-react'
 
 type Props = {
@@ -84,11 +85,62 @@ export default function BoardMenu({
 }: Props) {
   const [open, setOpen] = useState(false)
   const boxRef = useRef<HTMLDivElement | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const panelRef = useRef<HTMLDivElement | null>(null)
+  const [panelPos, setPanelPos] = useState<{
+    top: number
+    left: number
+    maxHeight: number
+  } | null>(null)
+
+  const updatePanelPos = useCallback(() => {
+    const trigger = triggerRef.current
+    if (!trigger) return
+    const rect = trigger.getBoundingClientRect()
+    const viewportW = window.innerWidth
+    const viewportH = window.innerHeight
+    const pad = 8
+    const gap = 6
+    const panelW = Math.min(panelRef.current?.offsetWidth || 246, viewportW - pad * 2)
+
+    // 默认右对齐触发按钮，并钳制在视口左右安全边界内
+    const left = Math.max(pad, Math.min(rect.right - panelW, viewportW - panelW - pad))
+
+    const spaceBelow = viewportH - rect.bottom - gap - pad
+    const spaceAbove = rect.top - gap - pad
+    const openUp = spaceBelow < 220 && spaceAbove > spaceBelow
+    const maxHeight = Math.max(160, Math.floor(openUp ? spaceAbove : spaceBelow))
+    const panelH = Math.min(panelRef.current?.scrollHeight || maxHeight, maxHeight)
+    const top = openUp
+      ? Math.max(pad, rect.top - gap - panelH)
+      : Math.min(rect.bottom + gap, viewportH - pad - 160)
+
+    setPanelPos({ top, left, maxHeight })
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setPanelPos(null)
+      return
+    }
+    updatePanelPos()
+    const raf = window.requestAnimationFrame(updatePanelPos)
+    const onViewportChange = () => updatePanelPos()
+    window.addEventListener('resize', onViewportChange)
+    window.addEventListener('scroll', onViewportChange, true)
+    return () => {
+      window.cancelAnimationFrame(raf)
+      window.removeEventListener('resize', onViewportChange)
+      window.removeEventListener('scroll', onViewportChange, true)
+    }
+  }, [open, updatePanelPos])
 
   useEffect(() => {
     if (!open) return
     const onDoc = (e: MouseEvent) => {
-      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false)
+      const target = e.target as Node
+      if (boxRef.current?.contains(target) || panelRef.current?.contains(target)) return
+      setOpen(false)
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false)
@@ -112,6 +164,7 @@ export default function BoardMenu({
   return (
     <div className="tm bm" ref={boxRef}>
       <button
+        ref={triggerRef}
         type="button"
         className={`bm-more-btn ${busy ? 'on' : ''}`}
         onClick={() => setOpen((v) => !v)}
@@ -124,8 +177,21 @@ export default function BoardMenu({
         {busy ? <span className="bm-prog">{progText}</span> : null}
       </button>
 
-      {open && (
-        <div className="tm-panel bm-panel">
+      {open &&
+        createPortal(
+          <div
+            ref={panelRef}
+            className="tm-panel bm-panel bm-panel--portal"
+            style={
+              panelPos
+                ? {
+                    top: `${panelPos.top}px`,
+                    left: `${panelPos.left}px`,
+                    maxHeight: `${panelPos.maxHeight}px`,
+                  }
+                : { visibility: 'hidden' }
+            }
+          >
           {typeof epTargetSeconds === 'number' && onChangeEpisodeTarget ? (
             <>
               <div className="bm-sec">分集设置</div>
@@ -291,8 +357,9 @@ export default function BoardMenu({
               {clear.available ? `删本集 ${clear.count} 镜` : '无镜头'}
             </span>
           </button>
-        </div>
-      )}
+        </div>,
+          document.body,
+        )}
     </div>
   )
 }

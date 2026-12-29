@@ -1,11 +1,20 @@
 /* 画布顶栏 40px 极简工具条精修（零硬编码色值，100% 沿用语义 Token） */
 
+.canvas-topbar-polish {
+  position: relative;
+  z-index: 30;
+  overflow: visible;
+}
+
 .canvas-topbar-polish .wb-bar {
+  position: relative;
+  z-index: 30;
   min-height: 40px;
   height: 40px;
   padding: 0 12px;
   gap: 10px;
   flex-wrap: nowrap;
+  overflow: visible;
   background: var(--chrome-2);
   border-bottom: 1px solid var(--line);
 }
@@ -175,4 +184,15 @@
 .bm-target-input:focus {
   border-color: var(--line-2);
   box-shadow: var(--focus-ring);
+}
+
+/* Portal 弹出层：脱离顶栏 overflow/stacking context，固定定位并防止超出视口 */
+.bm-panel.bm-panel--portal {
+  position: fixed;
+  z-index: 1000;
+  left: auto;
+  right: auto;
+  top: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
