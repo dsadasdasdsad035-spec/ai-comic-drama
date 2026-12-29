@@ -20,6 +20,7 @@ import { localFileForRef } from './server/media.mjs'
 import { resolveFfmpeg } from './server/blender.mjs'
 import {
   buildFallbackPrevisJson,
+  generatePrevisJson,
   handleBuildEpisodeWhiteboxAnimatic,
   handleGenerateShotWhiteboxPrevis,
   handleRerenderShotWhiteboxPrevis,
@@ -83,7 +84,38 @@ async function main() {
   assert.equal(clamped.fps, 30, 'fps 应夹取到上限 30')
   assert.equal(clamped.aspect, '16:9', '非法画幅应回落 16:9')
   assert.equal(clamped.scene.preset, 'rooftop', '中文场景词应归一化为 rooftop')
-  console.log('✓ Previs JSON 归一化断言通过')
+
+  // 验证 modelKey / skillId / customPrompt 透传与技能注入控制
+  let capturedCall = null
+  await generatePrevisJson({
+    appRoot,
+    shot: { no: 'S09', size: '中景', move: '推', seconds: 5, video_prompt: '旧提示词' },
+    aspect: '16:9',
+    modelKey: 'apimart:deepseek-v3',
+    skillId: 'scenario-blender-blockout',
+    customPrompt: '天台狂风暴雨，主角疾步冲刺后骤停回头',
+    completeText: async (opts) => {
+      capturedCall = opts
+      return JSON.stringify(clamped)
+    },
+  })
+  assert.equal(capturedCall?.modelKey, 'apimart:deepseek-v3', '应透传用户自选 modelKey')
+  assert.match(capturedCall?.system || '', /Skill:\s*scenario-blender-blockout/, '应注入指定 skillId 的 SKILL.md')
+  assert.match(capturedCall?.prompt || '', /天台狂风暴雨，主角疾步冲刺后骤停回头/, '应优先注入 customPrompt')
+
+  let noSkillSystem = ''
+  await generatePrevisJson({
+    appRoot,
+    shot: { no: 'S10', size: '中景', move: '推', seconds: 5, video_prompt: '走廊行走' },
+    aspect: '16:9',
+    skillId: '',
+    completeText: async (opts) => {
+      noSkillSystem = opts.system || ''
+      return JSON.stringify(clamped)
+    },
+  })
+  assert.doesNotMatch(noSkillSystem, /### Skill:/, 'skillId 为空字符串时不应注入任何技能')
+  console.log('✓ Previs JSON 归一化与 modelKey/skillId/customPrompt 透传断言通过')
 
   console.log('=== 2. 样式零硬编码色值检查 ===')
   const css = fs.readFileSync(path.join(appRoot, 'src', 'whiteboxPrevis.css'), 'utf8')

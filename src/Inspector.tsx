@@ -1559,6 +1559,7 @@ function InspectorBody({
             shotNodeId={node.id}
             data={d}
             aspect={ratio || projectAspect || '16:9'}
+            settings={settings}
             boundVideoUrl={videoRequest?.video?.url}
             onSavePrevis={(previs) => set({ whiteboxPrevis: previs })}
             onBindReferenceVideo={(videoUrl, title) => {

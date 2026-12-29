@@ -8443,8 +8443,13 @@ export function createAppHandler({ root }: { root: string }) {
               json?: boolean
               maxTokens?: number
               temperature?: number
+              modelKey?: string
             }): Promise<string> => {
-              const picked = pickModel('text')
+              const requestedKey = typeof opts.modelKey === 'string' ? opts.modelKey.trim() : ''
+              let picked = pickModel('text', requestedKey || undefined)
+              if ((!picked.entry || !picked.provider) && requestedKey) {
+                picked = pickModel('text')
+              }
               const entry = picked.entry
               const provider = picked.provider
               if (!entry || !provider) throw new Error('未配置可用文本模型')

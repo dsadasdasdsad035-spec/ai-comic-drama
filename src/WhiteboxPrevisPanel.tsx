@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, ChevronUp, Clapperboard, RefreshCw, Sparkles, Star } from 'lucide-react'
+import type { AppSettings } from './api'
+import { CapModelSelect, readStoredModelKey } from './ModelSelect'
+import SkillSelect, { readStoredSkillId, SKILL_STORAGE_KEYS } from './SkillSelect'
 import type { ShotData } from './types'
 import {
   applyPrevisControls,
@@ -18,11 +21,23 @@ import {
 } from './whiteboxPrevis'
 import './whiteboxPrevis.css'
 
+const PREVIS_TEXT_MODEL_STORAGE_KEY = 'storyboard-whitebox-previs-text-model'
+
+function buildDefaultDirectorPrompt(data: ShotData): string {
+  const parts = [
+    String(data.videoPrompt || '').trim(),
+    String(data.prompt || '').trim(),
+    String(data.motionNote || '').trim(),
+  ].filter(Boolean)
+  return parts[0] || ''
+}
+
 type Props = {
   projectName: string
   shotNodeId: string
   data: ShotData
   aspect: string
+  settings?: AppSettings | null
   boundVideoUrl?: string
   onSavePrevis: (previs: ShotWhiteboxPrevis) => void
   onBindReferenceVideo: (videoUrl: string, title: string) => void
@@ -33,12 +48,20 @@ export default function WhiteboxPrevisPanel({
   shotNodeId,
   data,
   aspect,
+  settings = null,
   boundVideoUrl,
   onSavePrevis,
   onBindReferenceVideo,
 }: Props) {
   const previs = data.whiteboxPrevis ?? null
   const shotKey = String(data.shotId || data.no || shotNodeId)
+  const [modelKey, setModelKey] = useState<string>(() =>
+    readStoredModelKey(PREVIS_TEXT_MODEL_STORAGE_KEY),
+  )
+  const [skillId, setSkillId] = useState<string>(() =>
+    readStoredSkillId(SKILL_STORAGE_KEYS.whitebox, 'scenario-blender-previs-storyboard'),
+  )
+  const [directorPrompt, setDirectorPrompt] = useState<string>(() => buildDefaultDirectorPrompt(data))
   const [controls, setControls] = useState<PrevisTweakControls>(() =>
     extractPrevisControls(previs?.previsJson),
   )
@@ -48,6 +71,11 @@ export default function WhiteboxPrevisPanel({
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
   const timerRef = useRef<number | null>(null)
+
+  // 切换分镜卡时，自动同步该分镜的画面/动作描述
+  useEffect(() => {
+    setDirectorPrompt(buildDefaultDirectorPrompt(data))
+  }, [shotNodeId])
 
   useEffect(() => {
     setControls(extractPrevisControls(previs?.previsJson))
@@ -100,10 +128,14 @@ export default function WhiteboxPrevisPanel({
     setError('')
     setNote('')
     try {
+      const trimmedPrompt = directorPrompt.trim()
       const result = await generateShotWhiteboxPrevis({
         projectName,
         shotId: shotKey,
         aspect: aspect || '16:9',
+        modelKey: modelKey || undefined,
+        skillId,
+        customPrompt: trimmedPrompt || undefined,
         shot: {
           id: shotKey,
           no: data.no,
@@ -190,6 +222,59 @@ export default function WhiteboxPrevisPanel({
         </span>
         <span className="wbp-free-badge">Blender 渲染免费 · AI 编排按文本计费</span>
       </header>
+
+      <div className="wbp-config" data-wbp-config>
+        <div className="wbp-config-row">
+          <CapModelSelect
+            cap="text"
+            label="编排模型"
+            settings={settings}
+            value={modelKey}
+            onChange={setModelKey}
+            storageKey={PREVIS_TEXT_MODEL_STORAGE_KEY}
+            className="wbp-config-select"
+            compact
+            disabled={busy}
+          />
+          <SkillSelect
+            kind="whitebox"
+            label="编排技能"
+            value={skillId}
+            onChange={setSkillId}
+            storageKey={SKILL_STORAGE_KEYS.whitebox}
+            className="wbp-config-select"
+            ariaLabel="选择白模编排技能"
+            compact
+            disabled={busy}
+          />
+        </div>
+
+        <label className="wbp-prompt-field">
+          <span className="wbp-prompt-label">导演走位 / 动作指令</span>
+          <textarea
+            className="wbp-prompt-input"
+            rows={2}
+            value={directorPrompt}
+            disabled={busy}
+            onChange={(e) => setDirectorPrompt(e.target.value)}
+            placeholder="自动带入当前分镜画面/动作描述，可随时修改补充人物走位与运镜节奏…"
+            data-wbp-director-prompt
+          />
+        </label>
+
+        {previs?.videoUrl ? (
+          <button
+            type="button"
+            className="wbp-gen-btn wbp-gen-btn--full"
+            disabled={busy || !projectName}
+            onClick={() => void handleGenerate()}
+            data-wbp-generate
+          >
+            <Sparkles size={13} aria-hidden="true" />
+            生成白模预演（AI 编排）
+          </button>
+        ) : null}
+      </div>
 
       <div className={`wbp-viewport ${isPortrait ? 'wbp-viewport--portrait' : ''}`}>
         {busy ? (

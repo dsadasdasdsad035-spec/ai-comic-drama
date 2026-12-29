@@ -466,12 +466,19 @@ function extractFirstJson(text) {
   }
 }
 
-function loadWhiteboxSkillSnippet(appRoot) {
+function loadWhiteboxSkillSnippet(appRoot, skillId) {
+  // 显式传空字符串表示用户选择「不使用技能」
+  if (skillId === '') return ''
+  const targetIds =
+    typeof skillId === 'string' && skillId.trim()
+      ? [skillId.trim()]
+      : ['scenario-blender-previs-storyboard', 'scenario-blender-blockout']
+  const maxLen = targetIds.length === 1 ? 2800 : 1400
   const parts = []
-  for (const id of ['scenario-blender-previs-storyboard', 'scenario-blender-blockout']) {
+  for (const id of targetIds) {
     try {
       const txt = readSkillFile(appRoot, id)
-      if (txt) parts.push(`### Skill: ${id}\n${txt.slice(0, 1400)}`)
+      if (txt) parts.push(`### Skill: ${id}\n${txt.slice(0, maxLen)}`)
     } catch {
       /* ignore missing skill */
     }
@@ -479,8 +486,21 @@ function loadWhiteboxSkillSnippet(appRoot) {
   return parts.join('\n\n')
 }
 
-export async function generatePrevisJson({ appRoot, shot, aspect = '16:9', overridePrevisJson, completeText }) {
-  const fallback = buildFallbackPrevisJson(shot, { aspect })
+export async function generatePrevisJson({
+  appRoot,
+  shot,
+  aspect = '16:9',
+  overridePrevisJson,
+  completeText,
+  modelKey,
+  skillId,
+  customPrompt,
+}) {
+  const directorPrompt = typeof customPrompt === 'string' ? customPrompt.trim() : ''
+  const effectiveShot = directorPrompt
+    ? { ...shot, video_prompt: directorPrompt, videoPrompt: directorPrompt }
+    : shot
+  const fallback = buildFallbackPrevisJson(effectiveShot, { aspect })
   if (overridePrevisJson && typeof overridePrevisJson === 'object') {
     return {
       previsJson: normalizePrevisJson(overridePrevisJson, { aspect, duration: fallback.duration }),
@@ -492,7 +512,7 @@ export async function generatePrevisJson({ appRoot, shot, aspect = '16:9', overr
     return { previsJson: fallback, source: 'rule' }
   }
 
-  const skillGuide = loadWhiteboxSkillSnippet(appRoot)
+  const skillGuide = loadWhiteboxSkillSnippet(appRoot, skillId)
   const system = [
     '你是资深 3D 分镜预演（Previs）导演，负责把单镜分镜文本翻译成标准化 Blender 4.5 白模预演 JSON。',
     '只输出严格 JSON，不要包含 Markdown 解释。',
@@ -514,20 +534,37 @@ export async function generatePrevisJson({ appRoot, shot, aspect = '16:9', overr
     aspect,
     sceneSlug: shot.scene_slug || shot.sceneSlug || '',
     cast: shot.cast || [],
-    prompt: shot.video_prompt || shot.videoPrompt || shot.keyframe_prompt || shot.prompt || shot.desc || '',
+    prompt:
+      directorPrompt ||
+      shot.video_prompt ||
+      shot.videoPrompt ||
+      shot.keyframe_prompt ||
+      shot.prompt ||
+      shot.desc ||
+      '',
+    ...(directorPrompt ? { directorInstruction: directorPrompt } : {}),
     dialogue: dialogueToPlainText(shot.dialogue),
     performance: shot.performance || [],
   }
 
   const prompt = [
-    '请把下面这条分镜转成标准 Previs JSON（schema 含 version, aspect, duration, fps, scene, characters, camera）：',
+    directorPrompt
+      ? '请优先按照 directorInstruction 中的导演走位/动作指令，把下面这条分镜转成标准 Previs JSON（schema 含 version, aspect, duration, fps, scene, characters, camera）：'
+      : '请把下面这条分镜转成标准 Previs JSON（schema 含 version, aspect, duration, fps, scene, characters, camera）：',
     JSON.stringify(shotSummary, null, 2),
     '\n参考格式示例：',
     JSON.stringify(fallback, null, 2),
   ].join('\n')
 
   try {
-    const rawText = await completeText({ system, prompt, json: true, maxTokens: 1200, temperature: 0.25 })
+    const rawText = await completeText({
+      system,
+      prompt,
+      json: true,
+      maxTokens: 1200,
+      temperature: 0.25,
+      ...(typeof modelKey === 'string' && modelKey.trim() ? { modelKey: modelKey.trim() } : {}),
+    })
     const parsed = extractFirstJson(rawText)
     if (parsed && typeof parsed === 'object') {
       return {
@@ -789,6 +826,9 @@ export async function handleGenerateShotWhiteboxPrevis({
     aspect,
     overridePrevisJson: body.previsJson,
     completeText,
+    modelKey: typeof body.modelKey === 'string' ? body.modelKey : undefined,
+    skillId: typeof body.skillId === 'string' ? body.skillId : undefined,
+    customPrompt: typeof body.customPrompt === 'string' ? body.customPrompt : undefined,
   })
 
   const rendered = await renderWhiteboxPrevis({
