@@ -4,6 +4,8 @@
  * 纯函数模块，零文件系统与网络 I/O，便于路由调用与专项回归测试。
  */
 
+import { normalizeImageQuality, parseImageResolutionInput } from './image-resolution.mjs'
+
 const MAX_CUSTOM_PROMPT_CHARS = 2000
 const MAX_MASK_DATA_URL_BYTES = 30 * 1024 * 1024
 const MAX_MAKEUP_REF_DATA_URL_BYTES = 20 * 1024 * 1024
@@ -840,6 +842,13 @@ export function validateFaceRefineInput(body) {
     featherRadius = Math.round(fr)
   }
 
+  const resParsed = parseImageResolutionInput(body.resolution)
+  if (!resParsed.ok) {
+    throw new FaceRefineParamError(resParsed.error)
+  }
+  const resolution = resParsed.resolution
+  const quality = normalizeImageQuality(body.quality)
+
   const rawTopLevelMakeupRef =
     body.makeupRefImageUrl !== undefined
       ? body.makeupRefImageUrl
@@ -861,6 +870,8 @@ export function validateFaceRefineInput(body) {
     customPrompt,
     maskDataUrl,
     ratio,
+    resolution,
+    quality,
     featherRadius,
     makeup,
     makeupRefImageUrl,

@@ -20,7 +20,8 @@ export const BULK_MULTIPLIER_MAX = 5.0
 
 const SCALE = 1_000_000n
 const HALF_SCALE = 500_000n
-const SEED_SCHEMA_VERSION = 4
+const SEED_SCHEMA_VERSION = 5
+const HIGH_IMAGE_SPECS = new Set(['2K', '4K', '8K'])
 
 /**
  * 推荐定价模板（Credits）；与 apib.ai / apimart.ai 真实成本对齐：
@@ -1384,6 +1385,16 @@ export const SEED_ROWS = [
     capability: 'image',
     model_key: '*',
     metric: 'image',
+    spec_key: '1K',
+    credits_per_unit: 0.36,
+    markup_mode: 'rate_add',
+    markup_rate: FALLBACK_MARKUP_RATE,
+    note: '未配价生图模型 1K 兜底（+25% 保底防倒挂）',
+  },
+  {
+    capability: 'image',
+    model_key: '*',
+    metric: 'image',
     spec_key: '2K',
     credits_per_unit: 0.72,
     markup_mode: 'rate_add',
@@ -1762,14 +1773,17 @@ export function lookupPriceRule(capability, modelKey, metric, specKey = 'default
   const cap = String(capability || capabilityForMetric(metric))
   const mk = String(modelKey || '')
   const mt = String(metric || '')
-  const sk = String(specKey || 'default')
+  const sk = cap === 'image' ? normalizeImageSpec(specKey) : String(specKey || 'default')
   const pk = normalizeProviderKind(opts?.providerKind ?? opts?.provider_kind, '*')
   const includeWildcard = opts?.includeWildcard !== false
+  // 图像高规格（2K / 4K / 8K）禁止静默回退到低价 default（1K），防止选 4K 反而按 1K 计费倒挂
+  const allowDefaultFallback =
+    opts?.allowDefaultFallback === true || !(cap === 'image' && HIGH_IMAGE_SPECS.has(sk))
 
   const enabledRules = rules.filter((r) => r.enabled && r.capability === cap && r.metric === mt)
   const findBy = (providerKind, model) =>
     enabledRules.find((r) => r.provider_kind === providerKind && r.model_key === model && r.spec_key === sk) ||
-    (sk !== 'default'
+    (sk !== 'default' && allowDefaultFallback
       ? enabledRules.find((r) => r.provider_kind === providerKind && r.model_key === model && r.spec_key === 'default')
       : null)
 
@@ -2051,15 +2065,92 @@ export function settleVisionBreakdown(model, usage, opts = {}) {
   return settleTextBreakdown(model, usage, { ...opts, capability: 'vision' })
 }
 
+function imageTierScaleFactor(fromSpec, toSpec) {
+  const rank = { default: 1, '1K': 1, '2K': 2, '4K': 3, '8K': 4 }
+  const a = rank[fromSpec] || 1
+  const b = rank[toSpec] || 1
+  if (b <= a) return 1
+  if (a === 1 && b === 2) return 2.0
+  if (a === 2 && b === 3) return 1.5
+  if (a === 1 && b === 3) return 3.0
+  if (a === 3 && b === 4) return 2.0
+  if (a === 2 && b === 4) return 3.0
+  return 6.0
+}
+
 export function estimateImageBreakdown(model, n = 1, specKey = 'default', opts = {}) {
   const providerKind = normalizeProviderKind(opts?.providerKind ?? opts?.provider_kind, '*')
   const key = modelKeyFromId(model)
   const normSpec = normalizeImageSpec(specKey)
+  const count = Math.max(1, Number(n) || 1)
+
+  if (HIGH_IMAGE_SPECS.has(normSpec)) {
+    // 1. 优先精确命中当前模型的高规格规则（禁止静默回退到本模型低价 default/1K）
+    const exactModelRule = lookupPriceRule('image', key, 'image', normSpec, {
+      providerKind,
+      includeWildcard: false,
+    })
+    if (exactModelRule) {
+      return {
+        provider_kind: providerKind,
+        providerKind,
+        spec_key: normSpec,
+        ...calculateRuleCharge(exactModelRule, count),
+      }
+    }
+
+    // 2. 该模型缺失此高规格规则时：对比「通配符同规格保底」与「本模型最高已知低档按阶梯倍率上浮」，取高者防倒挂
+    const wildcardRule =
+      lookupPriceRule('image', '*', 'image', normSpec, { providerKind }) ||
+      resolveRuleOrFallback('image', '*', 'image', normSpec, null, normSpec === '8K' ? 2.0 : normSpec === '4K' ? 1.0 : 0.72, {
+        providerKind,
+      })
+    const lowerSearch =
+      normSpec === '8K' ? ['4K', '2K', '1K', 'default'] : normSpec === '4K' ? ['2K', '1K', 'default'] : ['1K', 'default']
+    let scaledOwnRule = null
+    for (const lowerSp of lowerSearch) {
+      const ownLower = lookupPriceRule('image', key, 'image', lowerSp, {
+        providerKind,
+        includeWildcard: false,
+        allowDefaultFallback: false,
+      })
+      if (ownLower) {
+        const factor = imageTierScaleFactor(lowerSp, normSpec)
+        scaledOwnRule = {
+          ...ownLower,
+          spec_key: normSpec,
+          upstream_unit_micro: Math.round(Number(ownLower.upstream_unit_micro) * factor),
+        }
+        break
+      }
+    }
+
+    const wildCharge = calculateRuleCharge(wildcardRule, count)
+    if (scaledOwnRule) {
+      const ownCharge = calculateRuleCharge(scaledOwnRule, count)
+      if (ownCharge.total_charge_micro >= wildCharge.total_charge_micro) {
+        return {
+          provider_kind: providerKind,
+          providerKind,
+          spec_key: normSpec,
+          ...ownCharge,
+        }
+      }
+    }
+    return {
+      provider_kind: providerKind,
+      providerKind,
+      spec_key: normSpec,
+      ...wildCharge,
+    }
+  }
+
   const rule = resolveRuleOrFallback('image', key, 'image', normSpec, 'seedream-5-0-pro', 0.36, { providerKind })
   return {
     provider_kind: providerKind,
     providerKind,
-    ...calculateRuleCharge(rule, Math.max(1, Number(n) || 1)),
+    spec_key: normSpec,
+    ...calculateRuleCharge(rule, count),
   }
 }
 

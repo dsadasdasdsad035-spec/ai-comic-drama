@@ -25,6 +25,12 @@ import {
   parseImageDataUrl,
   probeImageSize,
 } from './face-refine-blend.mjs'
+import {
+  normalizeImageQuality,
+  parseImageResolutionInput,
+  pixelSizeForRatioAndResolution,
+  resolveImageRequestSpec,
+} from './image-resolution.mjs'
 
 let apimartModPromise = null
 function loadApimartModule() {
@@ -40,15 +46,6 @@ const DEFAULT_UPSTREAM_TIMEOUT_MS = 180_000
 const DEFAULT_DOWNLOAD_TIMEOUT_MS = 60_000
 const DATA_IMAGE_RE = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=\s]+)$/i
 const CIRCLED_NUMBERS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩', '⑪', '⑫']
-
-const RATIO_SIZE = {
-  '16:9': '2560x1440',
-  '9:16': '1440x2560',
-  '4:3': '2304x1728',
-  '3:4': '1728x2304',
-  '1:1': '2048x2048',
-  '21:9': '2560x1096',
-}
 
 export class AssetRefineParamError extends Error {
   constructor(message, { status = 400, kind = 'bad-request', code = '' } = {}) {
@@ -412,6 +409,13 @@ export function validateAssetRefineInput(body) {
     featherRadius = Math.round(fr)
   }
 
+  const resParsed = parseImageResolutionInput(body.resolution)
+  if (!resParsed.ok) {
+    throw new AssetRefineParamError(resParsed.error)
+  }
+  const resolution = resParsed.resolution
+  const quality = normalizeImageQuality(body.quality)
+
   // 模式级必填检查，防止空白提交白扣费
   if (mode === 'annotate' && annotations.length === 0 && !preset && !customPrompt) {
     throw new AssetRefineParamError('请至少在图上添加一处图钉或框选标注，或填写修改指令')
@@ -437,6 +441,8 @@ export function validateAssetRefineInput(body) {
     customPrompt,
     maskDataUrl,
     ratio,
+    resolution,
+    quality,
     featherRadius,
   }
 }
@@ -721,6 +727,7 @@ async function runDefaultUpstreamEdit({
   sourceImageUrl,
   appliedPrompt,
   ratio,
+  imgSpec,
   signal,
 }) {
   const kind = imgProvider?.kind || 'ark'
@@ -785,6 +792,8 @@ async function runDefaultUpstreamEdit({
       model,
       prompt: appliedPrompt,
       ratio,
+      resolution: imgSpec?.apimartResolution,
+      quality: imgSpec?.apimartQuality,
       refUrls: [refUrl],
       n: 1,
     })
@@ -826,11 +835,12 @@ async function runDefaultUpstreamEdit({
     '',
   )
   const imgEndpoint = `${base}/images/generations`
-  const size = RATIO_SIZE[ratio] || RATIO_SIZE['16:9']
+  const size = imgSpec?.pixelSize || pixelSizeForRatioAndResolution(ratio, imgSpec?.effectiveResolution || '1K')
   const payload = {
     model,
     prompt: appliedPrompt,
     size,
+    ...(imgSpec?.apimartQuality ? { quality: imgSpec.apimartQuality } : {}),
     response_format: 'url',
     watermark: false,
     image: sourceImg.dataUrl,
@@ -1058,16 +1068,26 @@ export function registerAssetRefineRoutes(app, deps = {}) {
         maskRegionHint,
       })
 
+      // 单一事实源：先解析实际规格，确保上游请求参数与计费 specKey 100% 对齐
+      const kind = imgProvider?.kind || 'ark'
+      const model = imgEntry?.model || deps.defaultImageModel || ''
+      const imgSpec = resolveImageRequestSpec({
+        providerKind: kind,
+        model,
+        ratio,
+        resolution: validated.resolution,
+        quality: validated.quality,
+      })
+
       // 正式预扣平台积分
       if (typeof deps.guardImage === 'function') {
-        const kind = imgProvider?.kind || '*'
-        const model = imgEntry?.model || deps.defaultImageModel || ''
         billCtx = deps.guardImage({
           provider: imgProvider,
-          providerKind: kind,
+          providerKind: imgProvider?.kind || '*',
           req,
           model,
           n: 1,
+          specKey: imgSpec.billingSpecKey,
           projectId: mediaProject,
         })
         if (billCtx?.error) {
@@ -1087,6 +1107,10 @@ export function registerAssetRefineRoutes(app, deps = {}) {
         const out = await deps.generateEditedImage({
           prompt: appliedPrompt,
           ratio,
+          resolution: imgSpec.effectiveResolution || '',
+          quality: imgSpec.apimartQuality || '',
+          pixelSize: imgSpec.pixelSize,
+          specKey: imgSpec.billingSpecKey,
           sourceImg,
           sourceImageUrl: validated.sourceImageUrl,
           modelKey: validated.modelKey,
@@ -1108,6 +1132,7 @@ export function registerAssetRefineRoutes(app, deps = {}) {
           sourceImageUrl: validated.sourceImageUrl,
           appliedPrompt,
           ratio,
+          imgSpec,
           signal: routeAbort.signal,
         })
         generatedBytes = out.bytes
@@ -1185,6 +1210,8 @@ export function registerAssetRefineRoutes(app, deps = {}) {
         mode: validated.mode,
         assetKind: validated.assetKind,
         ratio,
+        ...(imgSpec.effectiveResolution ? { resolution: imgSpec.effectiveResolution } : {}),
+        specKey: imgSpec.billingSpecKey,
         annotationCount: validated.annotations.length,
         presetId: validated.preset?.id || '',
         ...(blendMeta ? { blend: blendMeta } : {}),

@@ -38,7 +38,8 @@ import AssetVideoBoard from './AssetVideoBoard'
 import WorkbenchBar from './WorkbenchBar'
 import { assetMediaType } from './mediaPick'
 import type { AssetKind } from './data'
-import { estimateImageCreditsFromSettings, type Pricing } from './pricing'
+import { estimateImageCreditsFromSettings, type ImageResolution, type Pricing } from './pricing'
+import { ImageResolutionSelect, readStoredImageResolution, writeStoredImageResolution } from './ImageResolutionSelect'
 import { endTask, startTask } from './tasks'
 import { BoardListToolbar } from './BoardListToolbar'
 import { BOARD_LIST_PAGE_SIZE, designListMatch, useBoardListFilter } from './boardListFilter'
@@ -155,6 +156,20 @@ export default function AssetBoard({
   const [project, setProject] = useState<ProjectData | null>(null)
   const [designs, setDesigns] = useState<DesignSheet[]>([])
   const [tab, setTab] = useState<MaterialTab>(readInitialMaterialTab)
+  const [designRes, setDesignResState] = useState<ImageResolution>(() =>
+    readStoredImageResolution('storyboard-asset-design-res', '1K'),
+  )
+  const setDesignRes = useCallback((v: ImageResolution) => {
+    setDesignResState(v)
+    writeStoredImageResolution('storyboard-asset-design-res', v)
+  }, [])
+  const [charViewRes, setCharViewResState] = useState<ImageResolution>(() =>
+    readStoredImageResolution('storyboard-char-view-res', '1K'),
+  )
+  const setCharViewRes = useCallback((v: ImageResolution) => {
+    setCharViewResState(v)
+    writeStoredImageResolution('storyboard-char-view-res', v)
+  }, [])
   const { characters } = characterProps
   const [lexiconOpen, setLexiconOpen] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -315,6 +330,7 @@ export default function AssetBoard({
       cost: estimateImageCreditsFromSettings(settings, 2, {
         modelKey: imageModelKey,
         cap: 'image',
+        resolution: designRes,
         fallbackPricing: price,
       }).credits,
     })
@@ -322,6 +338,7 @@ export default function AssetBoard({
       const res = await generateImage({
         prompt: buildDesignPrompt(d, project?.style),
         ratio: designRatio(d),
+        resolution: designRes,
         n: 2,
         cap: 'image',
         modelKey: imageModelKey,
@@ -393,6 +410,7 @@ export default function AssetBoard({
       cost: estimateImageCreditsFromSettings(settings, 1, {
         modelKey: imageModelKey,
         cap: 'image',
+        resolution: designRes,
         fallbackPricing: price,
       }).credits,
     })
@@ -400,6 +418,7 @@ export default function AssetBoard({
       const res = await generateImage({
         prompt: buildDesignViewPrompt(d, viewKey, project?.style),
         ratio: designViewRatio(d, viewKey),
+        resolution: designRes,
         n: 1,
         cap: 'image',
         modelKey: imageModelKey,
@@ -864,15 +883,28 @@ export default function AssetBoard({
         }
         settings={
           lexiconOpen || tab === 'video' || tab === 'studio3d' || tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'depth' ? null : tab === 'character' ? (
-            <CapModelSelect
-              cap="view"
-              caps={IMAGE_CAPS}
-              label="三视图模型"
-              settings={settings}
-              value={characterProps.viewModel}
-              onChange={characterProps.onPickViewModel}
-              className="wb-field"
-            />
+            <>
+              <CapModelSelect
+                cap="view"
+                caps={IMAGE_CAPS}
+                label="三视图模型"
+                settings={settings}
+                value={characterProps.viewModel}
+                activeSpec={charViewRes}
+                onChange={characterProps.onPickViewModel}
+                className="wb-field"
+              />
+              <ImageResolutionSelect
+                compact
+                cap="view"
+                settings={settings}
+                modelKey={characterProps.viewModel}
+                value={charViewRes}
+                onChange={setCharViewRes}
+                fallbackPricing={price}
+                storageKey="storyboard-char-view-res"
+              />
+            </>
           ) : (
           <>
             <CapModelSelect
@@ -881,8 +913,19 @@ export default function AssetBoard({
               label="设定图模型"
               settings={settings}
               value={imageModelKey}
+              activeSpec={designRes}
               onChange={onPickImageModel}
               className="wb-field"
+            />
+            <ImageResolutionSelect
+              compact
+              cap="image"
+              settings={settings}
+              modelKey={imageModelKey}
+              value={designRes}
+              onChange={setDesignRes}
+              fallbackPricing={price}
+              storageKey="storyboard-asset-design-res"
             />
             <span className="board-hint wb-bar-optional">默认 2 张候选</span>
           </>
@@ -1090,6 +1133,8 @@ export default function AssetBoard({
         <CharacterBoard
           embedded
           {...characterProps}
+          viewRes={charViewRes}
+          onChangeViewRes={setCharViewRes}
           settings={settings}
           projectName={projectName}
           price={price}
@@ -1198,6 +1243,7 @@ export default function AssetBoard({
                     estimateImageCreditsFromSettings(settings, 2, {
                       modelKey: imageModelKey,
                       cap: 'image',
+                      resolution: designRes,
                       fallbackPricing: price,
                     }).label
                   }

@@ -2,7 +2,8 @@ import { useCallback, useMemo, useState } from 'react'
 import { BoardListToolbar } from './BoardListToolbar'
 import { BOARD_LIST_PAGE_SIZE, characterListMatch, useBoardListFilter } from './boardListFilter'
 import { generateImage, type AppSettings } from './api'
-import { estimateImageCreditsFromSettings, type Pricing } from './pricing'
+import { estimateImageCreditsFromSettings, type ImageResolution, type Pricing } from './pricing'
+import { ImageResolutionSelect, readStoredImageResolution, writeStoredImageResolution } from './ImageResolutionSelect'
 import { TURNAROUND_SUFFIX, type CharacterSheet } from './characters'
 import CharacterCard from './CharacterCard'
 import { CapModelSelect } from './ModelSelect'
@@ -64,6 +65,8 @@ export type CharacterBoardProps = {
   onRename: (oldId: string, name: string) => void
   viewModel?: string
   onPickViewModel: (key: string) => void
+  viewRes?: ImageResolution
+  onChangeViewRes?: (v: ImageResolution) => void
   settings: AppSettings | null
   price?: Pricing
   projectName: string
@@ -89,6 +92,8 @@ export default function CharacterBoard({
   onRename,
   viewModel,
   onPickViewModel,
+  viewRes,
+  onChangeViewRes,
   settings,
   projectName,
   onPersist,
@@ -101,6 +106,20 @@ export default function CharacterBoard({
   price,
   embedded,
 }: CharacterBoardProps) {
+  const [localViewRes, setLocalViewRes] = useState<ImageResolution>(() =>
+    readStoredImageResolution('storyboard-char-view-res', '1K'),
+  )
+  const effectiveViewRes: ImageResolution = viewRes ?? localViewRes
+  const handleViewResChange = useCallback(
+    (next: ImageResolution) => {
+      if (onChangeViewRes) onChangeViewRes(next)
+      else {
+        setLocalViewRes(next)
+        writeStoredImageResolution('storyboard-char-view-res', next)
+      }
+    },
+    [onChangeViewRes],
+  )
   const [tipOpen, setTipOpen] = useState(true)
   const [refineCharId, setRefineCharId] = useState<string | null>(null)
   const [refineHistory, setRefineHistory] = useState<Record<string, FaceRefineHistoryEntry[]>>({})
@@ -127,6 +146,7 @@ export default function CharacterBoard({
         cost: estimateImageCreditsFromSettings(settings, 2, {
           modelKey: viewModel,
           cap: 'view',
+          resolution: effectiveViewRes,
           fallbackPricing: price,
         }).credits,
       })
@@ -136,6 +156,7 @@ export default function CharacterBoard({
         const res = await generateImage({
           prompt: `${anchor}, ${TURNAROUND_SUFFIX}`,
           ratio: '16:9',
+          resolution: effectiveViewRes,
           n: 2,
           cap: 'view',
           modelKey: viewModel,
@@ -162,7 +183,7 @@ export default function CharacterBoard({
         toast(`「${c.name}」重新生成视图失败：${msg}`)
       }
     },
-    [projectName, patch, price, viewModel, onPersist, toast],
+    [projectName, patch, price, viewModel, effectiveViewRes, settings, onPersist, toast],
   )
 
   const handleApplyFaceRefine = useCallback(
@@ -308,6 +329,7 @@ export default function CharacterBoard({
                 onDelete={() => onDelete(c.id)}
                 onRename={(name) => onRename(c.id, name)}
                 viewModel={viewModel}
+                viewRes={effectiveViewRes}
                 projectName={projectName}
                 onPersist={onPersist}
                 onPublishSheet={() => onPublishSheet(c.id)}
@@ -395,15 +417,28 @@ export default function CharacterBoard({
         scope={<span className="wb-bar-title">角色</span>}
         scopeDetail={scopeDetail}
         settings={
-          <CapModelSelect
-            cap="view"
-            caps={IMAGE_CAPS}
-            label="三视图模型"
-            settings={settings}
-            value={viewModel}
-            onChange={onPickViewModel}
-            className="wb-field"
-          />
+          <>
+            <CapModelSelect
+              cap="view"
+              caps={IMAGE_CAPS}
+              label="三视图模型"
+              settings={settings}
+              value={viewModel}
+              activeSpec={effectiveViewRes}
+              onChange={onPickViewModel}
+              className="wb-field"
+            />
+            <ImageResolutionSelect
+              compact
+              cap="view"
+              settings={settings}
+              modelKey={viewModel}
+              value={effectiveViewRes}
+              onChange={handleViewResChange}
+              fallbackPricing={price}
+              storageKey="storyboard-char-view-res"
+            />
+          </>
         }
         actions={
           <>

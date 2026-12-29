@@ -645,8 +645,9 @@ function createGenerateKeyframeTool(input: BuiltinPlatformCtx): ToolDef {
       no: z.string().min(1).describe('镜号，例如 S03'),
       prompt: z.string().optional().describe('首帧提示词；省略用该镜已存的首帧提示词'),
       episode: z.number().int().min(1).optional().describe('集号；省略用当前集'),
+      resolution: z.enum(['1K', '2K', '4K']).optional().describe('首帧分辨率规格，可选 1K / 2K / 4K'),
     }),
-    run: async ({ no, prompt, episode }) => {
+    run: async ({ no, prompt, episode, resolution }) => {
       const name = input.projectName.trim()
       if (!name) return { ok: false, error: '请先在顶栏选择项目；可用 list_projects 查看已有项目' }
       let project: ProjectData
@@ -705,8 +706,15 @@ function createGenerateKeyframeTool(input: BuiltinPlatformCtx): ToolDef {
       const gate = await requireCost(input, {
         action: 'generate_keyframe',
         title: '生成首帧',
-        detail: `项目「${name}」第 ${ep} 集 镜 ${shot.no}，画幅 ${ratio}（单张）· 参考图 ${refUrls.length} 张`,
-        payload: { project: name, episode: ep, no: shot.no, ratio, refs: refUrls.length },
+        detail: `项目「${name}」第 ${ep} 集 镜 ${shot.no}，画幅 ${ratio}${resolution ? ` · ${resolution}` : ''}（单张）· 参考图 ${refUrls.length} 张`,
+        payload: {
+          project: name,
+          episode: ep,
+          no: shot.no,
+          ratio,
+          ...(resolution ? { resolution } : {}),
+          refs: refUrls.length,
+        },
       })
       if (!gate.ok) return gate
       let urls: string[] = []
@@ -714,6 +722,7 @@ function createGenerateKeyframeTool(input: BuiltinPlatformCtx): ToolDef {
         const res = await generateImage({
           prompt: finalPrompt,
           ratio,
+          ...(resolution ? { resolution } : {}),
           n: 1,
           project: name,
           ...(refUrls.length ? { refImages: refUrls } : {}),

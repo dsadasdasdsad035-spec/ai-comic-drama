@@ -25,7 +25,22 @@ const payload = buildImagePayload({
   refUrls: ['https://cdn.example/ref.png'],
 })
 check('图像 payload 字段', payload.model === 'seedream-5-0-pro' && payload.size === '16:9' && payload.n === 1)
+check('图像 payload 未指定 resolution 时不注入', !('resolution' in payload) && !('quality' in payload))
 check('图像 payload 参考图', Array.isArray(payload.image_urls) && payload.image_urls.length === 1)
+
+const payload2k = buildImagePayload({
+  model: 'seedream-5-0-pro',
+  prompt: '雨夜街道',
+  ratio: '16:9',
+  resolution: '2k',
+  quality: 'high',
+  refUrls: ['https://cdn.example/ref.png'],
+})
+check(
+  '图像 payload 透传 resolution 与 quality',
+  payload2k.resolution === '2K' && payload2k.quality === 'high' && payload2k.size === '16:9',
+  JSON.stringify(payload2k),
+)
 
 const submit = await submitImage({
   baseUrl: 'https://api.apimart.ai/v1',

@@ -36,7 +36,9 @@ import {
   type GridSliceRecord,
   type ProjectShot,
 } from './api'
-import { CapModelSelect, formatModelPricingLabel, readStoredModelKey } from './ModelSelect'
+import { CapModelSelect, readStoredModelKey } from './ModelSelect'
+import { estimateImageCreditsFromSettings, type ImageResolution } from './pricing'
+import { ImageResolutionSelect, readStoredImageResolution, writeStoredImageResolution } from './ImageResolutionSelect'
 import type { CharacterSheet } from './characters'
 import './storyboardGrid.css'
 
@@ -59,6 +61,7 @@ export type StoryboardGridModalProps = {
 
 const SHOT_SIZES = ['', '远景', '全景', '中景', '近景', '特写', '大特写']
 const STORAGE_MODEL_KEY = 'storyboard-grid-image-model'
+const STORAGE_RES_KEY = 'storyboard-grid-image-res'
 
 function layoutCount(layout: GridLayout): number {
   if (layout === '3x3') return 9
@@ -147,8 +150,15 @@ export function StoryboardGridModal({
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
 
-  // 模型与参考素材选择器
+  // 模型、分辨率与参考素材选择器（多宫格切格推荐默认 2K 保细节，支持 1K/2K/4K 切换）
   const [modelKey, setModelKey] = useState<string>(() => readStoredModelKey(STORAGE_MODEL_KEY) || '')
+  const [resolution, setResolutionState] = useState<ImageResolution>(() =>
+    readStoredImageResolution(STORAGE_RES_KEY, '2K'),
+  )
+  const setResolution = useCallback((next: ImageResolution) => {
+    setResolutionState(next)
+    writeStoredImageResolution(STORAGE_RES_KEY, next)
+  }, [])
   const [pickerOpen, setPickerOpen] = useState(false)
 
   // 生成与智能切格态
@@ -226,15 +236,16 @@ export function StoryboardGridModal({
     return list
   }, [characters, designs, canvasAssets])
 
-  // 解析当前选中图像模型的实时渠道费率文案
+  // 解析当前选中图像模型 × 分辨率规格的实时分档积分价
   const activePriceLabel = useMemo(() => {
     if (!settings?.models?.length) return ''
-    const resolvedKey = modelKey || settings.defaults?.image || ''
-    const entry =
-      settings.models.find((m) => m.key === resolvedKey) ||
-      settings.models.find((m) => m.cap === 'image' || m.caps?.includes('image'))
-    return formatModelPricingLabel(entry, 'image')
-  }, [settings, modelKey])
+    const est = estimateImageCreditsFromSettings(settings, 1, {
+      modelKey: modelKey || undefined,
+      cap: 'image',
+      resolution,
+    })
+    return `${resolution} · ${est.label}`
+  }, [settings, modelKey, resolution])
 
   const loadPlanIntoEditor = useCallback(
     (plan: GridPlanRecord | null) => {
@@ -603,6 +614,7 @@ export function StoryboardGridModal({
           planId: targetPlanId || undefined,
           layout,
           aspect,
+          resolution,
           modelKey: modelKey || undefined,
           globalStyle,
           cells: ensureCells(cells, layout),
@@ -961,11 +973,22 @@ export function StoryboardGridModal({
                   label="生图模型"
                   settings={settings}
                   value={modelKey}
+                  activeSpec={resolution}
                   onChange={setModelKey}
                   storageKey={STORAGE_MODEL_KEY}
                   compact
                 />
               </div>
+              <ImageResolutionSelect
+                compact
+                cap="image"
+                settings={settings}
+                modelKey={modelKey || undefined}
+                value={resolution}
+                onChange={setResolution}
+                disabled={generating}
+                storageKey={STORAGE_RES_KEY}
+              />
               <div className="sg-style-field">
                 <span className="sg-field-label">全局一致性</span>
                 <input

@@ -2,10 +2,13 @@ import type { ShotData } from './types'
 import { CANDIDATE_COUNTS, effectiveSeconds, MOVES, RATIOS, SHOT_SIZES } from './types'
 import { hasNeighborReference } from './shotReferences'
 import {
+  estimateImageCreditsFromSettings,
   estimateVideoCreditsFromSettings,
+  type ImageResolution,
   type Pricing,
   type VideoResolution,
 } from './pricing'
+import { ImageResolutionSelect } from './ImageResolutionSelect'
 import type { AppSettings, Cap, Stage } from './api'
 import { listVideoFiles, type VideoFile } from './api'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -57,6 +60,10 @@ function AssetPanel({
   settings,
   pick,
   onPick,
+  imgRes,
+  setImgRes,
+  candCount,
+  price,
   onGenerate,
   onGenerateAudio,
   onGenerateTimedVoice,
@@ -70,6 +77,10 @@ function AssetPanel({
   settings: AppSettings | null
   pick: Partial<Record<Cap, string>>
   onPick: (cap: Cap, key: string) => void
+  imgRes: ImageResolution
+  setImgRes: (v: ImageResolution) => void
+  candCount: number
+  price: Pricing
   onGenerate?: (id: string) => void
   onGenerateAudio?: (id: string) => void
   onGenerateTimedVoice?: (id: string, opts?: { modelKey?: string }) => void
@@ -355,14 +366,29 @@ function AssetPanel({
         )}
       </p>
       {d.kind === 'image' ? (
-        <CapModelSelect
-          cap="image"
-          caps={IMAGE_CAPS}
-          label="生图模型"
-          settings={settings}
-          value={pick.image}
-          onChange={(key) => onPick('image', key)}
-        />
+        <>
+          <CapModelSelect
+            cap="image"
+            caps={IMAGE_CAPS}
+            label="生图模型"
+            settings={settings}
+            value={pick.image}
+            activeSpec={imgRes}
+            onChange={(key) => onPick('image', key)}
+          />
+          <ImageResolutionSelect
+            block
+            label="生图规格"
+            settings={settings}
+            modelKey={pick.image}
+            cap="image"
+            value={imgRes}
+            onChange={setImgRes}
+            count={candCount}
+            fallbackPricing={price}
+            storageKey="storyboard-canvas-image-res"
+          />
+        </>
       ) : null}
       {d.kind === 'audio' ? (
         <>
@@ -389,7 +415,16 @@ function AssetPanel({
           disabled={d.genState === 'running'}
           onClick={() => onGenerate(node.id)}
         >
-          {d.genState === 'running' ? '出图中…' : '生成图片'}
+          {d.genState === 'running'
+            ? '出图中…'
+            : `生成图片（${imgRes} · ${
+                estimateImageCreditsFromSettings(settings, candCount, {
+                  modelKey: pick.image,
+                  cap: 'image',
+                  resolution: imgRes,
+                  fallbackPricing: price,
+                }).label
+              }）`}
         </button>
       ) : null}
       {d.kind === 'audio' && onGenerateAudio ? (
@@ -799,6 +834,8 @@ type Props = {
   setMarksAsGuide: (v: boolean) => void
   candCount: number
   setCandCount: (v: number) => void
+  imgRes: ImageResolution
+  setImgRes: (v: ImageResolution) => void
   vidRes: VideoResolution
   setVidRes: (v: VideoResolution) => void
   onGenerateVideo: (id: string) => void
@@ -930,6 +967,10 @@ export default function Inspector(props: Props) {
         settings={props.settings}
         pick={props.pick}
         onPick={props.onPick}
+        imgRes={props.imgRes}
+        setImgRes={props.setImgRes}
+        candCount={props.candCount}
+        price={props.price}
         onGenerate={props.onGenerate}
         onGenerateAudio={props.onGenerateAssetAudio}
         onGenerateTimedVoice={props.onGenerateTimedVoice}

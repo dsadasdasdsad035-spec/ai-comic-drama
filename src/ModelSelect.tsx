@@ -344,12 +344,41 @@ export function resolveModelPricingMeta(
   return undefined
 }
 
-/** 格式化模型在当前能力下的渠道费率文案；无费率字段时返回空串 */
+/** 格式化模型在当前能力下的渠道费率文案；支持按分档规格（如 1K/2K/4K）精确标价 */
 export function formatModelPricingLabel(
   m: ModelEntry | null | undefined,
   cap?: ModelSelectCap,
+  activeSpec?: string,
 ): string {
-  return formatPricingMeta(resolveModelPricingMeta(m, cap))
+  const meta = resolveModelPricingMeta(m, cap)
+  if (!meta) return ''
+  if (meta.billingMode === 'free') return meta.label?.trim() || '免费'
+  const rawUnit = typeof meta.unit === 'string' ? meta.unit.trim() : ''
+  const unitLabel = rawUnit ? PRICING_UNIT_LABELS[rawUnit.toLowerCase()] || rawUnit : ''
+  const prefix = meta.billingMode === 'byok' ? 'BYOK · ' : ''
+  const bySpec = meta.bySpec
+  if (activeSpec && bySpec && Number.isFinite(Number(bySpec[activeSpec])) && Number(bySpec[activeSpec]) > 0) {
+    const numStr = formatCreditAmount(Number(bySpec[activeSpec]))
+    if (numStr) {
+      return `${prefix}${numStr} 积分${unitLabel ? `/${unitLabel}` : ''}`
+    }
+  }
+  if ((cap === 'image' || cap === 'view') && bySpec) {
+    const specVals = ['1K', '2K', '4K']
+      .map((sp) => Number(bySpec[sp]))
+      .filter((v) => Number.isFinite(v) && v > 0)
+    if (specVals.length >= 2) {
+      const minVal = Math.min(...specVals)
+      const maxVal = Math.max(...specVals)
+      if (maxVal - minVal > 1e-6) {
+        const numStr = formatCreditAmount(minVal)
+        if (numStr) {
+          return `${prefix}${numStr} 积分${unitLabel ? `/${unitLabel}` : ''}起`
+        }
+      }
+    }
+  }
+  return formatPricingMeta(meta)
 }
 
 type EnrichedModel = {
@@ -399,6 +428,7 @@ function ModelPickerPopover({
   defaultHint,
   defaultWarn,
   pricingCap,
+  activeSpec,
   label,
   compact,
   disabled,
@@ -411,6 +441,7 @@ function ModelPickerPopover({
   defaultHint: string
   defaultWarn?: boolean
   pricingCap?: ModelSelectCap
+  activeSpec?: string
   label: string
   compact?: boolean
   disabled?: boolean
@@ -428,7 +459,7 @@ function ModelPickerPopover({
     return list.map((entry) => {
       const meta = resolveModelProviderMeta(entry, settings)
       const isAvailable = resolveModelAvailability(entry, settings)
-      const pricingLabel = formatModelPricingLabel(entry, pricingCap)
+      const pricingLabel = formatModelPricingLabel(entry, pricingCap, activeSpec)
       return {
         entry,
         ...meta,
@@ -437,7 +468,7 @@ function ModelPickerPopover({
         tags: buildModelTags(entry, isAvailable),
       }
     })
-  }, [list, settings, pricingCap])
+  }, [list, settings, pricingCap, activeSpec])
 
   const selectedItem = useMemo(
     () => (value ? enriched.find((x) => x.entry.key === value) : undefined),
@@ -450,8 +481,8 @@ function ModelPickerPopover({
   )
 
   const defaultPricingLabel = useMemo(
-    () => formatModelPricingLabel(defaultEntry, pricingCap),
-    [defaultEntry, pricingCap],
+    () => formatModelPricingLabel(defaultEntry, pricingCap, activeSpec),
+    [defaultEntry, pricingCap, activeSpec],
   )
 
   const defaultHitText = useMemo(() => {
@@ -916,6 +947,7 @@ export function CapModelSelect({
   className = 'mp-row',
   filterEntry,
   storageKey,
+  activeSpec,
   compact,
   disabled,
 }: {
@@ -932,6 +964,8 @@ export function CapModelSelect({
   filterEntry?: (m: ModelEntry) => boolean
   /** 可选：按功能维度持久化上次手选的模型键到 localStorage */
   storageKey?: string
+  /** 可选：当前选中的生图/视频规格（如 1K / 2K / 4K），联动实时分档标价 */
+  activeSpec?: string
   /** 可选：紧凑样式，用于顶栏或工具条 */
   compact?: boolean
   disabled?: boolean
@@ -989,6 +1023,7 @@ export function CapModelSelect({
         defaultHint={def ? `${def.label}（${def.model}）` : '未配置默认模型'}
         defaultWarn={!def}
         pricingCap={defaultCap ?? cap}
+        activeSpec={activeSpec}
         label={label}
         compact={compact}
         disabled={disabled}

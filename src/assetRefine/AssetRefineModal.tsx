@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CapModelSelect } from '../ModelSelect'
+import { estimateImageCreditsFromSettings, type ImageResolution } from '../pricing'
+import { ImageResolutionSelect, readStoredImageResolution, writeStoredImageResolution } from '../ImageResolutionSelect'
 import { AssetRefineStage, renderStrokesToCanvas } from './AssetRefineStage'
 import {
   ANNOTATION_QUICK_HINTS,
@@ -25,6 +27,7 @@ import './assetRefine.css'
 const REFINE_TIMEOUT_MS = 200_000
 const MASK_MAX_DIM = 1536
 const MODEL_STORAGE_KEY = 'storyboard-asset-refine-image-model'
+const RES_STORAGE_KEY = 'storyboard-asset-refine-image-res'
 
 export function AssetRefineModal({
   open,
@@ -45,6 +48,22 @@ export function AssetRefineModal({
 
   const [mode, setMode] = useState<AssetRefineMode>('annotate')
   const [modelKey, setModelKey] = useState<string>(initialModelKey || '')
+  const [resolution, setResolutionState] = useState<ImageResolution>(() =>
+    readStoredImageResolution(RES_STORAGE_KEY, '1K'),
+  )
+  const setResolution = useCallback((next: ImageResolution) => {
+    setResolutionState(next)
+    writeStoredImageResolution(RES_STORAGE_KEY, next)
+  }, [])
+  const refinePriceEst = useMemo(
+    () =>
+      estimateImageCreditsFromSettings(settings, 1, {
+        modelKey: modelKey || undefined,
+        cap: 'image',
+        resolution,
+      }),
+    [settings, modelKey, resolution],
+  )
 
   // 标注模式状态
   const [annotationTool, setAnnotationTool] = useState<AnnotationTool>('pin')
@@ -277,6 +296,7 @@ export function AssetRefineModal({
         assetKind: design.kind,
         sourceImageUrl: workingSourceUrl,
         modelKey: modelKey.trim(),
+        resolution,
         mode,
         annotations:
           mode === 'annotate'
@@ -503,11 +523,22 @@ export function AssetRefineModal({
               label="生图模型"
               settings={settings}
               value={modelKey}
+              activeSpec={resolution}
               onChange={setModelKey}
               storageKey={MODEL_STORAGE_KEY}
               compact
               disabled={submitting}
               className="ar-model-select"
+            />
+            <ImageResolutionSelect
+              compact
+              cap="image"
+              settings={settings}
+              modelKey={modelKey || undefined}
+              value={resolution}
+              onChange={setResolution}
+              disabled={submitting}
+              storageKey={RES_STORAGE_KEY}
             />
             <button
               type="button"
@@ -835,11 +866,13 @@ export function AssetRefineModal({
                     >
                       {submitting
                         ? '精修生成中…'
-                        : mode === 'annotate'
-                          ? `生成对比${annotations.length ? `（${annotations.length} 处标注）` : ''}`
-                          : mode === 'inpaint'
-                            ? '局部重绘对比'
-                            : '套用预设对比'}
+                        : `${
+                            mode === 'annotate'
+                              ? `生成对比${annotations.length ? `（${annotations.length} 处标注）` : ''}`
+                              : mode === 'inpaint'
+                                ? '局部重绘对比'
+                                : '套用预设对比'
+                          } · ${resolution} ${refinePriceEst.label}`}
                     </button>
                   </>
                 )}
