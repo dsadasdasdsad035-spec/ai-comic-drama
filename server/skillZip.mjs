@@ -17,7 +17,7 @@ const MAX_TOTAL_BYTES = 64 * 1024 * 1024
  * 必须与读取端同源：装得下但读不到，等于给模型一条兑现不了的指引。
  * 图片/音视频这类只做素材、从不经 read_skill_file 读取的文件仍按 MAX_FILE_BYTES 放行。
  */
-export const MAX_READABLE_FILE_BYTES = 256 * 1024
+export const MAX_READABLE_FILE_BYTES = 512 * 1024
 
 /** 会被 read_skill_file 当文本读的扩展名 */
 const READABLE_EXT = new Set([
