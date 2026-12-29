@@ -144,6 +144,8 @@ export default function MemoryManagerPanel({ experts, initialBotId }: MemoryMana
     searchQueryRef.current = searchQuery
   }, [searchQuery])
 
+  const [expandedKey, setExpandedKey] = useState<string | null>(null)
+
   const loadOverview = useCallback(async (targetBotId: string, options?: { silent?: boolean }) => {
     if (!targetBotId) return
     const silent = Boolean(options?.silent)
@@ -651,8 +653,16 @@ export default function MemoryManagerPanel({ experts, initialBotId }: MemoryMana
           displayedEntries.map((entry) => {
             const confirming = confirmForgetKey === entry.key
             const canMutate = entry.layer !== 'journal'
+            const isExpanded = expandedKey === entry.key
             return (
-              <div key={entry.key} className="bot-mem-card">
+              <div
+                key={entry.key}
+                className={`bot-mem-card ${isExpanded ? 'is-expanded' : ''} ${confirming ? 'is-confirming' : ''}`}
+                onClick={(e) => {
+                  if ((e.target as HTMLElement).closest('button')) return
+                  setExpandedKey((prev) => (prev === entry.key ? null : entry.key))
+                }}
+              >
                 <div className="bot-mem-card-head">
                   <div className="bot-mem-card-meta">
                     {entry.date && <span className="bot-mem-date bot-mono">{entry.date}</span>}

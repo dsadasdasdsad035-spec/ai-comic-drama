@@ -40,13 +40,13 @@
   --popover: var(--panel);
   --popover-foreground: var(--text);
   --primary: var(--accent);
-  --primary-foreground: #fff;
+  --primary-foreground: var(--accent-ink);
   --secondary: var(--panel-2);
   --secondary-foreground: var(--text);
   --muted: var(--bg-2);
   --muted-foreground: var(--text-2);
   --destructive: var(--danger);
-  --destructive-foreground: #fff;
+  --destructive-foreground: var(--accent-ink);
   --border: var(--line);
   --input: var(--line);
   --ring: var(--accent);
@@ -90,4 +90,34 @@
 .chat-ui ::selection {
   background: var(--accent-dim);
   color: var(--text);
+}
+
+/* 创意会话极简精修：42px 顶栏 + Orca 18px 悬浮大输入框 + 26px 左下角紧凑胶囊 */
+.chat-ui [data-chat-header] {
+  height: 42px;
+  min-height: 42px;
+}
+
+.chat-ui [data-chat-composer] {
+  border-radius: 18px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  transition: border-color var(--dur-fast) var(--ease);
+}
+
+.chat-ui [data-chat-composer]:focus-within {
+  border-color: var(--line-2);
+}
+
+.chat-ui [data-chat-composer] [data-chat-pill] {
+  height: 26px;
+  min-height: 26px;
+  border-radius: var(--r-full);
+  font-size: var(--fs-sm);
+}
+
+.chat-ui [data-chat-composer] [data-chat-send] {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--r-full);
 }

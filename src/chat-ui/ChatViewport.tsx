@@ -6,7 +6,7 @@ export function ChatViewport({ children, className }: { children: ReactNode; cla
   return (
     <ThreadPrimitive.Viewport
       data-chat-viewport
-      className={cn('min-h-0 flex-1 overflow-y-auto px-2.5 py-2', className)}
+      className={cn('min-h-0 flex-1 overflow-y-auto scroll-smooth px-3 py-2.5', className)}
     >
       {children}
     </ThreadPrimitive.Viewport>
