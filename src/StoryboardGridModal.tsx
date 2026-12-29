@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Eye,
   EyeOff,
@@ -160,6 +162,7 @@ export function StoryboardGridModal({
     writeStoredImageResolution(STORAGE_RES_KEY, next)
   }, [])
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [configOpen, setConfigOpen] = useState(false)
 
   // 生成与智能切格态
   const [generating, setGenerating] = useState(false)
@@ -906,7 +909,7 @@ export function StoryboardGridModal({
 
         {/* ---------- 右栏：编排 + 挂素材 + 出图与智能切格 ---------- */}
         <section className="sg-main">
-          {/* 顶栏 */}
+          {/* 顶栏：44px 单行紧凑条（标题 + 版式 + 画幅 + 模型 + 规格 + 关闭） */}
           <header className="sg-topbar">
             <div className="sg-title-group">
               <input
@@ -952,6 +955,30 @@ export function StoryboardGridModal({
                 ))}
               </div>
 
+              <div className="sg-topbar-model">
+                <CapModelSelect
+                  cap="image"
+                  label=""
+                  settings={settings}
+                  value={modelKey}
+                  activeSpec={resolution}
+                  onChange={setModelKey}
+                  storageKey={STORAGE_MODEL_KEY}
+                  compact
+                />
+              </div>
+
+              <ImageResolutionSelect
+                compact
+                cap="image"
+                settings={settings}
+                modelKey={modelKey || undefined}
+                value={resolution}
+                onChange={setResolution}
+                disabled={generating}
+                storageKey={STORAGE_RES_KEY}
+              />
+
               <button
                 type="button"
                 className="sg-icon-btn"
@@ -964,76 +991,80 @@ export function StoryboardGridModal({
             </div>
           </header>
 
-          {/* 模型、全局画风与参考素材条 */}
-          <div className="sg-config-bar">
-            <div className="sg-config-row">
-              <div className="sg-model-wrap">
-                <CapModelSelect
-                  cap="image"
-                  label="生图模型"
-                  settings={settings}
-                  value={modelKey}
-                  activeSpec={resolution}
-                  onChange={setModelKey}
-                  storageKey={STORAGE_MODEL_KEY}
-                  compact
-                />
-              </div>
-              <ImageResolutionSelect
-                compact
-                cap="image"
-                settings={settings}
-                modelKey={modelKey || undefined}
-                value={resolution}
-                onChange={setResolution}
-                disabled={generating}
-                storageKey={STORAGE_RES_KEY}
-              />
-              <div className="sg-style-field">
-                <span className="sg-field-label">全局一致性</span>
-                <input
-                  type="text"
-                  className="sg-style-input"
-                  value={globalStyle}
-                  onChange={(e) => {
-                    setGlobalStyle(e.target.value)
-                    setDirty(true)
-                  }}
-                  placeholder="锁死全格画风、光影、服装与色调（如：赛博雨夜霓虹冷暖对比、电影感暗调）"
-                />
-              </div>
-            </div>
+          {/* 36px 折叠条：全局风格与参考素材（默认折叠，释放 78%+ 高度给双栏视口） */}
+          <div className={`sg-config-collapsible ${configOpen ? 'is-open' : ''}`}>
+            <button
+              type="button"
+              className="sg-config-toggle"
+              onClick={() => setConfigOpen((v) => !v)}
+              aria-expanded={configOpen}
+              data-sg-config-toggle
+            >
+              <span className="sg-config-summary">
+                <span className="sg-config-summary-title">
+                  全局风格 · {refAssets.length} 素材
+                </span>
+                {globalStyle.trim() ? (
+                  <span className="sg-config-summary-preview">{globalStyle.trim()}</span>
+                ) : (
+                  <span className="sg-config-summary-hint">点击展开设置全格画风与角色/场景参考图</span>
+                )}
+              </span>
+              <span className="sg-config-caret">
+                {configOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              </span>
+            </button>
 
-            <div className="sg-refs-row">
-              <span className="sg-field-label">参考素材</span>
-              {refAssets.map((a) => (
-                <span key={a.url} className="sg-ref-chip" title={`${a.kind}：${a.label}`}>
-                  <img src={a.url} alt={a.label} className="sg-ref-thumb" />
-                  <span className="sg-ref-chip-label">
-                    {a.kind}:{a.label}
-                  </span>
+            {configOpen && (
+              <div className="sg-config-bar">
+                <div className="sg-config-row">
+                  <div className="sg-style-field">
+                    <span className="sg-field-label">全局一致性</span>
+                    <input
+                      type="text"
+                      className="sg-style-input"
+                      value={globalStyle}
+                      onChange={(e) => {
+                        setGlobalStyle(e.target.value)
+                        setDirty(true)
+                      }}
+                      placeholder="锁死全格画风、光影、服装与色调（如：赛博雨夜霓虹冷暖对比、电影感暗调）"
+                    />
+                  </div>
+                </div>
+
+                <div className="sg-refs-row">
+                  <span className="sg-field-label">参考素材</span>
+                  {refAssets.map((a) => (
+                    <span key={a.url} className="sg-ref-chip" title={`${a.kind}：${a.label}`}>
+                      <img src={a.url} alt={a.label} className="sg-ref-thumb" />
+                      <span className="sg-ref-chip-label">
+                        {a.kind}:{a.label}
+                      </span>
+                      <button
+                        type="button"
+                        className="sg-ref-chip-rm"
+                        aria-label={`移除参考 ${a.label}`}
+                        onClick={() => {
+                          setRefAssets((prev) => prev.filter((x) => x.url !== a.url))
+                          setDirty(true)
+                        }}
+                      >
+                        <X size={11} />
+                      </button>
+                    </span>
+                  ))}
                   <button
                     type="button"
-                    className="sg-ref-chip-rm"
-                    aria-label={`移除参考 ${a.label}`}
-                    onClick={() => {
-                      setRefAssets((prev) => prev.filter((x) => x.url !== a.url))
-                      setDirty(true)
-                    }}
+                    className="sg-add-ref-btn"
+                    onClick={() => setPickerOpen(true)}
                   >
-                    <X size={11} />
+                    <ImagePlus size={13} />
+                    <span>+ 添加角色/场景/道具</span>
                   </button>
-                </span>
-              ))}
-              <button
-                type="button"
-                className="sg-add-ref-btn"
-                onClick={() => setPickerOpen(true)}
-              >
-                <ImagePlus size={13} />
-                <span>+ 添加角色/场景/道具</span>
-              </button>
-            </div>
+                </div>
+              </div>
+            )}
           </div>
 
           {errorMsg && (

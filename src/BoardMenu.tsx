@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { MoreHorizontal } from 'lucide-react'
 
 type Props = {
   /** 每张图单价（来自设置页计价，默认 0.22） */
@@ -13,6 +14,7 @@ type Props = {
   onAddMusicAsset: () => void
   onAddSubtitleAsset: () => void
   onAddVideoShot: () => void
+  onAddAsset?: () => void
   onGenAll: () => void
   onUnifyTransitions: () => void
   /** 导出本集字幕（按镜号顺序累加时间，输出一份完整 SRT） */
@@ -28,10 +30,22 @@ type Props = {
   onClear: () => void
   /** 清空的范围提示；无项目或无镜头时给出原因 */
   clear: { available: boolean; episodeLabel: string; count: number; reason?: string }
+  /** 收口自顶栏的低频操作（100% 保留原功能） */
+  epNo?: number
+  epTargetSeconds?: number
+  onChangeEpisodeTarget?: (sec: number) => void
+  onExportEpisode?: () => void
+  canExportEpisode?: boolean
+  onImportEpisode?: () => void
+  canImportEpisode?: boolean
+  onFixAnchors?: () => void
+  missingAnchorCount?: number
+  onInsertShotAfter?: () => void
+  canInsertShotAfter?: boolean
 }
 
 /**
- * 画布右上角操作收进一个下拉。
+ * 画布右上角操作收进「···」极简下拉。
  * 批量任务在跑时，触发器上直接显示进度 —— 收进菜单也不能丢可见性。
  */
 export default function BoardMenu({
@@ -45,6 +59,7 @@ export default function BoardMenu({
   onAddMusicAsset,
   onAddSubtitleAsset,
   onAddVideoShot,
+  onAddAsset,
   onGenAll,
   onUnifyTransitions,
   onExportEpisodeSrt,
@@ -55,6 +70,17 @@ export default function BoardMenu({
   onToggleDiag,
   onClear,
   clear,
+  epNo,
+  epTargetSeconds,
+  onChangeEpisodeTarget,
+  onExportEpisode,
+  canExportEpisode,
+  onImportEpisode,
+  canImportEpisode,
+  onFixAnchors,
+  missingAnchorCount = 0,
+  onInsertShotAfter,
+  canInsertShotAfter,
 }: Props) {
   const [open, setOpen] = useState(false)
   const boxRef = useRef<HTMLDivElement | null>(null)
@@ -86,18 +112,46 @@ export default function BoardMenu({
   return (
     <div className="tm bm" ref={boxRef}>
       <button
-        className={`tm-btn ${busy ? 'on' : ''}`}
+        type="button"
+        className={`bm-more-btn ${busy ? 'on' : ''}`}
         onClick={() => setOpen((v) => !v)}
-        title="批量出图（素材卡）/ 视图 / 清理"
+        title="画布更多操作（批量出图 / 导入导出 / 视图 / 整理 / 清理）"
+        aria-label="画布更多操作"
+        aria-expanded={open}
+        data-board-menu-trigger
       >
-        操作
-        {busy ? <span className="bm-prog">{progText}</span> : <span className="tm-cur">批量 · 视图 · 清理</span>}
-        <span className="bm-caret">{open ? '▴' : '▾'}</span>
+        <MoreHorizontal size={15} aria-hidden="true" />
+        {busy ? <span className="bm-prog">{progText}</span> : null}
       </button>
 
       {open && (
         <div className="tm-panel bm-panel">
-          <div className="bm-sec">生成</div>
+          {typeof epTargetSeconds === 'number' && onChangeEpisodeTarget ? (
+            <>
+              <div className="bm-sec">分集设置</div>
+              <div className="bm-target-row">
+                <span>目标时长</span>
+                <span className="bm-target-input-wrap">
+                  <input
+                    type="number"
+                    min={10}
+                    step={5}
+                    key={`${epNo ?? 1}:${epTargetSeconds}`}
+                    defaultValue={epTargetSeconds}
+                    className="bm-target-input"
+                    onBlur={(e) => onChangeEpisodeTarget(Number(e.target.value) || epTargetSeconds)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+                    }}
+                    aria-label="当前集目标时长（秒）"
+                  />
+                  <span>秒</span>
+                </span>
+              </div>
+            </>
+          ) : null}
+
+          <div className="bm-sec">生成与分镜</div>
           <button
             className="bm-item"
             onClick={act(onGenAll)}
@@ -107,6 +161,28 @@ export default function BoardMenu({
             批量出图（素材卡）
             <span className="bm-hint">{batch ? `${batch.done}/${batch.total}` : `${perImage}/张`}</span>
           </button>
+          {onFixAnchors ? (
+            <button
+              className="bm-item"
+              onClick={act(onFixAnchors)}
+              disabled={busy || missingAnchorCount === 0}
+              title="把首帧提示词里无法展开的角色占位替换为外观锚点（只作用于当前集）"
+            >
+              补齐角色锚点
+              <span className="bm-hint">{missingAnchorCount > 0 ? `缺 ${missingAnchorCount}` : '已齐全'}</span>
+            </button>
+          ) : null}
+          {onInsertShotAfter ? (
+            <button
+              className="bm-item"
+              onClick={act(onInsertShotAfter)}
+              disabled={busy || !canInsertShotAfter}
+              title="在所选镜头之后插入一个正式镜头"
+            >
+              在所选后插入镜头
+              <span className="bm-hint">{canInsertShotAfter ? '插入' : '先选镜头'}</span>
+            </button>
+          ) : null}
           <button
             className="bm-item"
             onClick={act(onUnifyTransitions)}
@@ -116,6 +192,30 @@ export default function BoardMenu({
             全片统一叠化
             <span className="bm-hint">0.5s · 跳过生成</span>
           </button>
+
+          <div className="bm-sec">导入与导出</div>
+          {onImportEpisode ? (
+            <button
+              className="bm-item"
+              onClick={act(onImportEpisode)}
+              disabled={busy || !canImportEpisode}
+              title={canImportEpisode ? '上传或粘贴分镜表，确认后直接写入项目并出现在画布' : '先在顶栏选择项目'}
+            >
+              导入分镜表
+              <span className="bm-hint">Markdown</span>
+            </button>
+          ) : null}
+          {onExportEpisode ? (
+            <button
+              className="bm-item"
+              onClick={act(onExportEpisode)}
+              disabled={busy || !canExportEpisode}
+              title={canExportEpisode ? '把当前集导出为分镜表 Markdown，可直接回灌导入入口' : '当前集没有镜头'}
+            >
+              导出分镜表
+              <span className="bm-hint">Markdown</span>
+            </button>
+          ) : null}
           <button
             className="bm-item"
             onClick={act(onExportEpisodeSrt)}
@@ -131,7 +231,16 @@ export default function BoardMenu({
             <span className="bm-hint">{episodeCaptionCount ? `${episodeCaptionCount} 条` : '无台词'}</span>
           </button>
 
-          <div className="bm-sec">画布</div>
+          <div className="bm-sec">画布与视图</div>
+          {onAddAsset ? (
+            <button
+              className="bm-item"
+              onClick={act(onAddAsset)}
+              title="添加素材卡：场景图 / 道具图 / 参考图 / 视频素材，连线到分镜卡即为参考"
+            >
+              添加参考素材卡<span className="bm-hint">+ 素材</span>
+            </button>
+          ) : null}
           <button className="bm-item" onClick={act(onAddImageAsset)}>
             新建图片素材卡<span className="bm-hint">Seedream</span>
           </button>

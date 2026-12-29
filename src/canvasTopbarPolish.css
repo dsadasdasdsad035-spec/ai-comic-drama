@@ -1,0 +1,178 @@
+/* 画布顶栏 40px 极简工具条精修（零硬编码色值，100% 沿用语义 Token） */
+
+.canvas-topbar-polish .wb-bar {
+  min-height: 40px;
+  height: 40px;
+  padding: 0 12px;
+  gap: 10px;
+  flex-wrap: nowrap;
+  background: var(--chrome-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.canvas-topbar-polish .wb-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.canvas-topbar-polish .wb-bar-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.canvas-topbar-polish .wb-bar-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.canvas-topbar-polish .wb-bar-scope {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.canvas-topbar-polish .wb-bar-detail {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.canvas-topbar-polish .board-ep-back {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+  border-radius: var(--r-md);
+}
+
+.canvas-topbar-polish .ctb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
+}
+
+.canvas-topbar-polish .ctb-btn:hover:not(:disabled) {
+  background: var(--panel-2);
+  color: var(--text);
+  border-color: var(--line-2);
+}
+
+.canvas-topbar-polish .ctb-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.canvas-topbar-polish .ctb-btn--primary {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+  border-color: transparent;
+  font-weight: 600;
+}
+
+.canvas-topbar-polish .ctb-btn--primary:hover:not(:disabled) {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+  opacity: 0.9;
+}
+
+.canvas-topbar-polish .ctb-btn--accent {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.canvas-topbar-polish .ctb-btn--accent:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* BoardMenu 极简 ··· 触发器与内部目标时长行 */
+.bm-more-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
+}
+
+.bm-more-btn:hover {
+  background: var(--panel-2);
+  color: var(--text);
+  border-color: var(--line-2);
+}
+
+.bm-more-btn.on {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+.bm-target-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.bm-target-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.bm-target-input {
+  width: 56px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-align: right;
+  outline: none;
+}
+
+.bm-target-input:focus {
+  border-color: var(--line-2);
+  box-shadow: var(--focus-ring);
+}

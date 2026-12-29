@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, Clapperboard, RefreshCw, Sparkles, Star } from 'lucide-react'
+import { Check, ChevronDown, ChevronUp, Clapperboard, RefreshCw, Sparkles, Star } from 'lucide-react'
 import type { ShotData } from './types'
 import {
   applyPrevisControls,
@@ -43,6 +43,7 @@ export default function WhiteboxPrevisPanel({
     extractPrevisControls(previs?.previsJson),
   )
   const [busyMode, setBusyMode] = useState<'idle' | 'generate' | 'rerender'>('idle')
+  const [tweaksOpen, setTweaksOpen] = useState(false)
   const [elapsedSec, setElapsedSec] = useState(0)
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
@@ -255,80 +256,6 @@ export default function WhiteboxPrevisPanel({
 
       {previs?.videoUrl ? (
         <>
-          <div className="wbp-tweaks">
-            <label className="wbp-pill">
-              <span className="wbp-pill-label">场景</span>
-              <select
-                aria-label="场景模板"
-                value={controls.scenePreset}
-                disabled={busy}
-                onChange={(e) =>
-                  setControls((c) => ({ ...c, scenePreset: e.target.value as PrevisScenePreset }))
-                }
-              >
-                {PREVIS_SCENE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="wbp-pill">
-              <span className="wbp-pill-label">动作</span>
-              <select
-                aria-label="核心动作"
-                value={controls.actionPose}
-                disabled={busy}
-                onChange={(e) =>
-                  setControls((c) => ({ ...c, actionPose: e.target.value as PrevisActionPose }))
-                }
-              >
-                {PREVIS_ACTION_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="wbp-pill">
-              <span className="wbp-pill-label">运镜</span>
-              <select
-                aria-label="摄像机运镜"
-                value={controls.cameraMove}
-                disabled={busy}
-                onChange={(e) =>
-                  setControls((c) => ({ ...c, cameraMove: e.target.value as PrevisCameraMove }))
-                }
-              >
-                {PREVIS_MOVE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="wbp-pill">
-              <span className="wbp-pill-label">时长</span>
-              <select
-                aria-label="预演时长"
-                value={controls.duration}
-                disabled={busy}
-                onChange={(e) =>
-                  setControls((c) => ({ ...c, duration: Number(e.target.value) || 5 }))
-                }
-              >
-                {PREVIS_DURATION_OPTIONS.map((sec) => (
-                  <option key={sec} value={sec}>
-                    {sec}s
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
           <div className="wbp-actions">
             <button
               type="button"
@@ -362,6 +289,105 @@ export default function WhiteboxPrevisPanel({
                 </>
               )}
             </button>
+          </div>
+
+          <div className={`wbp-tweaks-box ${tweaksOpen ? 'is-open' : ''}`}>
+            <button
+              type="button"
+              className="wbp-tweaks-toggle"
+              onClick={() => setTweaksOpen((v) => !v)}
+              aria-expanded={tweaksOpen}
+              data-wbp-tweaks-toggle
+            >
+              <span className="wbp-tweaks-toggle-label">
+                动作与运镜参数
+                {isDirty ? <span className="wbp-dirty-dot" title="参数已修改，可 0 积分重渲" /> : null}
+              </span>
+              <span className="wbp-tweaks-toggle-meta">
+                {PREVIS_ACTION_OPTIONS.find((o) => o.value === controls.actionPose)?.label || controls.actionPose}
+                {' · '}
+                {PREVIS_MOVE_OPTIONS.find((o) => o.value === controls.cameraMove)?.label || controls.cameraMove}
+                {' · '}
+                {controls.duration}s
+                {tweaksOpen ? <ChevronUp size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
+              </span>
+            </button>
+
+            {tweaksOpen ? (
+              <div className="wbp-tweaks">
+                <label className="wbp-pill">
+                  <span className="wbp-pill-label">场景</span>
+                  <select
+                    aria-label="场景模板"
+                    value={controls.scenePreset}
+                    disabled={busy}
+                    onChange={(e) =>
+                      setControls((c) => ({ ...c, scenePreset: e.target.value as PrevisScenePreset }))
+                    }
+                  >
+                    {PREVIS_SCENE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="wbp-pill">
+                  <span className="wbp-pill-label">动作</span>
+                  <select
+                    aria-label="核心动作"
+                    value={controls.actionPose}
+                    disabled={busy}
+                    onChange={(e) =>
+                      setControls((c) => ({ ...c, actionPose: e.target.value as PrevisActionPose }))
+                    }
+                  >
+                    {PREVIS_ACTION_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="wbp-pill">
+                  <span className="wbp-pill-label">运镜</span>
+                  <select
+                    aria-label="摄像机运镜"
+                    value={controls.cameraMove}
+                    disabled={busy}
+                    onChange={(e) =>
+                      setControls((c) => ({ ...c, cameraMove: e.target.value as PrevisCameraMove }))
+                    }
+                  >
+                    {PREVIS_MOVE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="wbp-pill">
+                  <span className="wbp-pill-label">时长</span>
+                  <select
+                    aria-label="预演时长"
+                    value={controls.duration}
+                    disabled={busy}
+                    onChange={(e) =>
+                      setControls((c) => ({ ...c, duration: Number(e.target.value) || 5 }))
+                    }
+                  >
+                    {PREVIS_DURATION_OPTIONS.map((sec) => (
+                      <option key={sec} value={sec}>
+                        {sec}s
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            ) : null}
           </div>
         </>
       ) : null}

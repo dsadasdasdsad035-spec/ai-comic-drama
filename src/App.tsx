@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Clapperboard } from 'lucide-react'
+import { Clapperboard, LayoutGrid, Play, Plus } from 'lucide-react'
 import {
   Background,
   BackgroundVariant,
@@ -19,6 +19,7 @@ import {
 import '@xyflow/react/dist/style.css'
 import './theme.css'
 import './whiteboxPrevis.css'
+import './canvasTopbarPolish.css'
 // 聊天层的 Tailwind/shadcn token 是全局一次加载的；不能只在 3D 工作台懒加载，
 // 否则五个工作台的聊天在没打开过 3D 时拿不到工具类。
 import './chat-ui/chat.css'
@@ -5287,63 +5288,73 @@ function Shell() {
           </Suspense>
         ) : (
         <div className="canvas-workspace" data-canvas-shots data-board-phase="canvas">
-            <WorkbenchBar
-              scope={
-                <>
-                  <button
-                    type="button"
-                    className="btn-ghost board-ep-back"
-                    onClick={() => setBoardPhase('episodes')}
-                    title="返回分集目录"
-                  >
-                    ← 集列表
-                  </button>
-                  <span className="wb-bar-title">画布 · 分镜</span>
-                  <span className="ep-chip" data-board-ep-label>
-                    <span className="ep-chip-no">{formatEpisodeLabel(epNo)}</span>
+            <div className="canvas-topbar-polish">
+              <div className="wb-bar" data-canvas-topbar>
+                <div className="wb-bar-left">
+                  <div className="wb-bar-scope">
+                    <button
+                      type="button"
+                      className="btn-ghost board-ep-back"
+                      onClick={() => setBoardPhase('episodes')}
+                      title="返回分集目录"
+                    >
+                      ← 集列表
+                    </button>
+                    <span className="ep-chip" data-board-ep-label>
+                      <span className="ep-chip-no">{formatEpisodeLabel(epNo)}</span>
+                    </span>
+                    <button
+                      type="button"
+                      className="ctb-btn ctb-btn--primary"
+                      onClick={() => void addShot()}
+                      title="新建分镜卡片"
+                      data-canvas-add-shot
+                    >
+                      <Plus size={13} aria-hidden="true" />
+                      分镜
+                    </button>
+                  </div>
+                  <span className="wb-bar-detail">
+                    {epProjectShots.length === 0 ? (
+                      <>0 镜</>
+                    ) : (
+                      <>
+                        {epProjectShots.length} 镜 ·{' '}
+                        <b className={epSeconds > epTargetSeconds ? 'over' : ''}>{epSeconds.toFixed(1)}s</b> /{' '}
+                        {epTargetSeconds}s
+                        {epPromptStat.empty > 0 ? (
+                          <>
+                            {' · '}缺首帧 <b className="over">{epPromptStat.empty}</b>
+                          </>
+                        ) : null}
+                        {epPromptStat.miss > 0 ? (
+                          <>
+                            {' · '}缺锚点 <b className="over">{epPromptStat.miss}</b>
+                          </>
+                        ) : null}
+                      </>
+                    )}
                   </span>
-                </>
-              }
-              scopeDetail={
-                epProjectShots.length === 0 ? (
-                  <>0 镜</>
-                ) : (
-                  <>
-                    {epProjectShots.length} 镜 · 总时长{' '}
-                    <b className={epSeconds > epTargetSeconds ? 'over' : ''}>{epSeconds.toFixed(1)}s</b> / 目标{' '}
-                    {epTargetSeconds}s
-                    {epSeconds > epTargetSeconds ? (
-                      <span className="wb-warn">超 {(epSeconds - epTargetSeconds).toFixed(1)}s</span>
-                    ) : null}
-                    {' · '}缺首帧 <b className={epPromptStat.empty ? 'over' : ''}>{epPromptStat.empty}</b>
-                    {' · '}缺锚点 <b className={epPromptStat.miss ? 'over' : ''}>{epPromptStat.miss}</b>
-                  </>
-                )
-              }
-              settings={
-                <div className="wb-field">
-                  <span className="label">目标时长</span>
-                  <input
-                    type="number"
-                    min={10}
-                    step={5}
-                    key={`${epNo}:${epTargetSeconds}`}
-                    defaultValue={epTargetSeconds}
-                    onBlur={(e) => void changeEpisodeTarget(Number(e.target.value) || epTargetSeconds)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
-                    }}
-                    style={{ width: 64 }}
-                    aria-label="当前集目标时长（秒）"
-                  />
-                  <span className="label">秒</span>
                 </div>
-              }
-              actions={
-                <>
+
+                <div className="wb-bar-center">
                   <button
                     type="button"
-                    className="btn wbp-topbar-trigger"
+                    className="ctb-btn"
+                    disabled={!readyProject}
+                    data-open-storyboard-grid
+                    title={readyProject ? '打开分镜多宫格生成与智能切格工作台' : '先在顶栏选择项目'}
+                    onClick={() => {
+                      setGridModalPlanId(null)
+                      setGridModalOpen(true)
+                    }}
+                  >
+                    <LayoutGrid size={13} aria-hidden="true" />
+                    多宫格出图
+                  </button>
+                  <button
+                    type="button"
+                    className="ctb-btn ctb-btn--accent"
                     disabled={!readyProject || epProjectShots.length === 0}
                     title={
                       !readyProject
@@ -5355,65 +5366,73 @@ function Shell() {
                     onClick={() => setWhiteboxAnimaticOpen(true)}
                     data-whitebox-animatic-trigger
                   >
-                    <Clapperboard size={14} aria-hidden="true" />
-                    整集白模预演 (Animatic)
+                    <Clapperboard size={13} aria-hidden="true" />
+                    整集预演
                   </button>
                   <button
-                    className="btn"
-                    disabled={!readyProject || epProjectShots.length === 0}
-                    title={
-                      !readyProject
-                        ? '先在顶栏选择项目'
-                        : epProjectShots.length === 0
-                          ? '当前集没有镜头，无可导出内容'
-                          : '把当前集导出为分镜表 Markdown，可直接回灌导入入口'
-                    }
-                    onClick={exportEpisode}
+                    type="button"
+                    className="ctb-btn"
+                    onClick={() => setPreview(true)}
+                    title="按时间尺顺序连播：有视频放视频，没视频按镜头时长定格"
                   >
-                    导出
+                    <Play size={13} aria-hidden="true" />
+                    成片预览
                   </button>
-                  <button
-                    className="btn"
-                    disabled={!readyProject}
-                    data-open-storyboard-grid
-                    title={readyProject ? '打开分镜多宫格生成与智能切格工作台' : '先在顶栏选择项目'}
-                    onClick={() => {
-                      setGridModalPlanId(null)
-                      setGridModalOpen(true)
+                </div>
+
+                <div className="wb-bar-right">
+                  <BoardMenu
+                    perImage={`${formatCreditNumber(
+                      estimateImageCreditsFromSettings(appSettings, 1, {
+                        modelKey: modelPick.image,
+                        cap: 'image',
+                        resolution: imgRes,
+                        fallbackPricing: price,
+                      }).credits,
+                    )} 积分 (${imgRes})`}
+                    canGen={hasKey !== false}
+                    batch={batch}
+                    charsOn={charsOn}
+                    diagOn={diagOn}
+                    onAddImageAsset={() => addGenerateAssetCard('image')}
+                    onAddAudioAsset={() => addGenerateAssetCard('audio')}
+                    onAddMusicAsset={() => addGenerateAssetCard('music')}
+                    onAddSubtitleAsset={() => addGenerateAssetCard('subtitle')}
+                    onAddVideoShot={() => void addShot()}
+                    onAddAsset={addAsset}
+                    onGenAll={generateAll}
+                    onUnifyTransitions={unifyTransitions}
+                    onExportEpisodeSrt={exportEpisodeSrt}
+                    episodeCaptionCount={episodeCaptionCount}
+                    onFit={() => fitView({ padding: 0.2, duration: 400 })}
+                    onTidy={tidyCanvas}
+                    onToggleChars={toggleChars}
+                    onToggleDiag={() => setDiagOn((v) => !v)}
+                    onClear={clearCanvas}
+                    clear={{
+                      available: Boolean(readyProject) && epProjectShots.length > 0,
+                      episodeLabel: formatEpisodeLabel(epNo),
+                      count: epProjectShots.length,
+                      reason: readyProject ? '' : '先在顶栏选择项目',
                     }}
-                  >
-                    多宫格出图
-                  </button>
-                  <button
-                    className="btn"
-                    disabled={!readyProject}
-                    title={readyProject ? '上传或粘贴分镜表，确认后直接写入项目并出现在画布' : '先在顶栏选择项目'}
-                    onClick={() => setIntakeOpen(true)}
-                  >
-                    导入
-                  </button>
-                  <button
-                    className="btn"
-                    disabled={epPromptStat.miss === 0}
-                    onClick={() => void fixEpisodeAnchors()}
-                    title="把首帧提示词里无法展开的角色占位替换为外观锚点（只作用于当前集）"
-                  >
-                    补齐锚点
-                  </button>
-                  <button
-                    className="btn"
-                    disabled={!selected || !selected.data.shotId || !readyProject}
-                    onClick={() => {
+                    epNo={epNo}
+                    epTargetSeconds={epTargetSeconds}
+                    onChangeEpisodeTarget={(sec) => void changeEpisodeTarget(sec)}
+                    onExportEpisode={exportEpisode}
+                    canExportEpisode={Boolean(readyProject) && epProjectShots.length > 0}
+                    onImportEpisode={() => setIntakeOpen(true)}
+                    canImportEpisode={Boolean(readyProject)}
+                    onFixAnchors={() => void fixEpisodeAnchors()}
+                    missingAnchorCount={epPromptStat.miss}
+                    onInsertShotAfter={() => {
                       const sid = selected?.data.shotId
                       if (sid) void insertShotAfter(String(sid))
                     }}
-                    title="在所选镜头之后插入一个正式镜头"
-                  >
-                    插入
-                  </button>
-                </>
-              }
-            />
+                    canInsertShotAfter={Boolean(selected && selected.data.shotId && readyProject)}
+                  />
+                </div>
+              </div>
+            </div>
             <main className="main">
           <div className={`canvas ${zoomLite ? 'zoom-lite' : ''}`}>
             <div className="canvas-tools">
@@ -5428,65 +5447,6 @@ function Shell() {
                 relation={relation}
                 setRelation={setRelation}
               />
-              <BoardMenu
-                perImage={`${formatCreditNumber(
-                  estimateImageCreditsFromSettings(appSettings, 1, {
-                    modelKey: modelPick.image,
-                    cap: 'image',
-                    resolution: imgRes,
-                    fallbackPricing: price,
-                  }).credits,
-                )} 积分 (${imgRes})`}
-                canGen={hasKey !== false}
-                batch={batch}
-                charsOn={charsOn}
-                diagOn={diagOn}
-                onAddImageAsset={() => addGenerateAssetCard('image')}
-                onAddAudioAsset={() => addGenerateAssetCard('audio')}
-                onAddMusicAsset={() => addGenerateAssetCard('music')}
-                onAddSubtitleAsset={() => addGenerateAssetCard('subtitle')}
-                onAddVideoShot={() => void addShot()}
-                onGenAll={generateAll}
-                onUnifyTransitions={unifyTransitions}
-                onExportEpisodeSrt={exportEpisodeSrt}
-                episodeCaptionCount={episodeCaptionCount}
-                onFit={() => fitView({ padding: 0.2, duration: 400 })}
-                onTidy={tidyCanvas}
-                onToggleChars={toggleChars}
-                onToggleDiag={() => setDiagOn((v) => !v)}
-                onClear={clearCanvas}
-                clear={{
-                  available: Boolean(readyProject) && epProjectShots.length > 0,
-                  episodeLabel: formatEpisodeLabel(epNo),
-                  count: epProjectShots.length,
-                  reason: readyProject ? '' : '先在顶栏选择项目',
-                }}
-              />
-              <button
-                className="btn-mini"
-                disabled={!readyProject}
-                onClick={() => {
-                  setGridModalPlanId(null)
-                  setGridModalOpen(true)
-                }}
-                title="一次生成 4/6/9 格一致分镜并智能切格落盘到画布"
-              >
-                ⊞ 多宫格出图
-              </button>
-              <button
-                className="btn-mini"
-                onClick={addAsset}
-                title="添加素材卡：场景图 / 道具图 / 参考图 / 视频素材，连线到分镜卡即为参考"
-              >
-                + 素材
-              </button>
-              <button
-                className="btn-mini"
-                onClick={() => setPreview(true)}
-                title="按时间尺顺序连播：有视频放视频，没视频按镜头时长定格"
-              >
-                ▶ 连播
-              </button>
             </div>
             {/* 只数真正的分镜卡：无 shotId 的示例卡始终显示，不能用 shownNodes.length 判空 */}
             {epCanvasCards === 0 && (readyProject || otherEpCounts.length > 0) && (
