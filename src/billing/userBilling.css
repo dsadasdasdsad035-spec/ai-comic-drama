@@ -293,14 +293,14 @@
 }
 
 .ub-drawer-header {
-  height: 52px;
-  padding: 0 20px;
+  height: 44px;
+  padding: 0 16px;
   background: var(--chrome-2);
   border-bottom: 1px solid var(--chrome-line);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   flex-shrink: 0;
 }
 
@@ -329,71 +329,98 @@
   gap: 8px;
 }
 
-/* 顶部 3 项等宽汇总卡 */
-.ub-summary-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  padding: 14px 20px 10px;
+/* 顶部 52px 紧凑概览条（可用积分 + 本期消耗 + 立即充值） */
+.ub-overview-bar {
+  min-height: 52px;
+  padding: 0 16px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   flex-shrink: 0;
 }
 
-.ub-summary-card {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md, 7px);
-  padding: 10px 12px;
+.ub-overview-metrics {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  flex-wrap: wrap;
 }
 
-.ub-summary-label {
+.ub-overview-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.ub-overview-label {
   font-size: var(--fs-xs, 11px);
   color: var(--muted);
 }
 
-.ub-summary-value {
+.ub-overview-val {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 17px;
-  font-weight: 700;
+  font-size: 14px;
+  font-weight: 600;
   color: var(--text);
-  line-height: 1.25;
+  line-height: 1.2;
 }
 
-.ub-summary-value.is-ok {
-  color: var(--ok);
+.ub-overview-val.is-lg {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
 }
 
-.ub-summary-value.is-warn {
+.ub-overview-val.is-warn {
   color: var(--warn);
 }
 
-.ub-summary-value.is-muted {
+.ub-overview-val.is-muted {
   color: var(--muted);
 }
 
-.ub-summary-sub {
-  font-size: var(--fs-2xs, 10px);
+.ub-overview-meta {
+  font-size: var(--fs-xs, 11px);
   color: var(--muted);
 }
 
-/* 多维筛选栏 */
+.ub-overview-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--line-2);
+  flex-shrink: 0;
+}
+
+.ub-overview-cta {
+  height: 28px;
+  padding: 0 10px;
+  font-size: var(--fs-xs, 11px);
+  flex-shrink: 0;
+}
+
+/* 单行 36px 多维筛选工具条 */
 .ub-filter-bar {
-  padding: 8px 20px 12px;
+  min-height: 36px;
+  padding: 5px 16px;
+  background: var(--bg-2);
   border-bottom: 1px solid var(--line);
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  align-items: center;
   flex-shrink: 0;
 }
 
 .ub-filter-row {
+  width: 100%;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
 }
 
 .ub-seg-group {
@@ -402,13 +429,13 @@
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--r-sm, 5px);
-  padding: 2px;
-  gap: 2px;
+  padding: 1px;
+  gap: 1px;
 }
 
 .ub-seg-btn {
-  height: 24px;
-  padding: 0 9px;
+  height: 22px;
+  padding: 0 7px;
   border: none;
   border-radius: 4px;
   background: transparent;
@@ -437,14 +464,14 @@
 
 .ub-select,
 .ub-input {
-  height: 28px;
-  padding: 0 9px;
+  height: 26px;
+  padding: 0 8px;
   border-radius: var(--r-sm, 5px);
   border: 1px solid var(--line-2);
   background: var(--panel);
   color: var(--text);
   font-family: var(--font-sans);
-  font-size: var(--fs-sm, 12px);
+  font-size: var(--fs-xs, 11px);
 }
 
 .ub-select:focus,
@@ -456,29 +483,29 @@
 
 .ub-search-wrap {
   position: relative;
-  flex: 1 1 180px;
-  min-width: 160px;
+  flex: 1 1 130px;
+  min-width: 120px;
   display: flex;
   align-items: center;
 }
 
 .ub-search-icon {
   position: absolute;
-  left: 8px;
+  left: 7px;
   color: var(--muted);
   pointer-events: none;
 }
 
 .ub-search-input {
   width: 100%;
-  padding-left: 28px;
+  padding-left: 24px;
 }
 
-/* 账单明细表 */
+/* 账单明细表（42px 高密度 IDE 表格行） */
 .ub-drawer-body {
   flex: 1;
   overflow-y: auto;
-  padding: 12px 20px 20px;
+  padding: 10px 16px 16px;
 }
 
 .ub-table-wrap {
@@ -496,11 +523,12 @@
 
 .ub-table th {
   text-align: left;
-  padding: 9px 10px;
+  height: 32px;
+  padding: 0 10px;
   background: var(--panel-2);
   border-bottom: 1px solid var(--line);
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 500;
   white-space: nowrap;
 }
@@ -510,8 +538,12 @@
   text-align: right;
 }
 
+.ub-table tbody tr {
+  height: 42px;
+}
+
 .ub-table td {
-  padding: 10px;
+  padding: 4px 10px;
   border-bottom: 1px solid var(--line);
   vertical-align: middle;
   color: var(--text);

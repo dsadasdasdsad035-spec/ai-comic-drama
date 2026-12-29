@@ -4,7 +4,7 @@
  * 余额是这一页唯一的视觉主角：等宽大数字 + 一条可用/冻结的比例条，
  * 其余信息（邮箱、验证状态、退出）降到次要层级。
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   CheckCircle2,
@@ -16,6 +16,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Snowflake,
+  Sparkles,
   X,
 } from 'lucide-react'
 import '../billing/billing.css'
@@ -24,7 +25,7 @@ import type { ActivePaymentOrder, BillingAccount } from './useBillingAccount'
 import { formatCny, formatCredits, initialOf } from './format'
 
 export function WalletPanel({ account }: { account: BillingAccount }) {
-  const { user, wallet, activePaymentOrder } = account
+  const { user, wallet, ledger, activePaymentOrder } = account
   if (!user) return null
 
   const available = wallet?.available_credits ?? 0
@@ -33,37 +34,122 @@ export function WalletPanel({ account }: { account: BillingAccount }) {
   const hold = Math.max(0, balance - available)
   const ratio = balance > 0 ? Math.min(1, Math.max(0, available / balance)) : 1
 
+  const todaySpent = useMemo(() => {
+    const startOfToday = new Date()
+    startOfToday.setHours(0, 0, 0, 0)
+    const minTs = startOfToday.getTime()
+    let sum = 0
+    for (const row of ledger) {
+      const amt = row.amount_credits ?? 0
+      if (amt >= 0 || !row.created_at) continue
+      const ts = Date.parse(row.created_at)
+      if (Number.isFinite(ts) && ts >= minTs) {
+        sum += Math.abs(amt)
+      }
+    }
+    return sum
+  }, [ledger])
+
+  const scrollToRecharge = () => {
+    const el = document.getElementById('acct-recharge-section')
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
   return (
     <>
-      <section className="acct-panel acct-wallet" aria-label="账号信息与余额">
-        <header className="acct-identity">
-          <span className="acct-avatar" aria-hidden>
+      <section className="acct-panel acct-wallet acct-wallet-compact" aria-label="账号信息与余额">
+        {/* 顶部 52px 紧凑概览条（可用积分 + 今日消耗 + 立即充值） */}
+        <div className="acct-overview-bar">
+          <div className="acct-overview-metrics">
+            <div className="acct-overview-item">
+              <span className="acct-overview-label">可用积分</span>
+              <strong className="acct-overview-num" data-testid="acct-balance">
+                {formatCredits(available)}
+              </strong>
+            </div>
+
+            <span className="acct-overview-sep" aria-hidden="true" />
+
+            <div className="acct-overview-item">
+              <span className="acct-overview-label">今日消耗</span>
+              <span className="acct-overview-subnum">{formatCredits(todaySpent)}</span>
+            </div>
+
+            {hold > 0 && (
+              <>
+                <span className="acct-overview-sep" aria-hidden="true" />
+                <div className="acct-overview-item">
+                  <span className="acct-hold">
+                    <Snowflake size={11} aria-hidden />
+                    冻结 {formatCredits(hold)}
+                  </span>
+                </div>
+              </>
+            )}
+          </div>
+
+          <div className="acct-overview-actions">
+            <button
+              type="button"
+              className="bp-btn bp-btn-sm"
+              disabled={Boolean(account.busy)}
+              onClick={() => void account.refresh()}
+              title="重新拉取余额与流水"
+            >
+              {account.busy === 'refresh' ? (
+                <Loader2 size={12} className="acct-spin" aria-hidden />
+              ) : (
+                <RefreshCw size={12} aria-hidden />
+              )}
+              刷新
+            </button>
+            <button
+              type="button"
+              className="bp-btn bp-btn-primary bp-btn-sm"
+              onClick={scrollToRecharge}
+            >
+              <Sparkles size={12} aria-hidden />
+              立即充值
+            </button>
+          </div>
+        </div>
+
+        {/* 可用 / 余额的比例条：2px 极细底线 */}
+        <div
+          className="acct-meter acct-meter-slim"
+          role="img"
+          aria-label={`可用占余额 ${Math.round(ratio * 100)}%`}
+        >
+          <span style={{ width: `${Math.round(ratio * 100)}%` }} />
+        </div>
+
+        {/* 次级紧凑身份微条 */}
+        <header className="acct-identity acct-identity-compact">
+          <span className="acct-avatar acct-avatar-sm" aria-hidden>
             {initialOf(user.email)}
           </span>
-          <div className="acct-identity-main">
-            <div className="acct-identity-mail" title={user.email}>
+          <div className="acct-identity-inline">
+            <span className="acct-identity-mail" title={user.email}>
               {user.email}
-            </div>
-            <div className="acct-identity-meta">
-              {user.email_verified ? (
-                <span className="acct-badge ok">
-                  <ShieldCheck size={12} aria-hidden />
-                  邮箱已验证
-                </span>
-              ) : (
-                <span className="acct-badge warn">
-                  <MailWarning size={12} aria-hidden />
-                  邮箱未验证
-                </span>
-              )}
-              {isBillingAdmin(user) && <span className="acct-badge">管理员</span>}
-            </div>
+            </span>
+            {user.email_verified ? (
+              <span className="acct-badge ok">
+                <ShieldCheck size={11} aria-hidden />
+                已验证
+              </span>
+            ) : (
+              <span className="acct-badge warn">
+                <MailWarning size={11} aria-hidden />
+                未验证
+              </span>
+            )}
+            {isBillingAdmin(user) && <span className="acct-badge">管理员</span>}
           </div>
           <div className="acct-identity-actions">
             {!user.email_verified && (
               <button
                 type="button"
-                className="btn"
+                className="bp-btn bp-btn-sm"
                 disabled={Boolean(account.busy)}
                 onClick={() => void account.resendVerify()}
               >
@@ -72,61 +158,15 @@ export function WalletPanel({ account }: { account: BillingAccount }) {
             )}
             <button
               type="button"
-              className="btn"
+              className="bp-btn bp-btn-sm"
               disabled={Boolean(account.busy)}
               onClick={() => void account.logout()}
             >
-              <LogOut size={13} aria-hidden />
+              <LogOut size={12} aria-hidden />
               退出
             </button>
           </div>
         </header>
-
-        <div className="acct-balance">
-          <div className="acct-balance-main">
-            <span className="acct-balance-label">可用积分</span>
-            <strong className="acct-balance-num" data-testid="acct-balance">
-              {formatCredits(available)}
-            </strong>
-            <span className="acct-balance-sub">
-              账户余额 {formatCredits(balance)}
-              {hold > 0 && (
-                <>
-                  <span className="acct-dot" aria-hidden />
-                  <span className="acct-hold">
-                    <Snowflake size={11} aria-hidden />
-                    冻结 {formatCredits(hold)}
-                  </span>
-                </>
-              )}
-            </span>
-          </div>
-          <div className="acct-balance-side">
-            <button
-              type="button"
-              className="btn"
-              disabled={Boolean(account.busy)}
-              onClick={() => void account.refresh()}
-              title="重新拉取余额与流水"
-            >
-              {account.busy === 'refresh' ? (
-                <Loader2 size={13} className="acct-spin" aria-hidden />
-              ) : (
-                <RefreshCw size={13} aria-hidden />
-              )}
-              刷新
-            </button>
-          </div>
-        </div>
-
-        {/* 可用 / 余额的比例条：一眼看出有多少被冻结 */}
-        <div
-          className="acct-meter"
-          role="img"
-          aria-label={`可用占余额 ${Math.round(ratio * 100)}%`}
-        >
-          <span style={{ width: `${Math.round(ratio * 100)}%` }} />
-        </div>
       </section>
 
       {activePaymentOrder && (

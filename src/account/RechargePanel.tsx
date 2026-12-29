@@ -82,7 +82,7 @@ export function RechargePanel({ account }: { account: BillingAccount }) {
   }
 
   return (
-    <section className="acct-panel" aria-label="充值">
+    <section id="acct-recharge-section" className="acct-panel" aria-label="充值">
       <header className="acct-panel-head">
         <h3>充值</h3>
         <span className="acct-panel-hint">支付完成后余额自动刷新；未到账可点上方「刷新」。</span>

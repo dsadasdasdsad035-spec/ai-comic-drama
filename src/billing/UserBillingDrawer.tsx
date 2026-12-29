@@ -408,15 +408,9 @@ export const UserBillingDrawer: React.FC<UserBillingDrawerProps> = ({
         <header className="ub-drawer-header">
           <div className="ub-drawer-title-group">
             <h2 className="ub-drawer-title">消费明细账单</h2>
-            <span className="ub-drawer-subtitle">Web 端与桌面端统一计费流水</span>
+            <span className="ub-drawer-subtitle">Web / Desktop 统一流水</span>
           </div>
           <div className="ub-drawer-header-actions">
-            {onRecharge && (
-              <button type="button" className="ub-btn ub-btn-primary" onClick={onRecharge}>
-                <Sparkles size={13} aria-hidden="true" />
-                <span>立即充值</span>
-              </button>
-            )}
             <button
               type="button"
               className="ub-btn ub-btn-icon"
@@ -439,62 +433,67 @@ export const UserBillingDrawer: React.FC<UserBillingDrawerProps> = ({
           </div>
         </header>
 
-        {/* 顶部 3 项等宽汇总卡 */}
-        <section className="ub-summary-grid" aria-label="账单汇总">
-          <div className="ub-summary-card">
-            <span className="ub-summary-label">
-              {availableBalance !== null ? '当前可用余额' : '所选时段实付'}
-            </span>
-            <span
-              className={`ub-summary-value ${
-                availableBalance !== null && availableBalance < 2 ? 'is-warn' : ''
-              }`}
-              title={
-                availableBalance !== null
-                  ? formatBillingExact(availableBalance, currencySymbol)
-                  : formatBillingExact(summary.totalSpent, currencySymbol)
-              }
-            >
-              {availableBalance !== null
-                ? formatBillingAmount(availableBalance, { symbol: currencySymbol })
-                : formatBillingAmount(summary.totalSpent, { symbol: currencySymbol })}
-            </span>
-            <span className="ub-summary-sub">
-              {availableBalance !== null
-                ? `本期实付 ${formatBillingAmount(summary.totalSpent, { symbol: currencySymbol })}`
-                : '仅统计已扣费成功笔数'}
-            </span>
+        {/* 顶部 52px 紧凑概览条（可用积分 + 本期消耗 + 立即充值） */}
+        <section className="ub-overview-bar" aria-label="账单汇总">
+          <div className="ub-overview-metrics">
+            <div className="ub-overview-item is-primary">
+              <span className="ub-overview-label">
+                {availableBalance !== null ? '可用积分' : '本期实付'}
+              </span>
+              <strong
+                className={`ub-overview-val is-lg ${
+                  availableBalance !== null && availableBalance < 2 ? 'is-warn' : ''
+                }`}
+                title={
+                  availableBalance !== null
+                    ? formatBillingExact(availableBalance, currencySymbol)
+                    : formatBillingExact(summary.totalSpent, currencySymbol)
+                }
+              >
+                {availableBalance !== null
+                  ? formatBillingAmount(availableBalance, { symbol: currencySymbol })
+                  : formatBillingAmount(summary.totalSpent, { symbol: currencySymbol })}
+              </strong>
+            </div>
+
+            <span className="ub-overview-sep" aria-hidden="true" />
+
+            <div className="ub-overview-item">
+              <span className="ub-overview-label">本期消耗</span>
+              <strong
+                className="ub-overview-val"
+                title={formatBillingExact(summary.totalSpent, currencySymbol)}
+              >
+                {formatBillingAmount(summary.totalSpent, { symbol: currencySymbol })}
+              </strong>
+              <span className="ub-overview-meta ub-mono">{summary.chargedCount} 笔</span>
+            </div>
+
+            <span className="ub-overview-sep" aria-hidden="true" />
+
+            <div className="ub-overview-item" title="上游异常自动全额退还预扣">
+              <span className="ub-overview-label">免扣/已退</span>
+              <strong className="ub-overview-val is-muted">{summary.refundedCount}</strong>
+            </div>
           </div>
 
-          <div className="ub-summary-card">
-            <span className="ub-summary-label">本期实付消费</span>
-            <span
-              className="ub-summary-value"
-              title={formatBillingExact(summary.totalSpent, currencySymbol)}
-            >
-              {formatBillingAmount(summary.totalSpent, { symbol: currencySymbol })}
-            </span>
-            <span className="ub-summary-sub">
-              已扣费成功 <span className="ub-mono">{summary.chargedCount}</span> 次
-            </span>
-          </div>
-
-          <div className="ub-summary-card">
-            <span className="ub-summary-label">失败免扣 / 已退笔数</span>
-            <span className="ub-summary-value is-muted">{summary.refundedCount}</span>
-            <span className="ub-summary-sub">上游异常自动全额退还预扣</span>
-          </div>
+          {onRecharge && (
+            <button type="button" className="ub-btn ub-btn-primary ub-overview-cta" onClick={onRecharge}>
+              <Sparkles size={12} aria-hidden="true" />
+              <span>立即充值</span>
+            </button>
+          )}
         </section>
 
-        {/* 多维筛选栏 */}
+        {/* 单行 36px 多维筛选工具条 */}
         <section className="ub-filter-bar" aria-label="账单筛选">
           <div className="ub-filter-row">
             <div className="ub-seg-group" role="group" aria-label="时间范围">
               {(
                 [
                   ['today', '今天'],
-                  ['7d', '近 7 天'],
-                  ['30d', '近 30 天'],
+                  ['7d', '7天'],
+                  ['30d', '30天'],
                   ['all', '全部'],
                 ] as const
               ).map(([val, label]) => (
@@ -529,18 +528,16 @@ export const UserBillingDrawer: React.FC<UserBillingDrawerProps> = ({
                 </button>
               ))}
             </div>
-          </div>
 
-          <div className="ub-filter-row">
             <select
               className="ub-select"
               aria-label="来源端筛选"
               value={clientType}
               onChange={(e) => setClientType(e.target.value as BillingClientType | 'all')}
             >
-              <option value="all">全部来源端</option>
-              <option value="web">Web 端</option>
-              <option value="desktop">Desktop 桌面端</option>
+              <option value="all">全部端</option>
+              <option value="web">Web</option>
+              <option value="desktop">Desktop</option>
             </select>
 
             <select
@@ -555,11 +552,11 @@ export const UserBillingDrawer: React.FC<UserBillingDrawerProps> = ({
             </select>
 
             <div className="ub-search-wrap">
-              <Search size={13} className="ub-search-icon" aria-hidden="true" />
+              <Search size={12} className="ub-search-icon" aria-hidden="true" />
               <input
                 type="search"
                 className="ub-input ub-search-input"
-                placeholder="搜索项目名称 / 模型 ID..."
+                placeholder="搜索项目 / 模型..."
                 value={keyword}
                 onChange={(e) => setKeyword(e.target.value)}
               />
