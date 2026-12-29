@@ -4,6 +4,9 @@ import {
   generateImage,
   importCameraLexiconPreset,
   listMedia,
+  patchProject,
+  type DesignSheet,
+  type ProjectAsset,
   type ProjectData,
   type ProjectShot,
 } from '../api'
@@ -18,7 +21,7 @@ import {
 import { buildExpressionSheetCells, canGenerateExpressionSheet, expressionSheetPrompt } from '../expressionSheet'
 import { cropExpressionSheet } from '../expressionCrop'
 import { resolveCameraLexiconByName } from '../cameraLexicon'
-import { isProjectMediaUrl } from '../assetCards'
+import { isProjectMediaUrl, mergeAssetCards } from '../assetCards'
 import { readCharacters, toProject, type ProjectChar } from '../charMap'
 import { applyRefTokens, resolveRefTargets } from './refResolve'
 import type { ShotNodeType } from '../data'
@@ -45,7 +48,7 @@ import {
  */
 
 export type MaterialCostRequest = {
-  action: 'generate_character_views' | 'generate_expression_sheet'
+  action: 'generate_character_views' | 'generate_expression_sheet' | 'generate_project_asset'
   title: string
   detail: string
   payload?: Record<string, unknown>
@@ -66,6 +69,10 @@ export type MaterialToolDeps = {
   getCanvasAssets?: () => { id: string; title: string; url: string }[]
   /** 角色图片类变更立即落库并同步界面；通道收接口形状（蛇形），由宿主转成界面模型 */
   commitCharacters?: (next: ProjectChar[]) => void | Promise<void>
+  /** 场景/道具素材入库写回通道（缺省走 patchProject） */
+  commitProjectAssets?: (next: { designs: DesignSheet[]; assets: ProjectAsset[] }) => void | Promise<void>
+  /** 素材卡写回后同步画布节点 */
+  onAssetsWritten?: (assets: ProjectAsset[]) => void | Promise<void>
   /** 八格裁剪；默认浏览器 canvas 实现 */
   cropSheet?: (sheet: CharacterExpressionSheet, project: string) => Promise<{ sheet: CharacterExpressionSheet; errors: string[] }>
   /**
@@ -632,11 +639,266 @@ export function createGenerateExpressionSheetTool(deps: MaterialToolDeps): ToolD
   })
 }
 
+function upsertProjectAssetDesign(
+  existingDesigns: DesignSheet[] | undefined,
+  opts: {
+    kind: 'scene' | 'prop'
+    title: string
+    url: string
+    candidates?: string[]
+    prompt?: string
+    note?: string
+  },
+): { designs: DesignSheet[]; design: DesignSheet; created: boolean } {
+  const list = Array.isArray(existingDesigns) ? existingDesigns.map((d) => ({ ...d })) : []
+  const wantTitle = opts.title.trim()
+  const idx = list.findIndex((d) => d.kind === opts.kind && String(d.name ?? '').trim() === wantTitle)
+  const incomingCandidates = (opts.candidates?.length ? opts.candidates : [opts.url]).filter(Boolean)
+  if (idx >= 0) {
+    const prev = list[idx]
+    const mergedCandidates = [
+      opts.url,
+      ...incomingCandidates.filter((u) => u !== opts.url),
+      ...(prev.candidates || []).filter((u) => u && u !== opts.url && !incomingCandidates.includes(u)),
+    ]
+    const updated: DesignSheet = {
+      ...prev,
+      image: opts.url,
+      candidates: mergedCandidates,
+      activeIdx: 0,
+      ...(opts.prompt ? { promptEn: opts.prompt } : {}),
+      ...(opts.note ? { summaryCn: opts.note } : {}),
+    }
+    list[idx] = updated
+    return { designs: list, design: updated, created: false }
+  }
+  const slug = wantTitle
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 24)
+  const id = `design_${opts.kind}_${slug || 'item'}_${Date.now().toString(36)}`
+  const created: DesignSheet = {
+    id,
+    kind: opts.kind,
+    name: wantTitle,
+    refs: [],
+    summaryCn: opts.note || wantTitle,
+    promptEn: opts.prompt || '',
+    keywords: [],
+    image: opts.url,
+    candidates: incomingCandidates,
+    activeIdx: 0,
+  }
+  list.push(created)
+  return { designs: list, design: created, created: true }
+}
+
+/** 场景/道具素材立即落库：同时写入 project.designs（AssetBoard 实时可见）与 project.assets（画布/物料地图可见） */
+async function commitProjectAssetWrite(
+  deps: MaterialToolDeps,
+  project: ProjectData,
+  opts: {
+    kind: 'scene' | 'prop'
+    title: string
+    url: string
+    candidates?: string[]
+    prompt?: string
+    note?: string
+  },
+): Promise<{ ok: true; design: DesignSheet; created: boolean } | { ok: false; error: string }> {
+  const projectName = deps.projectName().trim()
+  if (!projectName) return { ok: false, error: NO_PROJECT }
+  const { designs, design, created } = upsertProjectAssetDesign(project.designs, opts)
+  const incomingAsset: ProjectAsset = {
+    kind: opts.kind,
+    title: opts.title,
+    url: opts.url,
+    designId: design.id,
+    ...(opts.prompt ? { prompt: opts.prompt } : {}),
+    ...(opts.note ? { note: opts.note } : {}),
+  }
+  const merged = mergeAssetCards(project.assets, [incomingAsset])
+  try {
+    if (deps.commitProjectAssets) {
+      await deps.commitProjectAssets({ designs, assets: merged.next })
+    } else {
+      await patchProject(projectName, { designs, assets: merged.next })
+    }
+  } catch (e) {
+    return { ok: false, error: `场景/道具素材落库失败：${(e as Error)?.message || String(e)}` }
+  }
+  deps.setSnapshot({ ...project, designs, assets: merged.next })
+  try {
+    await deps.onAssetsWritten?.(merged.next)
+  } catch (e) {
+    return { ok: false, error: `素材已落库，但画布同步失败：${(e as Error)?.message || String(e)}` }
+  }
+  deps.onChanged?.()
+  return { ok: true, design, created }
+}
+
+/**
+ * 0 成本采纳项目已有图片入库为场景或道具素材。
+ */
+export function createSaveProjectAssetTool(deps: MaterialToolDeps): ToolDef {
+  return defineTool({
+    name: 'save_project_asset',
+    description:
+      '【平台内置，0 成本】把项目里已有图片直接采纳/入库为场景（scene）或道具（prop）素材，不调用生图、不产生费用。' +
+      '来源用项目内地址 url 或画布素材卡标题 assetTitle 指定，二选一；项目外地址一律拒绝。' +
+      '写入后同时更新项目场景/道具库（AssetBoard 实时可见）与画布素材库。',
+    schema: z.object({
+      kind: z.enum(['scene', 'prop']).describe('素材类型：scene=场景，prop=道具'),
+      title: z.string().min(1).optional().describe('素材名称（与 name 二选一）'),
+      name: z.string().min(1).optional().describe('素材名称（title 的别名）'),
+      url: z.string().optional().describe('项目内媒体地址；与 assetTitle 二选一'),
+      assetTitle: z.string().optional().describe('画布素材卡标题；与 url 二选一'),
+      note: z.string().optional().describe('可选备注或中文说明'),
+      prompt: z.string().optional().describe('可选生图提示词记录'),
+    }),
+    run: async ({ kind, title, name, url, assetTitle, note, prompt }) => {
+      if (!deps.projectName().trim()) return { ok: false, error: NO_PROJECT }
+      const assetName = String(title ?? name ?? '').trim()
+      if (!assetName) return { ok: false, error: '必须提供素材名称（title 或 name）' }
+      let project: ProjectData
+      try {
+        project = await deps.load()
+      } catch (e) {
+        return { ok: false, error: (e as Error)?.message || String(e) }
+      }
+      const picked = await resolveVisualUrl(deps, { url, assetTitle })
+      if (!picked.ok) return picked
+      const written = await commitProjectAssetWrite(deps, project, {
+        kind,
+        title: assetName,
+        url: picked.url,
+        note: String(note ?? '').trim() || undefined,
+        prompt: String(prompt ?? '').trim() || undefined,
+      })
+      if (!written.ok) return written
+      const label = kind === 'scene' ? '场景' : '道具'
+      return {
+        ok: true,
+        summary: `${label}素材「${assetName}」已入库（0 成本）：${picked.url}`,
+        kind,
+        title: assetName,
+        designId: written.design.id,
+        url: picked.url,
+        created: written.created,
+      }
+    },
+  })
+}
+
+/**
+ * 生成场景/道具素材图并直接入库。
+ */
+export function createGenerateProjectAssetTool(deps: MaterialToolDeps): ToolDef {
+  return defineTool({
+    name: 'generate_project_asset',
+    description:
+      '【平台内置，有成本】调用平台统一生图与计费链路生成场景（scene）或道具（prop）设定图，' +
+      '成功后直接写入项目场景/道具素材库（与前端 AssetBoard 实时同步）。' +
+      '必须先取得成本确认，未确认不发起请求。',
+    schema: z.object({
+      kind: z.enum(['scene', 'prop']).describe('素材类型：scene=场景，prop=道具'),
+      title: z.string().min(1).optional().describe('素材名称（与 name 二选一）'),
+      name: z.string().min(1).optional().describe('素材名称（title 的别名）'),
+      prompt: z.string().min(1).describe('生图提示词'),
+      refImages: z.array(z.string().min(1)).optional().describe('可选参考图地址列表'),
+      referenceImages: z.array(z.string().min(1)).optional().describe('可选参考图地址列表（refImages 的别名）'),
+      aspectRatio: z.string().optional().describe('画幅比例，如 16:9 / 1:1 / 9:16；scene 默认 16:9，prop 默认 1:1'),
+      resolution: z.enum(['1K', '2K', '4K']).optional().describe('生图分辨率规格，可选 1K / 2K / 4K'),
+      count: z.number().int().min(1).max(2).optional().describe('生成张数，默认 1'),
+      note: z.string().optional().describe('可选备注或中文说明'),
+    }),
+    run: async ({ kind, title, name, prompt, refImages, referenceImages, aspectRatio, resolution, count, note }) => {
+      const projectName = deps.projectName().trim()
+      if (!projectName) return { ok: false, error: NO_PROJECT }
+      const assetName = String(title ?? name ?? '').trim()
+      if (!assetName) return { ok: false, error: '必须提供素材名称（title 或 name）' }
+      const cleanPrompt = String(prompt ?? '').trim()
+      if (!cleanPrompt) return { ok: false, error: '生图提示词 prompt 不能为空' }
+
+      let project: ProjectData
+      try {
+        project = await deps.load()
+      } catch (e) {
+        return { ok: false, error: (e as Error)?.message || String(e) }
+      }
+
+      const ratio = String(aspectRatio ?? '').trim() || (kind === 'prop' ? '1:1' : '16:9')
+      const n = count === 2 ? 2 : 1
+      const refs = [...new Set([...(refImages ?? []), ...(referenceImages ?? [])].map((x) => String(x).trim()).filter(Boolean))]
+      const label = kind === 'scene' ? '场景' : '道具'
+
+      const gate = await requireCost(deps, {
+        action: 'generate_project_asset',
+        title: `生成${label}素材图`,
+        detail: `项目「${projectName}」${label}「${assetName}」，${n} 张 ${ratio}${resolution ? ` · ${resolution}` : ''}`,
+        payload: {
+          project: projectName,
+          kind,
+          title: assetName,
+          ratio,
+          n,
+          ...(resolution ? { resolution } : {}),
+          ...(refs.length ? { refCount: refs.length } : {}),
+        },
+      })
+      if (!gate.ok) return gate
+
+      let urls: string[] = []
+      try {
+        const input = {
+          prompt: cleanPrompt,
+          ratio,
+          ...(resolution ? { resolution } : {}),
+          n,
+          cap: 'image' as const,
+          project: projectName,
+          ...(refs.length ? { refImages: refs } : {}),
+        }
+        const res = deps.io?.generateImage ? await deps.io.generateImage(input) : await generateImage(input)
+        urls = (res.urls?.length ? res.urls : [res.url]).filter(Boolean)
+      } catch (e) {
+        return { ok: false, error: (e as Error)?.message || String(e) }
+      }
+      const primary = urls[0]
+      if (!primary) return { ok: false, error: '生图渠道没有返回图片地址' }
+
+      const written = await commitProjectAssetWrite(deps, project, {
+        kind,
+        title: assetName,
+        url: primary,
+        candidates: urls,
+        prompt: cleanPrompt,
+        note: String(note ?? '').trim() || undefined,
+      })
+      if (!written.ok) return written
+      return {
+        ok: true,
+        summary: `${label}素材「${assetName}」已生成并入库`,
+        kind,
+        title: assetName,
+        designId: written.design.id,
+        url: primary,
+        candidates: urls,
+        aspectRatio: ratio,
+        ...(resolution ? { resolution } : {}),
+        created: written.created,
+      }
+    },
+  })
+}
+
 export function createMaterialTools(deps: MaterialToolDeps): ToolDef[] {
   return [
     createLinkShotRefsTool(deps),
     createSetShotCameraLexiconTool(deps),
     createSetCharacterVisualTool(deps),
+    createSaveProjectAssetTool(deps),
     createSetShotVideoOptionsTool(deps),
     createSetShotVideoOverrideTool(deps),
     createSetShotRefExtrasTool(deps),
@@ -645,5 +907,6 @@ export function createMaterialTools(deps: MaterialToolDeps): ToolDef[] {
     createLinkPrevShotTailFrameTool(deps),
     createGenerateCharacterViewsTool(deps),
     createGenerateExpressionSheetTool(deps),
+    createGenerateProjectAssetTool(deps),
   ]
 }

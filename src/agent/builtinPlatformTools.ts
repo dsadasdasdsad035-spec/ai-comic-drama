@@ -299,6 +299,7 @@ export const PLATFORM_ACTION_TOOL_NAMES = [
   'link_shot_refs',
   'set_shot_camera_lexicon',
   'set_character_visual',
+  'save_project_asset',
   'set_shot_video_options',
   'set_shot_video_override',
   'set_shot_ref_extras',
@@ -307,6 +308,7 @@ export const PLATFORM_ACTION_TOOL_NAMES = [
   'link_prev_shot_tail_frame',
   'generate_character_views',
   'generate_expression_sheet',
+  'generate_project_asset',
   'save_grid_prompt_plan',
   'update_grid_prompt_plan',
 ] as const
@@ -585,6 +587,7 @@ export type BuiltinCostRequest = {
     | 'generate_narration'
     | 'generate_character_views'
     | 'generate_expression_sheet'
+    | 'generate_project_asset'
   title: string
   detail: string
   payload?: Record<string, unknown>
@@ -1113,6 +1116,7 @@ export function createBuiltinPlatformTools(input: BuiltinPlatformCtx): ToolDef[]
     getSelectedVideoModel: input.getSelectedVideoModel,
     getVideoResolution: input.getVideoResolution,
     commitCharacters: input.commitCharacters,
+    onAssetsWritten: input.onAssetsWritten,
     cropSheet: input.cropSheet,
   })) {
     byName.set(t.name, t)

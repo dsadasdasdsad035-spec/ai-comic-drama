@@ -68,6 +68,7 @@ const PROJECT = new Set([
   'link_shot_refs',
   'set_shot_camera_lexicon',
   'set_character_visual',
+  'save_project_asset',
   'set_shot_video_options',
   'set_shot_video_override',
   'set_shot_ref_extras',
@@ -81,6 +82,7 @@ const GENERATE = new Set([
   'generate_voice',
   'generate_character_views',
   'generate_expression_sheet',
+  'generate_project_asset',
 ])
 
 export function classifyExpertTool(name: string): keyof typeof EXPERT_TOOL_GROUP_LABEL {
@@ -151,6 +153,7 @@ export const DEFAULT_EXPERT_PLATFORM_TOOLS = [
   'link_shot_refs',
   'set_shot_camera_lexicon',
   'set_character_visual',
+  'save_project_asset',
   'set_shot_video_options',
   'set_shot_video_override',
   'set_shot_ref_extras',
@@ -159,5 +162,6 @@ export const DEFAULT_EXPERT_PLATFORM_TOOLS = [
   'link_prev_shot_tail_frame',
   'generate_character_views',
   'generate_expression_sheet',
+  'generate_project_asset',
   ...HOST_NATIVE_TOOLS,
 ]

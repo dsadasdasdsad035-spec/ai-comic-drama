@@ -61,10 +61,12 @@ export const KNOWN_TOOL_IDS = new Set([
   'generate_voice',
   'generate_character_views',
   'generate_expression_sheet',
+  'generate_project_asset',
   // 画布动作（按名字寻址，不用画布节点 id）：连参考 / 指定运镜参照 / 采纳角色外观 / 素材卡
   'link_shot_refs',
   'set_shot_camera_lexicon',
   'set_character_visual',
+  'save_project_asset',
   'set_shot_video_options',
   'set_shot_video_override',
   'set_shot_ref_extras',

@@ -27,6 +27,7 @@ const COSTLY_TOOLS = new Set([
   'generate_voice',
   'generate_character_views',
   'generate_expression_sheet',
+  'generate_project_asset',
 ])
 
 export const name = 'creative-tools'

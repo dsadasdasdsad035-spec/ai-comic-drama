@@ -14,6 +14,7 @@ export const STUDIO_SHELL_SYNC_TOOLS = new Set([
   'submit_assets',
   'submit_joins',
   'set_character_visual',
+  'save_project_asset',
   'set_shot_camera_lexicon',
   'link_shot_refs',
   'publish_shot_clip_frame',

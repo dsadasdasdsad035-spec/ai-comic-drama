@@ -43,6 +43,7 @@
     "link_shot_refs",
     "set_shot_camera_lexicon",
     "set_character_visual",
+    "save_project_asset",
     "set_shot_video_options",
     "set_shot_video_override",
     "set_shot_ref_extras",
@@ -54,6 +55,7 @@
     "generate_voice",
     "generate_character_views",
     "generate_expression_sheet",
+    "generate_project_asset",
     "list_projects",
     "bash"
   ]

@@ -31,6 +31,8 @@ const LABELS: Record<string, string> = {
   list_grid_prompt_plans: '多宫格方案库',
   save_grid_prompt_plan: '多宫格方案',
   update_grid_prompt_plan: '多宫格方案',
+  generate_project_asset: '场景/道具生图',
+  save_project_asset: '场景/道具入库',
   builtin_action: '内置动作',
 }
 
