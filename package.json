@@ -22,6 +22,7 @@
     "desktop:build": "npm run desktop:prep && electron-builder --config desktop/electron-builder.yml --dir",
     "desktop:dist": "npm run desktop:prep && electron-builder --config desktop/electron-builder.yml --mac dmg",
     "desktop:dmg": "npm run desktop:prep && CSC_IDENTITY_AUTO_DISCOVERY=false SKIP_NOTARIZE=1 electron-builder --config desktop/electron-builder.yml --mac dmg",
+    "desktop:dmg:x64": "npm run build && node desktop/scripts/fetch-runtime.mjs --arch x64 && CSC_IDENTITY_AUTO_DISCOVERY=false SKIP_NOTARIZE=1 electron-builder --config desktop/electron-builder.yml --mac dmg --x64",
     "desktop:win": "npm run desktop:prep:win && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --config desktop/electron-builder.yml --win nsis --x64",
     "verify:billing": "node verify-billing-all.mjs",
     "verify:billing:e2e": "node verify-billing-e2e-smoke.mjs",

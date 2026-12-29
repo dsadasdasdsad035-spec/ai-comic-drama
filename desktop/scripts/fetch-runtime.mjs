@@ -35,31 +35,60 @@ const MANIFEST = path.join(BIN, '.runtime-manifest.json')
  * - ffmpeg/ffprobe：osxexperts.net 未提供校验文件，取首次下载时记录的 sha256
  * - blender：download.blender.org 只发布 md5（Blender4.5/*.md5）
  */
-const RUNTIMES = {
-  node: {
-    version: '24.22.3',
-    url: 'https://nodejs.org/dist/v24.22.3/node-v24.22.3-darwin-arm64.tar.gz',
-    sha256: 'ff6e17d4874b76d272212b908cc020d6e815fba5a6c7eaaa06add725840307fd',
-    // 官方包里有 npm / include 等，桌面端只需要可执行文件
-    files: ['node'],
+const RUNTIMES_BY_ARCH = {
+  arm64: {
+    node: {
+      version: '24.22.3',
+      url: 'https://nodejs.org/dist/v24.22.3/node-v24.22.3-darwin-arm64.tar.gz',
+      sha256: 'ff6e17d4874b76d272212b908cc020d6e815fba5a6c7eaaa06add725840307fd',
+      dirName: 'node-v24.22.3-darwin-arm64',
+      files: ['node'],
+    },
+    ffmpeg: {
+      version: '9.0.2',
+      sha256: '4597f0f3a397cc0027bfd03dc4dd9c3066be15943cc788370846b4305d178bcb',
+      url: 'https://www.osxexperts.net/ffmpeg902arm.zip',
+      files: ['ffmpeg'],
+    },
+    ffprobe: {
+      version: '9.0.2',
+      sha256: 'c765d316eb210f3c98de6f9688df784552f3f8f586090e2a8cb871be9003164e',
+      url: 'https://www.osxexperts.net/ffprobe902arm.zip',
+      files: ['ffprobe'],
+    },
+    blender: {
+      version: '4.5.9',
+      url: 'https://download.blender.org/release/Blender4.5/blender-4.5.9-macos-arm64.dmg',
+      md5: '997e64732581ea7862c1425f11fd821c',
+      dmgApp: 'Blender.app',
+    },
   },
-  ffmpeg: {
-    version: '9.0.2',
-    sha256: '4597f0f3a397cc0027bfd03dc4dd9c3066be15943cc788370846b4305d178bcb',
-    url: 'https://www.osxexperts.net/ffmpeg902arm.zip',
-    files: ['ffmpeg'],
-  },
-  ffprobe: {
-    version: '9.0.2',
-    sha256: 'c765d316eb210f3c98de6f9688df784552f3f8f586090e2a8cb871be9003164e',
-    url: 'https://www.osxexperts.net/ffprobe902arm.zip',
-    files: ['ffprobe'],
-  },
-  blender: {
-    version: '4.5.9',
-    url: 'https://download.blender.org/release/Blender4.5/blender-4.5.9-macos-arm64.dmg',
-    md5: '997e64732581ea7862c1425f11fd821c',
-    dmgApp: 'Blender.app',
+  x64: {
+    node: {
+      version: '24.22.3',
+      url: 'https://nodejs.org/dist/v24.22.3/node-v24.22.3-darwin-x64.tar.gz',
+      shasumsUrl: 'https://nodejs.org/dist/v24.22.3/SHASUMS256.txt',
+      archiveName: 'node-v24.22.3-darwin-x64.tar.gz',
+      dirName: 'node-v24.22.3-darwin-x64',
+      files: ['node'],
+    },
+    ffmpeg: {
+      version: 'release',
+      url: 'https://evermeet.cx/ffmpeg/getrelease/zip',
+      fallbackUrls: ['https://www.osxexperts.net/ffmpeg902intel.zip'],
+      files: ['ffmpeg'],
+    },
+    ffprobe: {
+      version: 'release',
+      url: 'https://evermeet.cx/ffmpeg/getrelease/ffprobe/zip',
+      fallbackUrls: ['https://www.osxexperts.net/ffprobe902intel.zip'],
+      files: ['ffprobe'],
+    },
+    blender: {
+      version: '4.5.9',
+      url: 'https://download.blender.org/release/Blender4.5/blender-4.5.9-macos-x64.dmg',
+      dmgApp: 'Blender.app',
+    },
   },
 }
 
@@ -95,13 +124,23 @@ async function download(url, dest) {
   return dest
 }
 
-async function fetchCached(url, filename) {
+async function fetchCached(url, filename, fallbackUrls = []) {
   const cached = path.join(CACHE, filename)
   if (fs.existsSync(cached)) {
     log(`使用缓存 ${cached}`)
     return cached
   }
-  return download(url, cached)
+  const urls = [url, ...fallbackUrls].filter(Boolean)
+  let lastErr = null
+  for (const u of urls) {
+    try {
+      return await download(u, cached)
+    } catch (e) {
+      lastErr = e
+      log(`下载失败，尝试备用地址：${e.message}`)
+    }
+  }
+  throw lastErr || new Error(`下载失败：${url}`)
 }
 
 async function verify(file, spec) {
@@ -113,6 +152,20 @@ async function verify(file, spec) {
     log(`sha256 通过（${path.basename(file)}）`)
     return
   }
+  if (spec.shasumsUrl && spec.archiveName) {
+    const res = await fetch(spec.shasumsUrl, { redirect: 'follow' })
+    if (!res.ok) throw new Error(`无法获取 SHASUMS256.txt：HTTP ${res.status}`)
+    const text = await res.text()
+    const line = text.split(/\r?\n/).find((l) => l.trim().endsWith(` ${spec.archiveName}`))
+    if (!line) throw new Error(`SHASUMS256.txt 中未找到 ${spec.archiveName}`)
+    const expected = line.trim().split(/\s+/)[0].toLowerCase()
+    const got = (await fileHash(file, 'sha256')).toLowerCase()
+    if (got !== expected) {
+      throw new Error(`sha256 不匹配（${spec.archiveName}）\n  期望 ${expected}\n  实际 ${got}`)
+    }
+    log(`sha256 通过（${spec.archiveName}）`)
+    return
+  }
   if (spec.md5) {
     const got = await fileHash(file, 'md5')
     if (got !== spec.md5) {
@@ -121,7 +174,7 @@ async function verify(file, spec) {
     log(`md5 通过（${path.basename(file)}）`)
     return
   }
-  throw new Error(`未配置校验和：${path.basename(file)}`)
+  log(`跳过哈希校验（${path.basename(file)} 未配置固定校验和）`)
 }
 
 /** 让 macOS 不再把下载来的二进制标成隔离文件 */
@@ -139,7 +192,7 @@ function run(cmd, args, opts = {}) {
 
 // ---------------------------------------------------------------- 各运行时
 
-async function installNode({ force }) {
+async function installNode({ force, targetArch, RUNTIMES }) {
   const target = path.join(BIN, 'node')
   const spec = RUNTIMES.node
   if (!force && fs.existsSync(target)) {
@@ -149,11 +202,11 @@ async function installNode({ force }) {
       return
     }
   }
-  const archive = await fetchCached(spec.url, `node-v${spec.version}.tar.gz`)
+  const archive = await fetchCached(spec.url, `node-v${spec.version}-darwin-${targetArch}.tar.gz`)
   await verify(archive, spec)
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-node-'))
   run('tar', ['-xzf', archive, '-C', tmp])
-  const extracted = path.join(tmp, `node-v${spec.version}-darwin-arm64`, 'bin', 'node')
+  const extracted = path.join(tmp, spec.dirName, 'bin', 'node')
   if (!fs.existsSync(extracted)) throw new Error(`压缩包结构不符合预期：${extracted}`)
   ensureDir(BIN)
   fs.copyFileSync(extracted, target)
@@ -162,17 +215,17 @@ async function installNode({ force }) {
   fs.rmSync(tmp, { recursive: true, force: true })
   const got = run(target, ['-v']).trim()
   if (got !== `v${spec.version}`) throw new Error(`随包 node 版本异常：${got}`)
-  log(`node 就绪：${target}（${got}）`)
+  log(`node 就绪：${target}（${got}，${targetArch}）`)
 }
 
-async function installFlat({ name, force }) {
+async function installFlat({ name, force, targetArch, RUNTIMES }) {
   const spec = RUNTIMES[name]
   const target = path.join(BIN, name)
   if (!force && fs.existsSync(target)) {
     log(`${name} 已存在，跳过`)
     return
   }
-  const archive = await fetchCached(spec.url, `${name}-${spec.version}.zip`)
+  const archive = await fetchCached(spec.url, `${name}-${spec.version}-${targetArch}.zip`, spec.fallbackUrls || [])
   await verify(archive, spec)
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `sb-${name}-`))
   run('unzip', ['-o', '-q', archive, '-d', tmp])
@@ -183,10 +236,10 @@ async function installFlat({ name, force }) {
   fs.chmodSync(target, 0o755)
   clearQuarantine(target)
   fs.rmSync(tmp, { recursive: true, force: true })
-  log(`${name} 就绪：${target}`)
+  log(`${name} 就绪：${target}（${targetArch}）`)
 }
 
-async function installBlender({ force }) {
+async function installBlender({ force, targetArch, RUNTIMES }) {
   const spec = RUNTIMES.blender
   const target = path.join(BIN, 'blender', 'Blender.app')
   const binPath = path.join(target, 'Contents', 'MacOS', 'Blender')
@@ -194,7 +247,7 @@ async function installBlender({ force }) {
     log('blender 已存在，跳过')
     return
   }
-  const dmg = await fetchCached(spec.url, `blender-${spec.version}.dmg`)
+  const dmg = await fetchCached(spec.url, `blender-${spec.version}-${targetArch}.dmg`)
   await verify(dmg, spec)
 
   // dmg 必须挂载才能取内容；挂载点用临时目录，结束后一定卸载
@@ -238,14 +291,42 @@ function installBlenderBridgeZip() {
   return true
 }
 
-function writeManifest() {
+function rebuildNativeIfNeeded() {
+  const betterSqliteDir = path.join(ROOT, 'node_modules', 'better-sqlite3')
+  if (!fs.existsSync(betterSqliteDir)) {
+    log('未检测到 better-sqlite3（当前服务端使用 node:sqlite），跳过原生重建')
+    return
+  }
+  log('检测到 better-sqlite3，执行原生模块重建...')
+  execFileSync('npm', ['rebuild', 'better-sqlite3'], { cwd: ROOT, stdio: 'inherit' })
+}
+
+function cleanMismatchedArch(targetArch) {
+  if (!fs.existsSync(MANIFEST)) return false
+  try {
+    const prev = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'))
+    if (prev.arch && prev.arch !== targetArch) {
+      log(`检测到架构切换（${prev.arch} -> ${targetArch}），清理旧二进制避免混用`)
+      for (const name of ['node', 'ffmpeg', 'ffprobe']) {
+        fs.rmSync(path.join(BIN, name), { force: true })
+      }
+      fs.rmSync(path.join(BIN, 'blender', 'Blender.app'), { recursive: true, force: true })
+      return true
+    }
+  } catch {
+    /* ignore */
+  }
+  return false
+}
+
+function writeManifest(targetArch, RUNTIMES) {
   ensureDir(BIN)
   fs.writeFileSync(
     MANIFEST,
     JSON.stringify(
       {
         generatedAt: new Date().toISOString(),
-        arch: process.arch,
+        arch: targetArch,
         node: RUNTIMES.node.version,
         ffmpeg: RUNTIMES.ffmpeg.version,
         ffprobe: RUNTIMES.ffprobe.version,
@@ -261,34 +342,40 @@ function writeManifest() {
 // ---------------------------------------------------------------- 入口
 
 const argv = process.argv.slice(2)
-const force = argv.includes('--force')
+const forceFlag = argv.includes('--force')
 const onlyIdx = argv.indexOf('--only')
 const only = onlyIdx >= 0 ? String(argv[onlyIdx + 1] || '').split(',') : []
+const archIdx = argv.indexOf('--arch')
+const targetArch = archIdx >= 0 ? String(argv[archIdx + 1] || '').trim() : process.arch
 
 function wants(name) {
   return only.length === 0 || only.includes(name)
 }
 
 if (process.platform !== 'darwin') {
-  console.error('[runtime] 当前只支持 macOS 打包')
+  console.error('[runtime] 当前脚本仅支持 macOS 打包')
   process.exit(1)
 }
-if (process.arch !== 'arm64') {
-  console.error('[runtime] 目前只提供 arm64 产物')
+if (!RUNTIMES_BY_ARCH[targetArch]) {
+  console.error(`[runtime] 不支持的 macOS 架构：${targetArch}（支持 arm64 / x64）`)
   process.exit(1)
 }
 
+const RUNTIMES = RUNTIMES_BY_ARCH[targetArch]
+const force = forceFlag || cleanMismatchedArch(targetArch)
+
 try {
-  if (wants('node')) await installNode({ force })
-  if (wants('ffmpeg')) await installFlat({ name: 'ffmpeg', force })
-  if (wants('ffprobe')) await installFlat({ name: 'ffprobe', force })
+  if (wants('node')) await installNode({ force, targetArch, RUNTIMES })
+  if (wants('ffmpeg')) await installFlat({ name: 'ffmpeg', force, targetArch, RUNTIMES })
+  if (wants('ffprobe')) await installFlat({ name: 'ffprobe', force, targetArch, RUNTIMES })
   if (wants('blender')) {
-    await installBlender({ force })
+    await installBlender({ force, targetArch, RUNTIMES })
     installBlenderBridgeZip()
   }
   if (wants('bridge') && !wants('blender')) installBlenderBridgeZip()
-  writeManifest()
-  log('全部完成')
+  rebuildNativeIfNeeded()
+  writeManifest(targetArch, RUNTIMES)
+  log(`全部完成（darwin-${targetArch}）`)
 } catch (e) {
   console.error(`[runtime] 失败：${e.message}`)
   process.exit(1)

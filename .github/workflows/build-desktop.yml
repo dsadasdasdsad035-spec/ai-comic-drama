@@ -10,7 +10,8 @@ on:
         type: choice
         options:
           - win
-          - mac
+          - mac-arm64
+          - mac-x64
           - all
   push:
     tags:
@@ -79,10 +80,10 @@ jobs:
             desktop/dist/*.exe
             desktop/dist/SHA256SUMS-win-x64.txt
 
-  build-mac:
+  build-mac-arm64:
     name: Build macOS arm64 (.dmg)
-    if: github.event_name == 'push' || inputs.target == 'mac' || inputs.target == 'all'
-    runs-on: macos-14
+    if: github.event_name == 'push' || inputs.target == 'mac-arm64' || inputs.target == 'all'
+    runs-on: macos-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -96,8 +97,8 @@ jobs:
       - name: Install dependencies
         run: npm ci --legacy-peer-deps
 
-      - name: Prepare macOS arm64 runtime binaries
-        run: node desktop/scripts/fetch-runtime.mjs
+      - name: Prepare macOS arm64 runtime binaries & native modules
+        run: node desktop/scripts/fetch-runtime.mjs --arch arm64
 
       - name: Build frontend and server bundles
         run: npm run build
@@ -114,7 +115,7 @@ jobs:
           shasum -a 256 *.dmg > SHA256SUMS-mac-arm64.txt
           cat SHA256SUMS-mac-arm64.txt
 
-      - name: Upload macOS artifact
+      - name: Upload macOS arm64 artifact
         uses: actions/upload-artifact@v4
         with:
           name: storyboard-canvas-mac-arm64
@@ -123,10 +124,62 @@ jobs:
             desktop/dist/SHA256SUMS-mac-arm64.txt
           if-no-files-found: error
 
-      - name: Upload macOS release assets (tag only)
+      - name: Upload macOS arm64 release assets (tag only)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
             desktop/dist/*.dmg
             desktop/dist/SHA256SUMS-mac-arm64.txt
+
+  build-mac-x64:
+    name: Build macOS Intel x64 (.dmg)
+    if: github.event_name == 'push' || inputs.target == 'mac-x64' || inputs.target == 'all'
+    runs-on: macos-15-intel
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Prepare macOS x64 runtime binaries & native modules
+        run: node desktop/scripts/fetch-runtime.mjs --arch x64
+
+      - name: Build frontend and server bundles
+        run: npm run build
+
+      - name: Package macOS x64 DMG
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          SKIP_NOTARIZE: '1'
+        run: npx electron-builder --config desktop/electron-builder.yml --mac dmg --x64
+
+      - name: Generate SHA-256 checksums
+        run: |
+          cd desktop/dist
+          shasum -a 256 *.dmg > SHA256SUMS-mac-x64.txt
+          cat SHA256SUMS-mac-x64.txt
+
+      - name: Upload macOS x64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: storyboard-canvas-mac-x64
+          path: |
+            desktop/dist/*.dmg
+            desktop/dist/SHA256SUMS-mac-x64.txt
+          if-no-files-found: error
+
+      - name: Upload macOS x64 release assets (tag only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            desktop/dist/*.dmg
+            desktop/dist/SHA256SUMS-mac-x64.txt

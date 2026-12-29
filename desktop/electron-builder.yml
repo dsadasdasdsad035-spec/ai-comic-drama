@@ -84,6 +84,7 @@ mac:
   category: public.app-category.graphics-design
   # 应用图标：由品牌形象生成（见 desktop/build/icon.icns）
   icon: desktop/build/icon.icns
+  artifactName: ${productName}-${version}-mac-${arch}.${ext}
   target:
     - target: dmg
       arch:
