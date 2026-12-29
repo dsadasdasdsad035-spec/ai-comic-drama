@@ -12,6 +12,7 @@ import path from 'node:path'
 import { FormData as UndiciFormData } from 'undici'
 import { isBizSuccessCode } from './text-stream.mjs'
 import { getApimartFetch, resolveApimartHttpsProxy } from './apimart-network.mjs'
+import { normalizeImageQuality, normalizeImageResolution } from './image-resolution.mjs'
 
 export { resolveApimartHttpsProxy } from './apimart-network.mjs'
 
@@ -570,14 +571,27 @@ export async function uploadVideo({
 
 // ---------------------------------------------------------------- 图像
 
-export function buildImagePayload({ model, prompt, ratio = '16:9', size, refUrls = [], n = 1 }) {
+export function buildImagePayload({
+  model,
+  prompt,
+  ratio = '16:9',
+  size,
+  resolution,
+  quality,
+  refUrls = [],
+  n = 1,
+}) {
   const text = String(prompt || '').trim()
   if (!text) throw new ApimartError('提示词为空', { kind: 'bad-request' })
   const refs = (Array.isArray(refUrls) ? refUrls : []).map(String).filter(Boolean)
+  const normRes = normalizeImageResolution(resolution)
+  const normQuality = normalizeImageQuality(quality)
   return {
     model,
     prompt: text,
     size: String(size || ratio || '16:9'),
+    ...(normRes ? { resolution: normRes } : {}),
+    ...(normQuality ? { quality: normQuality } : {}),
     n: Math.max(1, Math.min(4, Number(n) || 1)),
     ...(refs.length ? { image_urls: refs } : {}),
     watermark: false,

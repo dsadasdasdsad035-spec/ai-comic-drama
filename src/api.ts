@@ -18,10 +18,14 @@ import type {
   VoiceMeta,
 } from './types'
 import type { ShotWhiteboxPrevis } from './whiteboxPrevis'
+export type ImageResolution = '1K' | '2K' | '4K'
+
 export type GenResult = {
   urls: string[]
   url: string
   size: string
+  resolution?: ImageResolution
+  specKey?: string
   elapsed: number
   /** 服务端部分候选超时/失败时的提示 */
   warning?: string
@@ -101,6 +105,10 @@ export type GenError = { message: string; kind?: string }
 export async function generateImage(opts: {
   prompt: string
   ratio: string
+  /** 生图规格（1K / 2K / 4K）；透传至上游并与计费分档一一对齐 */
+  resolution?: ImageResolution
+  /** 可选画质档位（如 low / medium / high） */
+  quality?: string
   /** 单张构图参考（上一镜画面 / 标注合成图） */
   refImage?: string
   /** 多参考图：角色三视图 / 场景图 / 道具图（Seedream 4.5 image 数组，上限 10 张） */
@@ -1650,6 +1658,8 @@ export interface ModelPricingMeta {
   billingMode?: string
   providerKind?: string
   bySpec?: Record<string, number>
+  supportedSpecs?: string[]
+  defaultSpec?: string
 }
 
 export type ModelEntry = {
@@ -2298,6 +2308,8 @@ export async function generateStoryboardGrid(
     planId?: string
     layout: GridLayout
     aspect: GridAspect
+    resolution?: ImageResolution
+    quality?: string
     modelKey?: string
     globalStyle?: string
     cells: GridPlanCell[]

@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom'
 import type { AppSettings } from '../api'
 import type { CharacterSheet } from '../characters'
 import { CapModelSelect } from '../ModelSelect'
+import { estimateImageCreditsFromSettings, type ImageResolution } from '../pricing'
+import { ImageResolutionSelect, readStoredImageResolution, writeStoredImageResolution } from '../ImageResolutionSelect'
 import './faceRefine.css'
 
 export type FaceRefineMode = 'global' | 'inpaint'
@@ -251,6 +253,7 @@ type BrushStroke = {
 const REFINE_TIMEOUT_MS = 200_000
 const MASK_MAX_DIM = 1536
 const MODEL_STORAGE_KEY = 'storyboard-face-refine-image-model'
+const RES_STORAGE_KEY = 'storyboard-face-refine-image-res'
 
 type ProxyErrBody = {
   ok?: boolean
@@ -358,6 +361,22 @@ export function FaceRefineModal({
 
   const [mode, setMode] = useState<FaceRefineMode>('global')
   const [modelKey, setModelKey] = useState<string>(initialModelKey || '')
+  const [resolution, setResolutionState] = useState<ImageResolution>(() =>
+    readStoredImageResolution(RES_STORAGE_KEY, '1K'),
+  )
+  const setResolution = useCallback((next: ImageResolution) => {
+    setResolutionState(next)
+    writeStoredImageResolution(RES_STORAGE_KEY, next)
+  }, [])
+  const refinePriceEst = useMemo(
+    () =>
+      estimateImageCreditsFromSettings(settings, 1, {
+        modelKey: modelKey || undefined,
+        cap: 'image',
+        resolution,
+      }),
+    [settings, modelKey, resolution],
+  )
 
   // P0 全局真实感参数
   const [preset, setPreset] = useState<FaceRefinePresetId | ''>(defaultPreset.id)
@@ -777,6 +796,7 @@ export function FaceRefineModal({
         characterId: character.id,
         sourceImageUrl,
         modelKey: modelKey.trim(),
+        resolution,
         mode,
         preset: mode === 'global' ? preset : '',
         skinTexture: skinTexturePayload,
@@ -1176,11 +1196,22 @@ export function FaceRefineModal({
               label="生图模型"
               settings={settings}
               value={modelKey}
+              activeSpec={resolution}
               onChange={setModelKey}
               storageKey={MODEL_STORAGE_KEY}
               compact
               disabled={submitting}
               className="fr-model-select"
+            />
+            <ImageResolutionSelect
+              compact
+              cap="image"
+              settings={settings}
+              modelKey={modelKey || undefined}
+              value={resolution}
+              onChange={setResolution}
+              disabled={submitting}
+              storageKey={RES_STORAGE_KEY}
             />
             <button
               type="button"
@@ -1815,9 +1846,7 @@ export function FaceRefineModal({
                 >
                   {submitting
                     ? `生成中（${elapsedSec}s）…`
-                    : mode === 'inpaint'
-                      ? '生成局部重绘'
-                      : '生成真实感微调'}
+                    : `${mode === 'inpaint' ? '生成局部重绘' : '生成真实感微调'}（${resolution} · ${refinePriceEst.label}）`}
                 </button>
               </div>
             </>

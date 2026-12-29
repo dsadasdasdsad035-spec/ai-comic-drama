@@ -83,6 +83,7 @@ export type MaterialToolDeps = {
     generateImage?: (input: {
       prompt: string
       ratio: string
+      resolution?: '1K' | '2K' | '4K'
       n: number
       cap: 'image' | 'view'
       project: string
@@ -465,8 +466,9 @@ export function createGenerateCharacterViewsTool(deps: MaterialToolDeps): ToolDe
     schema: z.object({
       character: z.string().min(1).describe('角色名或角色 id'),
       count: z.number().int().min(1).max(2).optional().describe('生成张数，默认 2'),
+      resolution: z.enum(['1K', '2K', '4K']).optional().describe('生图分辨率规格，可选 1K / 2K / 4K'),
     }),
-    run: async ({ character, count }) => {
+    run: async ({ character, count, resolution }) => {
       const name = deps.projectName().trim()
       if (!name) return { ok: false, error: NO_PROJECT }
       let project: ProjectData
@@ -487,8 +489,8 @@ export function createGenerateCharacterViewsTool(deps: MaterialToolDeps): ToolDe
       const gate = await requireCost(deps, {
         action: 'generate_character_views',
         title: '生成角色三视图',
-        detail: `项目「${name}」角色「${c.name}」，${n} 张 16:9`,
-        payload: { project: name, character: c.name, n },
+        detail: `项目「${name}」角色「${c.name}」，${n} 张 16:9${resolution ? ` · ${resolution}` : ''}`,
+        payload: { project: name, character: c.name, n, ...(resolution ? { resolution } : {}) },
       })
       if (!gate.ok) return gate
       let urls: string[] = []
@@ -497,6 +499,7 @@ export function createGenerateCharacterViewsTool(deps: MaterialToolDeps): ToolDe
         const input = {
           prompt: `${c.lookEn}, ${TURNAROUND_SUFFIX}`,
           ratio: '16:9',
+          ...(resolution ? { resolution } : {}),
           n,
           cap: 'view' as const,
           project: name,
@@ -546,8 +549,9 @@ export function createGenerateExpressionSheetTool(deps: MaterialToolDeps): ToolD
       '生成结果不会自动变成画布素材卡。',
     schema: z.object({
       character: z.string().min(1).describe('角色名或角色 id'),
+      resolution: z.enum(['1K', '2K', '4K']).optional().describe('生图分辨率规格，可选 1K / 2K / 4K（表情总图推荐 2K）'),
     }),
-    run: async ({ character }) => {
+    run: async ({ character, resolution }) => {
       const name = deps.projectName().trim()
       if (!name) return { ok: false, error: NO_PROJECT }
       let project: ProjectData
@@ -567,8 +571,8 @@ export function createGenerateExpressionSheetTool(deps: MaterialToolDeps): ToolD
       const gate = await requireCost(deps, {
         action: 'generate_expression_sheet',
         title: '生成角色表情总图',
-        detail: `项目「${name}」角色「${c.name}」，1 张 16:9（内含 4×2 八格）`,
-        payload: { project: name, character: c.name },
+        detail: `项目「${name}」角色「${c.name}」，1 张 16:9（内含 4×2 八格${resolution ? ` · ${resolution}` : ''}）`,
+        payload: { project: name, character: c.name, ...(resolution ? { resolution } : {}) },
       })
       if (!gate.ok) return gate
       const refs = c.referenceImages ?? []
@@ -583,6 +587,7 @@ export function createGenerateExpressionSheetTool(deps: MaterialToolDeps): ToolD
         const input = {
           prompt: `${expressionSheetPrompt(c.lookEn ?? '')}${refNote ? ` ${refNote}` : ''}`,
           ratio: '16:9',
+          ...(resolution ? { resolution } : {}),
           n: 1,
           cap: 'view' as const,
           project: name,

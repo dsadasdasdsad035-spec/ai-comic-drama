@@ -58,14 +58,34 @@ function pickGoldUsdPrice(item) {
   )
 }
 
-function normalizeImageSpecFromApibKey(rawKey) {
+export function normalizeImageSpecFromApibKey(rawKey) {
   const k = String(rawKey || '').trim()
   const lower = k.toLowerCase()
   if (!lower || lower === 'default') return 'default'
+  if (lower === '0.5k') return '0.5K'
+  if (lower === '1.5k') return '1.5K'
   if (lower === '1k') return '1K'
   if (lower === '2k') return '2K'
   if (lower === '4k') return '4K'
   if (lower === '8k') return '8K'
+
+  // 复合分辨率键：如 1K@low / 1K@medium / 2K@medium / flare@1K / flare@2K / flare@4K / 1K-LONG / 2K-LONG
+  const compoundK = lower.match(/(?:^|[@\-_:/])(1|2|4|8)k(?:$|[@\-_:/])/)
+  if (compoundK) {
+    return `${compoundK[1]}K`
+  }
+
+  // 百万像素分档键：如 1MP / 2MP / 3MP / 4MP / 8MP / 16MP（flux-2-flex/max/pro, flux-3.1-image）
+  const mpMatch = lower.match(/(?:^|[@\-_:/])(\d+(?:\.\d+)?)mp(?:$|[@\-_:/])/)
+  if (mpMatch) {
+    const mp = Number(mpMatch[1])
+    if (Number.isFinite(mp) && mp > 0) {
+      if (mp <= 1.5) return '1K'
+      if (mp < 4) return '2K'
+      return '4K'
+    }
+  }
+
   return ''
 }
 
@@ -96,9 +116,14 @@ export function parseApibPricingPayload(payload, opts = {}) {
       : RECOMMENDED_MARKUP_RATE
 
   const dedup = new Map()
-  const addRule = (rule) => {
+  const addRule = (rule, { preferHigher = false } = {}) => {
     const key = `${rule.provider_kind}|${rule.capability}|${rule.model_key}|${rule.metric}|${rule.spec_key}`
-    if (!dedup.has(key)) {
+    const prev = dedup.get(key)
+    if (!prev) {
+      dedup.set(key, rule)
+      return
+    }
+    if (preferHigher && Number(rule.upstream_unit_micro) > Number(prev.upstream_unit_micro)) {
       dedup.set(key, rule)
     }
   }
@@ -150,6 +175,7 @@ export function parseApibPricingPayload(payload, opts = {}) {
     const fp = m?.fixed_prices
     const items = Array.isArray(fp?.items) ? fp.items : []
     let addedDefault = false
+    const addedBySpec = new Map()
     if (fp?.unit === 'usd_per_image' && items.length > 0) {
       for (const item of items) {
         const specKey = normalizeImageSpecFromApibKey(item?.key)
@@ -157,21 +183,36 @@ export function parseApibPricingPayload(payload, opts = {}) {
         const usd = pickGoldUsdPrice(item)
         if (!usd) continue
         if (specKey === 'default') addedDefault = true
-        addRule({
-          provider_kind: 'apimart',
-          capability: 'image',
-          model_key: modelId,
-          metric: 'image',
-          spec_key: specKey,
-          upstream_unit_micro: Math.max(1, microFromCredits(usd * CREDITS_PER_USD)),
-          markup_mode: 'rate_add',
-          markup_rate: markupRate,
-          note: `apib-sync: ${modelId} ${specKey} ($${usd}/张)`,
-        })
+        const prevUsd = addedBySpec.get(specKey)
+        if (prevUsd === undefined || usd > prevUsd) {
+          addedBySpec.set(specKey, usd)
+        }
+        // 同一规范档位若有多个复合键（如 1K@low vs 1K@medium、4MP vs 8MP），取较高成本防倒挂
+        addRule(
+          {
+            provider_kind: 'apimart',
+            capability: 'image',
+            model_key: modelId,
+            metric: 'image',
+            spec_key: specKey,
+            upstream_unit_micro: Math.max(1, microFromCredits(usd * CREDITS_PER_USD)),
+            markup_mode: 'rate_add',
+            markup_rate: markupRate,
+            note: `apib-sync: ${modelId} ${specKey} ($${usd}/张)`,
+          },
+          { preferHigher: true },
+        )
       }
     }
     if (!addedDefault) {
-      const defUsd = pickGoldUsdPrice(m?.default_price)
+      let defUsd = pickGoldUsdPrice(m?.default_price)
+      if (!defUsd && addedBySpec.size > 0) {
+        // 无 default_price 的纯分档模型（如 flux-2-flex）自动按 1K -> 2K -> 最低档补齐 default，避免掉进通配符 '*'
+        defUsd =
+          addedBySpec.get('1K') ??
+          addedBySpec.get('2K') ??
+          Math.min(...addedBySpec.values())
+      }
       if (defUsd) {
         addRule({
           provider_kind: 'apimart',

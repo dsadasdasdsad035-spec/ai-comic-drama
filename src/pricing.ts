@@ -5,6 +5,38 @@ export const CREDITS_PER_CNY_TEN = 7
 export const CNY_PER_CREDIT = 0.7
 
 export type VideoResolution = '480p' | '720p' | '1080p' | '4k'
+export type ImageResolution = '1K' | '2K' | '4K'
+export const IMAGE_RESOLUTIONS: readonly ImageResolution[] = ['1K', '2K', '4K'] as const
+
+const IMAGE_RES_RANK: Record<ImageResolution, number> = {
+  '1K': 1,
+  '2K': 2,
+  '4K': 3,
+}
+
+export function normalizeFrontendImageResolution(
+  raw: unknown,
+  fallback: ImageResolution = '1K',
+): ImageResolution {
+  const s = String(raw ?? '').trim().toUpperCase()
+  if (s === '1K' || s === '2K' || s === '4K') return s
+  return fallback
+}
+
+export function coerceImageResolution(
+  value: ImageResolution,
+  supportedSpecs: readonly ImageResolution[],
+  preferredDefault?: ImageResolution,
+): ImageResolution {
+  if (!supportedSpecs.length) return value
+  if (supportedSpecs.includes(value)) return value
+  const wantRank = IMAGE_RES_RANK[value]
+  // 优先向不高于目标档位的最高支持档降级（如 4K -> 2K），否则取最低支持档（如 1K -> 2K）
+  const lower = supportedSpecs.filter((sp) => IMAGE_RES_RANK[sp] <= wantRank)
+  if (lower.length) return lower[lower.length - 1]
+  if (preferredDefault && supportedSpecs.includes(preferredDefault)) return preferredDefault
+  return supportedSpecs[0]
+}
 
 /**
  * 兼容旧设置的估价结构（单位已统一为平台积分 Credits；实际估算优先从后端 pricingByCap 读取）。
@@ -115,16 +147,101 @@ function formatEstimateLabel(
   return `${formatCreditNumber(credits)} 积分${suffix}`
 }
 
+export type ImageModelSpecsInfo = {
+  model: ModelEntry | undefined
+  meta: ModelPricingMeta | undefined
+  supportedSpecs: ImageResolution[]
+  hasExplicitSpecs: boolean
+  defaultSpec: ImageResolution
+  bySpec: Partial<Record<ImageResolution, number>>
+  billingMode: 'platform' | 'byok' | 'free'
+}
+
 /**
- * 读取后端 pricingByCap 估算生图 / 三视图消耗（单位：平台积分 Credits）。
+ * 解析当前生图模型支持的 1K / 2K / 4K 规格清单与各档积分单价（与后端 pricingByCap 对齐）。
+ */
+export function resolveImageModelSpecs(
+  settings: AppSettings | null | undefined,
+  opts?: { modelKey?: string; cap?: 'image' | 'view'; fallbackPricing?: Pricing },
+): ImageModelSpecsInfo {
+  const cap = opts?.cap || 'image'
+  const model = resolveActiveModelEntry(
+    settings,
+    cap,
+    opts?.modelKey,
+    cap === 'view' ? ['image'] : ['view'],
+  )
+  const meta = readModelCapPricing(model, cap === 'view' ? ['view', 'image'] : ['image', 'view'])
+  const billingMode = (meta?.billingMode === 'free' || meta?.billingMode === 'byok'
+    ? meta.billingMode
+    : 'platform') as 'platform' | 'byok' | 'free'
+
+  const fromSupported = Array.isArray(meta?.supportedSpecs)
+    ? IMAGE_RESOLUTIONS.filter((sp) => meta.supportedSpecs!.includes(sp))
+    : []
+  const fromBySpec = meta?.bySpec
+    ? IMAGE_RESOLUTIONS.filter(
+        (sp) => Number.isFinite(Number(meta.bySpec?.[sp])) && Number(meta.bySpec?.[sp]) > 0,
+      )
+    : []
+  const explicitSpecs = fromSupported.length > 0 ? fromSupported : fromBySpec
+  const hasExplicitSpecs = explicitSpecs.length > 0
+  const supportedSpecs: ImageResolution[] = hasExplicitSpecs
+    ? [...explicitSpecs]
+    : [...IMAGE_RESOLUTIONS]
+
+  const rawDefault = String(meta?.defaultSpec || '').toUpperCase()
+  const defaultSpec: ImageResolution =
+    (rawDefault === '1K' || rawDefault === '2K' || rawDefault === '4K') &&
+    supportedSpecs.includes(rawDefault)
+      ? rawDefault
+      : supportedSpecs.includes('1K')
+        ? '1K'
+        : supportedSpecs[0]
+
+  const bySpec: Partial<Record<ImageResolution, number>> = {}
+  for (const sp of supportedSpecs) {
+    if (billingMode === 'free') {
+      bySpec[sp] = 0
+    } else if (meta?.bySpec && Number.isFinite(Number(meta.bySpec[sp])) && Number(meta.bySpec[sp]) > 0) {
+      bySpec[sp] = Number(meta.bySpec[sp])
+    } else {
+      bySpec[sp] = estimateImageCreditsFromSettings(settings, 1, {
+        modelKey: opts?.modelKey,
+        cap,
+        resolution: sp,
+        fallbackPricing: opts?.fallbackPricing,
+      }).unitCredits
+    }
+  }
+
+  return {
+    model,
+    meta,
+    supportedSpecs,
+    hasExplicitSpecs,
+    defaultSpec,
+    bySpec,
+    billingMode,
+  }
+}
+
+/**
+ * 读取后端 pricingByCap（含 bySpec 分档价）估算生图 / 三视图消耗（单位：平台积分 Credits）。
  */
 export function estimateImageCreditsFromSettings(
   settings: AppSettings | null | undefined,
   n = 1,
-  opts?: { modelKey?: string; cap?: 'image' | 'view'; fallbackPricing?: Pricing },
+  opts?: {
+    modelKey?: string
+    cap?: 'image' | 'view'
+    resolution?: ImageResolution
+    fallbackPricing?: Pricing
+  },
 ): CreditEstimate {
   const count = Math.max(1, Number(n) || 1)
   const cap = opts?.cap || 'image'
+  const res = opts?.resolution
   const model = resolveActiveModelEntry(
     settings,
     cap,
@@ -139,6 +256,46 @@ export function estimateImageCreditsFromSettings(
   if (mode === 'free') {
     return { credits: 0, unitCredits: 0, billingMode: 'free', fromBackend: true, label: '免费' }
   }
+
+  // 1. 优先读取后端精确分档价 pricingByCap.image.bySpec[resolution]
+  if (
+    res &&
+    meta?.bySpec &&
+    Number.isFinite(Number(meta.bySpec[res])) &&
+    Number(meta.bySpec[res]) > 0
+  ) {
+    const unit = Number(meta.bySpec[res])
+    const total = Math.round(unit * count * 1_000_000) / 1_000_000
+    return {
+      credits: total,
+      unitCredits: unit,
+      billingMode: mode,
+      fromBackend: true,
+      label: formatEstimateLabel(total, mode),
+    }
+  }
+
+  // 2. 指定高规格但模型缺失显式高档规则时，与后端 anti-downgrade 阶梯倍率保持一致（绝不静默回落 1K）
+  if (res && (res === '2K' || res === '4K') && meta && Number.isFinite(Number(meta.unitPriceCredits)) && Number(meta.unitPriceCredits) > 0) {
+    const baseUnit = Number(meta.unitPriceCredits)
+    const spec2k = meta.bySpec && Number(meta.bySpec['2K']) > 0 ? Number(meta.bySpec['2K']) : 0
+    const scaled =
+      res === '4K'
+        ? spec2k > 0
+          ? Math.max(1.25, spec2k * 1.5)
+          : Math.max(1.25, baseUnit * 3)
+        : Math.max(0.9, baseUnit * 2)
+    const unit = Math.round(scaled * 1_000_000) / 1_000_000
+    const total = Math.round(unit * count * 1_000_000) / 1_000_000
+    return {
+      credits: total,
+      unitCredits: unit,
+      billingMode: mode,
+      fromBackend: true,
+      label: formatEstimateLabel(total, mode),
+    }
+  }
+
   if (meta && Number.isFinite(Number(meta.unitPriceCredits)) && Number(meta.unitPriceCredits) > 0) {
     const unit = Number(meta.unitPriceCredits)
     const total = Math.round(unit * count * 1_000_000) / 1_000_000
@@ -150,7 +307,9 @@ export function estimateImageCreditsFromSettings(
       label: formatEstimateLabel(total, mode),
     }
   }
-  const fallbackUnit = opts?.fallbackPricing?.image ?? DEFAULT_PRICING.image
+  const baseFallback = opts?.fallbackPricing?.image ?? DEFAULT_PRICING.image
+  const fallbackUnit =
+    res === '4K' ? Math.max(1.25, baseFallback * 2.5) : res === '2K' ? Math.max(0.9, baseFallback * 2) : baseFallback
   const total = Math.round(fallbackUnit * count * 1_000_000) / 1_000_000
   return {
     credits: total,

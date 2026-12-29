@@ -155,9 +155,11 @@ import {
   estimateVideoCreditsFromSettings,
   formatCreditNumber,
   normalizePricing,
+  type ImageResolution,
   type Pricing,
   type VideoResolution,
 } from './pricing'
+import { readStoredImageResolution, writeStoredImageResolution } from './ImageResolutionSelect'
 import {
   collectShotReferences,
   currentShotImage,
@@ -904,6 +906,13 @@ function Shell() {
   const [refMode, setRefMode] = useState(false)
   const [marksAsGuide, setMarksAsGuide] = useState(true)
   const [candCount, setCandCount] = useState(1)
+  const [imgRes, setImgResState] = useState<ImageResolution>(() =>
+    readStoredImageResolution('storyboard-canvas-image-res', '1K'),
+  )
+  const setImgRes = useCallback((v: ImageResolution) => {
+    setImgResState(v)
+    writeStoredImageResolution('storyboard-canvas-image-res', v)
+  }, [])
   const [batch, setBatch] = useState<{ total: number; done: number } | null>(null)
   const [vidRes, setVidRes] = useState<VideoResolution>('480p')
   const [preview, setPreview] = useState(false)
@@ -3680,6 +3689,7 @@ function Shell() {
       const imgEst = estimateImageCreditsFromSettings(appSettings, candCount, {
         modelKey: modelPick.image,
         cap: 'image',
+        resolution: imgRes,
         fallbackPricing: price,
       })
       const tid = startTask('image', `${assetData.title || '素材卡'} 出图`, {
@@ -3718,6 +3728,7 @@ function Shell() {
               ? `\n\n参考图说明：${refLabels.join('，')}。对应主体必须与参考图保持一致。`
               : ''),
           ratio,
+          resolution: imgRes,
           refImage: ref,
           refImages: extraRefs,
           n: candCount,
@@ -3753,7 +3764,7 @@ function Shell() {
         if (current()) activeImgRef.current.delete(id)
       }
     },
-    [patch, ratio, refMode, candCount, characters, modelPick, price, missingMedia, cancelGenerate, projectName, appSettings],
+    [patch, ratio, refMode, candCount, imgRes, characters, modelPick, price, missingMedia, cancelGenerate, projectName, appSettings],
   )
 
   const generateAssetAudio = useCallback(
@@ -5394,9 +5405,10 @@ function Shell() {
                   estimateImageCreditsFromSettings(appSettings, 1, {
                     modelKey: modelPick.image,
                     cap: 'image',
+                    resolution: imgRes,
                     fallbackPricing: price,
                   }).credits,
-                )} 积分`}
+                )} 积分 (${imgRes})`}
                 canGen={hasKey !== false}
                 batch={batch}
                 charsOn={charsOn}
@@ -5747,6 +5759,8 @@ function Shell() {
             setMarksAsGuide={setMarksAsGuide}
             candCount={candCount}
             setCandCount={setCandCount}
+            imgRes={imgRes}
+            setImgRes={setImgRes}
             vidRes={vidRes}
             setVidRes={setVidRes}
             onGenerateVideo={generateVideoOne}

@@ -12,11 +12,13 @@ import {
   RECOMMENDED_MARKUP_RATE,
   SEED_ROWS,
   calculateRuleCharge,
+  estimateImageBreakdown,
   listPriceRules,
   modelKeyFromId,
   normalizeProviderKind,
   seedPriceCatalogIfEmpty,
 } from './billing/price-catalog.mjs'
+import { IMAGE_RESOLUTIONS, arkModelMinResolution } from './image-resolution.mjs'
 
 /** 渠道 kind -> 友好中文显示名兜底映射 */
 export const PROVIDER_KIND_LABELS = Object.freeze({
@@ -263,7 +265,95 @@ function resolveCapPricingEntry(cap, { modelKeys, musicOnly, providerKind, billi
   const label = billingMode === 'byok' ? `BYOK · ${baseLabel}` : baseLabel
 
   let bySpec
-  if (target.billingCap === 'video') {
+  let supportedSpecs
+  let defaultSpec
+  if (target.billingCap === 'image') {
+    bySpec = {}
+    const exactSpecs = []
+    const findExactImageSpecRule = (sp) => {
+      if (pk !== '*') {
+        for (const mk of modelKeys) {
+          const hit = rules.find(
+            (r) =>
+              r &&
+              r.enabled !== false &&
+              r.capability === 'image' &&
+              r.provider_kind === pk &&
+              r.model_key === mk &&
+              target.metrics.includes(r.metric) &&
+              r.spec_key === sp,
+          )
+          if (hit) return hit
+        }
+      }
+      for (const mk of modelKeys) {
+        const hit = rules.find(
+          (r) =>
+            r &&
+            r.enabled !== false &&
+            r.capability === 'image' &&
+            r.provider_kind === '*' &&
+            r.model_key === mk &&
+            target.metrics.includes(r.metric) &&
+            r.spec_key === sp,
+        )
+        if (hit) return hit
+      }
+      return null
+    }
+
+    for (const sp of IMAGE_RESOLUTIONS) {
+      const exactRule = findExactImageSpecRule(sp)
+      if (exactRule) {
+        const spCharge = calculateRuleCharge(exactRule, 1)
+        bySpec[sp] = Math.round(spCharge.total_charged * 1_000_000) / 1_000_000
+        exactSpecs.push(sp)
+      }
+    }
+
+    if (exactSpecs.length > 0) {
+      // Ark Seedream 4.5 强制要求 >= 2K，过滤掉 1K 避免前端选 1K 后被后端夹取
+      const minRes = pk === 'ark' || pk === 'ark-plan' ? arkModelMinResolution(modelKeys[0] || '') : '1K'
+      if (minRes === '2K') {
+        delete bySpec['1K']
+        supportedSpecs = exactSpecs.filter((sp) => sp !== '1K')
+      } else {
+        supportedSpecs = exactSpecs
+      }
+      // Ark 渠道若仅配了 1K/2K 也支持通过动态像素出图；保持已精确匹配档位
+      if (supportedSpecs.length > 0) {
+        const matchedDef = supportedSpecs.find(
+          (sp) => Math.abs((bySpec[sp] ?? -1) - unitPriceCredits) < 1e-6,
+        )
+        defaultSpec = matchedDef || supportedSpecs[0]
+      }
+    } else if (pk === 'ark' || pk === 'ark-plan') {
+      // Ark 渠道支持按像素动态请求 1K/2K/4K（Seedream 4.5 最低 2K）
+      const minRes = arkModelMinResolution(modelKeys[0] || '')
+      const arkSpecs = minRes === '2K' ? ['2K', '4K'] : ['1K', '2K', '4K']
+      supportedSpecs = arkSpecs
+      for (const sp of arkSpecs) {
+        try {
+          if (isBillingDbOpen()) {
+            const est = estimateImageBreakdown(modelKeys[0] || '', 1, sp, { providerKind: pk })
+            bySpec[sp] = Math.round(est.total_charged * 1_000_000) / 1_000_000
+          } else {
+            const spRule = matchRule4Level(rules, 'image', ['*'], target.metrics, sp, pk) || rule
+            if (spRule) {
+              const spCharge = calculateRuleCharge(spRule, 1)
+              bySpec[sp] = Math.round(spCharge.total_charged * 1_000_000) / 1_000_000
+            }
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+      defaultSpec = arkSpecs[0]
+    }
+
+    if (Object.keys(bySpec).length === 0) bySpec = undefined
+    if (Array.isArray(supportedSpecs) && supportedSpecs.length === 0) supportedSpecs = undefined
+  } else if (target.billingCap === 'video') {
     bySpec = {}
     for (const sp of ['480p', '720p', '1080p', '4k', '480p-ref', '720p-ref', '1080p-ref', '4k-ref']) {
       // 对 -ref 规格只采精确命中（不把普通 default 回退错当成 -ref 专属价）
@@ -299,6 +389,8 @@ function resolveCapPricingEntry(cap, { modelKeys, musicOnly, providerKind, billi
     billingMode,
     providerKind: pk,
     ...(bySpec ? { bySpec } : {}),
+    ...(supportedSpecs ? { supportedSpecs } : {}),
+    ...(defaultSpec ? { defaultSpec } : {}),
   }
 }
 

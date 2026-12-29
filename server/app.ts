@@ -27,6 +27,11 @@ import { validateContract as validateSkillContract } from '../src/skills/contrac
 import fs from 'node:fs'
 import { hotspotStatus, runDtkHotspotSearch, runHotspotSearch } from './hotspot.mjs'
 import {
+  normalizeImageQuality,
+  parseImageResolutionInput,
+  resolveImageRequestSpec,
+} from './image-resolution.mjs'
+import {
   applyGridSlicesToProject,
   buildStoryboardGridPrompt,
   detectAndSliceGridImage,
@@ -494,15 +499,6 @@ function linkedTimeout(parent: AbortSignal | undefined, ms: number) {
       parent?.removeEventListener('abort', onParent)
     },
   }
-}
-
-const RATIO_SIZE: Record<string, string> = {
-  '16:9': '2560x1440',
-  '9:16': '1440x2560',
-  '4:3': '2304x1728',
-  '3:4': '1728x2304',
-  '1:1': '2048x2048',
-  '21:9': '3024x1296',
 }
 
 /** 上下文长度类报错：各家措辞不同，统一按关键字识别 */
@@ -12954,6 +12950,15 @@ export function createAppHandler({ root }: { root: string }) {
               maskRegionHint,
             })
 
+            // 单一事实源：上游请求规格与计费 specKey 严格一致
+            const imgSpec = resolveImageRequestSpec({
+              providerKind: kind,
+              model,
+              ratio,
+              resolution: validated.resolution,
+              quality: validated.quality,
+            })
+
             // 正式预扣平台积分（BYOK 时 skipBilling=true）
             billCtx = guardApimartImage({
               provider: imgProvider,
@@ -12961,6 +12966,7 @@ export function createAppHandler({ root }: { root: string }) {
               req,
               model,
               n: 1,
+              specKey: imgSpec.billingSpecKey,
               projectId: mediaProject,
             })
             if (billCtx?.error) {
@@ -12977,12 +12983,6 @@ export function createAppHandler({ root }: { root: string }) {
             let taskDataForBilling: unknown = null
 
             if (kind === 'apimart') {
-              const gridPreDecision = billingDecision(imgProvider, req)
-              if (gridPreDecision?.error) {
-                res.statusCode = gridPreDecision.error.status || 401
-                res.end(JSON.stringify({ ok: false, ...gridPreDecision.error }))
-                return
-              }
               const base = resolveApimartBaseUrl(imgProvider?.baseUrl)
               const allRefs: Array<{
                 ref: string
@@ -13038,6 +13038,8 @@ export function createAppHandler({ root }: { root: string }) {
                 model,
                 prompt: appliedPrompt,
                 ratio,
+                resolution: imgSpec.apimartResolution,
+                quality: imgSpec.apimartQuality,
                 refUrls,
                 n: 1,
               })
@@ -13070,7 +13072,7 @@ export function createAppHandler({ root }: { root: string }) {
                 imgProvider?.baseUrl || 'https://ark.cn-beijing.volces.com/api/v3',
               ).replace(/\/+$/, '')
               const imgEndpoint = `${base}/images/generations`
-              const size = RATIO_SIZE[ratio] || RATIO_SIZE['3:4']
+              const size = imgSpec.pixelSize
               const arkImageList = [
                 sourceImg.dataUrl,
                 ...extraRefs.map((item) => item.img?.dataUrl).filter((v): v is string => Boolean(v)),
@@ -13079,6 +13081,7 @@ export function createAppHandler({ root }: { root: string }) {
                 model,
                 prompt: appliedPrompt,
                 size,
+                ...(imgSpec.apimartQuality ? { quality: imgSpec.apimartQuality } : {}),
                 response_format: 'url',
                 watermark: false,
                 image: arkImageList.length > 1 ? arkImageList : arkImageList[0],
@@ -13225,6 +13228,8 @@ export function createAppHandler({ root }: { root: string }) {
                 appliedPrompt,
                 summaryTraits,
                 mode: validated.mode,
+                ...(imgSpec.effectiveResolution ? { resolution: imgSpec.effectiveResolution } : {}),
+                specKey: imgSpec.billingSpecKey,
                 model,
                 provider: imgProvider?.label || kind,
                 elapsed: Date.now() - t0,
@@ -13486,6 +13491,23 @@ export function createAppHandler({ root }: { root: string }) {
             })
 
             const { entry: imgEntry, provider: imgProvider } = pickModel('image', String(body.modelKey || body.model || ''))
+            const resParsed = parseImageResolutionInput(body.resolution)
+            if (!resParsed.ok) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: resParsed.error, kind: 'bad-request' }))
+              return
+            }
+            const gridQuality = normalizeImageQuality(body.quality)
+            const gridKind: ProviderKind = imgProvider?.kind || 'ark'
+            const gridModel = imgEntry?.model || effImageModel('image')
+            const gridImgSpec = resolveImageRequestSpec({
+              providerKind: gridKind,
+              model: gridModel,
+              ratio: aspect,
+              resolution: resParsed.resolution,
+              quality: gridQuality,
+            })
+
             if (body.dryRun) {
               res.end(
                 JSON.stringify({
@@ -13494,7 +13516,10 @@ export function createAppHandler({ root }: { root: string }) {
                   projectId,
                   layout,
                   aspect,
-                  model: imgEntry?.model || effImageModel('image'),
+                  ...(gridImgSpec.effectiveResolution ? { resolution: gridImgSpec.effectiveResolution } : {}),
+                  specKey: gridImgSpec.billingSpecKey,
+                  size: gridImgSpec.pixelSize || aspect,
+                  model: gridModel,
                   modelKey: imgEntry?.key || '',
                   prompt,
                   refImageUrls: dedupRefUrls,
@@ -13592,6 +13617,7 @@ export function createAppHandler({ root }: { root: string }) {
                 req,
                 model,
                 n: 1,
+                specKey: gridImgSpec.billingSpecKey,
                 projectId,
               })
               if (bill?.error) {
@@ -13601,7 +13627,15 @@ export function createAppHandler({ root }: { root: string }) {
               }
 
               try {
-                const payload = buildApimartImagePayload({ model, prompt, ratio: aspect, refUrls, n: 1 })
+                const payload = buildApimartImagePayload({
+                  model,
+                  prompt,
+                  ratio: aspect,
+                  resolution: gridImgSpec.apimartResolution,
+                  quality: gridImgSpec.apimartQuality,
+                  refUrls,
+                  n: 1,
+                })
                 const submitted = await submitApimartImage({
                   baseUrl: base,
                   apiKey: imgKey,
@@ -13632,11 +13666,12 @@ export function createAppHandler({ root }: { root: string }) {
             } else {
               const base = String(imgProvider?.baseUrl || 'https://ark.cn-beijing.volces.com/api/v3').replace(/\/+$/, '')
               const imgEndpoint = `${base}/images/generations`
-              const size = RATIO_SIZE[aspect] || RATIO_SIZE['16:9']
+              const size = gridImgSpec.pixelSize
               const payload: Record<string, unknown> = {
                 model,
                 prompt,
                 size,
+                ...(gridImgSpec.apimartQuality ? { quality: gridImgSpec.apimartQuality } : {}),
                 response_format: 'url',
                 ...(refAccepted ? { watermark: false } : {}),
               }
@@ -13650,6 +13685,7 @@ export function createAppHandler({ root }: { root: string }) {
                 req,
                 model,
                 n: 1,
+                specKey: gridImgSpec.billingSpecKey,
                 projectId,
               })
               if (bill?.error) {
@@ -13766,6 +13802,8 @@ export function createAppHandler({ root }: { root: string }) {
                 detectedSplits: sliced.detectedSplits,
                 trimBorderPx: sliced.trimBorderPx,
                 slices: sliced.slices,
+                ...(gridImgSpec.effectiveResolution ? { resolution: gridImgSpec.effectiveResolution } : {}),
+                specKey: gridImgSpec.billingSpecKey,
                 model,
                 modelKey: imgEntry.key,
                 provider: imgProvider?.label || kind,
@@ -13875,10 +13913,26 @@ export function createAppHandler({ root }: { root: string }) {
             return
           }
 
+          const resParsed = parseImageResolutionInput(body.resolution)
+          if (!resParsed.ok) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: resParsed.error, kind: 'bad-request' }))
+            return
+          }
+          const reqQuality = normalizeImageQuality(body.quality)
+
           if (kind === 'apimart') {
             const base = resolveApimartBaseUrl(imgProvider?.baseUrl)
             const ratio = String(body.ratio || '16:9')
             const n = Math.min(4, Math.max(1, Number(body.n) || 1))
+            const imgSpec = resolveImageRequestSpec({
+              providerKind: 'apimart',
+              model,
+              ratio,
+              resolution: resParsed.resolution,
+              size: body.size,
+              quality: reqQuality,
+            })
             const featureRef = imgEntry.features?.imageRef
             const rawRefs = [body.refImage, ...(Array.isArray(body.refImages) ? body.refImages : [])]
               .filter(Boolean)
@@ -13963,7 +14017,7 @@ export function createAppHandler({ root }: { root: string }) {
               req,
               model,
               n,
-              specKey: String(body.resolution || body.size || 'default'),
+              specKey: imgSpec.billingSpecKey,
               projectId: mediaProject,
             })
             if (apimartImgBill?.error) {
@@ -13973,7 +14027,15 @@ export function createAppHandler({ root }: { root: string }) {
             }
 
             const callApimart = async () => {
-              const payload = buildApimartImagePayload({ model, prompt, ratio, refUrls, n: 1 })
+              const payload = buildApimartImagePayload({
+                model,
+                prompt,
+                ratio,
+                resolution: imgSpec.apimartResolution,
+                quality: imgSpec.apimartQuality,
+                refUrls,
+                n: 1,
+              })
               const submitted = await submitApimartImage({
                 baseUrl: base,
                 apiKey: imgKey,
@@ -14064,6 +14126,11 @@ export function createAppHandler({ root }: { root: string }) {
               res.end(JSON.stringify({ ok: false, message: '候选图片下载失败，请重试', kind: 'download' }))
               return
             }
+            const allFiles = fulfilled.flatMap((s) => s.value.files)
+            const firstDim = allFiles[0]?.bytes ? probeImageSize(allFiles[0].bytes) : null
+            const actualSize = firstDim
+              ? `${firstDim.width}x${firstDim.height}`
+              : imgSpec.pixelSize || ratio
             const warnings = [
               dropped.length ? `${dropped.length} 张参考图未使用` : '',
               timedOut ? `${timedOut} 个候选超时` : '',
@@ -14074,7 +14141,9 @@ export function createAppHandler({ root }: { root: string }) {
                 ok: true,
                 urls,
                 url: urls[0],
-                size: RATIO_SIZE[ratio] || RATIO_SIZE['16:9'],
+                size: actualSize,
+                ...(imgSpec.effectiveResolution ? { resolution: imgSpec.effectiveResolution } : {}),
+                specKey: imgSpec.billingSpecKey,
                 model,
                 provider: imgProvider?.label || 'APIMart',
                 ...(warnings.length ? { warning: warnings.join('，') + '，已使用成功结果', timedOut, failed } : {}),
@@ -14092,12 +14161,21 @@ export function createAppHandler({ root }: { root: string }) {
           const refSupported = kind === 'ark' || kind === 'ark-plan'
 
           const ratio = String(body.ratio || '16:9')
-          const size = RATIO_SIZE[ratio] || RATIO_SIZE['16:9']
+          const arkImgSpec = resolveImageRequestSpec({
+            providerKind: kind,
+            model,
+            ratio,
+            resolution: resParsed.resolution,
+            size: body.size,
+            quality: reqQuality,
+          })
+          const size = arkImgSpec.pixelSize
           const n = Math.min(4, Math.max(1, Number(body.n) || 1))
           const payload: Record<string, unknown> = {
             model,
             prompt,
             size,
+            ...(arkImgSpec.apimartQuality ? { quality: arkImgSpec.apimartQuality } : {}),
             response_format: 'url',
             ...(refSupported ? { watermark: false } : {}),
           }
@@ -14174,7 +14252,7 @@ export function createAppHandler({ root }: { root: string }) {
             req,
             model,
             n,
-            specKey: String(body.resolution || body.size || 'default'),
+            specKey: arkImgSpec.billingSpecKey,
             projectId: mediaProject,
           })
           if (otherImgBill?.error) {
@@ -14308,6 +14386,8 @@ export function createAppHandler({ root }: { root: string }) {
                 urls,
                 url: urls[0],
                 size,
+                resolution: arkImgSpec.effectiveResolution,
+                specKey: arkImgSpec.billingSpecKey,
                 model,
                 provider: imgProvider?.label || kind,
                 ...(warnings.length ? { warning: warnings.join('，') + '，已使用成功结果', timedOut, failed } : {}),

@@ -40,6 +40,8 @@ export interface ValidatedFaceRefineInput {
   customPrompt: string
   maskDataUrl: string
   ratio: string
+  resolution: string
+  quality: string
   featherRadius: number | null
   makeup: ValidatedFaceRefineMakeup | null
   makeupRefImageUrl: string

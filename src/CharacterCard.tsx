@@ -25,7 +25,7 @@ import {
   isSheetUsable,
 } from './expressionSheet'
 import { EMOTION_OPTIONS } from './performance'
-import { estimateImageCreditsFromSettings, type Pricing } from './pricing'
+import { estimateImageCreditsFromSettings, type ImageResolution, type Pricing } from './pricing'
 import { endTask, startTask } from './tasks'
 import type { PerformanceEmotion } from './types'
 import {
@@ -74,6 +74,7 @@ type Props = {
   onDelete: () => void
   onRename: (name: string) => void
   viewModel?: string
+  viewRes?: ImageResolution
   price?: Pricing
   projectName: string
   onPersist: (next: CharacterSheet[]) => void
@@ -107,6 +108,7 @@ export default function CharacterCard({
   onDelete,
   onRename,
   viewModel,
+  viewRes = '1K',
   price,
   projectName,
   onPersist,
@@ -267,11 +269,13 @@ export default function CharacterCard({
   const twoViewEst = estimateImageCreditsFromSettings(settings, 2, {
     modelKey: viewModel,
     cap: 'view',
+    resolution: viewRes,
     fallbackPricing: price,
   })
   const oneImgEst = estimateImageCreditsFromSettings(settings, 1, {
     modelKey: viewModel,
-    cap: 'image',
+    cap: 'view',
+    resolution: viewRes,
     fallbackPricing: price,
   })
 
@@ -347,6 +351,7 @@ export default function CharacterCard({
       const res = await generateImage({
         prompt: `${c.lookEn}, ${TURNAROUND_SUFFIX}`,
         ratio: '16:9',
+        resolution: viewRes,
         n: 2,
         cap: 'view',
         modelKey: viewModel,
@@ -397,6 +402,7 @@ export default function CharacterCard({
       const res = await generateImage({
         prompt: `${expressionSheetPrompt(c.lookEn)}${refNote ? ` ${refNote}` : ''}`,
         ratio: '16:9',
+        resolution: viewRes,
         n: 1,
         cap: 'view',
         modelKey: viewModel,
@@ -1189,6 +1195,7 @@ export default function CharacterCard({
       const res = await generateImage({
         prompt: orbitSheetPrompt(c.lookEn),
         ratio: '16:9',
+        resolution: viewRes,
         n: 1,
         cap: 'view',
         modelKey: viewModel,

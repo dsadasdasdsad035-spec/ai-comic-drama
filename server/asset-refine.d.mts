@@ -57,6 +57,8 @@ export interface ValidatedAssetRefineInput {
   customPrompt: string
   maskDataUrl: string
   ratio: string
+  resolution: string
+  quality: string
   featherRadius: number | null
 }
 
@@ -102,6 +104,7 @@ export interface AssetRefineDeps {
     req: any
     model: string
     n: number
+    specKey?: string
     projectId: string
   }) => any
   finalizeImage?: (ctx: any, opts: { produced: number; taskDatas: unknown[] }) => void
@@ -111,6 +114,10 @@ export interface AssetRefineDeps {
   generateEditedImage?: (ctx: {
     prompt: string
     ratio: string
+    resolution?: string
+    quality?: string
+    pixelSize?: string
+    specKey?: string
     sourceImg: AssetRefineSourceImage
     sourceImageUrl: string
     modelKey: string

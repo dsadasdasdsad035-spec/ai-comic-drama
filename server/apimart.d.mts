@@ -93,6 +93,8 @@ export declare function buildImagePayload(opts: {
   prompt: string
   ratio?: string
   size?: string
+  resolution?: string
+  quality?: string
   refUrls?: string[]
   n?: number
 }): Record<string, unknown>
