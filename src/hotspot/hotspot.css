@@ -1,0 +1,275 @@
+/* ==========================================================================
+   Hotspot 热点发现模块极简 UI 样式
+   100% 沿用 ChatGPT Dark / Light 语义 Token，零硬编码色值
+   ========================================================================== */
+
+.hs-root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: 2px 0;
+  color: var(--text);
+}
+
+/* ---- 单行紧凑过滤与工具条 ---- */
+.hs-bar-card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+}
+
+.hs-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  flex-wrap: wrap;
+}
+
+.hs-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.hs-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  flex-shrink: 0;
+}
+
+.hs-seg-btn {
+  height: 24px;
+  padding: 0 9px;
+  border: none;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.hs-seg-btn:hover {
+  color: var(--text);
+}
+
+.hs-seg-btn.is-active {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+  font-weight: 600;
+}
+
+.hs-select {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line-2);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  max-width: 210px;
+}
+
+.hs-input {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line-2);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  flex: 1 1 180px;
+  min-width: 150px;
+}
+
+.hs-select:focus,
+.hs-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+.hs-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.hs-pill-btn:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--line-2);
+  background: var(--panel-2);
+}
+
+.hs-pill-btn.is-open {
+  color: var(--accent);
+  border-color: var(--accent-line);
+  background: var(--accent-dim);
+}
+
+.hs-pill-btn.is-primary {
+  border-color: transparent;
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+  font-weight: 600;
+}
+
+.hs-pill-btn.is-primary:hover:not(:disabled) {
+  opacity: 0.9;
+  background: var(--btn-primary-bg);
+}
+
+.hs-pill-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.hs-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--r-full);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  white-space: nowrap;
+  margin-left: auto;
+}
+
+.hs-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-full);
+  flex-shrink: 0;
+}
+
+.hs-status.is-ok {
+  color: var(--ok);
+  background: var(--ok-dim);
+}
+
+.hs-status.is-ok .hs-status-dot {
+  background: var(--ok);
+}
+
+.hs-status.is-muted {
+  color: var(--muted);
+  background: var(--bg-2);
+}
+
+.hs-status.is-muted .hs-status-dot {
+  background: var(--muted);
+}
+
+/* ---- Cookie 低频折叠抽屉 ---- */
+.hs-cookie-drawer {
+  padding: 8px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--bg-2);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hs-cookie-label {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.hs-error {
+  margin: 0 10px 10px;
+  padding: 7px 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--danger);
+  background: var(--danger-dim);
+  color: var(--danger);
+  font-size: var(--fs-xs);
+}
+
+/* ---- 内容区：热点卡片网格 ---- */
+.hs-empty {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: 48px 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.hs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 10px;
+}
+
+.hs-card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color var(--dur-fast) var(--ease);
+}
+
+.hs-card:hover {
+  border-color: var(--line-2);
+}
+
+.hs-card-title {
+  font-weight: 600;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.hs-card-meta {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hs-card-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: auto;
+  flex-wrap: wrap;
+}

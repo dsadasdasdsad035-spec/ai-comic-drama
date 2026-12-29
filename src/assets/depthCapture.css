@@ -4,11 +4,11 @@
    ========================================================================== */
 
 .dc-panel {
-  max-width: 1320px;
+  max-width: 1400px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: var(--sp-3);
+  gap: var(--sp-2);
   color: var(--text);
 }
 
@@ -26,31 +26,33 @@
 }
 
 .dc-config-bar {
-  min-height: 44px;
+  min-height: 38px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
-  padding: 6px 12px;
-  flex-wrap: wrap;
+  padding: 4px 10px;
+  flex-wrap: nowrap;
 }
 
 .dc-config-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
-  flex-wrap: wrap;
+  flex: 1 1 auto;
+  overflow: hidden;
 }
 
 .dc-config-title {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: var(--fs-md);
+  font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--text);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .dc-config-url {
@@ -59,23 +61,58 @@
   background: var(--bg-2);
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
-  padding: 2px 8px;
-  max-width: 420px;
+  padding: 2px 7px;
+  max-width: 340px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
 }
 
-.dc-config-msg {
-  font-size: var(--fs-xs);
-  color: var(--text-2);
+.dc-config-summary {
+  font-size: var(--fs-2xs);
+  color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .dc-config-right {
   display: flex;
   align-items: center;
-  gap: var(--sp-2);
+  gap: 6px;
   flex-shrink: 0;
+}
+
+.dc-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.dc-pill-btn:hover {
+  color: var(--text);
+  border-color: var(--line-2);
+  background: var(--panel-2);
+}
+
+.dc-pill-btn.is-open {
+  color: var(--accent);
+  border-color: var(--accent-line);
+  background: var(--accent-dim);
 }
 
 /* 双通道状态徽标（绿 / 红 / 灰 / 警告 / 品牌） */
@@ -398,15 +435,15 @@
 /* ---- 主双栏工作区 ---- */
 .dc-grid {
   display: grid;
-  grid-template-columns: 360px minmax(0, 1fr);
-  gap: var(--sp-4);
+  grid-template-columns: 320px minmax(0, 1fr);
+  gap: var(--sp-3);
   align-items: start;
 }
 
 .dc-sidebar {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-4);
+  gap: var(--sp-3);
   min-width: 0;
 }
 
@@ -414,10 +451,10 @@
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
-  padding: 14px;
+  padding: 12px;
   display: flex;
   flex-direction: column;
-  gap: var(--sp-3);
+  gap: 10px;
 }
 
 .dc-card-head {
@@ -448,12 +485,12 @@
   border: 1.5px dashed var(--line-2);
   border-radius: var(--r-md);
   background: var(--bg-2);
-  padding: 18px 14px;
+  padding: 14px 12px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 4px;
   text-align: center;
   cursor: pointer;
   transition:

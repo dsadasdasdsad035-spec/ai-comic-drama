@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Film, Copy, Sparkles, Play } from 'lucide-react'
+import { Film, Copy, Sparkles, Play, SlidersHorizontal, ChevronDown, ChevronUp } from 'lucide-react'
 import {
   analyzeVideo,
   askVideoVision,
@@ -89,6 +89,7 @@ export default function ReferenceVideoPanel({ projectName, settings = null, toas
   const [error, setError] = useState('')
   const [usedModelLabel, setUsedModelLabel] = useState('')
   const [shots, setShots] = useState<ParsedShot[]>([])
+  const [paramsOpen, setParamsOpen] = useState(false)
 
   useEffect(() => {
     if (!projectName) return
@@ -163,148 +164,133 @@ export default function ReferenceVideoPanel({ projectName, settings = null, toas
   }
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '340px 1fr', gap: 16, alignItems: 'start' }}>
-      <div className="card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
-          <Film size={16} />
-          <span>参考视频输入</span>
-        </div>
-
-        <CapModelSelect
-          cap="videoVision"
-          caps={['videoVision', 'vision']}
-          label="视觉理解模型"
-          settings={settings}
-          value={vlmModelKey}
-          onChange={setVlmModelKey}
-          storageKey={PROMPT_LENS_VLM_STORAGE_KEY}
-        />
-
-        <label style={{ fontSize: 12, color: 'var(--muted)' }}>
-          从项目视频库选择
+    <div className="pl-panel">
+      {/* 顶部单行紧凑工具条：视频选择 + 折叠参数 + 主操作 */}
+      <div className="pl-toolbar">
+        <div className="pl-toolbar-group pl-toolbar-grow">
+          <span className="pl-title">
+            <Film size={14} aria-hidden="true" />
+            参考视频拆解
+          </span>
           <select
+            className="pl-select"
+            aria-label="从项目视频库选择"
             value={selectedUrl}
             onChange={(e) => setSelectedUrl(e.target.value)}
-            style={{ width: '100%', marginTop: 6 }}
           >
-            <option value="">-- 请选择视频 --</option>
+            <option value="">-- 选择项目视频 --</option>
             {videos.map((v) => (
               <option key={v.url} value={v.url}>
                 {v.name}
               </option>
             ))}
           </select>
-        </label>
-
-        {selectedUrl ? (
-          <video
-            src={selectedUrl}
-            controls
-            style={{ width: '100%', borderRadius: 8, background: 'var(--media-bg)', maxHeight: 200 }}
-          />
-        ) : (
-          <div
-            style={{
-              height: 140,
-              borderRadius: 8,
-              border: '1px dashed var(--line)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: 12,
-              color: 'var(--muted)',
-            }}
-          >
-            暂无选中视频
-          </div>
-        )}
-
-        <label style={{ fontSize: 12, color: 'var(--muted)' }}>
-          风格与拆解要求
-          <textarea
-            rows={3}
-            value={styleNote}
-            onChange={(e) => setStyleNote(e.target.value)}
-            style={{ width: '100%', marginTop: 6 }}
-          />
-        </label>
-
-        {error ? <div className="gen-error">{error}</div> : null}
-
-        <button
-          type="button"
-          className="btn-primary"
-          disabled={analyzing || !selectedUrl}
-          onClick={() => void handleAnalyze()}
-          style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
-        >
-          <Sparkles size={14} />
-          <span>{analyzing ? '视觉拆解中…' : '拆解镜头提示词'}</span>
-        </button>
-      </div>
-
-      <div className="card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <span style={{ fontWeight: 600 }}>分镜拆解结果</span>
-          <span style={{ fontSize: 12, color: 'var(--muted)' }}>
-            {shots.length} 个镜头{usedModelLabel ? ` · ${usedModelLabel}` : ''}
+          <span className="pl-meta-pill">
+            {shots.length} 镜{usedModelLabel ? ` · ${usedModelLabel}` : ''}
           </span>
         </div>
 
-        {!shots.length ? (
-          <div style={{ padding: '40px 0', textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
-            在左侧选择参考视频与视觉模型，点击「拆解镜头提示词」即可生成结构化分镜与提示词。
-          </div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {shots.map((s) => (
-              <div
-                key={s.index}
-                style={{
-                  border: '1px solid var(--line)',
-                  borderRadius: 8,
-                  padding: 12,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 6,
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12 }}>
-                  <strong>
+        <div className="pl-toolbar-group">
+          <button
+            type="button"
+            className={`pl-pill-btn ${paramsOpen ? 'is-open' : ''}`}
+            aria-expanded={paramsOpen}
+            onClick={() => setParamsOpen((v) => !v)}
+          >
+            <SlidersHorizontal size={12} aria-hidden="true" />
+            <span>拆解参数</span>
+            {paramsOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+          </button>
+          <button
+            type="button"
+            className="pl-pill-btn is-primary"
+            disabled={analyzing || !selectedUrl}
+            onClick={() => void handleAnalyze()}
+          >
+            <Sparkles size={13} aria-hidden="true" />
+            <span>{analyzing ? '视觉拆解中…' : '拆解镜头提示词'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* 低频参数折叠区：视觉模型 + 风格与拆解要求 */}
+      {paramsOpen ? (
+        <div className="pl-drawer">
+          <CapModelSelect
+            cap="videoVision"
+            caps={['videoVision', 'vision']}
+            label="视觉理解模型"
+            settings={settings}
+            value={vlmModelKey}
+            onChange={setVlmModelKey}
+            storageKey={PROMPT_LENS_VLM_STORAGE_KEY}
+          />
+          <label className="pl-field">
+            <span>风格与拆解要求</span>
+            <textarea
+              className="pl-textarea"
+              rows={2}
+              value={styleNote}
+              onChange={(e) => setStyleNote(e.target.value)}
+            />
+          </label>
+        </div>
+      ) : null}
+
+      {error ? <div className="pl-error">{error}</div> : null}
+
+      {/* 主内容区：左侧紧凑视频预览 + 右侧分镜结果 */}
+      <div className="pl-ref-body">
+        <div className="pl-preview-col">
+          {selectedUrl ? (
+            <video src={selectedUrl} controls className="pl-video" />
+          ) : (
+            <div className="pl-video-empty">暂无选中视频</div>
+          )}
+        </div>
+
+        <div className="pl-shots-col">
+          {!shots.length ? (
+            <div className="pl-empty">
+              在顶栏选择参考视频，点击「拆解镜头提示词」即可生成结构化分镜与提示词。
+            </div>
+          ) : (
+            shots.map((s) => (
+              <div key={s.index} className="pl-shot-card">
+                <div className="pl-shot-head">
+                  <span className="pl-shot-title">
                     镜头 #{s.index} · {s.timeRange}
-                  </strong>
-                  <span style={{ color: 'var(--muted)' }}>
+                  </span>
+                  <span className="pl-shot-meta">
                     {s.shotType} / {s.cameraMove}
                   </span>
                 </div>
-                <div style={{ fontSize: 13, lineHeight: 1.5 }}>{s.prompt}</div>
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <div className="pl-shot-prompt">{s.prompt}</div>
+                <div className="pl-shot-actions">
                   <button
                     type="button"
-                    className="btn-ghost"
+                    className="pl-pill-btn"
                     onClick={() => {
                       navigator.clipboard?.writeText(s.prompt)
                       toast('已复制镜头提示词')
                     }}
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12 }}
                   >
                     <Copy size={12} />
                     复制提示词
                   </button>
                   <button
                     type="button"
-                    className="btn-ghost"
+                    className="pl-pill-btn"
                     onClick={() => toast(`已标记镜头 #${s.index} 待用`)}
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12 }}
                   >
                     <Play size={12} />
                     应用
                   </button>
                 </div>
               </div>
-            ))}
-          </div>
-        )}
+            ))
+          )}
+        </div>
       </div>
     </div>
   )

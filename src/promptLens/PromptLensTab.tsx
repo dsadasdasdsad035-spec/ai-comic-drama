@@ -4,6 +4,7 @@ import ReferenceVideoPanel from './ReferenceVideoPanel'
 import VideoEditPanel from './VideoEditPanel'
 import AudioAnalyzePanel from './AudioAnalyzePanel'
 import SamplesGalleryPanel from './SamplesGalleryPanel'
+import './promptLens.css'
 
 type SubTab = 'reference' | 'edit' | 'audio' | 'samples'
 
@@ -24,15 +25,16 @@ export default function PromptLensTab({ projectName, settings = null, toast }: P
   const [subTab, setSubTab] = useState<SubTab>('reference')
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14, padding: '4px 0' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+    <div className="pl-root">
+      <div className="pl-subnav" role="tablist" aria-label="提示词与反推镜子模块">
         {SUB_TABS.map((t) => (
           <button
             key={t.id}
             type="button"
-            className={subTab === t.id ? 'btn-primary' : 'btn-ghost'}
+            role="tab"
+            aria-selected={subTab === t.id}
+            className={`pl-subnav-btn ${subTab === t.id ? 'is-active' : ''}`}
             onClick={() => setSubTab(t.id)}
-            style={{ fontSize: 13, padding: '6px 12px' }}
           >
             {t.label}
           </button>

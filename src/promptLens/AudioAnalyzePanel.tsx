@@ -53,14 +53,25 @@ export default function AudioAnalyzePanel({ toast }: Props) {
   }
 
   return (
-    <div className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
-          <Music size={16} />
-          <span>音频波形与节拍分析</span>
+    <div className="pl-panel">
+      <div className="pl-toolbar">
+        <div className="pl-toolbar-group">
+          <span className="pl-title">
+            <Music size={14} aria-hidden="true" />
+            音频波形与节拍分析
+          </span>
+          {summary ? (
+            <>
+              <span className="pl-meta-pill" title={summary.fileName}>
+                {summary.fileName}
+              </span>
+              <span className="pl-meta-pill">{summary.durationSec}s</span>
+              <span className="pl-meta-pill">{summary.sampleRate} Hz</span>
+            </>
+          ) : null}
         </div>
-        <label className="btn-primary" style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          <Upload size={14} />
+        <label className="pl-pill-btn is-primary" style={{ cursor: 'pointer' }}>
+          <Upload size={13} aria-hidden="true" />
           <span>{loading ? '解码中…' : '选择本地音频'}</span>
           <input
             type="file"
@@ -71,45 +82,24 @@ export default function AudioAnalyzePanel({ toast }: Props) {
         </label>
       </div>
 
-      {!summary ? (
-        <div style={{ padding: '44px 0', textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
-          支持 MP3 / WAV / AAC 等浏览器可解码音频，上传后自动生成波形能量分布。
-        </div>
-      ) : (
-        <>
-          <div style={{ display: 'flex', gap: 16, fontSize: 12, color: 'var(--muted)' }}>
-            <span>文件：{summary.fileName}</span>
-            <span>时长：{summary.durationSec} 秒</span>
-            <span>采样率：{summary.sampleRate} Hz</span>
+      <div className="pl-audio-body">
+        {!summary ? (
+          <div className="pl-empty">
+            支持 MP3 / WAV / AAC 等浏览器可解码音频，上传后自动生成波形能量分布。
           </div>
-          <div
-            style={{
-              height: 120,
-              display: 'flex',
-              alignItems: 'flex-end',
-              gap: 3,
-              padding: '12px 8px',
-              borderRadius: 8,
-              border: '1px solid var(--line)',
-              background: 'var(--panel-2, rgba(0,0,0,0.04))',
-            }}
-          >
+        ) : (
+          <div className="pl-wave-box">
             {summary.peaks.map((p, idx) => (
               <div
                 key={idx}
                 title={`第 ${idx + 1} 段：${p}%`}
-                style={{
-                  flex: 1,
-                  height: `${Math.max(6, p)}%`,
-                  borderRadius: 2,
-                  background: p > 70 ? 'var(--accent, #2563eb)' : 'var(--muted)',
-                  opacity: p > 70 ? 0.95 : 0.45,
-                }}
+                className={`pl-wave-bar ${p > 70 ? 'is-peak' : ''}`}
+                style={{ height: `${Math.max(6, p)}%` }}
               />
             ))}
           </div>
-        </>
-      )}
+        )}
+      </div>
     </div>
   )
 }

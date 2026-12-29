@@ -771,23 +771,23 @@ export default function DepthCapturePanel({
 
   return (
     <div className="dc-panel" data-depth-capture-panel>
-      {/* 顶部配置与服务连通状态条 */}
+      {/* 顶部单行连通状态条 + 可折叠推理参数 */}
       <section className="dc-config-card" aria-label="Depth Anything V2 服务状态与参数">
         <div className="dc-config-bar">
           <div className="dc-config-left">
             <span className="dc-config-title">
-              <Layers size={15} aria-hidden="true" />
-              深度捕捉 · Depth Anything V2
+              <Layers size={14} aria-hidden="true" />
+              深度捕捉
             </span>
             {configLoading ? (
               <span className="dc-badge is-muted">
                 <span className="dc-badge-dot" />
-                检测服务中…
+                检测中…
               </span>
             ) : config?.reachable ? (
               <span className="dc-badge is-ok" title={config.message || 'Gradio 服务可连通'}>
                 <span className="dc-badge-dot" />
-                Gradio 已连通
+                已连通
                 {config.latencyMs != null ? (
                   <span className="dc-mono">{config.latencyMs}ms</span>
                 ) : null}
@@ -795,37 +795,38 @@ export default function DepthCapturePanel({
             ) : (
               <span className="dc-badge is-error" title={config?.message || '无法连接 Gradio 服务'}>
                 <span className="dc-badge-dot" />
-                Gradio 未连通
+                未连通
               </span>
             )}
             <code className="dc-config-url dc-mono" title={effectiveGradioUrl}>
               {effectiveGradioUrl}
             </code>
-            {!configLoading && config?.message ? (
-              <span className="dc-config-msg">{config.message}</span>
-            ) : null}
+            <span className="dc-config-summary dc-mono" title="当前推理参数摘要">
+              {maxLen <= 0 ? '不限帧' : `${maxLen}帧`} · {targetFps === -1 ? '原FPS' : `${targetFps}fps`} ·{' '}
+              {grayscale ? '灰度' : '伪彩'}
+            </span>
           </div>
 
           <div className="dc-config-right">
             <button
               type="button"
-              className="dc-btn dc-btn-sm dc-btn-ghost"
+              className="dc-icon-btn"
               disabled={configLoading}
               onClick={() => void loadConfig(gradioUrlInput)}
-              title="重新检测当前 Gradio 地址连通性"
+              aria-label="重新检测 Gradio 连通性"
+              title={config?.message ? `重新检测（${config.message}）` : '重新检测当前 Gradio 地址连通性'}
             >
               <RefreshCw size={13} className={configLoading ? 'dc-spin' : ''} aria-hidden="true" />
-              检测连通
             </button>
             <button
               type="button"
-              className="dc-btn dc-btn-sm dc-btn-ghost"
+              className={`dc-pill-btn ${configOpen ? 'is-open' : ''}`}
               aria-expanded={configOpen}
               onClick={() => setConfigOpen((v) => !v)}
             >
-              <SlidersHorizontal size={13} aria-hidden="true" />
-              推理参数
-              {configOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+              <SlidersHorizontal size={12} aria-hidden="true" />
+              <span>推理参数</span>
+              {configOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
             </button>
           </div>
         </div>

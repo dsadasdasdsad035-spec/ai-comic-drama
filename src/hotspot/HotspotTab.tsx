@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Flame, Search, Copy, ExternalLink, Download } from 'lucide-react'
+import { Flame, Search, Copy, ExternalLink, Download, KeyRound, ChevronDown, ChevronUp } from 'lucide-react'
+import './hotspot.css'
 
 type Platform = { id: string; label: string }
 
@@ -59,6 +60,7 @@ export default function HotspotTab({ projectName, toast }: Props) {
   const [importingId, setImportingId] = useState('')
   const [error, setError] = useState('')
   const [items, setItems] = useState<HotspotItem[]>([])
+  const [cookieOpen, setCookieOpen] = useState(false)
 
   useEffect(() => {
     fetch('/api/hotspot/status')
@@ -155,31 +157,61 @@ export default function HotspotTab({ projectName, toast }: Props) {
     }
   }
 
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14, padding: '4px 0' }}>
-      <div className="card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
-            <Flame size={16} />
-            <span>热点发现</span>
-          </div>
-          <span style={{ fontSize: 12, color: 'var(--muted)' }}>
-            {source === 'dtk'
-              ? status?.dtk?.configured
-                ? `DTK 就绪 (${status.dtk.baseUrl})`
-                : 'DTK 未配置'
-              : status?.hasEntry
-                ? `MediaCrawler 就绪 (${status.hasVenv ? '.venv' : status.python})`
-                : '未检测到 vendor/MediaCrawler'}
-          </span>
-        </div>
+  const isReady =
+    source === 'dtk' ? Boolean(status?.dtk?.configured) : Boolean(status?.hasEntry)
+  const statusText =
+    source === 'dtk'
+      ? status?.dtk?.configured
+        ? 'DTK 就绪'
+        : 'DTK 未配置'
+      : status?.hasEntry
+        ? 'MediaCrawler 就绪'
+        : '未检测到 MediaCrawler'
+  const statusTitle =
+    source === 'dtk'
+      ? status?.dtk?.configured
+        ? `DTK 就绪 (${status.dtk.baseUrl})`
+        : 'DTK 未配置'
+      : status?.hasEntry
+        ? `MediaCrawler 就绪 (${status.hasVenv ? '.venv' : status.python})`
+        : '未检测到 vendor/MediaCrawler'
 
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <select value={source} onChange={(e) => handleSourceChange(e.target.value as 'dtk' | 'mediacrawler')}>
-            <option value="dtk">DTK 搜索 (抖音/TikTok/B站)</option>
-            <option value="mediacrawler">MediaCrawler (全平台)</option>
-          </select>
-          <select value={platform} onChange={(e) => setPlatform(e.target.value)}>
+  return (
+    <div className="hs-root">
+      <div className="hs-bar-card">
+        <div className="hs-bar">
+          <span className="hs-title">
+            <Flame size={14} aria-hidden="true" />
+            热点
+          </span>
+
+          <div className="hs-segmented" role="tablist" aria-label="数据源">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={source === 'dtk'}
+              className={`hs-seg-btn ${source === 'dtk' ? 'is-active' : ''}`}
+              onClick={() => handleSourceChange('dtk')}
+            >
+              DTK
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={source === 'mediacrawler'}
+              className={`hs-seg-btn ${source === 'mediacrawler' ? 'is-active' : ''}`}
+              onClick={() => handleSourceChange('mediacrawler')}
+            >
+              MediaCrawler
+            </button>
+          </div>
+
+          <select
+            className="hs-select"
+            aria-label="选择平台"
+            value={platform}
+            onChange={(e) => setPlatform(e.target.value)}
+          >
             {platforms.map((p) => {
               const hasCookie = source === 'mediacrawler' && status?.savedPlatforms?.includes(p.id)
               return (
@@ -189,114 +221,125 @@ export default function HotspotTab({ projectName, toast }: Props) {
               )
             })}
           </select>
+
           <input
             type="text"
+            className="hs-input"
             placeholder="输入热点关键词，如：赛博朋克、短剧爆款"
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') void runQuery('search')
             }}
-            style={{ flex: 1, minWidth: 200 }}
           />
+
           <button
             type="button"
-            className="btn-primary"
+            className="hs-pill-btn is-primary"
             disabled={loading}
             onClick={() => void runQuery('search')}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
           >
-            <Search size={14} />
-            <span>{loading ? '查询中…' : '搜索热点'}</span>
+            <Search size={13} aria-hidden="true" />
+            <span>{loading ? '查询中…' : '搜索'}</span>
           </button>
+
           {source === 'dtk' ? (
             <>
               <button
                 type="button"
-                className="btn-ghost"
+                className="hs-pill-btn"
                 disabled={loading}
                 onClick={() => void runQuery('popular')}
               >
-                热门视频
+                热门
               </button>
               <button
                 type="button"
-                className="btn-ghost"
+                className="hs-pill-btn"
                 disabled={loading}
                 onClick={() => void runQuery('trending')}
               >
                 热搜榜
               </button>
             </>
-          ) : null}
+          ) : (
+            <button
+              type="button"
+              className={`hs-pill-btn ${cookieOpen ? 'is-open' : ''}`}
+              aria-expanded={cookieOpen}
+              onClick={() => setCookieOpen((v) => !v)}
+            >
+              <KeyRound size={12} aria-hidden="true" />
+              <span>Cookie</span>
+              {cookieOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+            </button>
+          )}
+
+          <span className={`hs-status ${isReady ? 'is-ok' : 'is-muted'}`} title={statusTitle}>
+            <span className="hs-status-dot" />
+            {statusText}
+          </span>
         </div>
 
-        {source === 'mediacrawler' ? (
-          <details style={{ fontSize: 12, color: 'var(--muted)' }}>
-            <summary style={{ cursor: 'pointer' }}>可选：填入平台 Cookie（用于需要登录态的平台）</summary>
+        {source === 'mediacrawler' && cookieOpen ? (
+          <div className="hs-cookie-drawer">
+            <span className="hs-cookie-label">平台 Cookie（可选）</span>
             <input
               type="text"
+              className="hs-input"
               placeholder="粘贴对应平台 Cookie 字符串"
               value={cookie}
               onChange={(e) => setCookie(e.target.value)}
-              style={{ width: '100%', marginTop: 8 }}
             />
-          </details>
-        ) : null}
-
-        {error ? (
-          <div style={{ fontSize: 12, color: '#ef4444', background: 'rgba(239,68,68,0.08)', padding: '8px 10px', borderRadius: 6 }}>
-            {error}
           </div>
         ) : null}
+
+        {error ? <div className="hs-error">{error}</div> : null}
       </div>
 
       {!items.length ? (
-        <div className="card" style={{ padding: '40px 16px', textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
+        <div className="hs-empty">
           {source === 'dtk'
-            ? '选择 DTK 平台后，可输入关键词搜索，或直接点击「热门视频 / 热搜榜」获取最新热点。'
-            : '选择平台并输入关键词，点击「搜索热点」即可通过内置 MediaCrawler 抓取热门内容。'}
+            ? '选择 DTK 平台后，可输入关键词搜索，或直接点击「热门 / 热搜榜」获取最新热点。'
+            : '选择平台并输入关键词，点击「搜索」即可通过内置 MediaCrawler 抓取热门内容。'}
         </div>
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12 }}>
+        <div className="hs-grid">
           {items.map((it) => (
-            <div key={it.id} className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div style={{ fontWeight: 600, fontSize: 13, lineHeight: 1.4 }}>{it.title}</div>
-              <div style={{ fontSize: 12, color: 'var(--muted)', display: 'flex', justifyContent: 'space-between' }}>
+            <div key={it.id} className="hs-card">
+              <div className="hs-card-title">{it.title}</div>
+              <div className="hs-card-meta">
                 <span>{it.author || '未知作者'}</span>
                 <span>👍 {it.likes} · 💬 {it.comments}</span>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, marginTop: 'auto', flexWrap: 'wrap' }}>
+              <div className="hs-card-actions">
                 <button
                   type="button"
-                  className="btn-ghost"
+                  className="hs-pill-btn"
                   onClick={() => {
                     navigator.clipboard?.writeText(it.title)
                     toast('已复制热点文案')
                   }}
-                  style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }}
                 >
                   <Copy size={12} />
-                  复制文案
+                  复制
                 </button>
                 {it.url ? (
                   <>
                     <button
                       type="button"
-                      className="btn-ghost"
+                      className="hs-pill-btn"
                       disabled={importingId === it.id}
                       onClick={() => void handleImport(it)}
-                      style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }}
                     >
                       <Download size={12} />
-                      <span>{importingId === it.id ? '导入中…' : '导入素材'}</span>
+                      <span>{importingId === it.id ? '导入中…' : '导入'}</span>
                     </button>
                     <a
                       href={it.url}
                       target="_blank"
                       rel="noreferrer"
-                      className="btn-ghost"
-                      style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4, textDecoration: 'none' }}
+                      className="hs-pill-btn"
                     >
                       <ExternalLink size={12} />
                       原链接
