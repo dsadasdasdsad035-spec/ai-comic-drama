@@ -48,6 +48,7 @@ import {
   LEGACY_V18_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   LEGACY_V19_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   LEGACY_V20_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
+  LEGACY_V21_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   MAX_ACADEMY_UPLOAD_BYTES,
   buildExportContentDisposition,
   ensureAcademySeeded,
@@ -76,6 +77,10 @@ const EXPECTED_CHAPTER_SUBHEADINGS = {
     '## 2.1 素材音色库管理与角色声线绑定',
     '## 2.2 画布逐句情绪与真人感精细配音',
     '## 2.3 画布自动生成字幕与时间轴对齐',
+    '## 2.4 剧情 BGM 配乐实战（Flow Music 与 Suno 双引擎对比）',
+    '## 2.5 环境底噪（Ambience）与动作音效（SFX）声场搭建',
+    '## 2.6 漫剧主题曲歌词创作、演唱模式与分轨避让台词',
+    '## 2.7 声画合流三轨混音实战（人声 100% / SFX 70% / BGM 30%）',
   ],
   'ch-03-video-pipeline': [
     '## 3.1 文生图（定调首帧）',
@@ -176,7 +181,7 @@ const EXPECTED_CH4_ALL_VIDEOS = [
 
 const EXPECTED_CHAPTER_SECTION_KEYS = {
   'ch-01-visual-consistency': ['1.1', '1.2', '1.3', '1.4', '1.5', '1.6', '1.7', '1.8'],
-  'ch-02-dialogue-audio': ['2.1', '2.2', '2.3'],
+  'ch-02-dialogue-audio': ['2.1', '2.2', '2.3', '2.4', '2.5', '2.6', '2.7'],
   'ch-03-video-pipeline': ['3.1', '3.2', '3.3', '3.4', '3.5'],
   'ch-04-director-camera': ['4.1', '4.2', '4.3', '4.4', '4.5'],
   'ch-05-scriptwriting': ['5.1', '5.2', '5.3', '5.4'],
@@ -355,7 +360,7 @@ async function main() {
 
       const expectedConciseChapters = [
         { title: '1. 视觉一致性', summary: '角色四视图、场景全景、道具三视图与音色统一' },
-        { title: '2. 配音与字幕', summary: '音色库管理、逐句情绪精细配音与字幕时间轴对齐' },
+        { title: '2. 配音、字幕与配乐音效', summary: '音色库配音、字幕时间轴、BGM 配乐、环境音效与三轨混音' },
         { title: '3. 视频生成', summary: '文生图、文生视频、首尾帧图生视频与多模态参考' },
         { title: '4. 运镜与转场', summary: '景别、推拉摇移运镜、导演转场、特效融合与 Prompt Lens 视频反推' },
         { title: '5. 剧本创作', summary: '强钩子大纲、搞笑台词与分集分镜拆解' },
@@ -1699,6 +1704,9 @@ async function main() {
         ['2.1', '/academy-media/ch2-1-voice-library.png'],
         ['2.2', '/academy-media/ch2-2-emotion-voice.png'],
         ['2.3', '/academy-media/ch2-3-subtitle-timeline.png'],
+        ['2.4', '/academy-media/ch2-4-music-studio-bgm.png'],
+        ['2.5', '/academy-media/ch2-5-music-studio-sfx.png'],
+        ['2.6', '/academy-media/ch2-6-music-studio-lyrics.png'],
       ]) {
         const sec = ch2Parts.find((p) => new RegExp(`^##\\s+${secKey.replace('.', '\\.')}\\b`).test(p))
         assert.ok(sec, `第 2 章必须包含小节 ${secKey}`)
@@ -1720,6 +1728,49 @@ async function main() {
       {
         const st = fs.statSync(path.join(publicDir, 'academy-media/ch2-3-lipsync.mp4'))
         assert.ok(st.size >= 300 * 1024 && st.size <= 2.5 * 1024 * 1024, `ch2-3-lipsync.mp4 体积应为 300KB–2.5MB，实际 ${st.size}`)
+      }
+      // 2.4 剧情 BGM 对比（Flow Music 悬疑铺垫 vs Suno 高潮追逐）
+      const ch2Sec24 = ch2Parts.find((p) => /^##\s+2\.4\b/.test(p))
+      assert.ok(ch2Sec24, '第 2 章必须包含小节 2.4')
+      for (const bgmUrl of ['/academy-media/ch2-4-bgm-suspense.mp3', '/academy-media/ch2-4-bgm-chase.mp3']) {
+        assert.ok(
+          extractRichMediaFromMarkdown(ch2Sec24).audios.some((a) => a.url === bgmUrl),
+          `第 2 章 2.4 必须嵌入示范 BGM：${bgmUrl}`,
+        )
+        const st = fs.statSync(path.join(publicDir, bgmUrl.replace(/^\/+/, '')))
+        assert.ok(st.size >= 100 * 1024 && st.size <= 2.5 * 1024 * 1024, `${bgmUrl} 体积应合理，实际 ${st.size}`)
+      }
+      assert.ok([...ch2Sec24.matchAll(/```text\n[\s\S]+?\n```/g)].length >= 2, '第 2 章 2.4 必须附带两首 BGM 对应可一键复制提示词代码块')
+      // 2.5 环境底噪与动作音效（Suno sounds）
+      const ch2Sec25 = ch2Parts.find((p) => /^##\s+2\.5\b/.test(p))
+      assert.ok(ch2Sec25, '第 2 章必须包含小节 2.5')
+      for (const sfxUrl of ['/academy-media/ch2-5-ambience-rain-cafe.mp3', '/academy-media/ch2-5-sfx-sprint-energy.mp3']) {
+        assert.ok(
+          extractRichMediaFromMarkdown(ch2Sec25).audios.some((a) => a.url === sfxUrl),
+          `第 2 章 2.5 必须嵌入示范音效：${sfxUrl}`,
+        )
+        const st = fs.statSync(path.join(publicDir, sfxUrl.replace(/^\/+/, '')))
+        assert.ok(st.size >= 80 * 1024 && st.size <= 2.0 * 1024 * 1024, `${sfxUrl} 体积应合理，实际 ${st.size}`)
+      }
+      assert.ok([...ch2Sec25.matchAll(/```text\n[\s\S]+?\n```/g)].length >= 2, '第 2 章 2.5 必须附带环境音与 SFX 对应可一键复制提示词代码块')
+      // 2.6 漫剧主题曲歌词示例 + 分轨去人声避让台词说明
+      const ch2Sec26 = ch2Parts.find((p) => /^##\s+2\.6\b/.test(p))
+      assert.ok(ch2Sec26, '第 2 章必须包含小节 2.6')
+      assert.ok(ch2Sec26.includes('[Verse 1]') && ch2Sec26.includes('[Chorus]'), '第 2 章 2.6 必须包含 [Verse] / [Chorus] 主题曲结构歌词')
+      assert.ok(ch2Sec26.includes('词曲分轨') && ch2Sec26.includes('clip_id'), '第 2 章 2.6 必须说明 P1 词曲分轨去人声避让台词思路')
+      assert.ok(/```text\n[\s\S]+?\n```/.test(ch2Sec26), '第 2 章 2.6 必须附带主题曲歌词代码块')
+      // 2.7 声画合流三轨混音对比视频（100% 人声 / 70% SFX / 30% BGM）
+      const ch2Sec27 = ch2Parts.find((p) => /^##\s+2\.7\b/.test(p))
+      assert.ok(ch2Sec27, '第 2 章必须包含小节 2.7')
+      assert.ok(
+        extractRichMediaFromMarkdown(ch2Sec27).videos.some((v) => v.url === '/academy-media/ch2-7-three-track-mix.mp4'),
+        '第 2 章 2.7 必须嵌入压轴三轨混音对比视频 [video:...](/academy-media/ch2-7-three-track-mix.mp4)',
+      )
+      assert.ok(ch2Sec27.includes('100%') && ch2Sec27.includes('70%') && ch2Sec27.includes('30%'), '第 2 章 2.7 必须写明三轨黄金混音配比')
+      assert.ok(/```text\n[\s\S]+?\n```/.test(ch2Sec27), '第 2 章 2.7 必须附带三轨混音配方代码块')
+      {
+        const st = fs.statSync(path.join(publicDir, 'academy-media/ch2-7-three-track-mix.mp4'))
+        assert.ok(st.size >= 500 * 1024 && st.size <= 3.0 * 1024 * 1024, `ch2-7-three-track-mix.mp4 体积应为 500KB–3MB，实际 ${st.size}`)
       }
 
       const ch5 = defaultChapters.find((c) => c.id === 'ch-05-scriptwriting')
@@ -2003,7 +2054,7 @@ async function main() {
       assert.ok(ch11.contentMd.includes('expert-omni') && ch11.contentMd.includes('expert-blender'), '第 11 章必须详解 expert-omni 与 expert-blender')
 
       assert.ok(totalImages >= 40, `11 大章节图片内嵌总数应 >= 40，实际 ${totalImages}`)
-      assert.equal(totalAudios, 4, `全学院仅第 2 章保留音频（4 条），其余 1/3/4/5/6/7/8/9/10/11 章严格为 0，实际总数 ${totalAudios}`)
+      assert.equal(totalAudios, 8, `全学院仅第 2 章保留音频（8 条：配音 4 条 + BGM/环境音/SFX 4 条），其余 1/3/4/5/6/7/8/9/10/11 章严格为 0，实际总数 ${totalAudios}`)
       assert.ok(totalVideos >= 20, `11 大章节视频内嵌总数应 >= 20，实际 ${totalVideos}`)
       assert.ok(totalCodeBlocks >= 41, `11 大章节 Prompt 代码块总数应 >= 41，实际 ${totalCodeBlocks}`)
 
@@ -2026,9 +2077,17 @@ async function main() {
         '/academy-media/ch2-1-voice-library.png',
         '/academy-media/ch2-2-emotion-voice.png',
         '/academy-media/ch2-3-subtitle-timeline.png',
+        '/academy-media/ch2-4-music-studio-bgm.png',
+        '/academy-media/ch2-5-music-studio-sfx.png',
+        '/academy-media/ch2-6-music-studio-lyrics.png',
         '/academy-media/ch2-pos.mp3',
         '/academy-media/ch2-neg.mp3',
+        '/academy-media/ch2-4-bgm-suspense.mp3',
+        '/academy-media/ch2-4-bgm-chase.mp3',
+        '/academy-media/ch2-5-ambience-rain-cafe.mp3',
+        '/academy-media/ch2-5-sfx-sprint-energy.mp3',
         '/academy-media/ch2-3-lipsync.mp4',
+        '/academy-media/ch2-7-three-track-mix.mp4',
         '/academy-media/ch3-1-canvas-t2i.png',
         '/academy-media/ch3-2-canvas-t2v.png',
         '/academy-media/ch3-3-canvas-i2v.png',
@@ -2112,7 +2171,7 @@ async function main() {
     })
 
     // 9.5 全部 46 个标准 ## <n>.<m> 小节（1.1–11.4，含 3.5 与 8.5）内嵌媒体与实战案例 46/46 全覆盖 & 规范化工具校验
-    await test('全部 46 个标准 ## <n>.<m> 二级小节（1.1–11.4）均内嵌媒体与实战案例 46/46 全覆盖', async () => {
+    await test('全部 50 个标准 ## <n>.<m> 二级小节（1.1–11.4）均内嵌媒体与实战案例 50/50 全覆盖', async () => {
       // 保留纯函数规范化透传 sectionKey / section_key 兼容性断言
       assert.equal(normalizeSectionKey({ sectionKey: ' 1.1 ' }), '1.1')
       assert.equal(normalizeSectionKey({ section_key: '2.3' }), '2.3')
@@ -2161,9 +2220,9 @@ async function main() {
         }
       }
 
-      assert.equal(totalExpectedKeys, 46, '11 章合计必须精确包含 46 个二级小节（1.1–11.4，含 3.5 与 8.5）')
-      assert.equal(allCoveredMediaKeys.size, 46, '46 个小节必须 46/46 全部内嵌媒体')
-      assert.equal(allCoveredCaseKeys.size, 46, '46 个小节必须 46/46 全部内嵌实战案例')
+      assert.equal(totalExpectedKeys, 50, '11 章合计必须精确包含 50 个二级小节（1.1–11.4，含 2.4–2.7、3.5 与 8.5）')
+      assert.equal(allCoveredMediaKeys.size, 50, '50 个小节必须 50/50 全部内嵌媒体')
+      assert.equal(allCoveredCaseKeys.size, 50, '50 个小节必须 50/50 全部内嵌实战案例')
     })
 
     // 10. 存量 v2 默认章节（已含 ## <n>.1 但媒体为空占位）幂等升级为单源 Markdown + 管理员手改媒体受保护
@@ -4352,6 +4411,91 @@ async function main() {
       assert.equal(v20Db.prepare('SELECT content_md FROM academy_chapters WHERE id = ?').get(v20Id).content_md, customMd)
     })
 
+    // 10.15 存量 v21（第 2 章扩充 2.4 BGM、2.5 环境音/SFX、2.6 主题曲与分轨、2.7 三轨混音对比视频前）自动幂等升级 + 管理员手改保护
+    await test('存量 v21 自动幂等升级至第 2 章 2.4–2.7 配乐音效与三轨混音实战，管理员手改严格受保护', async () => {
+      const v21DbPath = path.join(tmpDir, 'state', 'data', 'billing-legacy-v21.sqlite')
+      const v21Db = openBillingDbFile(v21DbPath)
+      const tsOld = '2026-12-27T08:00:00.000Z'
+      const tsV21 = '2026-12-29T09:50:00.000Z'
+      const tsAdmin = '2026-12-29T10:30:00.000Z'
+
+      v21Db
+        .prepare(
+          `INSERT INTO academy_courses
+           (id, title, subtitle, description, cover_url, reward_credits, duration_days, sort_order, published, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+        )
+        .run(
+          DEFAULT_ACADEMY_COURSE.id,
+          DEFAULT_ACADEMY_COURSE.title,
+          DEFAULT_ACADEMY_COURSE.subtitle,
+          DEFAULT_ACADEMY_COURSE.description,
+          DEFAULT_ACADEMY_COURSE.cover_url,
+          DEFAULT_ACADEMY_COURSE.reward_credits,
+          DEFAULT_ACADEMY_COURSE.duration_days,
+          DEFAULT_ACADEMY_COURSE.sort_order,
+          tsOld,
+          tsV21,
+        )
+
+      const insertV21 = v21Db.prepare(
+        `INSERT INTO academy_chapters
+         (id, course_id, sort_order, title, summary, content_md, prompt_text, prompts_json,
+          media_json, showcase_media_json, good_example_json, bad_example_json,
+          positive_examples_json, negative_examples_json, cases_json, published, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, '', '[]', '[]', '[]', 'null', 'null', '[]', '[]', '[]', 1, ?, ?)`,
+      )
+
+      const v21Id = 'ch-02-dialogue-audio'
+      assert.ok(LEGACY_V21_SINGLE_SOURCE_CHAPTER_CONTENT_MD[v21Id], `必须保留 v21 默认正文指纹：${v21Id}`)
+      assert.ok(LEGACY_V21_SINGLE_SOURCE_CHAPTER_CONTENT_MD[v21Id].includes('/academy-media/ch2-3-lipsync.mp4'))
+      assert.ok(!LEGACY_V21_SINGLE_SOURCE_CHAPTER_CONTENT_MD[v21Id].includes('/academy-media/ch2-7-three-track-mix.mp4'))
+
+      for (const ch of DEFAULT_ACADEMY_CHAPTERS) {
+        const isV21Target = ch.id === v21Id
+        const title = isV21Target ? '2. 配音与字幕' : ch.title
+        const summary = isV21Target ? '音色库管理、逐句情绪精细配音与字幕时间轴对齐' : ch.summary
+        const md = isV21Target ? LEGACY_V21_SINGLE_SOURCE_CHAPTER_CONTENT_MD[ch.id] : ch.content_md
+        insertV21.run(ch.id, ch.course_id, ch.sort_order, title, summary, md, tsOld, tsV21)
+      }
+
+      const first = upgradeLegacyDefaultChapters(v21Db)
+      assert.equal(first.upgradedCount, 1, '存量 v21 未手改第 2 章应精确触发 1 条升级')
+      assert.deepEqual(first.upgradedIds, [v21Id])
+
+      const row = v21Db.prepare('SELECT title, summary, content_md FROM academy_chapters WHERE id = ?').get(v21Id)
+      assert.equal(row.title, DEFAULT_ACADEMY_CHAPTERS[1].title)
+      assert.equal(row.summary, DEFAULT_ACADEMY_CHAPTERS[1].summary)
+      for (const token of [
+        '## 2.4 剧情 BGM 配乐实战（Flow Music 与 Suno 双引擎对比）',
+        '## 2.5 环境底噪（Ambience）与动作音效（SFX）声场搭建',
+        '## 2.6 漫剧主题曲歌词创作、演唱模式与分轨避让台词',
+        '## 2.7 声画合流三轨混音实战（人声 100% / SFX 70% / BGM 30%）',
+        '/academy-media/ch2-4-music-studio-bgm.png',
+        '/academy-media/ch2-5-music-studio-sfx.png',
+        '/academy-media/ch2-6-music-studio-lyrics.png',
+        '/academy-media/ch2-4-bgm-suspense.mp3',
+        '/academy-media/ch2-4-bgm-chase.mp3',
+        '/academy-media/ch2-5-ambience-rain-cafe.mp3',
+        '/academy-media/ch2-5-sfx-sprint-energy.mp3',
+        '/academy-media/ch2-7-three-track-mix.mp4',
+      ]) {
+        assert.ok(row.content_md.includes(token), `v21 升级后 ${v21Id} 应包含 ${token}`)
+      }
+
+      // 二次调用严格幂等（0 更新）
+      const second = upgradeLegacyDefaultChapters(v21Db)
+      assert.equal(second.upgradedCount, 0)
+      assert.equal(second.insertedCount, 0)
+
+      // 管理员手改保护：回退到 v21 并追加手改内容后绝不被覆盖
+      const customMd = `${LEGACY_V21_SINGLE_SOURCE_CHAPTER_CONTENT_MD[v21Id]}\n\n## 管理员定制补充 (v21-${v21Id})\n- 严禁覆盖`
+      v21Db.prepare('UPDATE academy_chapters SET content_md = ?, updated_at = ? WHERE id = ?').run(customMd, tsAdmin, v21Id)
+      const res = upgradeLegacyDefaultChapters(v21Db)
+      assert.equal(res.upgradedCount, 0, `管理员手改后的 v21 ${v21Id} 绝不可被覆盖`)
+      assert.equal(v21Db.prepare('SELECT content_md FROM academy_chapters WHERE id = ?').get(v21Id).content_md, customMd)
+    })
+
     // 11. 静态资源服务验证：/academy-media/* 正确返回 PNG/MP4/MP3、缓存头与 HTTP 206 Range 拖动播放
     await test('static-serve 正确托管 /academy-media/*（PNG/MP4/MP3、Cache-Control、Range 206 与 404 防回退）', async () => {
       const emptyDist = path.join(tmpDir, 'empty-dist')
@@ -4387,6 +4531,9 @@ async function main() {
           'ch2-1-voice-library.png',
           'ch2-2-emotion-voice.png',
           'ch2-3-subtitle-timeline.png',
+          'ch2-4-music-studio-bgm.png',
+          'ch2-5-music-studio-sfx.png',
+          'ch2-6-music-studio-lyrics.png',
           'ch3-1-canvas-t2i.png',
           'ch3-2-canvas-t2v.png',
           'ch3-3-canvas-i2v.png',
@@ -4472,6 +4619,7 @@ async function main() {
         // MP4 full + 206 Range（含第 2 章 LipSync、第 3 章 4 段、第 4 章 4 段与第 6 章深度驱动成品视频）
         for (const mp4Name of [
           'ch2-3-lipsync.mp4',
+          'ch2-7-three-track-mix.mp4',
           'ch6-depth.mp4',
           'ch6-3-driven-result.mp4',
           'ch3-1-t2i.mp4',
@@ -4526,22 +4674,31 @@ async function main() {
           assert.equal((await mp4RangeRes.arrayBuffer()).byteLength, 1024)
         }
 
-        // MP3 206 Range + suffix Range
-        const mp3Size = fs.statSync(path.resolve(process.cwd(), 'public/academy-media/ch2-pos.mp3')).size
-        const mp3RangeRes = await fetch(`${staticSrv.base}/academy-media/ch2-pos.mp3`, {
-          headers: { Range: 'bytes=0-511' },
-        })
-        assert.equal(mp3RangeRes.status, 206)
-        assert.equal(mp3RangeRes.headers.get('content-type'), 'audio/mpeg')
-        assert.equal(mp3RangeRes.headers.get('content-range'), `bytes 0-511/${mp3Size}`)
-        assert.equal((await mp3RangeRes.arrayBuffer()).byteLength, 512)
+        // MP3 206 Range + suffix Range（含第 2 章配音与新增 BGM / 环境音 / 动作音效）
+        for (const mp3Name of [
+          'ch2-pos.mp3',
+          'ch2-neg.mp3',
+          'ch2-4-bgm-suspense.mp3',
+          'ch2-4-bgm-chase.mp3',
+          'ch2-5-ambience-rain-cafe.mp3',
+          'ch2-5-sfx-sprint-energy.mp3',
+        ]) {
+          const mp3Size = fs.statSync(path.resolve(process.cwd(), 'public/academy-media', mp3Name)).size
+          const mp3RangeRes = await fetch(`${staticSrv.base}/academy-media/${mp3Name}`, {
+            headers: { Range: 'bytes=0-511' },
+          })
+          assert.equal(mp3RangeRes.status, 206, `${mp3Name} Range 应返回 206`)
+          assert.equal(mp3RangeRes.headers.get('content-type'), 'audio/mpeg')
+          assert.equal(mp3RangeRes.headers.get('content-range'), `bytes 0-511/${mp3Size}`)
+          assert.equal((await mp3RangeRes.arrayBuffer()).byteLength, 512)
 
-        const mp3SuffixRes = await fetch(`${staticSrv.base}/academy-media/ch2-pos.mp3`, {
-          headers: { Range: 'bytes=-256' },
-        })
-        assert.equal(mp3SuffixRes.status, 206)
-        assert.equal(mp3SuffixRes.headers.get('content-range'), `bytes ${mp3Size - 256}-${mp3Size - 1}/${mp3Size}`)
-        assert.equal((await mp3SuffixRes.arrayBuffer()).byteLength, 256)
+          const mp3SuffixRes = await fetch(`${staticSrv.base}/academy-media/${mp3Name}`, {
+            headers: { Range: 'bytes=-256' },
+          })
+          assert.equal(mp3SuffixRes.status, 206, `${mp3Name} suffix Range 应返回 206`)
+          assert.equal(mp3SuffixRes.headers.get('content-range'), `bytes ${mp3Size - 256}-${mp3Size - 1}/${mp3Size}`)
+          assert.equal((await mp3SuffixRes.arrayBuffer()).byteLength, 256)
+        }
 
         // 缺失文件返回 404，不得回退 SPA HTML
         const missRes = await fetch(`${staticSrv.base}/academy-media/nonexistent.mp4`)
