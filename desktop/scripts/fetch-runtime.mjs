@@ -45,15 +45,15 @@ const RUNTIMES_BY_ARCH = {
       files: ['node'],
     },
     ffmpeg: {
-      version: '9.0.2',
-      sha256: '4597f0f3a397cc0027bfd03dc4dd9c3066be15943cc788370846b4305d178bcb',
-      url: 'https://www.osxexperts.net/ffmpeg902arm.zip',
+      version: '6.1.1',
+      url: 'https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin-arm64',
+      format: 'raw',
       files: ['ffmpeg'],
     },
     ffprobe: {
-      version: '9.0.2',
-      sha256: 'c765d316eb210f3c98de6f9688df784552f3f8f586090e2a8cb871be9003164e',
-      url: 'https://www.osxexperts.net/ffprobe902arm.zip',
+      version: '6.1.1',
+      url: 'https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffprobe-darwin-arm64',
+      format: 'raw',
       files: ['ffprobe'],
     },
     blender: {
@@ -73,15 +73,15 @@ const RUNTIMES_BY_ARCH = {
       files: ['node'],
     },
     ffmpeg: {
-      version: 'release',
-      url: 'https://evermeet.cx/ffmpeg/getrelease/zip',
-      fallbackUrls: ['https://www.osxexperts.net/ffmpeg902intel.zip'],
+      version: '6.1.1',
+      url: 'https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin-x64',
+      format: 'raw',
       files: ['ffmpeg'],
     },
     ffprobe: {
-      version: 'release',
-      url: 'https://evermeet.cx/ffmpeg/getrelease/ffprobe/zip',
-      fallbackUrls: ['https://www.osxexperts.net/ffprobe902intel.zip'],
+      version: '6.1.1',
+      url: 'https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffprobe-darwin-x64',
+      format: 'raw',
       files: ['ffprobe'],
     },
     blender: {
@@ -225,17 +225,23 @@ async function installFlat({ name, force, targetArch, RUNTIMES }) {
     log(`${name} 已存在，跳过`)
     return
   }
-  const archive = await fetchCached(spec.url, `${name}-${spec.version}-${targetArch}.zip`, spec.fallbackUrls || [])
+  const isRaw = spec.format === 'raw'
+  const cacheName = isRaw ? `${name}-${spec.version}-${targetArch}` : `${name}-${spec.version}-${targetArch}.zip`
+  const archive = await fetchCached(spec.url, cacheName, spec.fallbackUrls || [])
   await verify(archive, spec)
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `sb-${name}-`))
-  run('unzip', ['-o', '-q', archive, '-d', tmp])
-  const extracted = path.join(tmp, name)
-  if (!fs.existsSync(extracted)) throw new Error(`压缩包内缺少 ${name}：${tmp}`)
   ensureDir(BIN)
-  fs.copyFileSync(extracted, target)
+  if (isRaw) {
+    fs.copyFileSync(archive, target)
+  } else {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `sb-${name}-`))
+    run('unzip', ['-o', '-q', archive, '-d', tmp])
+    const extracted = path.join(tmp, name)
+    if (!fs.existsSync(extracted)) throw new Error(`压缩包内缺少 ${name}：${tmp}`)
+    fs.copyFileSync(extracted, target)
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
   fs.chmodSync(target, 0o755)
   clearQuarantine(target)
-  fs.rmSync(tmp, { recursive: true, force: true })
   log(`${name} 就绪：${target}（${targetArch}）`)
 }
 

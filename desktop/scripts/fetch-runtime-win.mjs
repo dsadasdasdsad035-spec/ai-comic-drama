@@ -243,6 +243,7 @@ async function installDepthRuntime({ force }) {
     execFileSync(npmCmd, ['install', '--omit=dev', '--no-audit', '--no-fund'], {
       cwd: runtimeDir,
       stdio: 'inherit',
+      shell: process.platform === 'win32',
       env: { ...process.env, npm_config_arch: 'x64', npm_config_platform: 'win32' },
     })
   } else {
@@ -297,7 +298,11 @@ function rebuildNativeIfNeeded() {
   }
   log('检测到 better-sqlite3，执行原生模块重建...')
   const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm'
-  execFileSync(npmCmd, ['rebuild', 'better-sqlite3'], { cwd: ROOT, stdio: 'inherit' })
+  execFileSync(npmCmd, ['rebuild', 'better-sqlite3'], {
+    cwd: ROOT,
+    stdio: 'inherit',
+    shell: process.platform === 'win32',
+  })
 }
 
 function writeManifest() {
