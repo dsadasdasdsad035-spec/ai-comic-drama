@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import './audioSubtitlePolish.css'
 import { callText, listVoicesCached, type VoiceOption } from './api'
 import type { AssetNodeType } from './data'
 import { parseSrtBlocks, syncSrtWithAudioSecs } from './subtitleCard'
@@ -190,209 +191,201 @@ export default function TimedVoicePanel({
   }, [d.url, exportFmt, d.title])
 
   return (
-    <>
-      <CapModelSelect
-        cap="voice"
-        label="配音模型"
-        settings={settings}
-        value={selectedAudioPick}
-        onChange={handleVoiceModelChange}
-        storageKey={TIMED_VOICE_MODEL_STORAGE_KEY}
-      />
-      <label className="field">
-        <span>配音音色</span>
-        <select
-          value={String(d.voiceId ?? '')}
-          onChange={(e) => patch(node.id, { voiceId: e.target.value })}
-          data-audio-card-voice
-        >
-          <option value="">-- 默认音色（目录第一条） --</option>
-          {voices.map((v) => (
-            <option key={v.id} value={v.id}>
-              {v.label || v.id}
-            </option>
-          ))}
-        </select>
+    <div className="asp-panel">
+      <div className="asp-section">
+        <CapModelSelect
+          cap="voice"
+          label="配音模型"
+          settings={settings}
+          value={selectedAudioPick}
+          onChange={handleVoiceModelChange}
+          storageKey={TIMED_VOICE_MODEL_STORAGE_KEY}
+          compact
+        />
+        <label className="asp-row">
+          <span className="asp-row-label">配音音色</span>
+          <select
+            value={String(d.voiceId ?? '')}
+            onChange={(e) => patch(node.id, { voiceId: e.target.value })}
+            data-audio-card-voice
+          >
+            <option value="">-- 默认音色（目录第一条） --</option>
+            {voices.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.label || v.id}
+              </option>
+            ))}
+          </select>
+        </label>
         {voiceErr ? <span className="st-hint error-text">{voiceErr}</span> : null}
         {d.voiceId && voices.length > 0 && !voices.some((v) => v.id === d.voiceId) ? (
           <span className="st-hint error-text">
             卡上音色不在当前模型目录里，生成会被拦截；请改选或更换配音模型
           </span>
         ) : null}
-      </label>
+      </div>
 
-      <div className="field">
-        <span>时间轴来源（字幕卡）</span>
+      <div className="asp-section">
+        <div className="asp-section-head">
+          <span className="asp-section-title">字幕时间轴</span>
+          {subtitle ? (
+            <span className={`asp-pill ${cueCount > 0 ? 'asp-pill--ok' : 'asp-pill--warn'}`}>
+              {cueCount > 0 ? `${cueCount} 条 cue` : '无 SRT'}
+            </span>
+          ) : (
+            <span className="asp-pill">未连线</span>
+          )}
+        </div>
         {subtitle ? (
           <>
-            <span className="st-hint">
-              「{subtitle.title}」 · {cueCount} 条 cue
+            <span className="st-hint" style={{ margin: 0 }}>
+              「{subtitle.title}」
+              {subIds.length > 1 ? ` · 已连 ${subIds.length} 张（仅用第一张）` : ''}
             </span>
-            {subIds.length > 1 ? (
-              <span className="st-hint">已连 {subIds.length} 张，生成时只用第一张</span>
-            ) : null}
             {!cueCount ? (
               <span className="st-hint error-text">这张字幕卡还没有 SRT 正文</span>
             ) : null}
           </>
         ) : (
-          <span className="st-hint">尚无：从字幕卡拖到本卡（虚线「字幕时间轴」）</span>
+          <span className="st-hint" style={{ margin: 0 }}>从字幕卡拖到本卡（虚线「字幕时间轴」）</span>
         )}
       </div>
 
-      <div className="field" data-timed-voice-emotion-section>
-        <span>逐句情绪导演（可选）</span>
-        <input
-          value={directorNote}
-          onChange={(e) => patch(node.id, { directorNote: e.target.value })}
-          placeholder="导演说明：如「前两句压低声音，最后一句突然爆发」"
-          data-timed-voice-director-note
-        />
-        <CapModelSelect
-          cap="text"
-          caps={['text', 'textPro']}
-          label="情绪分析模型"
-          settings={settings}
-          value={emotionModelKey}
-          onChange={setEmotionModelKey}
-          storageKey={CUE_EMOTION_MODEL_STORAGE_KEY}
-          compact
-          disabled={dirBusy || running}
-        />
-        <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
-          <button
-            type="button"
-            className="btn"
-            style={{ flex: 1 }}
-            disabled={dirBusy || running}
-            onClick={() => void analyzeCueEmotions()}
-            data-timed-voice-analyze-emotion
-          >
-            {dirBusy ? '分析中…' : 'AI 分析逐句情绪'}
-          </button>
+      {/* 逐句情绪导演（低频进阶参数默认折叠） */}
+      <details className="asp-fold" data-timed-voice-emotion-section>
+        <summary>
+          <span className="asp-fold-summary-main">
+            <span>逐句情绪导演</span>
+            {hasAnyCustomPerf ? <span className="asp-pill asp-pill--ok">已配置</span> : <span className="asp-pill">可选</span>}
+          </span>
           {hasAnyCustomPerf ? (
             <button
               type="button"
-              className="btn-ghost"
+              className="asp-link-btn"
               disabled={dirBusy || running}
-              onClick={resetCuePerfs}
+              onClick={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                resetCuePerfs()
+              }}
               data-timed-voice-reset-emotion
             >
               重置
             </button>
           ) : null}
-        </div>
-        {dirErr ? <span className="st-hint error-text">{dirErr}</span> : null}
-        {cues.length > 0 ? (
-          <div
-            style={{
-              maxHeight: 220,
-              overflowY: 'auto',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 6,
-              marginTop: 6,
-              paddingRight: 2,
-            }}
-            data-timed-voice-cue-list
-          >
-            {cues.map((c, idx) => {
-              const p = cuePerfs[idx]
-                ? normalizeCueVoicePerformance(cuePerfs[idx])
-                : defaultCuePerformance()
-              return (
-                <div
-                  key={`${idx}-${c.startMs}`}
-                  style={{
-                    border: '1px solid var(--border, #2e323c)',
-                    borderRadius: 6,
-                    padding: '5px 6px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 4,
-                  }}
-                  data-timed-voice-cue-row={idx}
-                >
+        </summary>
+        <div className="asp-fold-body">
+          <input
+            value={directorNote}
+            onChange={(e) => patch(node.id, { directorNote: e.target.value })}
+            placeholder="导演说明：如「前两句压低声音，最后一句突然爆发」"
+            data-timed-voice-director-note
+          />
+          <CapModelSelect
+            cap="text"
+            caps={['text', 'textPro']}
+            label="情绪分析模型"
+            settings={settings}
+            value={emotionModelKey}
+            onChange={setEmotionModelKey}
+            storageKey={CUE_EMOTION_MODEL_STORAGE_KEY}
+            compact
+            disabled={dirBusy || running}
+          />
+          <div className="asp-action-row">
+            <button
+              type="button"
+              className="btn"
+              style={{ flex: 1 }}
+              disabled={dirBusy || running}
+              onClick={() => void analyzeCueEmotions()}
+              data-timed-voice-analyze-emotion
+            >
+              {dirBusy ? '分析中…' : 'AI 分析逐句情绪'}
+            </button>
+          </div>
+          {dirErr ? <span className="st-hint error-text">{dirErr}</span> : null}
+          {cues.length > 0 ? (
+            <div className="asp-cue-list" data-timed-voice-cue-list>
+              {cues.map((c, idx) => {
+                const p = cuePerfs[idx]
+                  ? normalizeCueVoicePerformance(cuePerfs[idx])
+                  : defaultCuePerformance()
+                return (
                   <div
-                    className="st-hint"
-                    style={{
-                      margin: 0,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                    title={c.text}
+                    key={`${idx}-${c.startMs}`}
+                    className="asp-cue-row"
+                    data-timed-voice-cue-row={idx}
                   >
-                    #{idx + 1} {c.text}
-                  </div>
-                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                    <select
-                      aria-label={`第 ${idx + 1} 句情绪`}
-                      value={p.emotion}
-                      onChange={(e) =>
-                        updateCuePerf(idx, { emotion: e.target.value as CueVoiceEmotion })
-                      }
-                      style={{ flex: '1 1 70px', minWidth: 0 }}
-                      data-cue-emotion={idx}
-                    >
-                      {CUE_EMOTION_OPTIONS.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
-                    {p.emotion !== 'neutral' ? (
+                    <div className="asp-cue-text" title={c.text}>
+                      <span className="asp-cue-idx">#{idx + 1}</span>
+                      <span>{c.text}</span>
+                    </div>
+                    <div className="asp-cue-controls">
                       <select
-                        aria-label={`第 ${idx + 1} 句强度`}
-                        value={String(p.intensity ?? 3)}
-                        onChange={(e) => updateCuePerf(idx, { intensity: Number(e.target.value) })}
-                        style={{ width: 58 }}
-                        data-cue-intensity={idx}
+                        aria-label={`第 ${idx + 1} 句情绪`}
+                        value={p.emotion}
+                        onChange={(e) =>
+                          updateCuePerf(idx, { emotion: e.target.value as CueVoiceEmotion })
+                        }
+                        data-cue-emotion={idx}
                       >
-                        {[1, 2, 3, 4, 5].map((n) => (
-                          <option key={n} value={n}>
-                            强{n}
+                        {CUE_EMOTION_OPTIONS.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
                           </option>
                         ))}
                       </select>
-                    ) : null}
-                    <select
-                      aria-label={`第 ${idx + 1} 句语速`}
-                      value={p.pace}
-                      onChange={(e) =>
-                        updateCuePerf(idx, { pace: e.target.value as CueVoicePace })
-                      }
-                      style={{ width: 62 }}
-                      data-cue-pace={idx}
-                    >
-                      {CUE_PACE_OPTIONS.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      aria-label={`第 ${idx + 1} 句音量`}
-                      value={p.volume}
-                      onChange={(e) =>
-                        updateCuePerf(idx, { volume: e.target.value as CueVoiceVolume })
-                      }
-                      style={{ width: 66 }}
-                      data-cue-volume={idx}
-                    >
-                      {CUE_VOLUME_OPTIONS.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
+                      {p.emotion !== 'neutral' ? (
+                        <select
+                          aria-label={`第 ${idx + 1} 句强度`}
+                          value={String(p.intensity ?? 3)}
+                          onChange={(e) => updateCuePerf(idx, { intensity: Number(e.target.value) })}
+                          data-cue-intensity={idx}
+                        >
+                          {[1, 2, 3, 4, 5].map((n) => (
+                            <option key={n} value={n}>
+                              强{n}
+                            </option>
+                          ))}
+                        </select>
+                      ) : null}
+                      <select
+                        aria-label={`第 ${idx + 1} 句语速`}
+                        value={p.pace}
+                        onChange={(e) =>
+                          updateCuePerf(idx, { pace: e.target.value as CueVoicePace })
+                        }
+                        data-cue-pace={idx}
+                      >
+                        {CUE_PACE_OPTIONS.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        aria-label={`第 ${idx + 1} 句音量`}
+                        value={p.volume}
+                        onChange={(e) =>
+                          updateCuePerf(idx, { volume: e.target.value as CueVoiceVolume })
+                        }
+                        data-cue-volume={idx}
+                      >
+                        {CUE_VOLUME_OPTIONS.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
-                </div>
-              )
-            })}
-          </div>
-        ) : null}
-      </div>
+                )
+              })}
+            </div>
+          ) : null}
+        </div>
+      </details>
 
       {onGenerateTimedVoice ? (
         <button
@@ -407,9 +400,17 @@ export default function TimedVoicePanel({
       ) : null}
 
       {meta ? (
-        <div className="field" data-timed-voice-report>
-          <span>生成结果</span>
-          <span className="st-hint">
+        <div
+          className={`asp-section ${meta.overflow.length ? 'asp-section--warn' : ''}`}
+          data-timed-voice-report
+        >
+          <div className="asp-section-head">
+            <span className="asp-section-title">生成结果</span>
+            <span className={`asp-pill ${meta.overflow.length ? 'asp-pill--warn' : 'asp-pill--ok'}`}>
+              {meta.overflow.length ? `${meta.overflow.length} 句超时` : '全部对齐'}
+            </span>
+          </div>
+          <span className="st-hint" style={{ margin: 0 }}>
             {meta.cueCount} 句 · {meta.seconds.toFixed(1)}s · 音色 {meta.voice || '默认'}
             {meta.subtitleTitle ? ` · 来源「${meta.subtitleTitle}」` : ''}
           </span>
@@ -423,14 +424,11 @@ export default function TimedVoicePanel({
                 </div>
               ))}
             </div>
-          ) : (
-            <span className="st-hint">全部句子都在字幕窗口内</span>
-          )}
+          ) : null}
           {subtitle && meta.audioSecs && meta.audioSecs.length === cues.length ? (
             <button
               type="button"
-              className="btn"
-              style={{ marginTop: 4 }}
+              className="btn-mini ghost"
               onClick={() => {
                 const synced = syncSrtWithAudioSecs(subtitle.srtBody, meta.audioSecs!)
                 patch(subtitle.node.id, { srtBody: synced })
@@ -446,9 +444,9 @@ export default function TimedVoicePanel({
       ) : null}
 
       {d.url ? (
-        <div className="field">
-          <span>导出音频 / 视频</span>
-          <div className="asset-upload-row">
+        <div className="asp-section">
+          <div className="asp-row">
+            <span className="asp-row-label">导出</span>
             <select value={exportFmt} onChange={(e) => setExportFmt(e.target.value)} data-timed-voice-format>
               <option value="mp3">mp3</option>
               <option value="wav">wav</option>
@@ -463,6 +461,6 @@ export default function TimedVoicePanel({
           </div>
         </div>
       ) : null}
-    </>
+    </div>
   )
 }
