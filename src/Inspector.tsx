@@ -1,4 +1,5 @@
 import type { ShotData } from './types'
+import './inspectorPreviewPolish.css'
 import { CANDIDATE_COUNTS, effectiveSeconds, MOVES, RATIOS, SHOT_SIZES } from './types'
 import { hasNeighborReference } from './shotReferences'
 import {
@@ -95,6 +96,7 @@ function AssetPanel({
   const [uploadError, setUploadError] = useState('')
   const [cropPending, setCropPending] = useState<MaterialCropPlan | null>(null)
   const [cropBusy, setCropBusy] = useState(false)
+  const [assetAdvOpen, setAssetAdvOpen] = useState(false)
   const uploadRef = useRef<HTMLInputElement>(null)
   const set = (p: Partial<{ title: string; kind: AssetKind; url: string; prompt?: string }>) => patch(node.id, p as never)
   /**
@@ -196,11 +198,12 @@ function AssetPanel({
     { v: 'expression-sheet', label: '表情总图' },
   ]
   return (
-    <aside className="inspector">
+    <aside className="inspector si-asset-polish">
       <header className="panel-head">
         <b>素材卡</b>
         <span className="panel-sid">{node.id.slice(0, 14)}</span>
       </header>
+      <div className="si-asset-scroll">
       <div className="field">
         <span>类型</span>
         <div className="refx-kinds">
@@ -234,31 +237,6 @@ function AssetPanel({
           ) : null}
         </label>
       )}
-      {d.kind === 'audio' ? (
-        <>
-          <div className="field">
-            <span>分镜引用字段</span>
-            <select
-              value={(d as { promptSource?: ShotPromptField }).promptSource || 'dialogue'}
-              onChange={(e) => patch(node.id, { promptSource: e.target.value } as never)}
-            >
-              <option value="dialogue">台词 dialogue</option>
-              <option value="video_prompt">出片提示词</option>
-            </select>
-          </div>
-          <div className="field">
-            <span>已引用分镜</span>
-            <span className="st-hint">
-              {(() => {
-                const linked = resolveShotsFromSourceIds(shotNodes, (d as { sourceShotIds?: string[] }).sourceShotIds ?? [])
-                return linked.length
-                  ? linked.map((s) => s.no || s.id).join('、')
-                  : '尚无（从分镜拖到本卡）'
-              })()}
-            </span>
-          </div>
-        </>
-      ) : null}
       <div className="field">
         <span>{d.kind === 'video' ? '视频来源' : d.kind === 'audio' ? '音频来源' : '图片来源'}</span>
         <button
@@ -310,31 +288,6 @@ function AssetPanel({
           }}
         />
       </div>
-      {stockMeta ? (
-        <div className="field" data-stock-meta>
-          <span>在线来源</span>
-          <div className="asset-stock-meta">
-            <div className="asset-stock-row">
-              <b>{stockMeta.provider}</b>
-              <span>{stockMeta.author || '未署名'}</span>
-            </div>
-            <div className="asset-stock-row">
-              <span>{stockMeta.license || '未标注许可'}</span>
-              {stockMeta.sourceUrl ? (
-                <a href={stockMeta.sourceUrl} target="_blank" rel="noreferrer">
-                  来源页面
-                </a>
-              ) : null}
-            </div>
-            {stockMeta.attribution ? <code>{stockMeta.attribution}</code> : null}
-          </div>
-        </div>
-      ) : metaMissing ? (
-        <div className="field">
-          <span>在线来源</span>
-          <p className="st-hint">来源信息读取失败；素材本身不受影响</p>
-        </div>
-      ) : null}
       <div className="field">
         <span>预览</span>
         {d.url ? (
@@ -352,19 +305,6 @@ function AssetPanel({
           <div className="refx-empty">还没设置地址</div>
         )}
       </div>
-      <p className="st-hint">
-        图片/音频卡：填写提示词后在此生成。
-        {d.kind === 'image' ? (
-          <>
-            <b>出图参考</b>：从角色或其它有图素材<b>拖到本卡</b>。
-            <b>被分镜引用</b>：右键本卡点选分镜，或从本卡拖到出片镜。
-          </>
-        ) : (
-          <>
-            连到<b>出片镜</b>时，音频进音频槽；图片素材请用图片卡。
-          </>
-        )}
-      </p>
       {d.kind === 'image' ? (
         <>
           <CapModelSelect
@@ -390,24 +330,98 @@ function AssetPanel({
           />
         </>
       ) : null}
-      {d.kind === 'audio' ? (
-        <>
-          <TimedVoicePanel
-            node={node}
-            patch={patch}
-            settings={settings}
-            pick={pick}
-            onPickAudioModel={(key) => onPick('audio', key)}
-            onGenerateTimedVoice={onGenerateTimedVoice}
-            nodes={canvasNodes}
-          />
-          <AudioVoiceRefSelect
-            projectName={projectName}
-            value={String((d as Record<string, unknown>).voiceRefKey || '')}
-            onChange={(val) => patch(node.id, { voiceRefKey: val } as Record<string, unknown>)}
-          />
-        </>
+      {(d.kind === 'audio' || stockMeta || metaMissing) ? (
+        <Fold
+          className="si-accordion"
+          bodyClassName="si-accordion-body"
+          idPrefix="si-asset-adv"
+          sectionId="assetAdvanced"
+          title="进阶参数与来源"
+          meta={d.kind === 'audio' ? '配音/引用' : stockMeta ? stockMeta.provider : '来源'}
+          open={assetAdvOpen}
+          onToggle={() => setAssetAdvOpen((v) => !v)}
+        >
+          {d.kind === 'audio' ? (
+            <>
+              <div className="field">
+                <span>分镜引用字段</span>
+                <select
+                  value={(d as { promptSource?: ShotPromptField }).promptSource || 'dialogue'}
+                  onChange={(e) => patch(node.id, { promptSource: e.target.value } as never)}
+                >
+                  <option value="dialogue">台词 dialogue</option>
+                  <option value="video_prompt">出片提示词</option>
+                </select>
+              </div>
+              <div className="field">
+                <span>已引用分镜</span>
+                <span className="st-hint">
+                  {(() => {
+                    const linked = resolveShotsFromSourceIds(shotNodes, (d as { sourceShotIds?: string[] }).sourceShotIds ?? [])
+                    return linked.length
+                      ? linked.map((s) => s.no || s.id).join('、')
+                      : '尚无（从分镜拖到本卡）'
+                  })()}
+                </span>
+              </div>
+              <TimedVoicePanel
+                node={node}
+                patch={patch}
+                settings={settings}
+                pick={pick}
+                onPickAudioModel={(key) => onPick('audio', key)}
+                onGenerateTimedVoice={onGenerateTimedVoice}
+                nodes={canvasNodes}
+              />
+              <AudioVoiceRefSelect
+                projectName={projectName}
+                value={String((d as Record<string, unknown>).voiceRefKey || '')}
+                onChange={(val) => patch(node.id, { voiceRefKey: val } as Record<string, unknown>)}
+              />
+            </>
+          ) : null}
+          {stockMeta ? (
+            <div className="field" data-stock-meta>
+              <span>在线来源</span>
+              <div className="asset-stock-meta">
+                <div className="asset-stock-row">
+                  <b>{stockMeta.provider}</b>
+                  <span>{stockMeta.author || '未署名'}</span>
+                </div>
+                <div className="asset-stock-row">
+                  <span>{stockMeta.license || '未标注许可'}</span>
+                  {stockMeta.sourceUrl ? (
+                    <a href={stockMeta.sourceUrl} target="_blank" rel="noreferrer">
+                      来源页面
+                    </a>
+                  ) : null}
+                </div>
+                {stockMeta.attribution ? <code>{stockMeta.attribution}</code> : null}
+              </div>
+            </div>
+          ) : metaMissing ? (
+            <div className="field">
+              <span>在线来源</span>
+              <p className="st-hint">来源信息读取失败；素材本身不受影响</p>
+            </div>
+          ) : null}
+          <p className="st-hint">
+            图片/音频卡：填写提示词后在此生成。
+            {d.kind === 'image' ? (
+              <>
+                <b>出图参考</b>：从角色或其它有图素材<b>拖到本卡</b>。
+                <b>被分镜引用</b>：右键本卡点选分镜，或从本卡拖到出片镜。
+              </>
+            ) : (
+              <>
+                连到<b>出片镜</b>时，音频进音频槽；图片素材请用图片卡。
+              </>
+            )}
+          </p>
+        </Fold>
       ) : null}
+      </div>
+      <div className="si-asset-foot">
       {d.kind === 'image' && onGenerate ? (
         <button
           type="button"
@@ -439,6 +453,7 @@ function AssetPanel({
       ) : null}
       {d.genError ? <p className="st-hint error-text">{d.genError}</p> : null}
       <button className="btn-ghost reset" onClick={() => onDelete(node.id)}>删除素材卡</button>
+      </div>
       {pickerOpen && (
         <MediaPicker
           projectName={projectName}
@@ -1107,6 +1122,8 @@ function InspectorBody({
 }: BodyProps) {
   const [videos, setVideos] = useState<VideoFile[]>([])
   const [pickVideo, setPickVideo] = useState('')
+  const [refsAccordionOpen, setRefsAccordionOpen] = useState(false)
+  const [previsAccordionOpen, setPrevisAccordionOpen] = useState(false)
   useEffect(() => {
     let alive = true
     listVideoFiles().then((v) => {
@@ -1293,11 +1310,23 @@ function InspectorBody({
 
   const imageReason = !String(d.prompt ?? '').trim() ? '先填写画面提示词' : ''
   const videoReason = videoRequest?.blocking[0]?.message ?? ''
+  const refImgCount = videoRequest?.refs.length ?? 0
+  const refVidCount = videoRequest?.video ? 1 : 0
+  const refAudCount = videoRequest?.audio ? 1 : 0
+  const refsSummary =
+    refImgCount || refVidCount || refAudCount
+      ? `图 ${refImgCount} · 视 ${refVidCount} · 音 ${refAudCount}`
+      : '未绑定'
+  const previsSummary = d.whiteboxPrevis?.videoUrl
+    ? videoRequest?.video?.url === d.whiteboxPrevis.videoUrl
+      ? '已绑定'
+      : '已生成'
+    : '未生成'
 
   return (
     <aside
       ref={panelRef}
-      className="inspector shot-inspector"
+      className="inspector shot-inspector si-polish"
       style={{ width: prefs.width, flexBasis: prefs.width }}
     >
       <div
@@ -1384,25 +1413,6 @@ function InspectorBody({
         data-shot-tab="outgoing"
         hidden={effectiveTab !== 'outgoing'}
       >
-        <ImageSlot
-          request={videoRequest}
-          data={d}
-          onPatch={set}
-          projectName={projectName}
-          onAddAsset={addAssetFromSlot}
-        />
-        <VideoSlot
-          request={videoRequest}
-          projectName={projectName}
-          onAddAsset={addAssetFromSlot}
-        />
-        <AudioSlot
-          request={videoRequest}
-          data={d}
-          onPatch={set}
-          projectName={projectName}
-          onAddAsset={addAssetFromSlot}
-        />
         <section className="si-slot" data-slot="prompt">
           <SlotHead label="提示词" hint="唯一必填项，逐字提交" />
           {activeVideoPrompt ? (
@@ -1435,22 +1445,6 @@ function InspectorBody({
             />
           ) : null}
         </section>
-
-        <WhiteboxPrevisPanel
-          projectName={projectName}
-          shotNodeId={node.id}
-          data={d}
-          aspect={ratio || projectAspect || '16:9'}
-          boundVideoUrl={videoRequest?.video?.url}
-          onSavePrevis={(previs) => set({ whiteboxPrevis: previs })}
-          onBindReferenceVideo={(videoUrl, title) => {
-            if (onBindWhiteboxReferenceVideo) {
-              onBindWhiteboxReferenceVideo(node.id, videoUrl, title)
-            } else {
-              addAssetFromSlot('video', videoUrl, title)
-            }
-          }}
-        />
 
         <div className="gen-box vid-settings-block" data-shot-settings>
           <div className="gen-head">
@@ -1509,9 +1503,67 @@ function InspectorBody({
               />
             </div>
           ) : (
-            <p className="refx-empty">还没有成片。填好上面四个槽位后点底部「生成视频」。</p>
+            <p className="refx-empty">还没有成片。填好提示词与参数后点底部「生成视频」。</p>
           )}
         </div>
+
+        <Fold
+          className="si-accordion"
+          bodyClassName="si-accordion-body"
+          idPrefix="si-refs-slots"
+          sectionId="refSlots"
+          title="参考素材（图片 / 视频 / 音频）"
+          meta={refsSummary}
+          open={refsAccordionOpen}
+          onToggle={() => setRefsAccordionOpen((v) => !v)}
+        >
+          <ImageSlot
+            request={videoRequest}
+            data={d}
+            onPatch={set}
+            projectName={projectName}
+            onAddAsset={addAssetFromSlot}
+          />
+          <VideoSlot
+            request={videoRequest}
+            projectName={projectName}
+            onAddAsset={addAssetFromSlot}
+          />
+          <AudioSlot
+            request={videoRequest}
+            data={d}
+            onPatch={set}
+            projectName={projectName}
+            onAddAsset={addAssetFromSlot}
+          />
+        </Fold>
+
+        <Fold
+          className="si-accordion"
+          bodyClassName="si-accordion-body"
+          idPrefix="si-whitebox-previs"
+          sectionId="whiteboxPrevis"
+          title="白模预演与运镜参考"
+          meta={previsSummary}
+          open={previsAccordionOpen}
+          onToggle={() => setPrevisAccordionOpen((v) => !v)}
+        >
+          <WhiteboxPrevisPanel
+            projectName={projectName}
+            shotNodeId={node.id}
+            data={d}
+            aspect={ratio || projectAspect || '16:9'}
+            boundVideoUrl={videoRequest?.video?.url}
+            onSavePrevis={(previs) => set({ whiteboxPrevis: previs })}
+            onBindReferenceVideo={(videoUrl, title) => {
+              if (onBindWhiteboxReferenceVideo) {
+                onBindWhiteboxReferenceVideo(node.id, videoUrl, title)
+              } else {
+                addAssetFromSlot('video', videoUrl, title)
+              }
+            }}
+          />
+        </Fold>
       </div>
 
       </div>

@@ -1,0 +1,372 @@
+/* ==========================================================================
+   Item 991 轨道 3：Inspector / Preview / TransitionPanel 极简 UI 精修
+   100% 沿用 ChatGPT Dark / Light 语义 Token，零硬编码色值
+   ========================================================================== */
+
+/* ---------- Inspector：紧凑布局与手风琴折叠 ---------- */
+.inspector.si-polish {
+  background: var(--bg-2);
+  border-left: 1px solid var(--line);
+}
+
+.inspector.si-polish .si-head {
+  padding: 8px 12px;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--chrome-2);
+}
+
+.inspector.si-polish .si-thumb {
+  width: 44px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--media-bg);
+}
+
+.inspector.si-polish .si-title-row {
+  gap: 6px;
+}
+
+.inspector.si-polish .si-sub {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.inspector.si-polish .si-tabs {
+  padding: 0 10px;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+  background: var(--chrome-2);
+}
+
+.inspector.si-polish .si-tabs button {
+  padding: 6px 10px;
+  font-size: var(--fs-sm);
+}
+
+.inspector.si-polish .si-scroll {
+  padding: 10px 12px;
+  gap: 10px;
+}
+
+.inspector.si-polish .si-slots {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.inspector.si-polish .si-slot {
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  gap: 6px;
+}
+
+.inspector.si-polish .si-slot-head {
+  gap: 6px;
+  margin-bottom: 2px;
+}
+
+.inspector.si-polish .si-slot-head b {
+  font-size: var(--fs-sm);
+  color: var(--text);
+}
+
+.inspector.si-polish .si-slot-hint {
+  font-size: var(--fs-2xs);
+  color: var(--muted);
+}
+
+.inspector.si-polish .gen-box {
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  gap: 8px;
+}
+
+.inspector.si-polish .gen-head {
+  font-size: var(--fs-sm);
+  color: var(--text);
+  margin-bottom: 2px;
+}
+
+.inspector.si-polish .gen-controls {
+  gap: 6px;
+}
+
+.inspector.si-polish .si-accordion {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.inspector.si-polish .si-accordion > .fold-head {
+  width: 100%;
+  padding: 8px 10px;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  background: var(--panel);
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.inspector.si-polish .si-accordion > .fold-head:hover {
+  background: var(--panel-2);
+}
+
+.inspector.si-polish .si-accordion > .fold-head .fold-meta {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.inspector.si-polish .si-accordion-body {
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--bg-2);
+}
+
+.inspector.si-polish .si-accordion-body .si-slot {
+  background: var(--panel);
+}
+
+.inspector.si-polish .si-foot {
+  padding: 8px 12px 10px;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+  background: var(--chrome-2);
+}
+
+.inspector.si-polish .si-foot .btn.primary.block {
+  padding: 8px 12px;
+  font-size: var(--fs-md);
+}
+
+.inspector.si-polish .si-foot-note {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+/* 素材卡检查器紧凑化 */
+.inspector.si-asset-polish {
+  padding: 0;
+  background: var(--bg-2);
+  border-left: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+}
+
+.inspector.si-asset-polish .panel-head {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--chrome-2);
+}
+
+.inspector.si-asset-polish .si-asset-scroll {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.inspector.si-asset-polish .field {
+  gap: 4px;
+  margin: 0;
+}
+
+.inspector.si-asset-polish .si-asset-foot {
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--chrome-2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* ---------- Preview：收敛上下控制条，最大画幅还给视口 ---------- */
+.pv-mask.pv-polish {
+  padding: 10px;
+  background: var(--overlay-bg);
+}
+
+.pv-mask.pv-polish .pv {
+  width: min(1360px, 100%);
+  height: min(94vh, 100%);
+  max-height: 100%;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  box-shadow: var(--shadow-md);
+  gap: 0;
+}
+
+.pv-mask.pv-polish .pv-head {
+  min-height: 36px;
+  padding: 5px 10px;
+  gap: 8px;
+  background: var(--chrome-1);
+  border-bottom: 1px solid var(--line);
+}
+
+.pv-mask.pv-polish .pv-no {
+  font-size: var(--fs-sm);
+  color: var(--text);
+}
+
+.pv-mask.pv-polish .pv-meta {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  gap: 6px;
+}
+
+.pv-mask.pv-polish .pv-status {
+  padding: 1px 6px;
+  font-size: var(--fs-2xs);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+}
+
+.pv-mask.pv-polish .pv-time {
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+
+.pv-mask.pv-polish .pv-x {
+  width: 26px;
+  height: 26px;
+  font-size: var(--fs-sm);
+  border-radius: var(--r-sm);
+}
+
+.pv-mask.pv-polish .pv-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  background: var(--media-bg);
+}
+
+.pv-mask.pv-polish .pv-bar {
+  padding: 4px 10px;
+  gap: 3px;
+  background: var(--chrome-2);
+  border-top: 1px solid var(--line);
+}
+
+.pv-mask.pv-polish .pv-seg {
+  height: 20px;
+  font-size: var(--fs-2xs);
+  border-radius: var(--r-sm);
+}
+
+.pv-mask.pv-polish .pv-transport {
+  padding: 5px 10px;
+  gap: 6px;
+  background: var(--chrome-1);
+  border-top: 1px solid var(--line);
+}
+
+.pv-mask.pv-polish .pv-transport .btn,
+.pv-mask.pv-polish .pv-transport .btn-ghost {
+  padding: 4px 9px;
+  font-size: var(--fs-xs);
+  min-height: 26px;
+}
+
+.pv-mask.pv-polish .pv-icon {
+  width: 26px;
+  height: 26px;
+  font-size: var(--fs-sm);
+}
+
+.pv-mask.pv-polish .pv-subs {
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  gap: 4px;
+}
+
+.pv-mask.pv-polish .pv-export {
+  padding: 5px 10px;
+  gap: 6px;
+  background: var(--chrome-2);
+  border-top: 1px solid var(--line);
+}
+
+.pv-mask.pv-polish .pv-export-label {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.pv-mask.pv-polish .pv-res {
+  padding: 3px 6px;
+  font-size: var(--fs-xs);
+  height: 26px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+}
+
+.pv-mask.pv-polish .pv-export .btn,
+.pv-mask.pv-polish .pv-export .btn-ghost {
+  padding: 4px 10px;
+  font-size: var(--fs-xs);
+  min-height: 26px;
+}
+
+.pv-mask.pv-polish .pv-msg {
+  padding: 4px 10px;
+  font-size: var(--fs-xs);
+  border-top: 1px solid var(--line);
+}
+
+/* ---------- TransitionPanel：收敛头部与内边距 ---------- */
+.inspector.tr-panel.tr-panel-polish {
+  background: var(--bg-2);
+  border-left: 1px solid var(--line);
+}
+
+.inspector.tr-panel.tr-panel-polish .panel-head {
+  padding: 8px 12px;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--chrome-2);
+}
+
+.inspector.tr-panel.tr-panel-polish .tr-panel-body {
+  padding: 10px 12px;
+  gap: 10px;
+}
+
+.inspector.tr-panel.tr-panel-polish .field {
+  gap: 6px;
+  margin: 0;
+}
+
+.inspector.tr-panel.tr-panel-polish .tr-seg {
+  gap: 6px;
+}
+
+.inspector.tr-panel.tr-panel-polish .tr-grid {
+  gap: 5px;
+}
+
+.inspector.tr-panel.tr-panel-polish .tr-inline {
+  margin-top: 4px;
+  gap: 6px;
+}
+
+.inspector.tr-panel.tr-panel-polish .tr-note,
+.inspector.tr-panel.tr-panel-polish .tr-warn {
+  padding: 6px 8px;
+  font-size: var(--fs-xs);
+  border-radius: var(--r-sm);
+}

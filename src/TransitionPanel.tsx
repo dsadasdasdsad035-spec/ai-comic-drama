@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import './inspectorPreviewPolish.css'
 import type { ShotEdgeType, ShotNodeType } from './data'
 import type { Relation, ShotData, TransitionEffect, TransitionOut } from './types'
 import {
@@ -88,7 +89,7 @@ export default function TransitionPanel({
   const clamped = clampEffectSeconds(effect.seconds, aDur, bDur)
 
   return (
-    <aside className="inspector tr-panel">
+    <aside className="inspector tr-panel tr-panel-polish">
       <header className="panel-head">
         <b>接缝设置</b>
         <span className="panel-sid">
