@@ -475,6 +475,36 @@ CREATE TABLE IF NOT EXISTS grid_jobs (
   updated_at      TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_grid_jobs_project ON grid_jobs(project_id, created_at DESC);
+
+-- 项目级「音乐与音效工坊」音轨库：持久化 BGM / 主题曲 / 环境音 / SFX，保留 clip_id 与画布/分集联动关系
+CREATE TABLE IF NOT EXISTS project_audio_assets (
+  id             TEXT PRIMARY KEY,
+  project_id     TEXT NOT NULL,
+  category       TEXT NOT NULL DEFAULT 'bgm',
+  title          TEXT NOT NULL DEFAULT '',
+  audio_url      TEXT NOT NULL,
+  wav_url        TEXT DEFAULT '',
+  cover_url      TEXT DEFAULT '',
+  duration       REAL DEFAULT 0,
+  bpm            INTEGER DEFAULT 0,
+  provider       TEXT DEFAULT 'apimart',
+  model          TEXT DEFAULT '',
+  version        TEXT DEFAULT '',
+  clip_id        TEXT DEFAULT '',
+  task_id        TEXT DEFAULT '',
+  audio_index    INTEGER DEFAULT 1,
+  instrumental   INTEGER DEFAULT 1,
+  prompt         TEXT DEFAULT '',
+  lyrics         TEXT DEFAULT '',
+  seed           TEXT DEFAULT '',
+  loop_hint      INTEGER DEFAULT 0,
+  episode_bgms   TEXT NOT NULL DEFAULT '[]',
+  bound_shot_ids TEXT NOT NULL DEFAULT '[]',
+  meta           TEXT DEFAULT '{}',
+  created_at     TEXT NOT NULL,
+  updated_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_project_audio_assets_project ON project_audio_assets(project_id, created_at DESC);
 `
 
 /** 固定列之外的 shot 字段全部收进 extra，读写时展开合并 */
@@ -2877,4 +2907,344 @@ export function updateGridJobSlices(root, projectId, gridJobId, patch = {}) {
     existing.id,
   )
   return getGridJob(root, pid, existing.id)
+}
+
+// ---------------------------------------------------------------- 音乐与音效工坊音轨库
+
+const VALID_AUDIO_CATEGORIES = new Set(['bgm', 'song', 'ambience', 'sfx'])
+
+function safeAudioJsonParse(raw, fallback) {
+  if (raw === null || raw === undefined || raw === '') return fallback
+  if (typeof raw !== 'string') return raw
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return fallback
+  }
+}
+
+function normAudioCategory(raw) {
+  const s = String(raw || '').trim().toLowerCase()
+  return VALID_AUDIO_CATEGORIES.has(s) ? s : 'bgm'
+}
+
+function normEpisodeBgms(raw) {
+  const arr = Array.isArray(raw) ? raw : safeAudioJsonParse(raw, [])
+  if (!Array.isArray(arr)) return []
+  const seen = new Set()
+  const out = []
+  for (const item of arr) {
+    if (!item || typeof item !== 'object') continue
+    const ep = Math.max(1, Math.round(Number(item.episodeNo ?? item.episode ?? 0)))
+    if (!Number.isFinite(ep) || ep < 1 || seen.has(ep)) continue
+    seen.add(ep)
+    const vol = Number(item.volume)
+    out.push({
+      episodeNo: ep,
+      volume: Number.isFinite(vol) ? Math.min(1, Math.max(0, Math.round(vol * 100) / 100)) : 0.3,
+    })
+  }
+  return out
+}
+
+function normBoundShots(raw) {
+  const arr = Array.isArray(raw) ? raw : safeAudioJsonParse(raw, [])
+  if (!Array.isArray(arr)) return []
+  const seen = new Set()
+  const out = []
+  for (const item of arr) {
+    if (!item || typeof item !== 'object') continue
+    const sid = String(item.shotId || '').trim()
+    if (!sid || seen.has(sid)) continue
+    seen.add(sid)
+    const vol = Number(item.volume)
+    out.push({
+      shotId: sid,
+      ...(item.shotNo ? { shotNo: String(item.shotNo).trim() } : {}),
+      volume: Number.isFinite(vol) ? Math.min(1, Math.max(0, Math.round(vol * 100) / 100)) : 0.7,
+    })
+  }
+  return out
+}
+
+function formatAudioAssetRow(row) {
+  if (!row) return null
+  const meta = safeAudioJsonParse(row.meta, {})
+  return {
+    id: String(row.id),
+    projectId: String(row.project_id),
+    category: normAudioCategory(row.category),
+    title: String(row.title || '未命名音轨'),
+    audioUrl: String(row.audio_url || ''),
+    wavUrl: String(row.wav_url || ''),
+    coverUrl: String(row.cover_url || ''),
+    duration: Number(row.duration) || 0,
+    bpm: Number(row.bpm) || 0,
+    provider: String(row.provider || 'apimart'),
+    model: String(row.model || ''),
+    version: String(row.version || ''),
+    clipId: String(row.clip_id || ''),
+    taskId: String(row.task_id || ''),
+    audioIndex: Number(row.audio_index) || 1,
+    instrumental: Boolean(row.instrumental),
+    prompt: String(row.prompt || ''),
+    lyrics: String(row.lyrics || ''),
+    seed: String(row.seed || ''),
+    loopHint: Boolean(row.loop_hint),
+    episodeBgms: normEpisodeBgms(row.episode_bgms),
+    boundShots: normBoundShots(row.bound_shot_ids),
+    meta: meta && typeof meta === 'object' ? meta : {},
+    createdAt: String(row.created_at || ''),
+    updatedAt: String(row.updated_at || ''),
+  }
+}
+
+export function buildEpisodeBgmMap(assets) {
+  const map = {}
+  for (const a of Array.isArray(assets) ? assets : []) {
+    for (const b of a.episodeBgms || []) {
+      map[String(b.episodeNo)] = {
+        assetId: a.id,
+        title: a.title,
+        audioUrl: a.audioUrl,
+        category: a.category,
+        duration: a.duration,
+        volume: b.volume,
+      }
+    }
+  }
+  return map
+}
+
+export function listProjectAudioAssets(root, projectId, opts = {}) {
+  const pid = safeProjectName(projectId)
+  const d = open(root)
+  const cat = String(opts?.category || '').trim().toLowerCase()
+  const rows =
+    cat && VALID_AUDIO_CATEGORIES.has(cat)
+      ? d
+          .prepare(
+            'SELECT * FROM project_audio_assets WHERE project_id = ? AND category = ? ORDER BY created_at DESC, rowid DESC',
+          )
+          .all(pid, cat)
+      : d
+          .prepare(
+            'SELECT * FROM project_audio_assets WHERE project_id = ? ORDER BY created_at DESC, rowid DESC',
+          )
+          .all(pid)
+  return rows.map(formatAudioAssetRow).filter(Boolean)
+}
+
+export function getProjectAudioAsset(root, projectId, assetId) {
+  const pid = safeProjectName(projectId)
+  const id = String(assetId || '').trim()
+  if (!id) return null
+  const d = open(root)
+  const row = d
+    .prepare('SELECT * FROM project_audio_assets WHERE project_id = ? AND id = ?')
+    .get(pid, id)
+  return formatAudioAssetRow(row)
+}
+
+export function createProjectAudioAsset(root, projectId, input = {}) {
+  const pid = safeProjectName(projectId)
+  const audioUrl = String(input.audioUrl ?? input.audio_url ?? input.url ?? '').trim()
+  if (!audioUrl) throw new Error('音轨缺少 audioUrl')
+  const d = open(root)
+  const id = String(input.id || '').trim() || `aud_${Date.now().toString(36)}_${randomBytes(3).toString('hex')}`
+  const category = normAudioCategory(input.category)
+  const title = String(input.title || '').trim().slice(0, 120) || '未命名音轨'
+  const wavUrl = String(input.wavUrl ?? input.wav_url ?? '').trim()
+  const coverUrl = String(input.coverUrl ?? input.cover_url ?? '').trim()
+  const duration = Number.isFinite(Number(input.duration)) ? Math.max(0, Math.round(Number(input.duration) * 100) / 100) : 0
+  const bpm = Number.isFinite(Number(input.bpm)) && Number(input.bpm) > 0 ? Math.round(Number(input.bpm)) : 0
+  const provider = String(input.provider || 'apimart').trim()
+  const model = String(input.model || '').trim()
+  const version = String(input.version || '').trim()
+  const clipId = String(input.clipId ?? input.clip_id ?? '').trim()
+  const taskId = String(input.taskId ?? input.task_id ?? '').trim()
+  const audioIndex = Math.max(1, Math.round(Number(input.audioIndex ?? input.audio_index ?? 1) || 1))
+  const instrumental = input.instrumental === false ? 0 : 1
+  const prompt = String(input.prompt || '').trim()
+  const lyrics = String(input.lyrics || '').trim()
+  const seed = String(input.seed ?? '').trim()
+  const loopHint = input.loopHint ? 1 : 0
+  const episodeBgms = normEpisodeBgms(input.episodeBgms ?? [])
+  const boundShots = normBoundShots(input.boundShots ?? [])
+  const meta = input.meta && typeof input.meta === 'object' ? input.meta : {}
+  const now = new Date().toISOString()
+
+  d.prepare(
+    `INSERT INTO project_audio_assets
+      (id, project_id, category, title, audio_url, wav_url, cover_url, duration, bpm, provider, model, version,
+       clip_id, task_id, audio_index, instrumental, prompt, lyrics, seed, loop_hint,
+       episode_bgms, bound_shot_ids, meta, created_at, updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+  ).run(
+    id,
+    pid,
+    category,
+    title,
+    audioUrl,
+    wavUrl,
+    coverUrl,
+    duration,
+    bpm,
+    provider,
+    model,
+    version,
+    clipId,
+    taskId,
+    audioIndex,
+    instrumental,
+    prompt,
+    lyrics,
+    seed,
+    loopHint,
+    JSON.stringify(episodeBgms),
+    JSON.stringify(boundShots),
+    JSON.stringify(meta),
+    now,
+    now,
+  )
+  return getProjectAudioAsset(root, pid, id)
+}
+
+export function deleteProjectAudioAsset(root, projectId, assetId) {
+  const pid = safeProjectName(projectId)
+  const id = String(assetId || '').trim()
+  if (!id) return false
+  const existing = getProjectAudioAsset(root, pid, id)
+  if (!existing) return false
+  const d = open(root)
+  // 同步清理已绑定分镜的 sfx_tracks 中对该音轨的引用
+  for (const bound of existing.boundShots || []) {
+    try {
+      syncShotSfxTrack(d, pid, bound.shotId, existing, { detach: true })
+    } catch {
+      /* 分镜可能已被删除，忽略 */
+    }
+  }
+  const r = d.prepare('DELETE FROM project_audio_assets WHERE project_id = ? AND id = ?').run(pid, id)
+  return Number(r?.changes || 0) > 0
+}
+
+function syncShotSfxTrack(db, projectName, shotId, asset, { volume = 0.7, detach = false } = {}) {
+  const sid = String(shotId || '').trim()
+  if (!sid) return false
+  const projRow = db.prepare('SELECT id FROM projects WHERE name = ?').get(projectName)
+  if (!projRow) return false
+  const numericPid = projRow.id
+  const row =
+    db.prepare('SELECT shot_id, extra FROM shots WHERE project_id = ? AND shot_id = ?').get(numericPid, sid) ||
+    db.prepare('SELECT shot_id, extra FROM shots WHERE project_id = ? AND no = ?').get(numericPid, sid)
+  if (!row) return false
+  const extra = safeAudioJsonParse(row.extra, {})
+  const list = Array.isArray(extra.sfx_tracks) ? [...extra.sfx_tracks] : []
+  const filtered = list.filter((t) => t && t.assetId !== asset.id)
+  if (!detach) {
+    filtered.push({
+      assetId: asset.id,
+      title: asset.title,
+      url: asset.audioUrl,
+      category: asset.category,
+      duration: asset.duration || 0,
+      volume: Number.isFinite(Number(volume)) ? Math.min(1, Math.max(0, Number(volume))) : 0.7,
+      loop: Boolean(asset.loopHint),
+      boundAt: new Date().toISOString(),
+    })
+  }
+  extra.sfx_tracks = filtered
+  db.prepare('UPDATE shots SET extra = ? WHERE project_id = ? AND shot_id = ?').run(
+    JSON.stringify(extra),
+    numericPid,
+    row.shot_id,
+  )
+  return true
+}
+
+export function setEpisodeBgmAudioAsset(root, projectId, assetId, { episodeNo = 1, volume = 0.3, clear = false } = {}) {
+  const pid = safeProjectName(projectId)
+  const id = String(assetId || '').trim()
+  const ep = Math.max(1, Math.round(Number(episodeNo) || 1))
+  const vol = Number.isFinite(Number(volume)) ? Math.min(1, Math.max(0, Math.round(Number(volume) * 100) / 100)) : 0.3
+  const d = open(root)
+  const target = getProjectAudioAsset(root, pid, id)
+  if (!target) return null
+  const now = new Date().toISOString()
+
+  const all = listProjectAudioAssets(root, pid)
+  d.exec('BEGIN IMMEDIATE')
+  try {
+    const upd = d.prepare(
+      'UPDATE project_audio_assets SET episode_bgms = ?, updated_at = ? WHERE project_id = ? AND id = ?',
+    )
+    for (const a of all) {
+      const rest = (a.episodeBgms || []).filter((b) => b.episodeNo !== ep)
+      if (a.id === id) {
+        const next = clear ? rest : [...rest, { episodeNo: ep, volume: vol }]
+        upd.run(JSON.stringify(next), now, pid, a.id)
+      } else if (rest.length !== (a.episodeBgms || []).length) {
+        upd.run(JSON.stringify(rest), now, pid, a.id)
+      }
+    }
+    d.exec('COMMIT')
+  } catch (e) {
+    try {
+      d.exec('ROLLBACK')
+    } catch {
+      /* ignore */
+    }
+    throw e
+  }
+  const assets = listProjectAudioAssets(root, pid)
+  return {
+    asset: assets.find((a) => a.id === id) || null,
+    assets,
+    episodeBgmMap: buildEpisodeBgmMap(assets),
+  }
+}
+
+export function bindAudioAssetToShot(
+  root,
+  projectId,
+  assetId,
+  { shotId = '', shotNo = '', volume, detach = false } = {},
+) {
+  const pid = safeProjectName(projectId)
+  const id = String(assetId || '').trim()
+  const sid = String(shotId || '').trim()
+  if (!sid) throw new Error('缺少 shotId')
+  const d = open(root)
+  const target = getProjectAudioAsset(root, pid, id)
+  if (!target) return null
+  const defaultVol = target.category === 'bgm' ? 0.3 : target.category === 'ambience' ? 0.5 : 0.7
+  const vol = Number.isFinite(Number(volume)) ? Math.min(1, Math.max(0, Math.round(Number(volume) * 100) / 100)) : defaultVol
+  const rest = (target.boundShots || []).filter((b) => b.shotId !== sid)
+  const next = detach
+    ? rest
+    : [...rest, { shotId: sid, ...(shotNo ? { shotNo: String(shotNo).trim() } : {}), volume: vol }]
+  const now = new Date().toISOString()
+
+  d.exec('BEGIN IMMEDIATE')
+  try {
+    d.prepare(
+      'UPDATE project_audio_assets SET bound_shot_ids = ?, updated_at = ? WHERE project_id = ? AND id = ?',
+    ).run(JSON.stringify(next), now, pid, id)
+    syncShotSfxTrack(d, pid, sid, target, { volume: vol, detach })
+    d.exec('COMMIT')
+  } catch (e) {
+    try {
+      d.exec('ROLLBACK')
+    } catch {
+      /* ignore */
+    }
+    throw e
+  }
+  const assets = listProjectAudioAssets(root, pid)
+  return {
+    asset: assets.find((a) => a.id === id) || null,
+    assets,
+    episodeBgmMap: buildEpisodeBgmMap(assets),
+  }
 }

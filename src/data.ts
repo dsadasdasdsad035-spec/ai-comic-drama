@@ -35,10 +35,24 @@ export type AssetNodeType = Node<
     url?: string
     /** 生成提示词（图片 Seedream / 音频 TTS 或音乐风格） */
     prompt?: string
-    /** Flow Music 目标时长（秒，1–240） */
+    /** 音乐目标时长（秒，Flow Music 支持至 300s / Suno 支持至 360s） */
     musicLength?: number
-    /** Flow Music 可选歌词 */
+    /** 音乐可选歌词 */
     musicLyrics?: string
+    /** 音乐引擎（flowmusic / suno） */
+    musicEngine?: 'flowmusic' | 'suno'
+    /** 音乐模型版本（如 lyria-4 / lyria-3.5 / v6.1 / v6） */
+    musicVersion?: string
+    /** 节拍 BPM */
+    musicBpm?: string
+    /** 随机种子 seed（Flow Music） */
+    musicSeed?: string
+    /** 纯音乐模式（Suno 默认开启） */
+    musicInstrumental?: boolean
+    /** 上游返回的持久化 clip_id / audio_id */
+    musicClipId?: string
+    /** 音轨分类 */
+    musicCategory?: 'bgm' | 'song' | 'ambience' | 'sfx'
     refIds?: string[]
     /** 分镜 → 本卡（音频/音乐/字幕文案来源）；画布 shot 节点 id */
     sourceShotIds?: string[]

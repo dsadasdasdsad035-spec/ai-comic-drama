@@ -1350,6 +1350,56 @@ export const SEED_ROWS = [
     markup_rate: RECOMMENDED_MARKUP_RATE,
     note: 'Flow Music 文生音乐按次计费（apib.ai $0.06/次，推荐 1.20x）',
   },
+  {
+    capability: 'audio',
+    model_key: 'flowmusic',
+    metric: 'request',
+    spec_key: 'lyrics',
+    credits_per_unit: 0.2,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Flow Music 歌词生成按次计费（apib.ai $0.02/次，推荐 1.20x）',
+  },
+  {
+    capability: 'audio',
+    model_key: 'suno',
+    metric: 'request',
+    spec_key: 'default',
+    credits_per_unit: 0.5,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Suno AI Music 主生成按次计费（apib.ai $0.05/次，推荐 1.20x）',
+  },
+  {
+    capability: 'audio',
+    model_key: 'suno',
+    metric: 'request',
+    spec_key: 'music',
+    credits_per_unit: 0.5,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Suno AI Music 主生成 V6/V6.1 按次计费（apib.ai $0.05/次，推荐 1.20x）',
+  },
+  {
+    capability: 'audio',
+    model_key: 'suno',
+    metric: 'request',
+    spec_key: 'sounds',
+    credits_per_unit: 0.096,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Suno 音效生成 sounds 按次计费（apib.ai $0.0096/次，推荐 1.20x）',
+  },
+  {
+    capability: 'audio',
+    model_key: 'suno',
+    metric: 'request',
+    spec_key: 'lyrics',
+    credits_per_unit: 0.08,
+    markup_mode: 'rate_add',
+    markup_rate: RECOMMENDED_MARKUP_RATE,
+    note: 'Suno AI 歌词生成按次计费（apib.ai $0.008/次，推荐 1.20x）',
+  },
   // --- 未显式配价模型通配符 '*' 兜底规则（统一 +25% 保底防倒挂） ---
   {
     capability: 'text',
@@ -1904,7 +1954,8 @@ export function modelKeyFromId(model) {
   )
   // 音频 / 音乐优先（避免 gpt-4o-mini-tts 被 gpt-4o 吞掉）
   if (/^gpt-4o-mini-tts(?:[-_ .].*)?$/i.test(base)) return 'gpt-4o-mini-tts'
-  if (/^flowmusic$/i.test(base)) return 'flowmusic'
+  if (/^flow[-_ ]?music$/i.test(base)) return 'flowmusic'
+  if (/^(?:suno|ai[-_ ]?music)(?:[-_ .]*v?6(?:\.1|-1)?(?:[-_ .]*(?:wild|mini))?)?$/i.test(base)) return 'suno'
   if (/^speech[-_ .]*(?:02|2[.\-_ ]?8)[-_ .]*turbo$/i.test(base)) return 'speech-02-turbo'
   if (/^speech[-_ .]*(?:02|2[.\-_ ]?8)[-_ .]*hd$/i.test(base)) return 'speech-02-hd'
   if (/^eleven[_-]?turbo/i.test(base)) return 'eleven_turbo_v2_5'

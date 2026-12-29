@@ -427,3 +427,86 @@ export function videoCost(price: Pricing, seconds: number, res: VideoResolution 
 export function audioCost(price: Pricing): number {
   return Math.round(price.audio * 1000) / 1000
 }
+
+export type MusicBillingAction = 'music' | 'sounds' | 'lyrics'
+
+const MUSIC_FALLBACK_CREDITS: Record<'flowmusic' | 'suno', Record<MusicBillingAction, number>> = {
+  flowmusic: {
+    music: 0.72,
+    sounds: 0.72,
+    lyrics: 0.24,
+  },
+  suno: {
+    music: 0.6,
+    sounds: 0.1152,
+    lyrics: 0.096,
+  },
+}
+
+/**
+ * 读取后端 pricingByCap（含 bySpec 子动作价）估算音乐 / 音效 / AI 歌词单次消耗积分。
+ * 优先级：指定模型 pricingByCap.music.bySpec[action] → pricingByCap.music.unitPriceCredits → 按引擎匹配的模型 → 与 price-catalog.mjs 对齐的兜底基准。
+ */
+export function estimateMusicActionCreditsFromSettings(
+  settings: AppSettings | null | undefined,
+  opts: {
+    engine: 'suno' | 'flowmusic'
+    action?: MusicBillingAction
+    modelKey?: string
+  },
+): CreditEstimate {
+  const engine = opts.engine === 'flowmusic' ? 'flowmusic' : 'suno'
+  const action: MusicBillingAction = opts.action || 'music'
+  const models = Array.isArray(settings?.models) ? settings!.models : []
+
+  const matchesEngine = (m: ModelEntry) => {
+    const id = String(m.model || '').trim().toLowerCase()
+    return engine === 'suno'
+      ? /^(?:suno|ai[-_ ]?music)/i.test(id)
+      : /^(?:flow[-_ ]?music|lyria)/i.test(id)
+  }
+
+  let entry: ModelEntry | undefined
+  const wantKey = String(opts.modelKey || '').trim()
+  if (wantKey) {
+    entry = models.find((m) => m.key === wantKey || m.model === wantKey)
+  }
+  if (!entry || !matchesEngine(entry)) {
+    entry = models.find(matchesEngine) || entry
+  }
+
+  const meta = readModelCapPricing(entry, ['music', 'audio'])
+  const mode = (meta?.billingMode === 'free' || meta?.billingMode === 'byok'
+    ? meta.billingMode
+    : 'platform') as 'platform' | 'byok' | 'free'
+
+  if (mode === 'free') {
+    return { credits: 0, unitCredits: 0, billingMode: 'free', fromBackend: true, label: '免费' }
+  }
+
+  const bySpec = meta?.bySpec
+  let unit = 0
+  let fromBackend = false
+  if (bySpec && Number.isFinite(Number(bySpec[action])) && Number(bySpec[action]) > 0) {
+    unit = Number(bySpec[action])
+    fromBackend = true
+  } else if (action === 'music' && bySpec && Number.isFinite(Number(bySpec.default)) && Number(bySpec.default) > 0) {
+    unit = Number(bySpec.default)
+    fromBackend = true
+  } else if (action === 'music' && meta && Number.isFinite(Number(meta.unitPriceCredits)) && Number(meta.unitPriceCredits) > 0) {
+    unit = Number(meta.unitPriceCredits)
+    fromBackend = true
+  } else {
+    unit = MUSIC_FALLBACK_CREDITS[engine][action]
+    fromBackend = false
+  }
+
+  const rounded = Math.round(unit * 1_000_000) / 1_000_000
+  return {
+    credits: rounded,
+    unitCredits: rounded,
+    billingMode: mode,
+    fromBackend,
+    label: formatEstimateLabel(rounded, mode, ' / 次'),
+  }
+}

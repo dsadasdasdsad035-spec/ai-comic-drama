@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Layers } from 'lucide-react'
+import { Layers, Music2 } from 'lucide-react'
 import {
   generateImage,
   getProject,
@@ -48,6 +48,7 @@ import { MATERIAL_TAB_CHARACTER_KEY } from './shell/route'
 import PromptLensTab from './promptLens/PromptLensTab'
 import HotspotTab from './hotspot/HotspotTab'
 import VoiceLibraryTab from './voices/VoiceLibraryTab'
+import MusicSfxStudio from './music/MusicSfxStudio'
 import DepthCapturePanel, { type DepthCaptureProjectVideo } from './assets/DepthCapturePanel'
 import { AssetRefineModal, type AssetRefineApplyPayload } from './assetRefine'
 
@@ -81,6 +82,7 @@ type MaterialTab =
   | 'prompt-lens'
   | 'hotspot'
   | 'voices'
+  | 'music'
   | 'depth'
 
 function readInitialMaterialTab(): MaterialTab {
@@ -815,6 +817,10 @@ export default function AssetBoard({
     return list
   }, [project?.assets, project?.shots])
   const [studio3dCount, setStudio3dCount] = useState(0)
+  const [musicAudioCount, setMusicAudioCount] = useState<number | null>(null)
+  useEffect(() => {
+    setMusicAudioCount(null)
+  }, [projectName])
   /**
    * 提示词案例：条数来自案例 Tab 的回报（全局库，不随项目变）。
    *
@@ -828,7 +834,7 @@ export default function AssetBoard({
   const shown = useMemo(
     () =>
       tab === 'video' || tab === 'character' || tab === 'studio3d' ||
-      tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'depth'
+      tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'music' || tab === 'depth'
         ? []
         : designs.filter((d) => d.kind === tab),
     [designs, tab],
@@ -838,7 +844,7 @@ export default function AssetBoard({
     designListMatch,
     BOARD_LIST_PAGE_SIZE,
     tab === 'character' || tab === 'video' || tab === 'studio3d' ||
-    tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'depth' ? 'scene' : tab,
+    tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'music' || tab === 'depth' ? 'scene' : tab,
   )
   const sceneCount = designs.filter((d) => d.kind === 'scene').length
   const propCount = designs.filter((d) => d.kind === 'prop').length
@@ -872,6 +878,10 @@ export default function AssetBoard({
                 ? projectName
                   ? `场景三维 ${studio3dCount} 个`
                   : '场景三维 · 先选择项目'
+              : tab === 'music'
+                ? projectName
+                  ? `音乐与音效工坊${musicAudioCount !== null ? ` · ${musicAudioCount} 条音轨` : ''}`
+                  : '音乐与音效工坊 · 先选择项目'
               : tab === 'depth'
                 ? projectVideos.length > 0
                   ? `深度捕捉 · ${projectVideos.length} 条项目视频可选`
@@ -882,7 +892,7 @@ export default function AssetBoard({
           </span>
         }
         settings={
-          lexiconOpen || tab === 'video' || tab === 'studio3d' || tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'depth' ? null : tab === 'character' ? (
+          lexiconOpen || tab === 'video' || tab === 'studio3d' || tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'music' || tab === 'depth' ? null : tab === 'character' ? (
             <>
               <CapModelSelect
                 cap="view"
@@ -959,7 +969,7 @@ export default function AssetBoard({
                 </button>
               ) : null}
             </>
-          ) : tab === 'depth' ? null : tab === 'video' ? (
+          ) : tab === 'depth' || tab === 'music' ? null : tab === 'video' ? (
             <button
               type="button"
               className="btn primary"
@@ -1095,6 +1105,19 @@ export default function AssetBoard({
         </button>
         <button
           type="button"
+          className={!lexiconOpen && tab === 'music' ? 'on' : ''}
+          data-music-studio-tab
+          onClick={() => {
+            setLexiconOpen(false)
+            setTab('music')
+          }}
+          title="音乐与音效工坊：Flow Music + Suno 配乐、主题曲、环境音、动作 SFX 与项目音轨库"
+        >
+          <Music2 size={14} aria-hidden="true" />
+          音乐/音效{musicAudioCount !== null ? <span>{musicAudioCount}</span> : null}
+        </button>
+        <button
+          type="button"
           className={!lexiconOpen && tab === 'depth' ? 'on' : ''}
           data-depth-capture-tab
           onClick={() => {
@@ -1121,6 +1144,8 @@ export default function AssetBoard({
                 ? '热点发现：基于 MediaCrawler 抓取多平台热门视频与文案'
               : tab === 'voices'
                 ? '音色库：项目固定音色样本，供角色卡与画布音频生成共用'
+              : tab === 'music'
+                ? '音乐与音效工坊：剧情配乐 · 主题曲 · 环境底噪 · 动作 SFX · 画布一键联动'
               : tab === 'depth'
                 ? '深度捕捉：上传 MP4 或选用项目视频，生成深度动作视频并双屏对比'
               : `${withImage} 张有图 · ${designs.filter((d) => onCanvasDesignIds.has(d.id)).length} 张已在画布`}
@@ -1164,6 +1189,23 @@ export default function AssetBoard({
         <HotspotTab projectName={projectName} toast={toast} />
       ) : tab === 'voices' ? (
         <VoiceLibraryTab projectName={projectName} settings={settings} toast={toast} />
+      ) : tab === 'music' ? (
+        <MusicSfxStudio
+          projectName={projectName}
+          projectLogline={project?.logline}
+          episodes={project?.episodes || []}
+          shots={project?.shots || []}
+          settings={settings}
+          onAddAssetCard={onAddAssetCard}
+          onAudioCountChange={setMusicAudioCount}
+          onProjectShotsMutated={() => {
+            if (!projectName) return
+            getProject(projectName)
+              .then((p) => setProject(p))
+              .catch(() => {})
+          }}
+          toast={toast}
+        />
       ) : tab === 'depth' ? (
         <DepthCapturePanel
           projectName={projectName}

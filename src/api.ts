@@ -580,42 +580,304 @@ export async function generateVoice(o: {
   return j as VoiceResult
 }
 
-/** 画布音频卡：APIMart Flow Music */
+export type ProjectAudioCategory = 'bgm' | 'song' | 'ambience' | 'sfx'
+
+export type ProjectAudioEpisodeBinding = {
+  episodeNo: number
+  volume: number
+}
+
+export type ProjectAudioShotBinding = {
+  shotId: string
+  shotNo?: string
+  volume: number
+}
+
+export type ProjectAudioAsset = {
+  id: string
+  projectId: string
+  category: ProjectAudioCategory
+  title: string
+  audioUrl: string
+  wavUrl?: string
+  coverUrl?: string
+  duration: number
+  bpm: number
+  provider: string
+  model: string
+  version?: string
+  clipId?: string
+  taskId?: string
+  audioIndex?: number
+  instrumental: boolean
+  prompt: string
+  lyrics?: string
+  seed?: string
+  loopHint?: boolean
+  episodeBgms: ProjectAudioEpisodeBinding[]
+  boundShots: ProjectAudioShotBinding[]
+  meta?: Record<string, unknown>
+  createdAt: string
+  updatedAt: string
+}
+
+export type EpisodeBgmInfo = {
+  assetId: string
+  title: string
+  audioUrl: string
+  category: ProjectAudioCategory
+  duration: number
+  volume: number
+}
+
+export type MusicTrackSummary = {
+  index: number
+  clipId?: string
+  audioUrl: string
+  wavUrl?: string
+  coverUrl?: string
+  title?: string
+  duration: number
+  bpm?: number
+  lyrics?: string
+  assetId?: string
+}
+
+export type MusicGenerateResult = VoiceResult & {
+  jobId?: string
+  taskId?: string
+  clipId?: string
+  audioUrl?: string
+  wavUrl?: string
+  coverUrl?: string
+  duration?: number
+  bpm?: number
+  provider?: string
+  model?: string
+  version?: string
+  category?: ProjectAudioCategory
+  instrumental?: boolean
+  asset?: ProjectAudioAsset | null
+  assets?: ProjectAudioAsset[]
+  tracks?: MusicTrackSummary[]
+  elapsed?: number
+}
+
+/** 统一音乐生成：支持 Flow Music（含 version / bpm / seed / 解除 240s 截断）与 Suno V6/V6.1（纯音乐/带词演唱） */
 export async function generateMusic(o: {
   soundPrompt?: string
+  prompt?: string
+  style?: string
   lyrics?: string
   title?: string
   length?: number
-  bpm?: string
+  duration?: number
+  bpm?: string | number
   version?: string
+  seed?: string | number
+  instrumental?: boolean
+  negativeTags?: string
+  vocalGender?: string
+  engine?: 'flowmusic' | 'suno'
+  category?: 'bgm' | 'song'
   modelKey?: string
   project?: string
-}): Promise<VoiceResult & { taskId?: string }> {
-  const prompt = String(o.soundPrompt || '').trim()
+  projectId?: string
+}): Promise<MusicGenerateResult> {
+  const prompt = String(o.soundPrompt ?? o.prompt ?? '').trim()
+  const style = String(o.style ?? '').trim()
   const lyrics = String(o.lyrics || '').trim()
-  if (!prompt && !lyrics) throw new Error('请填写风格描述或歌词')
+  if (!prompt && !style && !lyrics) throw new Error('请填写风格描述、提示词或歌词')
   let res: Response
   try {
     res = await apiFetch('/api/music', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        sound_prompt: prompt,
+        sound_prompt: prompt || undefined,
+        prompt: prompt || undefined,
+        style: style || undefined,
         lyrics: lyrics || undefined,
         title: o.title,
         length: o.length,
-        bpm: o.bpm,
-        version: o.version,
+        duration: o.duration,
+        bpm: o.bpm !== undefined && String(o.bpm).trim() !== '' ? String(o.bpm).trim() : undefined,
+        version: o.version || undefined,
+        seed: o.seed !== undefined && String(o.seed).trim() !== '' ? String(o.seed).trim() : undefined,
+        instrumental: o.instrumental,
+        negative_tags: o.negativeTags || undefined,
+        vocal_gender: o.vocalGender || undefined,
+        engine: o.engine,
+        category: o.category,
         modelKey: o.modelKey,
-        project: o.project,
+        project: o.projectId || o.project,
+        projectId: o.projectId || o.project,
       }),
     })
   } catch {
     throw new Error('连不上本地代理，dev server 是否还在运行？')
   }
   const j = await readJsonRes(res)
-  if (!j.ok) throw new Error(proxyErrorMessage(j, '音乐生成失败'))
-  return j as VoiceResult & { taskId?: string }
+  if (!j.ok) {
+    const baseMsg = proxyErrorMessage(j, '音乐生成失败')
+    throw new Error(j.refunded ? `${baseMsg}（已全额退还积分）` : baseMsg)
+  }
+  return j as MusicGenerateResult
+}
+
+export type SfxGenerateResult = {
+  ok: true
+  jobId?: string
+  taskId?: string
+  clipId?: string
+  audioUrl: string
+  url: string
+  duration: number
+  category: 'ambience' | 'sfx'
+  loopHint?: boolean
+  provider?: string
+  model?: string
+  version?: string
+  asset?: ProjectAudioAsset | null
+  assets?: ProjectAudioAsset[]
+  tracks?: MusicTrackSummary[]
+  elapsed?: number
+}
+
+/** Suno 音效生成（环境底噪 Ambience / 动作音效 SFX） */
+export async function generateSfx(o: {
+  projectId?: string
+  project?: string
+  category: 'ambience' | 'sfx'
+  prompt: string
+  title?: string
+  loopHint?: boolean
+  duration?: number
+  version?: string
+  bpm?: number | string
+  modelKey?: string
+}): Promise<SfxGenerateResult> {
+  const prompt = String(o.prompt || '').trim()
+  if (!prompt) throw new Error('请填写音效场景描述')
+  let res: Response
+  try {
+    res = await apiFetch('/api/sfx', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projectId: o.projectId || o.project,
+        category: o.category,
+        prompt,
+        title: o.title,
+        loopHint: o.loopHint,
+        duration: o.duration,
+        version: o.version,
+        bpm: o.bpm,
+        modelKey: o.modelKey,
+      }),
+    })
+  } catch {
+    throw new Error('连不上本地代理，dev server 是否还在运行？')
+  }
+  const j = await readJsonRes(res)
+  if (!j.ok) {
+    const baseMsg = proxyErrorMessage(j, '音效生成失败')
+    throw new Error(j.refunded ? `${baseMsg}（已全额退还积分）` : baseMsg)
+  }
+  return j as SfxGenerateResult
+}
+
+export type MusicLyricsResult = {
+  ok: true
+  jobId?: string
+  taskId?: string
+  title: string
+  lyrics: string
+  tags?: string
+  provider?: string
+  model?: string
+  elapsed?: number
+}
+
+/** Suno AI 歌词生成（支持关联当前项目剧情或知识库剧本） */
+export async function generateMusicLyrics(o: {
+  projectId?: string
+  prompt: string
+  kbId?: string
+  kbSlug?: string
+  docId?: string
+  docName?: string
+  useProjectContext?: boolean
+  lyricsModel?: 'classic' | 'remi'
+}): Promise<MusicLyricsResult> {
+  const res = await apiFetch('/api/music/lyrics', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(o),
+  })
+  const j = await readJsonRes(res)
+  if (!j.ok) {
+    const baseMsg = proxyErrorMessage(j, 'AI 歌词生成失败')
+    throw new Error(j.refunded ? `${baseMsg}（已全额退还积分）` : baseMsg)
+  }
+  return j as MusicLyricsResult
+}
+
+export type ProjectAudioListResult = {
+  ok: true
+  projectId: string
+  assets: ProjectAudioAsset[]
+  counts: { all: number; bgm: number; song: number; ambience: number; sfx: number }
+  episodeBgmMap: Record<string, EpisodeBgmInfo>
+}
+
+export async function listProjectAudioAssets(
+  projectId: string,
+  category?: ProjectAudioCategory | 'all',
+): Promise<ProjectAudioListResult> {
+  const qs = category && category !== 'all' ? `?category=${encodeURIComponent(category)}` : ''
+  const res = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/audio-assets${qs}`)
+  const j = await readJsonRes(res)
+  if (!j.ok) throw new Error(proxyErrorMessage(j, '读取项目音轨库失败'))
+  return j as ProjectAudioListResult
+}
+
+export async function deleteProjectAudioAssetApi(
+  projectId: string,
+  assetId: string,
+): Promise<{ ok: true; assets: ProjectAudioAsset[]; episodeBgmMap: Record<string, EpisodeBgmInfo> }> {
+  const res = await apiFetch(
+    `/api/projects/${encodeURIComponent(projectId)}/audio-assets/${encodeURIComponent(assetId)}`,
+    { method: 'DELETE' },
+  )
+  const j = await readJsonRes(res)
+  if (!j.ok) throw new Error(proxyErrorMessage(j, '删除音轨失败'))
+  return j
+}
+
+export async function bindProjectAudioAsset(
+  projectId: string,
+  assetId: string,
+  payload:
+    | { action: 'set-episode-bgm' | 'clear-episode-bgm'; episodeNo: number; volume?: number; clear?: boolean }
+    | { action: 'attach-shot' | 'detach-shot'; shotId: string; shotNo?: string; volume?: number },
+): Promise<{
+  ok: true
+  asset: ProjectAudioAsset | null
+  assets: ProjectAudioAsset[]
+  episodeBgmMap: Record<string, EpisodeBgmInfo>
+}> {
+  const res = await apiFetch(
+    `/api/projects/${encodeURIComponent(projectId)}/audio-assets/${encodeURIComponent(assetId)}/bind`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+  )
+  const j = await readJsonRes(res)
+  if (!j.ok) throw new Error(proxyErrorMessage(j, '音轨联动绑定失败'))
+  return j
 }
 
 export type LipSyncResult = {
@@ -820,6 +1082,17 @@ export type ProjectShot = {
    * shots 表没有专列，服务端把它原样收进 shots.extra 落库，读项目时展开。
    */
   candidates?: string[]
+  /** 挂载到该分镜的音效 / 环境音轨（存 shots.extra） */
+  sfx_tracks?: {
+    assetId: string
+    title: string
+    url: string
+    category: 'bgm' | 'song' | 'ambience' | 'sfx'
+    duration?: number
+    volume?: number
+    loop?: boolean
+    boundAt?: string
+  }[]
   /** 分镜白模动作预演结果与 Previs JSON（存 shots.extra） */
   whitebox_previs?: ShotWhiteboxPrevis | null
 }
@@ -1647,8 +1920,12 @@ export type ModelFeatureSet = {
   /** 支持只给提示词生成（文生视频）；未声明时纯文本模式会被阻止 */
   textToVideo?: boolean
   audioOut?: boolean
-  /** 文生音乐（Flow Music / APIMart） */
+  /** 文生音乐（Flow Music / Suno AI Music） */
   music?: boolean
+  /** 音效生成（Suno sounds） */
+  sfx?: boolean
+  /** AI 歌词生成（Suno lyrics） */
+  lyrics?: boolean
   tools?: boolean
 }
 export interface ModelPricingMeta {

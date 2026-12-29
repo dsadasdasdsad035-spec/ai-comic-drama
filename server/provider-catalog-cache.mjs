@@ -339,9 +339,20 @@ export function mapProviderCatalogEntry(raw, provider) {
         label,
         category,
         tags,
-        suggestedCaps: ['audio'],
+        suggestedCaps: ['audio', 'music'],
         runtime: 'ready',
         features: { music: true },
+      }
+    }
+    if (/^(?:suno|ai-music)(?:[-_. ]v?6(?:\.1|-1)?(?:[-_. ](?:wild|mini))?)?$/i.test(lowerId)) {
+      return {
+        id,
+        label,
+        category,
+        tags,
+        suggestedCaps: ['audio', 'music'],
+        runtime: 'ready',
+        features: { music: true, sfx: true, lyrics: true },
       }
     }
     if (/music|suno|lyria/.test(lowerId)) {

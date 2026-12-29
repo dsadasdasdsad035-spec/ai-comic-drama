@@ -297,3 +297,104 @@ export declare function updateGridJobSlices(
   gridJobId: string,
   patch?: Record<string, unknown>,
 ): GridJobRecord | null
+
+export declare type ProjectAudioCategory = 'bgm' | 'song' | 'ambience' | 'sfx'
+
+export declare type ProjectAudioEpisodeBinding = {
+  episodeNo: number
+  volume: number
+}
+
+export declare type ProjectAudioShotBinding = {
+  shotId: string
+  shotNo?: string
+  volume: number
+}
+
+export declare type ProjectAudioAssetRecord = {
+  id: string
+  projectId: string
+  category: ProjectAudioCategory
+  title: string
+  audioUrl: string
+  wavUrl: string
+  coverUrl: string
+  duration: number
+  bpm: number
+  provider: string
+  model: string
+  version: string
+  clipId: string
+  taskId: string
+  audioIndex: number
+  instrumental: boolean
+  prompt: string
+  lyrics: string
+  seed: string
+  loopHint: boolean
+  episodeBgms: ProjectAudioEpisodeBinding[]
+  boundShots: ProjectAudioShotBinding[]
+  meta: Record<string, unknown>
+  createdAt: string
+  updatedAt: string
+}
+
+export declare function buildEpisodeBgmMap(
+  assets: ProjectAudioAssetRecord[],
+): Record<
+  string,
+  {
+    assetId: string
+    title: string
+    audioUrl: string
+    category: ProjectAudioCategory
+    duration: number
+    volume: number
+  }
+>
+
+export declare function listProjectAudioAssets(
+  root: string,
+  projectId: string,
+  opts?: { category?: string },
+): ProjectAudioAssetRecord[]
+
+export declare function getProjectAudioAsset(
+  root: string,
+  projectId: string,
+  assetId: string,
+): ProjectAudioAssetRecord | null
+
+export declare function createProjectAudioAsset(
+  root: string,
+  projectId: string,
+  input?: Record<string, unknown>,
+): ProjectAudioAssetRecord | null
+
+export declare function deleteProjectAudioAsset(
+  root: string,
+  projectId: string,
+  assetId: string,
+): boolean
+
+export declare function setEpisodeBgmAudioAsset(
+  root: string,
+  projectId: string,
+  assetId: string,
+  opts?: { episodeNo?: number; volume?: number; clear?: boolean },
+): {
+  asset: ProjectAudioAssetRecord | null
+  assets: ProjectAudioAssetRecord[]
+  episodeBgmMap: ReturnType<typeof buildEpisodeBgmMap>
+} | null
+
+export declare function bindAudioAssetToShot(
+  root: string,
+  projectId: string,
+  assetId: string,
+  opts?: { shotId?: string; shotNo?: string; volume?: number; detach?: boolean },
+): {
+  asset: ProjectAudioAssetRecord | null
+  assets: ProjectAudioAssetRecord[]
+  episodeBgmMap: ReturnType<typeof buildEpisodeBgmMap>
+} | null

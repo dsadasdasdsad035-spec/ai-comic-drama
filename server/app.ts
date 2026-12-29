@@ -84,6 +84,13 @@ import {
   saveGridJob,
   getGridJob,
   updateGridJobSlices,
+  buildEpisodeBgmMap,
+  listProjectAudioAssets,
+  getProjectAudioAsset,
+  createProjectAudioAsset,
+  deleteProjectAudioAsset,
+  setEpisodeBgmAudioAsset,
+  bindAudioAssetToShot,
   getKnowledgeBase,
   getKnowledgeBaseByName,
   createKnowledgeBase,
@@ -226,9 +233,18 @@ import {
   getTask as getApimartTask,
   pollTask as pollApimartTask,
   pollMusicTask as pollApimartMusicTask,
+  musicEngineFor,
+  buildFlowMusicPayload,
+  buildSunoMusicPayload,
+  buildSunoSoundsPayload,
+  buildSunoLyricsPayload,
+  musicTracksFromTask,
   musicUrlFromTask,
+  lyricsFromTask,
   submitImage as submitApimartImage,
   submitMusic as submitApimartMusic,
+  submitSunoSounds as submitApimartSunoSounds,
+  submitSunoLyrics as submitApimartSunoLyrics,
   submitVideo as submitApimartVideo,
   synthesizeSpeech as synthesizeApimartSpeech,
   uploadImage as uploadApimartImage,
@@ -11610,7 +11626,165 @@ export function createAppHandler({ root }: { root: string }) {
           return
         }
 
-        // ---- 画布音频卡：Flow Music（APIMart）----
+        // ---- 音乐与音效工坊：统一音乐生成 / Suno 音效 / AI 歌词（APIMart Flow Music + Suno V6/V6.1）----
+        const resolveApimartMusicTarget = (
+          body: Record<string, unknown>,
+          opts: { defaultEngine?: 'flowmusic' | 'suno'; requireSuno?: boolean } = {},
+        ): {
+          provider?: Provider
+          entry?: ModelEntry
+          engine: 'flowmusic' | 'suno'
+          billingModel: 'flowmusic' | 'suno'
+          error?: { status: number; message: string }
+        } => {
+          const settings = getAppSettings()
+          const modelKey = String(body.modelKey || body.model || '').trim()
+          const reqEngine = String(body.engine || body.providerEngine || '').trim().toLowerCase()
+          const explicitEngine: 'flowmusic' | 'suno' | '' =
+            reqEngine === 'suno' || reqEngine === 'ai-music'
+              ? 'suno'
+              : reqEngine === 'flowmusic' || reqEngine === 'flow-music' || reqEngine === 'lyria'
+                ? 'flowmusic'
+                : ''
+
+          let entry: ModelEntry | undefined
+          let provider: Provider | undefined
+          if (modelKey) {
+            entry =
+              settings.models.find((m) => m.key === modelKey) ||
+              settings.models.find((m) => String(m.model || '').toLowerCase() === modelKey.toLowerCase())
+            if (entry) {
+              provider = settings.providers.find((p) => p.id === entry!.provider)
+              if (provider?.kind !== 'apimart') {
+                return {
+                  engine: 'flowmusic',
+                  billingModel: 'flowmusic',
+                  error: { status: 400, message: '音乐与音效生成仅支持 APIMart 渠道（Flow Music / Suno）' },
+                }
+              }
+              const entryModel = String(entry.model || '').trim()
+              const entryEngine = musicEngineFor(entryModel)
+              const isMusic =
+                Boolean((entry as { features?: { music?: boolean } })?.features?.music) || entryEngine !== 'unknown'
+              if (!isMusic) {
+                return {
+                  engine: 'flowmusic',
+                  billingModel: 'flowmusic',
+                  error: { status: 400, message: '所选模型不是音乐模型（请选择 Flow Music 或 Suno AI Music）' },
+                }
+              }
+              const resolvedEngine: 'flowmusic' | 'suno' =
+                opts.requireSuno ? 'suno' : explicitEngine || (entryEngine === 'suno' ? 'suno' : 'flowmusic')
+              return { provider, entry, engine: resolvedEngine, billingModel: resolvedEngine }
+            }
+          }
+
+          // 未命中显式条目时：按引擎查找已配置模型，或直接解析已启用的 APIMart 渠道
+          const inferredFromKey = modelKey ? musicEngineFor(modelKey) : 'unknown'
+          const targetEngine: 'flowmusic' | 'suno' = opts.requireSuno
+            ? 'suno'
+            : explicitEngine ||
+              (inferredFromKey !== 'unknown' ? inferredFromKey : opts.defaultEngine || 'flowmusic')
+
+          const matchedModel = settings.models.find((m) => {
+            const p = settings.providers.find((x) => x.id === m.provider)
+            if (!p || p.kind !== 'apimart') return false
+            return musicEngineFor(m.model) === targetEngine
+          })
+          if (matchedModel) {
+            provider = settings.providers.find((p) => p.id === matchedModel.provider)
+            return { provider, entry: matchedModel, engine: targetEngine, billingModel: targetEngine }
+          }
+
+          // 兼容历史 pickModel('audio') 回退：只在未显式指定未知模型时回退到 APIMart 渠道
+          if (modelKey && inferredFromKey === 'unknown') {
+            const picked = pickModel('audio', modelKey)
+            if (picked.provider?.kind === 'apimart' && picked.entry) {
+              const em = musicEngineFor(picked.entry.model)
+              const isMusic = Boolean((picked.entry as { features?: { music?: boolean } })?.features?.music) || em !== 'unknown'
+              if (isMusic) {
+                const eng: 'flowmusic' | 'suno' = opts.requireSuno ? 'suno' : em === 'suno' ? 'suno' : 'flowmusic'
+                return { provider: picked.provider, entry: picked.entry, engine: eng, billingModel: eng }
+              }
+            }
+            return {
+              engine: targetEngine,
+              billingModel: targetEngine,
+              error: { status: 400, message: '所选模型不是可用的音乐模型（请选择 Flow Music 或 Suno）' },
+            }
+          }
+
+          const apimartProvider = settings.providers.find(
+            (p) => p.kind === 'apimart' && (p as { enabled?: boolean }).enabled !== false,
+          )
+          if (!apimartProvider) {
+            return {
+              engine: targetEngine,
+              billingModel: targetEngine,
+              error: { status: 400, message: '请先在设置页配置 APIMart 渠道后再生成音乐或音效' },
+            }
+          }
+          return { provider: apimartProvider, engine: targetEngine, billingModel: targetEngine }
+        }
+
+        const saveRemoteMusicTrack = async ({
+          track,
+          fetchImpl,
+          projectId,
+          prefix,
+        }: {
+          track: {
+            index: number
+            clipId: string
+            audioUrl: string
+            wavUrl: string
+            coverUrl: string
+            title: string
+            duration: number
+            lyrics: string
+            tags: string
+            lyricsTimingMarkers?: unknown[]
+            bpm?: number
+          }
+          fetchImpl: typeof fetch
+          projectId: string
+          prefix: string
+        }) => {
+          const { bytes, contentType } = await downloadApimartResult({
+            url: track.audioUrl,
+            fetchImpl,
+            timeoutMs: 180_000,
+          })
+          const ext = /\.wav(\?|$)/i.test(track.audioUrl) || contentType.includes('wav')
+            ? 'wav'
+            : /\.mp3(\?|$)/i.test(track.audioUrl) || contentType.includes('mpeg')
+              ? 'mp3'
+              : 'm4a'
+          let outUrl = ''
+          let seconds = Number(track.duration) || 0
+          if (projectId) {
+            const saved = saveProjectMedia(root, projectId, bytes, { ext, prefix })
+            outUrl = saved.url
+            const local = mediaPathFromUrl(root, outUrl)
+            if (local && fs.existsSync(local) && !seconds) {
+              seconds = await probeDuration(local).catch(() => 0)
+            }
+          } else {
+            const outDir = mediaPath(root, 'generated')
+            fs.mkdirSync(outDir, { recursive: true })
+            const name = `${prefix}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${ext}`
+            const fullPath = path.join(outDir, name)
+            fs.writeFileSync(fullPath, bytes)
+            outUrl = `/generated/${name}`
+            if (!seconds) seconds = await probeDuration(fullPath).catch(() => 0)
+          }
+          return {
+            ...track,
+            localUrl: outUrl,
+            duration: Math.round((Number(seconds) || 0) * 100) / 100,
+          }
+        }
+
         if (url === '/api/music') {
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           if (req.method !== 'POST') {
@@ -11618,44 +11792,74 @@ export function createAppHandler({ root }: { root: string }) {
             res.end(JSON.stringify({ ok: false, message: '只支持 POST' }))
             return
           }
+          let refunded = false
+          let apimartMusicBill: ReturnType<typeof billingGuard.guardApimartMusic> | null = null
           try {
-            const body = await readJson(req)
-            const modelKey = String(body.modelKey || body.model || '').trim()
-            const { provider, entry } = pickModel('audio', modelKey)
-            if (provider?.kind !== 'apimart') {
-              res.statusCode = 400
-              res.end(JSON.stringify({ ok: false, message: '音乐生成仅支持 APIMart 渠道的 flowmusic 模型' }))
+            const body = (await readJson(req)) || {}
+            const resolved = resolveApimartMusicTarget(body, { defaultEngine: 'flowmusic' })
+            if (resolved.error || !resolved.provider) {
+              res.statusCode = resolved.error?.status || 400
+              res.end(JSON.stringify({ ok: false, message: resolved.error?.message || '未配置 APIMart 渠道' }))
               return
             }
-            const model = String(entry?.model || '').trim()
-            const isMusic =
-              Boolean((entry as { features?: { music?: boolean } })?.features?.music) || /^flowmusic$/i.test(model)
-            if (!isMusic) {
-              res.statusCode = 400
-              res.end(JSON.stringify({ ok: false, message: '所选模型不是音乐模型（请在音频卡选择 Flow Music）' }))
-              return
-            }
+            const { provider, engine, billingModel } = resolved
             const apiKey = providerKey(provider)
             if (!apiKey) {
               res.statusCode = 400
               res.end(JSON.stringify({ ok: false, message: 'APIMart 渠道没有 API Key' }))
               return
             }
-            const sound = String(body.sound_prompt || body.soundPrompt || body.text || '').trim()
+
+            const sound = String(body.sound_prompt || body.soundPrompt || body.prompt || body.text || '').trim()
+            const style = String(body.style || '').trim()
             const lyrics = String(body.lyrics || '').trim()
-            if (!sound && !lyrics) {
-              res.statusCode = 400
-              res.end(JSON.stringify({ ok: false, message: '请填写风格描述或歌词' }))
-              return
-            }
-            const title = String(body.title || '画布配乐').trim().slice(0, 80)
-            const length = Math.min(240, Math.max(1, Math.round(Number(body.length) || 30)))
-            const sampleProject = String(body.project || '').trim()
-            let apimartMusicBill = billingGuard.guardApimartMusic({
+            const instrumental = body.instrumental !== false && !lyrics
+            const requestedInstrumental =
+              body.instrumental !== undefined ? Boolean(body.instrumental) : engine === 'suno' ? !lyrics : !lyrics
+            const title = String(body.title || (requestedInstrumental ? '剧情配乐' : '主题曲')).trim().slice(0, 80)
+            const sampleProject = String(body.projectId || body.project || '').trim()
+            const rawBpm = body.bpm !== undefined && body.bpm !== null ? String(body.bpm).trim() : ''
+            const rawSeed = body.seed !== undefined && body.seed !== null ? String(body.seed).trim() : ''
+            const rawVersion = String(body.version || '').trim()
+
+            // 先构造并校验上游 payload，避免参数非法时误冻结积分
+            const payload =
+              engine === 'suno'
+                ? buildSunoMusicPayload({
+                    prompt: sound,
+                    style: style || sound,
+                    lyrics: requestedInstrumental ? '' : lyrics,
+                    title,
+                    instrumental: requestedInstrumental,
+                    version: rawVersion || 'v6.1',
+                    duration: body.duration ?? body.length,
+                    negativeTags: String(body.negative_tags || body.negativeTags || ''),
+                    vocalGender: String(body.vocal_gender || body.vocalGender || ''),
+                    audioFormat: String(body.audio_format || body.audioFormat || ''),
+                    variety: String(body.variety || ''),
+                    styleWeight: body.style_weight ?? body.styleWeight,
+                    weirdnessConstraint: body.weirdness_constraint ?? body.weirdnessConstraint,
+                    audioWeight: body.audio_weight ?? body.audioWeight,
+                    maxMode: body.max_mode === true || body.maxMode === true,
+                    custom: body.custom,
+                  })
+                : buildFlowMusicPayload({
+                    soundPrompt: sound || style,
+                    lyrics: requestedInstrumental && !lyrics ? '' : lyrics,
+                    title,
+                    length: body.length ?? body.duration,
+                    bpm: rawBpm,
+                    version: rawVersion || 'lyria-4',
+                    seed: rawSeed,
+                  })
+
+            const specKey = engine === 'suno' ? 'music' : 'default'
+            apimartMusicBill = billingGuard.guardApimartMusic({
               provider,
               providerKind: provider?.kind || '*',
               req,
-              model: model || 'flowmusic',
+              model: billingModel,
+              specKey,
               count: 1,
               projectId: sampleProject,
             })
@@ -11669,17 +11873,6 @@ export function createAppHandler({ root }: { root: string }) {
               const base = resolveApimartBaseUrl(provider.baseUrl)
               const fetchImpl = getApimartFetch() as typeof fetch
               const t0 = Date.now()
-              const payload: Record<string, unknown> = {
-                model: 'flowmusic',
-                title,
-                length,
-                ...(sound ? { sound_prompt: sound.slice(0, 4000) } : {}),
-                ...(lyrics ? { lyrics: lyrics.slice(0, 8000) } : {}),
-              }
-              const bpm = String(body.bpm || '').trim()
-              if (bpm) payload.bpm = bpm
-              const version = String(body.version || '').trim()
-              if (version) payload.version = version
               const { taskId } = await submitApimartMusic({ baseUrl: base, apiKey, payload, fetchImpl })
               const done = await pollApimartMusicTask({
                 baseUrl: base,
@@ -11689,40 +11882,107 @@ export function createAppHandler({ root }: { root: string }) {
                 timeoutMs: 8 * 60 * 1000,
                 intervalMs: 5000,
               })
-              const remote = musicUrlFromTask(done)
-              if (!remote) throw new Error('音乐任务完成但没有 audio_url')
-              const { bytes, contentType } = await downloadApimartResult({
-                url: remote,
-                fetchImpl,
-                timeoutMs: 180_000,
-              })
-              const ext = /\.wav(\?|$)/i.test(remote) || contentType.includes('wav') ? 'wav' : 'm4a'
-              let outUrl = ''
-              let seconds = Number(done?.result?.music?.[0]?.duration) || 0
-              if (sampleProject) {
-                const saved = saveProjectMedia(root, sampleProject, bytes, { ext, prefix: 'music' })
-                outUrl = saved.url
-                const local = mediaPathFromUrl(root, outUrl)
-                if (local && fs.existsSync(local)) seconds = seconds || (await probeDuration(local))
-              } else {
-                const outDir = mediaPath(root, 'generated')
-                fs.mkdirSync(outDir, { recursive: true })
-                const name = `music-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${ext}`
-                fs.writeFileSync(path.join(outDir, name), bytes)
-                outUrl = `/generated/${name}`
-                seconds = seconds || (await probeDuration(path.join(outDir, name)))
+              const rawTracks = musicTracksFromTask(done)
+              if (!rawTracks.length) throw new Error('音乐任务完成但没有 audio_url')
+
+              const savedTracks = []
+              for (const tr of rawTracks) {
+                const sTrack = await saveRemoteMusicTrack({
+                  track: tr,
+                  fetchImpl,
+                  projectId: sampleProject,
+                  prefix: engine === 'suno' ? 'suno-music' : 'flow-music',
+                })
+                savedTracks.push(sTrack)
               }
+
+              const category: 'bgm' | 'song' =
+                body.category === 'song' || (!requestedInstrumental && Boolean(lyrics || !instrumental))
+                  ? 'song'
+                  : 'bgm'
+
+              const createdAssets: NonNullable<ReturnType<typeof createProjectAudioAsset>>[] = []
+              const rootDir = resolveRoot(root)
+              const parsedBpm = Number(rawBpm) || savedTracks[0]?.bpm || 0
+              for (let idx = 0; idx < savedTracks.length; idx += 1) {
+                const tr = savedTracks[idx]
+                const trackTitle =
+                  savedTracks.length > 1
+                    ? `${tr.title || title} (${idx + 1})`
+                    : tr.title || title
+                if (sampleProject) {
+                  try {
+                    const savedAsset = createProjectAudioAsset(rootDir, sampleProject, {
+                      category,
+                      title: trackTitle,
+                      audioUrl: tr.localUrl,
+                      wavUrl: tr.wavUrl,
+                      coverUrl: tr.coverUrl,
+                      duration: tr.duration,
+                      bpm: tr.bpm || parsedBpm,
+                      provider: 'apimart',
+                      model: engine === 'suno' ? 'suno' : 'flowmusic',
+                      version: String(payload.version || rawVersion || ''),
+                      clipId: tr.clipId,
+                      taskId,
+                      audioIndex: tr.index,
+                      instrumental: requestedInstrumental,
+                      prompt: sound || style,
+                      lyrics: tr.lyrics || (requestedInstrumental ? '' : lyrics),
+                      seed: rawSeed,
+                      meta: {
+                        tags: tr.tags || style,
+                        lyricsTimingMarkers: tr.lyricsTimingMarkers,
+                        creditsCost: done?.credits_cost,
+                        elapsed: Date.now() - t0,
+                      },
+                    })
+                    if (savedAsset) createdAssets.push(savedAsset)
+                  } catch {
+                    /* 项目名无效时不阻断生成返回 */
+                  }
+                }
+              }
+
               if (apimartMusicBill && !apimartMusicBill.skipBilling) {
                 billingGuard.finalizeApimartMusic(apimartMusicBill, { count: 1, taskData: done })
-                apimartMusicBill = null as any
+                apimartMusicBill = null
               }
+
+              const primary = savedTracks[0]
               res.end(
                 JSON.stringify({
                   ok: true,
-                  url: outUrl,
-                  engine: `apimart:flowmusic`,
-                  seconds,
+                  jobId: taskId,
                   taskId,
+                  clipId: primary.clipId,
+                  audioUrl: primary.localUrl,
+                  url: primary.localUrl,
+                  wavUrl: primary.wavUrl,
+                  coverUrl: primary.coverUrl,
+                  duration: primary.duration,
+                  seconds: primary.duration,
+                  bpm: primary.bpm || parsedBpm || undefined,
+                  provider: 'apimart',
+                  engine: `apimart:${engine}`,
+                  model: engine === 'suno' ? 'suno' : 'flowmusic',
+                  version: String(payload.version || rawVersion || ''),
+                  category,
+                  instrumental: requestedInstrumental,
+                  asset: createdAssets[0] || null,
+                  assets: createdAssets,
+                  tracks: savedTracks.map((tr, i) => ({
+                    index: tr.index,
+                    clipId: tr.clipId,
+                    audioUrl: tr.localUrl,
+                    wavUrl: tr.wavUrl,
+                    coverUrl: tr.coverUrl,
+                    title: tr.title || title,
+                    duration: tr.duration,
+                    bpm: tr.bpm || parsedBpm || undefined,
+                    lyrics: tr.lyrics,
+                    assetId: createdAssets[i]?.id || '',
+                  })),
                   elapsed: Date.now() - t0,
                 }),
               )
@@ -11730,19 +11990,501 @@ export function createAppHandler({ root }: { root: string }) {
               if (apimartMusicBill && !apimartMusicBill.skipBilling) {
                 try {
                   releaseApimartHold(apimartMusicBill, 'music_failed')
+                  refunded = true
                 } catch {
                   /* 释放失败不掩盖原错误 */
                 }
-                apimartMusicBill = null as any
+                apimartMusicBill = null
               }
               throw musicErr
             }
           } catch (e) {
             const msg = e instanceof ApimartError ? e.message : (e as Error).message
             res.statusCode = e instanceof ApimartError && e.kind === 'bad-request' ? 400 : 500
-            res.end(JSON.stringify({ ok: false, message: msg || '音乐生成失败' }))
+            res.end(JSON.stringify({ ok: false, message: msg || '音乐生成失败', refunded }))
           }
           return
+        }
+
+        // ---- Suno 音效生成（环境底噪 Ambience / 动作音效 SFX）：POST /api/sfx ----
+        if (url === '/api/sfx') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          if (req.method !== 'POST') {
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '只支持 POST' }))
+            return
+          }
+          let refunded = false
+          let sfxBill: ReturnType<typeof billingGuard.guardApimartMusic> | null = null
+          try {
+            const body = (await readJson(req)) || {}
+            const resolved = resolveApimartMusicTarget(body, { defaultEngine: 'suno', requireSuno: true })
+            if (resolved.error || !resolved.provider) {
+              res.statusCode = resolved.error?.status || 400
+              res.end(JSON.stringify({ ok: false, message: resolved.error?.message || '未配置 APIMart 渠道' }))
+              return
+            }
+            const { provider } = resolved
+            const apiKey = providerKey(provider)
+            if (!apiKey) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: 'APIMart 渠道没有 API Key' }))
+              return
+            }
+
+            const category: 'ambience' | 'sfx' =
+              String(body.category || '').trim().toLowerCase() === 'ambience' ? 'ambience' : 'sfx'
+            const prompt = String(body.prompt || '').trim()
+            const loopHint = Boolean(body.loopHint ?? body.loop_hint ?? (category === 'ambience' && body.type === 'loop'))
+            const rawVersion = String(body.version || 'v6.1').trim()
+            const title =
+              String(body.title || '').trim().slice(0, 80) ||
+              prompt.slice(0, 28) ||
+              (category === 'ambience' ? '环境底噪' : '动作音效')
+            const projectId = String(body.projectId || body.project || '').trim()
+
+            const payload = buildSunoSoundsPayload({
+              prompt,
+              category,
+              loopHint,
+              version: rawVersion,
+              bpm: body.bpm,
+              key: String(body.key || ''),
+              audioFormat: String(body.audio_format || body.audioFormat || ''),
+            })
+
+            sfxBill = billingGuard.guardApimartMusic({
+              provider,
+              providerKind: provider?.kind || '*',
+              req,
+              model: 'suno',
+              specKey: 'sounds',
+              count: 1,
+              projectId,
+            })
+            if (sfxBill?.error) {
+              res.statusCode = sfxBill.error.status || 402
+              res.end(JSON.stringify({ ok: false, ...sfxBill.error }))
+              return
+            }
+
+            try {
+              const base = resolveApimartBaseUrl(provider.baseUrl)
+              const fetchImpl = getApimartFetch() as typeof fetch
+              const t0 = Date.now()
+              const { taskId } = await submitApimartSunoSounds({ baseUrl: base, apiKey, payload, fetchImpl })
+              const done = await pollApimartMusicTask({
+                baseUrl: base,
+                apiKey,
+                taskId,
+                fetchImpl,
+                timeoutMs: 6 * 60 * 1000,
+                intervalMs: 4000,
+              })
+              const rawTracks = musicTracksFromTask(done)
+              if (!rawTracks.length) throw new Error('音效任务完成但没有 audio_url')
+
+              const savedTracks = []
+              for (const tr of rawTracks) {
+                const sTrack = await saveRemoteMusicTrack({
+                  track: tr,
+                  fetchImpl,
+                  projectId,
+                  prefix: category === 'ambience' ? 'sfx-ambience' : 'sfx-action',
+                })
+                savedTracks.push(sTrack)
+              }
+
+              const createdAssets: NonNullable<ReturnType<typeof createProjectAudioAsset>>[] = []
+              const rootDir = resolveRoot(root)
+              const requestedDuration = Number(body.duration) || 0
+              for (let idx = 0; idx < savedTracks.length; idx += 1) {
+                const tr = savedTracks[idx]
+                const trackTitle = savedTracks.length > 1 ? `${title} (${idx + 1})` : title
+                if (projectId) {
+                  try {
+                    const savedAsset = createProjectAudioAsset(rootDir, projectId, {
+                      category,
+                      title: trackTitle,
+                      audioUrl: tr.localUrl,
+                      wavUrl: tr.wavUrl,
+                      coverUrl: tr.coverUrl,
+                      duration: tr.duration || requestedDuration,
+                      bpm: tr.bpm || (Number(body.bpm) || 0),
+                      provider: 'apimart',
+                      model: 'suno',
+                      version: String(payload.version || rawVersion),
+                      clipId: tr.clipId,
+                      taskId,
+                      audioIndex: tr.index,
+                      instrumental: true,
+                      prompt,
+                      loopHint,
+                      meta: {
+                        soundType: payload.type,
+                        requestedDuration: requestedDuration || undefined,
+                        creditsCost: done?.credits_cost,
+                        elapsed: Date.now() - t0,
+                      },
+                    })
+                    if (savedAsset) createdAssets.push(savedAsset)
+                  } catch {
+                    /* ignore invalid projectId */
+                  }
+                }
+              }
+
+              if (sfxBill && !sfxBill.skipBilling) {
+                billingGuard.finalizeApimartMusic(sfxBill, { count: 1, taskData: done })
+                sfxBill = null
+              }
+
+              const primary = savedTracks[0]
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  jobId: taskId,
+                  taskId,
+                  clipId: primary.clipId,
+                  audioUrl: primary.localUrl,
+                  url: primary.localUrl,
+                  duration: primary.duration || requestedDuration,
+                  category,
+                  loopHint,
+                  provider: 'apimart',
+                  model: 'suno',
+                  version: String(payload.version || rawVersion),
+                  asset: createdAssets[0] || null,
+                  assets: createdAssets,
+                  tracks: savedTracks.map((tr, i) => ({
+                    index: tr.index,
+                    clipId: tr.clipId,
+                    audioUrl: tr.localUrl,
+                    title: tr.title || title,
+                    duration: tr.duration || requestedDuration,
+                    assetId: createdAssets[i]?.id || '',
+                  })),
+                  elapsed: Date.now() - t0,
+                }),
+              )
+            } catch (sfxErr) {
+              if (sfxBill && !sfxBill.skipBilling) {
+                try {
+                  releaseApimartHold(sfxBill, 'sfx_failed')
+                  refunded = true
+                } catch {
+                  /* ignore */
+                }
+                sfxBill = null
+              }
+              throw sfxErr
+            }
+          } catch (e) {
+            const msg = e instanceof ApimartError ? e.message : (e as Error).message
+            res.statusCode = e instanceof ApimartError && e.kind === 'bad-request' ? 400 : 500
+            res.end(JSON.stringify({ ok: false, message: msg || '音效生成失败', refunded }))
+          }
+          return
+        }
+
+        // ---- Suno AI 歌词生成：POST /api/music/lyrics ----
+        if (url === '/api/music/lyrics') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          if (req.method !== 'POST') {
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '只支持 POST' }))
+            return
+          }
+          let refunded = false
+          let lyricsBill: ReturnType<typeof billingGuard.guardApimartMusic> | null = null
+          try {
+            const body = (await readJson(req)) || {}
+            const resolved = resolveApimartMusicTarget(body, { defaultEngine: 'suno', requireSuno: true })
+            if (resolved.error || !resolved.provider) {
+              res.statusCode = resolved.error?.status || 400
+              res.end(JSON.stringify({ ok: false, message: resolved.error?.message || '未配置 APIMart 渠道' }))
+              return
+            }
+            const { provider } = resolved
+            const apiKey = providerKey(provider)
+            if (!apiKey) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: 'APIMart 渠道没有 API Key' }))
+              return
+            }
+
+            const projectId = String(body.projectId || body.project || '').trim()
+            let promptText = String(body.prompt || '').trim()
+            const contextParts: string[] = []
+
+            // 若关联了当前项目且前端勾选或未写长描述，补充项目故事梗概与画风上下文
+            if (projectId && (body.useProjectContext !== false || !promptText)) {
+              try {
+                const proj = readProject(resolveRoot(root), projectId)
+                if (proj) {
+                  const pieces = [
+                    proj.name ? `项目《${proj.name}》` : '',
+                    proj.logline ? `剧情简介：${String(proj.logline).slice(0, 300)}` : '',
+                    proj.style ? `风格：${String(proj.style).slice(0, 120)}` : '',
+                  ].filter(Boolean)
+                  if (pieces.length) contextParts.push(pieces.join('；'))
+                }
+              } catch {
+                /* 项目读取失败不阻塞歌词生成 */
+              }
+            }
+
+            // 可选关联知识库剧本片段
+            const kbId = String(body.kbId || '').trim()
+            const kbSlug = String(body.kbSlug || '').trim()
+            const docId = String(body.docId || body.docName || '').trim()
+            if ((kbId || kbSlug) && docId) {
+              try {
+                const slug = kbId ? resolveKnowledgeScope({ kbId }, root).slug : kbSlug
+                if (slug && kbClient) {
+                  const listed = await kbClient.listDocs(slug)
+                  const want = docId.includes('/') ? docId.slice(docId.lastIndexOf('/') + 1) : docId
+                  const hit = (listed.documents || []).find(
+                    (d: any) =>
+                      d.location === docId ||
+                      d.location === want ||
+                      (d.location || '').split('/').pop() === want ||
+                      d.title === docId ||
+                      d.title === want,
+                  )
+                  if (hit) {
+                    const doc = await kbClient.readDoc(hit.location || docId)
+                    const excerpt = String(doc?.text || '').trim().slice(0, 800)
+                    if (excerpt) contextParts.push(`参考剧本《${doc?.title || hit.title || want}》：${excerpt}`)
+                  }
+                }
+              } catch {
+                /* 知识库不可用时静默降级 */
+              }
+            }
+
+            if (!promptText && contextParts.length > 0) {
+              promptText = `为以下漫剧创作一首主题曲歌词，包含 [Verse] [Chorus] [Bridge] 结构。${contextParts.join('\n')}`
+            } else if (promptText && contextParts.length > 0 && body.includeContext !== false) {
+              promptText = `${promptText}\n\n背景参考：${contextParts.join('；')}`
+            }
+
+            const payload = buildSunoLyricsPayload({
+              prompt: promptText,
+              lyricsModel: String(body.lyricsModel || body.lyrics_model || ''),
+            })
+
+            lyricsBill = billingGuard.guardApimartMusic({
+              provider,
+              providerKind: provider?.kind || '*',
+              req,
+              model: 'suno',
+              specKey: 'lyrics',
+              count: 1,
+              projectId,
+            })
+            if (lyricsBill?.error) {
+              res.statusCode = lyricsBill.error.status || 402
+              res.end(JSON.stringify({ ok: false, ...lyricsBill.error }))
+              return
+            }
+
+            try {
+              const base = resolveApimartBaseUrl(provider.baseUrl)
+              const fetchImpl = getApimartFetch() as typeof fetch
+              const t0 = Date.now()
+              const { taskId } = await submitApimartSunoLyrics({ baseUrl: base, apiKey, payload, fetchImpl })
+              const done = await pollApimartMusicTask({
+                baseUrl: base,
+                apiKey,
+                taskId,
+                fetchImpl,
+                timeoutMs: 3 * 60 * 1000,
+                intervalMs: 3000,
+              })
+              const parsed = lyricsFromTask(done)
+              if (!parsed.lyrics) throw new Error('歌词生成任务完成但未返回有效歌词内容')
+
+              if (lyricsBill && !lyricsBill.skipBilling) {
+                billingGuard.finalizeApimartMusic(lyricsBill, { count: 1, taskData: done })
+                lyricsBill = null
+              }
+
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  jobId: taskId,
+                  taskId,
+                  title: parsed.title || '主题曲',
+                  lyrics: parsed.lyrics,
+                  tags: parsed.tags || '',
+                  provider: 'apimart',
+                  model: 'suno',
+                  elapsed: Date.now() - t0,
+                }),
+              )
+            } catch (lyrErr) {
+              if (lyricsBill && !lyricsBill.skipBilling) {
+                try {
+                  releaseApimartHold(lyricsBill, 'lyrics_failed')
+                  refunded = true
+                } catch {
+                  /* ignore */
+                }
+                lyricsBill = null
+              }
+              throw lyrErr
+            }
+          } catch (e) {
+            const msg = e instanceof ApimartError ? e.message : (e as Error).message
+            res.statusCode = e instanceof ApimartError && e.kind === 'bad-request' ? 400 : 500
+            res.end(JSON.stringify({ ok: false, message: msg || 'AI 歌词生成失败', refunded }))
+          }
+          return
+        }
+
+        // ---- 项目音轨库 CRUD 与画布/分集联动：/api/projects/:id/audio-assets ----
+        const audioAssetsMatch = url.match(/^\/api\/projects\/([^/]+)\/audio-assets(?:\/([^/]+?)(?:\/(bind))?)?$/)
+        if (audioAssetsMatch) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const rootDir = resolveRoot(root)
+            const projectId = safeProjectName(decodeURIComponent(audioAssetsMatch[1]))
+            const assetId = audioAssetsMatch[2] ? decodeURIComponent(audioAssetsMatch[2]) : ''
+            const subAction = audioAssetsMatch[3] || ''
+            const q = new URL(req.url || '', 'http://x').searchParams
+
+            if (!assetId) {
+              if (req.method === 'GET') {
+                const category = String(q.get('category') || '').trim().toLowerCase()
+                const all = listProjectAudioAssets(rootDir, projectId)
+                const filtered = category && category !== 'all' ? all.filter((a) => a.category === category) : all
+                const counts = {
+                  all: all.length,
+                  bgm: all.filter((a) => a.category === 'bgm').length,
+                  song: all.filter((a) => a.category === 'song').length,
+                  ambience: all.filter((a) => a.category === 'ambience').length,
+                  sfx: all.filter((a) => a.category === 'sfx').length,
+                }
+                res.end(
+                  JSON.stringify({
+                    ok: true,
+                    projectId,
+                    assets: filtered,
+                    counts,
+                    episodeBgmMap: buildEpisodeBgmMap(all),
+                  }),
+                )
+                return
+              }
+              if (req.method === 'POST') {
+                const body = (await readJson(req)) || {}
+                const created = createProjectAudioAsset(rootDir, projectId, body)
+                const all = listProjectAudioAssets(rootDir, projectId)
+                res.statusCode = 201
+                res.end(
+                  JSON.stringify({
+                    ok: true,
+                    asset: created,
+                    assets: all,
+                    episodeBgmMap: buildEpisodeBgmMap(all),
+                  }),
+                )
+                return
+              }
+              if (req.method === 'DELETE') {
+                const qId = String(q.get('id') || '').trim()
+                if (!qId) {
+                  res.statusCode = 400
+                  res.end(JSON.stringify({ ok: false, message: '缺少要删除的音轨 id' }))
+                  return
+                }
+                const deleted = deleteProjectAudioAsset(rootDir, projectId, qId)
+                if (!deleted) {
+                  res.statusCode = 404
+                  res.end(JSON.stringify({ ok: false, message: '音轨不存在' }))
+                  return
+                }
+                const all = listProjectAudioAssets(rootDir, projectId)
+                res.end(JSON.stringify({ ok: true, deleted: true, id: qId, assets: all, episodeBgmMap: buildEpisodeBgmMap(all) }))
+                return
+              }
+              res.statusCode = 405
+              res.end(JSON.stringify({ ok: false, message: '只支持 GET / POST / DELETE' }))
+              return
+            }
+
+            if (subAction === 'bind' && req.method === 'POST') {
+              const body = (await readJson(req)) || {}
+              const action = String(body.action || '').trim().toLowerCase()
+              if (action === 'set-episode-bgm' || action === 'clear-episode-bgm') {
+                const episodeNo = Math.max(1, Math.round(Number(body.episodeNo ?? body.episode ?? 1) || 1))
+                const volume = body.volume !== undefined ? Number(body.volume) : 0.3
+                const updated = setEpisodeBgmAudioAsset(rootDir, projectId, assetId, {
+                  episodeNo,
+                  volume,
+                  clear: action === 'clear-episode-bgm' || body.clear === true,
+                })
+                if (!updated) {
+                  res.statusCode = 404
+                  res.end(JSON.stringify({ ok: false, message: '音轨不存在' }))
+                  return
+                }
+                res.end(JSON.stringify({ ok: true, ...updated }))
+                return
+              }
+              if (action === 'attach-shot' || action === 'detach-shot') {
+                const shotId = String(body.shotId || '').trim()
+                const shotNo = String(body.shotNo || '').trim()
+                const volume = body.volume !== undefined ? Number(body.volume) : undefined
+                const updated = bindAudioAssetToShot(rootDir, projectId, assetId, {
+                  shotId,
+                  shotNo,
+                  volume,
+                  detach: action === 'detach-shot',
+                })
+                if (!updated) {
+                  res.statusCode = 404
+                  res.end(JSON.stringify({ ok: false, message: '音轨不存在' }))
+                  return
+                }
+                res.end(JSON.stringify({ ok: true, ...updated }))
+                return
+              }
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: '不支持的联动操作（支持 set-episode-bgm / attach-shot / detach-shot）' }))
+              return
+            }
+
+            if (req.method === 'GET') {
+              const asset = getProjectAudioAsset(rootDir, projectId, assetId)
+              if (!asset) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: '音轨不存在' }))
+                return
+              }
+              res.end(JSON.stringify({ ok: true, asset }))
+              return
+            }
+            if (req.method === 'DELETE') {
+              const deleted = deleteProjectAudioAsset(rootDir, projectId, assetId)
+              if (!deleted) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: '音轨不存在' }))
+                return
+              }
+              const all = listProjectAudioAssets(rootDir, projectId)
+              res.end(JSON.stringify({ ok: true, deleted: true, id: assetId, assets: all, episodeBgmMap: buildEpisodeBgmMap(all) }))
+              return
+            }
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '只支持 GET / DELETE / POST bind' }))
+            return
+          } catch (e: any) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e), kind: 'bad-request' }))
+            return
+          }
         }
 
         // ---- 口型：外部 provider + 本地抽帧验收 ----

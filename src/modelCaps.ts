@@ -1,7 +1,12 @@
 import type { Cap, ModelEntry } from './api'
 
 function isMusicGenModel(m: ModelEntry): boolean {
-  return Boolean(m.features?.music) || /^flowmusic$/i.test(String(m.model || ''))
+  return (
+    Boolean(m.features?.music) ||
+    /^(?:flow[-_ ]?music|suno|ai[-_ ]?music)(?:[-_. ]v?6(?:\.1|-1)?(?:[-_. ](?:wild|mini))?)?$/i.test(
+      String(m.model || '').trim(),
+    )
+  )
 }
 
 export const CAP_ORDER: Cap[] = [

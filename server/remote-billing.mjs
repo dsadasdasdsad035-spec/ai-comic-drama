@@ -39,6 +39,7 @@ export const REMOTE_MODEL_ROUTES = [
   '/api/voice-timeline',
   '/api/voice-library/generate',
   '/api/music',
+  '/api/sfx',
   '/api/vision',
   '/api/video-vision',
   '/api/video/analyze',

@@ -3993,6 +3993,11 @@ function Shell() {
         promptSource?: 'dialogue' | 'video_prompt'
         musicLength?: number
         musicLyrics?: string
+        musicEngine?: 'flowmusic' | 'suno'
+        musicVersion?: string
+        musicBpm?: string
+        musicSeed?: string
+        musicInstrumental?: boolean
       }
       if (String(d.kind) !== 'music') return
       const field = d.promptSource === 'video_prompt' ? 'video_prompt' : 'dialogue'
@@ -4002,7 +4007,8 @@ function Shell() {
         field,
         shots,
       })
-      const lyrics = String(d.musicLyrics || '').trim()
+      const instrumental = d.musicInstrumental !== false
+      const lyrics = instrumental ? '' : String(d.musicLyrics || '').trim()
       if (!merged && !lyrics) {
         patch(id, { genState: 'error', genError: '请先填写风格/歌词，或连线分镜以引用文案' } as never)
         return
@@ -4014,25 +4020,47 @@ function Shell() {
       const models = appSettings?.models ?? []
       const musicKey = resolveMusicModelKey(modelPick.music, appSettings)
       const ready = musicModelReady(musicKey, models)
-      if (!ready.ok) {
+      const engine: 'suno' | 'flowmusic' =
+        d.musicEngine || (ready.ok && /suno|ai-music/i.test(ready.entry.model) ? 'suno' : 'flowmusic')
+      const hasApimartProvider = Boolean(
+        appSettings?.providers?.some((p) => p.kind === 'apimart'),
+      )
+      if (!ready.ok && !hasApimartProvider) {
         patch(id, { genState: 'error', genError: ready.reason } as never)
         return
       }
       patch(id, { genState: 'running', genError: undefined } as never)
       const tid = startTask('voice', `${d.title || '音乐卡'} 作曲`, {})
       try {
-        const length = Math.min(240, Math.max(1, Math.round(Number(d.musicLength) || 30)))
+        const maxSecs = engine === 'suno' ? 360 : 300
+        const length = Math.min(maxSecs, Math.max(1, Math.round(Number(d.musicLength) || 60)))
         const out = await generateMusic({
           soundPrompt: merged,
+          style: merged,
           lyrics: lyrics || undefined,
           title: d.title || '画布配乐',
           length,
-          modelKey: ready.entry.key,
+          duration: engine === 'suno' ? Math.max(10, length) : undefined,
+          bpm: d.musicBpm || undefined,
+          version: d.musicVersion || (engine === 'suno' ? 'v6.1' : 'lyria-4'),
+          seed: engine === 'flowmusic' ? d.musicSeed || undefined : undefined,
+          instrumental,
+          engine,
+          modelKey: ready.ok ? ready.entry.key : undefined,
           project: projectName,
+          projectId: projectName,
         })
-        patch(id, { url: out.url, genState: 'idle', genError: undefined } as never)
+        patch(
+          id,
+          {
+            url: out.audioUrl || out.url,
+            musicClipId: out.clipId || '',
+            genState: 'idle',
+            genError: undefined,
+          } as never,
+        )
         endTask(tid)
-        setToast('音乐已生成并写入素材卡')
+        setToast('音乐已生成并沉淀至项目音轨库')
         window.setTimeout(() => setToast(''), 2200)
       } catch (e) {
         patch(id, { genState: 'error', genError: (e as Error).message } as never)

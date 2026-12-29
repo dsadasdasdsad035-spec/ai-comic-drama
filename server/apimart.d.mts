@@ -132,6 +132,52 @@ export declare function submitVideo(opts: {
   fetchImpl?: typeof fetch
 }): Promise<{ taskId: string }>
 
+export declare function musicEngineFor(model: string): 'flowmusic' | 'suno' | 'unknown'
+
+export declare function buildFlowMusicPayload(opts?: {
+  soundPrompt?: string
+  lyrics?: string
+  title?: string
+  length?: number
+  bpm?: string | number
+  version?: string
+  seed?: number | string
+}): Record<string, unknown>
+
+export declare function buildSunoMusicPayload(opts?: {
+  prompt?: string
+  style?: string
+  lyrics?: string
+  title?: string
+  instrumental?: boolean
+  version?: string
+  duration?: number
+  negativeTags?: string
+  vocalGender?: string
+  audioFormat?: string
+  variety?: string
+  styleWeight?: number
+  weirdnessConstraint?: number
+  audioWeight?: number
+  maxMode?: boolean
+  custom?: boolean
+}): Record<string, unknown>
+
+export declare function buildSunoSoundsPayload(opts?: {
+  prompt?: string
+  category?: 'ambience' | 'sfx' | string
+  loopHint?: boolean
+  version?: string
+  bpm?: number | string
+  key?: string
+  audioFormat?: string
+}): Record<string, unknown>
+
+export declare function buildSunoLyricsPayload(opts?: {
+  prompt?: string
+  lyricsModel?: string
+}): Record<string, unknown>
+
 export declare function submitMusic(opts: {
   baseUrl: string
   apiKey: string
@@ -141,7 +187,41 @@ export declare function submitMusic(opts: {
   fetchImpl?: typeof fetch
 }): Promise<{ taskId: string }>
 
+export declare function submitSunoSounds(opts: {
+  baseUrl: string
+  apiKey: string
+  payload: Record<string, unknown>
+  signal?: AbortSignal
+  timeoutMs?: number
+  fetchImpl?: typeof fetch
+}): Promise<{ taskId: string }>
+
+export declare function submitSunoLyrics(opts: {
+  baseUrl: string
+  apiKey: string
+  payload: Record<string, unknown>
+  signal?: AbortSignal
+  timeoutMs?: number
+  fetchImpl?: typeof fetch
+}): Promise<{ taskId: string }>
+
+export interface ApimartMusicTrack {
+  index: number
+  clipId: string
+  audioUrl: string
+  wavUrl: string
+  coverUrl: string
+  title: string
+  duration: number
+  lyrics: string
+  tags: string
+  lyricsTimingMarkers?: unknown[]
+  bpm?: number
+}
+
+export declare function musicTracksFromTask(data: any): ApimartMusicTrack[]
 export declare function musicUrlFromTask(data: any): string
+export declare function lyricsFromTask(data: any): { title: string; lyrics: string; tags: string }
 
 export declare function pollMusicTask(opts: {
   baseUrl: string

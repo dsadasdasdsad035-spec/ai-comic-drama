@@ -25,7 +25,12 @@ const PROVIDER_KIND_FALLBACK_LABELS: Record<string, string> = {
 }
 
 function isMusicGenModel(m: ModelEntry): boolean {
-  return Boolean(m.features?.music) || /^flowmusic$/i.test(String(m.model || ''))
+  return (
+    Boolean(m.features?.music) ||
+    /^(?:flow[-_ ]?music|suno|ai[-_ ]?music)(?:[-_. ]v?6(?:\.1|-1)?(?:[-_. ](?:wild|mini))?)?$/i.test(
+      String(m.model || '').trim(),
+    )
+  )
 }
 
 function normalizeSelectCap(cap: ModelSelectCap): Cap {

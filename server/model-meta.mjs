@@ -238,6 +238,20 @@ function resolveCapPricingEntry(cap, { modelKeys, musicOnly, providerKind, billi
   }
 
   let rule = matchRule4Level(rules, target.billingCap, modelKeys, target.metrics, target.specKey, pk)
+  // 对音乐主能力：若存在精确 action 'music' 规则（如 suno 的 music=$0.05 区别于 default=$0.068），优先作为主单价展示
+  if (musicOnly && target.billingCap === 'audio' && target.metrics.includes('request')) {
+    const exactMusic = rules.find(
+      (r) =>
+        r &&
+        r.enabled !== false &&
+        r.capability === 'audio' &&
+        (r.provider_kind === pk || r.provider_kind === '*') &&
+        modelKeys.includes(r.model_key) &&
+        r.metric === 'request' &&
+        r.spec_key === 'music',
+    )
+    if (exactMusic) rule = exactMusic
+  }
   if (!rule && target.fallbackSpecKey) {
     rule = matchRule4Level(rules, target.billingCap, modelKeys, target.metrics, target.fallbackSpecKey, pk)
   }
@@ -380,6 +394,36 @@ function resolveCapPricingEntry(cap, { modelKeys, musicOnly, providerKind, billi
       }
     }
     if (Object.keys(bySpec).length === 0) bySpec = undefined
+  } else if (musicOnly && target.billingCap === 'audio' && target.metrics.includes('request')) {
+    bySpec = {}
+    for (const sp of ['default', 'music', 'sounds', 'lyrics', 'extend', 'cover', 'stems']) {
+      const exactAct =
+        rules.find(
+          (r) =>
+            r &&
+            r.enabled !== false &&
+            r.capability === 'audio' &&
+            r.provider_kind === pk &&
+            modelKeys.includes(r.model_key) &&
+            r.metric === 'request' &&
+            r.spec_key === sp,
+        ) ||
+        rules.find(
+          (r) =>
+            r &&
+            r.enabled !== false &&
+            r.capability === 'audio' &&
+            r.provider_kind === '*' &&
+            modelKeys.includes(r.model_key) &&
+            r.metric === 'request' &&
+            r.spec_key === sp,
+        )
+      if (exactAct) {
+        const spCharge = calculateRuleCharge(exactAct, 1)
+        bySpec[sp] = Math.round(spCharge.total_charged * 1_000_000) / 1_000_000
+      }
+    }
+    if (Object.keys(bySpec).length === 0) bySpec = undefined
   }
 
   return {
@@ -469,10 +513,15 @@ export function resolveModelPricing(model, provider, opts = {}) {
   }
 }
 
-/** 是否为纯音乐生成模型（如 Flow Music），避免误标为 voice 配音能力 */
+/** 是否为纯音乐生成模型（如 Flow Music / Suno AI Music），避免误标为 voice 配音能力 */
 export function isMusicOnlyModel(model) {
   if (!model || typeof model !== 'object') return false
-  return Boolean(model.features?.music) || /^flowmusic$/i.test(String(model.model || '').trim())
+  return (
+    Boolean(model.features?.music) ||
+    /^(?:flow[-_ ]?music|suno|ai[-_ ]?music)(?:[-_. ]v?6(?:\.1|-1)?(?:[-_. ](?:wild|mini))?)?$/i.test(
+      String(model.model || '').trim(),
+    )
+  )
 }
 
 /** 推断渠道协议 kind（优先取 provider.kind，缺失时按 providerId 推断） */

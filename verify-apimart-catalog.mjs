@@ -53,7 +53,10 @@ const whisper = mapCatalogEntry({ id: 'whisper-1', category: 'audio' })
 check('Whisper 标记未接入', whisper.runtime === 'catalog-only', whisper.reason)
 
 const suno = mapCatalogEntry({ id: 'suno-v6', category: 'audio' })
-check('Suno 标记未接入', suno.runtime === 'catalog-only', suno.reason)
+check('Suno V6 可运行（含音乐/音效/歌词能力）', suno.runtime === 'ready' && suno.features?.music && suno.features?.sfx, JSON.stringify(suno))
+
+const sunoLegacy = mapCatalogEntry({ id: 'suno-v3', category: 'audio' })
+check('未知旧版 Suno 标记 catalog-only', sunoLegacy.runtime === 'catalog-only', sunoLegacy.reason)
 
 const flow = mapCatalogEntry({ id: 'flowmusic', category: 'audio' })
 check('flowmusic 可运行', flow.runtime === 'ready' && flow.features?.music, JSON.stringify(flow))

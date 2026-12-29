@@ -24,10 +24,15 @@ export function resolveMusicModelKey(pickKey: string | undefined, settings: AppS
   return resolveCapModelKey(pickKey, settings, 'music')
 }
 
-/** 音频卡：Flow Music 等文生音乐模型（非 TTS） */
+/** 音频卡：Flow Music / Suno AI Music 等文生音乐模型（非 TTS） */
 export function isMusicAudioModel(entry: ModelEntry | undefined | null): boolean {
   if (!entry) return false
-  return Boolean(entry.features?.music) || /^flowmusic$/i.test(String(entry.model || ''))
+  return (
+    Boolean(entry.features?.music) ||
+    /^(?:flow[-_ ]?music|suno|ai[-_ ]?music)(?:[-_. ]v?6(?:\.1|-1)?(?:[-_. ](?:wild|mini))?)?$/i.test(
+      String(entry.model || '').trim(),
+    )
+  )
 }
 
 export function resolveTextModelKey(pickKey: string | undefined, settings: AppSettings | null): string {

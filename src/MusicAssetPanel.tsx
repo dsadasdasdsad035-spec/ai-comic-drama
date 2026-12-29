@@ -4,6 +4,7 @@ import type { AssetNodeType, ShotNodeType } from './data'
 import { isMusicAudioModel, resolveMusicModelKey } from './assetCardGeneration'
 import { resolveShotsFromSourceIds, type ShotPromptField } from './assetShotPromptRef'
 import { CapModelSelect } from './ModelSelect'
+import { estimateMusicActionCreditsFromSettings } from './pricing'
 
 type Props = {
   node: AssetNodeType
@@ -16,7 +17,7 @@ type Props = {
   shotNodes?: ShotNodeType[]
 }
 
-/** 画布音乐素材卡：风格 / 歌词 / 时长 + 分镜引用 */
+/** 画布音乐素材卡：支持 Flow Music（version / bpm / seed / ≤300s）与 Suno V6/V6.1（纯音乐/带词模式） */
 export default function MusicAssetPanel({
   node,
   patch,
@@ -34,6 +35,17 @@ export default function MusicAssetPanel({
     return linked.length ? linked.map((s) => s.no || s.id).join('、') : '尚无（从分镜拖到本卡）'
   }, [shotNodes, d.sourceShotIds])
 
+  const resolvedKey = resolveMusicModelKey(pick.music, settings)
+  const engine: 'suno' | 'flowmusic' =
+    d.musicEngine || (/suno|ai-music/i.test(resolvedKey) ? 'suno' : 'flowmusic')
+  const isSuno = engine === 'suno'
+  const instrumental = d.musicInstrumental !== false
+  const maxSeconds = isSuno ? 360 : 300
+  const est = useMemo(
+    () => estimateMusicActionCreditsFromSettings(settings, { engine, action: 'music', modelKey: resolvedKey }),
+    [settings, engine, resolvedKey],
+  )
+
   return (
     <aside className="inspector">
       <header className="panel-head">
@@ -43,6 +55,53 @@ export default function MusicAssetPanel({
       <label className="field">
         <span>标题</span>
         <input value={d.title} onChange={(e) => set({ title: e.target.value })} />
+      </label>
+      <div className="field">
+        <span>生成引擎</span>
+        <select
+          value={engine}
+          onChange={(e) => {
+            const nextEng = e.target.value === 'suno' ? 'suno' : 'flowmusic'
+            set({
+              musicEngine: nextEng,
+              musicVersion: nextEng === 'suno' ? 'v6.1' : 'lyria-4',
+            })
+          }}
+        >
+          <option value="suno">Suno AI Music (V6 / V6.1)</option>
+          <option value="flowmusic">Flow Music (Lyria 3 Pro / 3.5 / 4)</option>
+        </select>
+      </div>
+      <div className="field">
+        <span>模型版本 (version)</span>
+        <select
+          value={d.musicVersion || (isSuno ? 'v6.1' : 'lyria-4')}
+          onChange={(e) => set({ musicVersion: e.target.value })}
+        >
+          {isSuno ? (
+            <>
+              <option value="v6.1">v6.1 (推荐)</option>
+              <option value="v6.1-wild">v6.1-wild</option>
+              <option value="v6">v6</option>
+              <option value="v6-mini">v6-mini</option>
+            </>
+          ) : (
+            <>
+              <option value="lyria-4">lyria-4 (支持 300s)</option>
+              <option value="lyria-3.5">lyria-3.5</option>
+              <option value="lyria-3-pro">lyria-3-pro</option>
+            </>
+          )}
+        </select>
+      </div>
+      <label className="field" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <span>纯音乐模式 (Instrumental)</span>
+        <input
+          type="checkbox"
+          checked={instrumental}
+          onChange={(e) => set({ musicInstrumental: e.target.checked })}
+          style={{ width: 'auto' }}
+        />
       </label>
       <label className="field">
         <span>风格 / 情绪描述</span>
@@ -55,30 +114,57 @@ export default function MusicAssetPanel({
         />
       </label>
       <label className="field">
-        <span>目标时长（秒）</span>
+        <span>目标时长（秒，上限 {maxSeconds}s）</span>
         <input
           type="number"
-          min={1}
-          max={240}
-          value={Number(d.musicLength) || 30}
+          min={isSuno ? 10 : 1}
+          max={maxSeconds}
+          value={Number(d.musicLength) || 60}
           onChange={(e) =>
             set({
-              musicLength: Math.min(240, Math.max(1, Math.round(Number(e.target.value) || 30))),
+              musicLength: Math.min(maxSeconds, Math.max(1, Math.round(Number(e.target.value) || 60))),
             })
           }
         />
       </label>
       <label className="field">
-        <span>歌词（可选）</span>
-        <textarea
-          className="prompt-box"
-          rows={3}
-          value={String(d.musicLyrics ?? '')}
-          onChange={(e) => set({ musicLyrics: e.target.value })}
-          placeholder="留空则纯器乐；风格或歌词至少填一项"
+        <span>节拍 BPM（可选，60–180）</span>
+        <input
+          type="number"
+          min={40}
+          max={240}
+          value={String(d.musicBpm ?? '')}
+          onChange={(e) => set({ musicBpm: e.target.value })}
+          placeholder="如 118"
         />
       </label>
-      <p className="st-hint">Flow Music；需 APIMart Key 与代理。成片时长可能长于目标值。</p>
+      {!isSuno ? (
+        <label className="field">
+          <span>随机种子 Seed（可选，复现曲风）</span>
+          <input
+            type="number"
+            min={0}
+            value={String(d.musicSeed ?? '')}
+            onChange={(e) => set({ musicSeed: e.target.value })}
+            placeholder="留空随机"
+          />
+        </label>
+      ) : null}
+      {!instrumental ? (
+        <label className="field">
+          <span>歌词（带词演唱模式）</span>
+          <textarea
+            className="prompt-box"
+            rows={4}
+            value={String(d.musicLyrics ?? '')}
+            onChange={(e) => set({ musicLyrics: e.target.value })}
+            placeholder="[Verse]\n...\n[Chorus]\n..."
+          />
+        </label>
+      ) : null}
+      <p className="st-hint">
+        预计消耗：{est.label} · 生成后自动沉淀至「素材 → 音乐/音效」音轨库（保留 clip_id）
+      </p>
       <div className="field">
         <span>分镜引用字段</span>
         <select
@@ -98,7 +184,9 @@ export default function MusicAssetPanel({
         {d.url ? (
           <div className="asset-preview asset-preview-audio">
             <audio src={d.url} controls preload="metadata" />
-            <span className="st-hint">连线到出片镜时作为音频参考</span>
+            <span className="st-hint">
+              {d.musicClipId ? `clip_id: ${d.musicClipId}` : '连线到出片镜时作为音频参考'}
+            </span>
           </div>
         ) : (
           <div className="refx-empty">尚未生成</div>
@@ -120,12 +208,12 @@ export default function MusicAssetPanel({
           disabled={d.genState === 'running'}
           onClick={() => onGenerate(node.id)}
         >
-          {d.genState === 'running' ? '作曲中…' : '生成音乐'}
+          {d.genState === 'running' ? '作曲中…' : `生成音乐 · ${est.label}`}
         </button>
       ) : null}
       {d.genError ? <p className="st-hint error-text">{d.genError}</p> : null}
       <p className="st-hint muted">
-        当前解析：{resolveMusicModelKey(pick.music, settings) || '（未配置）'}
+        当前解析：{resolvedKey || (isSuno ? 'suno (APIMart)' : 'flowmusic (APIMart)')}
       </p>
       <button className="btn-ghost reset" onClick={() => onDelete(node.id)}>
         删除素材卡

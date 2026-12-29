@@ -303,6 +303,17 @@ export type ShotData = {
   voiceRate?: number
   /** 配音实际时长（秒） */
   voiceSeconds?: number
+  /** 挂载到本分镜卡的音效 / 环境音轨（来自音乐与音效工坊） */
+  sfxTracks?: {
+    assetId: string
+    title: string
+    url: string
+    category: 'bgm' | 'song' | 'ambience' | 'sfx'
+    duration?: number
+    volume?: number
+    loop?: boolean
+    boundAt?: string
+  }[]
   /** 分镜白模动作预演（0 积分彩排产物与标准化 Previs JSON） */
   whiteboxPrevis?: ShotWhiteboxPrevis
 }

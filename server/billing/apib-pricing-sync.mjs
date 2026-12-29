@@ -293,8 +293,19 @@ export function parseApibPricingPayload(payload, opts = {}) {
     }
   }
 
-  // 4. 音频 / 音乐模型（Audio）
+  // 4. 音频 / 音乐模型（Audio，支持 Suno / Flow Music 按子动作 action 分档同步）
   const audioList = Array.isArray(models.audio) ? models.audio : []
+  const normalizeAudioActionSpec = (rawKey) => {
+    const k = String(rawKey || '').trim().toLowerCase()
+    if (!k || k === 'default') return 'default'
+    if (k === 'music' || k.startsWith('music-') || k === 'generate' || k.startsWith('generate-')) return 'music'
+    if (k === 'sounds' || k.startsWith('sounds-')) return 'sounds'
+    if (k === 'lyrics' || k.startsWith('lyrics-')) return 'lyrics'
+    if (k === 'extend' || k.startsWith('extend-')) return 'extend'
+    if (k === 'cover' || k.startsWith('cover-')) return 'cover'
+    if (k === 'stems' || k.startsWith('stems-')) return 'stems'
+    return ''
+  }
   for (const m of audioList) {
     const modelId = String(m?.id || m?.model || '').trim().toLowerCase()
     if (!modelId) continue
@@ -302,19 +313,40 @@ export function parseApibPricingPayload(payload, opts = {}) {
     const items = Array.isArray(fp?.items) ? fp.items : []
     if (fp?.unit === 'usd_per_call' && items.length > 0) {
       const defItem = items.find((it) => String(it?.key || '').toLowerCase() === 'default' || it?.is_default) || items[0]
-      const usd = pickGoldUsdPrice(defItem)
-      if (usd) {
+      const defUsd = pickGoldUsdPrice(defItem)
+      if (defUsd) {
         addRule({
           provider_kind: 'apimart',
           capability: 'audio',
           model_key: modelId,
           metric: 'request',
           spec_key: 'default',
-          upstream_unit_micro: Math.max(1, microFromCredits(usd * CREDITS_PER_USD)),
+          upstream_unit_micro: Math.max(1, microFromCredits(defUsd * CREDITS_PER_USD)),
           markup_mode: 'rate_add',
           markup_rate: markupRate,
-          note: `apib-sync: ${modelId} 按次 ($${usd}/次)`,
+          note: `apib-sync: ${modelId} 按次 ($${defUsd}/次)`,
         })
+      }
+      // 同步子动作分档（如 suno 的 music=$0.05 / sounds=$0.0096 / lyrics=$0.008；flowmusic 的 lyrics=$0.02）
+      for (const item of items) {
+        const specKey = normalizeAudioActionSpec(item?.key)
+        if (!specKey || specKey === 'default') continue
+        const usd = pickGoldUsdPrice(item)
+        if (!usd) continue
+        addRule(
+          {
+            provider_kind: 'apimart',
+            capability: 'audio',
+            model_key: modelId,
+            metric: 'request',
+            spec_key: specKey,
+            upstream_unit_micro: Math.max(1, microFromCredits(usd * CREDITS_PER_USD)),
+            markup_mode: 'rate_add',
+            markup_rate: markupRate,
+            note: `apib-sync: ${modelId} ${specKey} ($${usd}/次)`,
+          },
+          { preferHigher: true },
+        )
       }
     }
   }

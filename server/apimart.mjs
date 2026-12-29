@@ -350,16 +350,26 @@ export function mapCatalogEntry(raw) {
         reason: '转写模型，当前版本未接入',
       }
     }
-    const music = /suno|lyria|flow-music|flowmusic|music|音乐|歌词/.test(`${lowerId} ${lowerTags}`)
+    const music = /suno|lyria|flow-music|flowmusic|ai-music|music|音乐|歌词/.test(`${lowerId} ${lowerTags}`)
     if (music) {
-      if (lowerId === 'flowmusic') {
+      if (lowerId === 'flowmusic' || lowerId === 'flow-music') {
         return {
           id,
           category,
           tags,
-          suggestedCaps: ['audio'],
+          suggestedCaps: ['audio', 'music'],
           runtime: 'ready',
           features: { music: true },
+        }
+      }
+      if (/^(?:suno|ai-music)(?:[-_. ]v?6(?:\.1|-1)?(?:[-_. ](?:wild|mini))?)?$/i.test(lowerId)) {
+        return {
+          id,
+          category,
+          tags,
+          suggestedCaps: ['audio', 'music'],
+          runtime: 'ready',
+          features: { music: true, sfx: true, lyrics: true },
         }
       }
       return {
@@ -368,7 +378,7 @@ export function mapCatalogEntry(raw) {
         tags,
         suggestedCaps: ['audio'],
         runtime: 'catalog-only',
-        reason: '音乐生成，当前版本未验证（画布请用 flowmusic）',
+        reason: '音乐生成，当前版本未验证（请使用 Flow Music 或 Suno / AI Music）',
       }
     }
     if (!/gpt-4o-mini-tts/.test(lowerId)) {
@@ -768,7 +778,245 @@ export async function submitVideo({ baseUrl, apiKey, payload, signal, timeoutMs 
   return { taskId }
 }
 
-/** Flow Music 文生音乐 */
+const FLOWMUSIC_VERSIONS = new Set(['lyria-3-pro', 'lyria-3.5', 'lyria-4'])
+const SUNO_VERSIONS = new Set(['v6.1', 'v6.1-wild', 'v6', 'v6-wild', 'v6-mini'])
+const SUNO_AUDIO_FORMATS = new Set(['mp3', 'm4a', 'wav'])
+const SUNO_KEY_RE = /^(?:[A-G]#?m?)$/
+
+/** 判断音乐模型所属引擎：'suno' | 'flowmusic' | 'unknown' */
+export function musicEngineFor(model) {
+  const m = String(model || '').trim().toLowerCase()
+  if (!m) return 'unknown'
+  if (/^(?:flowmusic|flow-music|lyria)/i.test(m)) return 'flowmusic'
+  if (/^(?:suno|ai-music)(?:[-_. ]v?6(?:\.1|-1)?(?:[-_. ](?:wild|mini))?)?$/i.test(m)) return 'suno'
+  return 'unknown'
+}
+
+/** Flow Music 主生成 payload 构造（补齐 version / bpm / seed，解除 240s 硬截断至 300s） */
+export function buildFlowMusicPayload({
+  soundPrompt = '',
+  lyrics = '',
+  title = '画布配乐',
+  length,
+  bpm,
+  version,
+  seed,
+} = {}) {
+  const sound = String(soundPrompt || '').trim()
+  const lyr = String(lyrics || '').trim()
+  if (!sound && !lyr) {
+    throw new ApimartError('请填写风格描述或歌词', { kind: 'bad-request' })
+  }
+  const cleanTitle = String(title || '画布配乐').trim().slice(0, 80) || '画布配乐'
+  const payload = {
+    model: 'flowmusic',
+    title: cleanTitle,
+    ...(sound ? { sound_prompt: sound.slice(0, 4000) } : {}),
+    ...(lyr ? { lyrics: lyr.slice(0, 8000) } : {}),
+  }
+  if (length !== undefined && length !== null && String(length).trim() !== '') {
+    const numLen = Number(length)
+    if (Number.isFinite(numLen) && numLen > 0) {
+      payload.length = Math.min(300, Math.max(1, Math.round(numLen)))
+    }
+  }
+  const cleanVer = String(version || '').trim().toLowerCase()
+  if (cleanVer && FLOWMUSIC_VERSIONS.has(cleanVer)) {
+    payload.version = cleanVer
+  }
+  const cleanBpm = String(bpm ?? '').trim()
+  if (cleanBpm) {
+    const bpmNum = Number(cleanBpm)
+    if (Number.isFinite(bpmNum) && bpmNum >= 30 && bpmNum <= 300) {
+      payload.bpm = String(Math.round(bpmNum))
+    } else if (/^\d{2,3}$/.test(cleanBpm)) {
+      payload.bpm = cleanBpm
+    }
+  }
+  if (seed !== undefined && seed !== null && String(seed).trim() !== '') {
+    const seedNum = Number(seed)
+    if (Number.isFinite(seedNum)) {
+      payload.seed = Math.max(0, Math.trunc(seedNum))
+    }
+  }
+  return payload
+}
+
+/** Suno (ai-music) V6/V6.1 主生成 payload 构造（支持纯音乐 Instrumental 与带词演唱模式） */
+export function buildSunoMusicPayload({
+  prompt = '',
+  style = '',
+  lyrics = '',
+  title = '',
+  instrumental = true,
+  version = 'v6.1',
+  duration,
+  negativeTags = '',
+  vocalGender = '',
+  audioFormat = '',
+  variety = '',
+  styleWeight,
+  weirdnessConstraint,
+  audioWeight,
+  maxMode,
+  custom,
+} = {}) {
+  const cleanPrompt = String(prompt || '').trim()
+  const cleanStyle = String(style || '').trim()
+  const cleanLyrics = String(lyrics || '').trim()
+  const cleanTitle = String(title || '').trim().slice(0, 80)
+  const isInstrumental = instrumental !== false
+
+  if (isInstrumental && !cleanPrompt && !cleanStyle) {
+    throw new ApimartError('纯音乐模式请填写风格或情绪描述', { kind: 'bad-request' })
+  }
+  if (!isInstrumental && !cleanPrompt && !cleanStyle && !cleanLyrics) {
+    throw new ApimartError('请填写提示词、风格或歌词', { kind: 'bad-request' })
+  }
+
+  const cleanVer = String(version || 'v6.1').trim().toLowerCase()
+  const resolvedVer = SUNO_VERSIONS.has(cleanVer) ? cleanVer : 'v6.1'
+  const mergedStyle = (cleanStyle || cleanPrompt).slice(0, 1000)
+
+  const payload = {
+    model: 'ai-music',
+    version: resolvedVer,
+    instrumental: isInstrumental,
+  }
+
+  if (isInstrumental) {
+    const useCustom =
+      custom === false
+        ? false
+        : Boolean(cleanStyle || cleanTitle || negativeTags || cleanPrompt.length <= 1000)
+    payload.custom = useCustom
+    if (useCustom) {
+      if (mergedStyle) payload.style = mergedStyle
+      if (cleanTitle) payload.title = cleanTitle
+      if (String(negativeTags || '').trim()) {
+        payload.negative_tags = String(negativeTags).trim().slice(0, 500)
+      }
+    } else {
+      payload.prompt = (cleanPrompt || cleanStyle).slice(0, 3000)
+    }
+  } else if (cleanLyrics) {
+    payload.custom = true
+    payload.prompt = cleanLyrics.slice(0, 5000)
+    if (mergedStyle) payload.style = mergedStyle
+    if (cleanTitle) payload.title = cleanTitle
+    if (String(negativeTags || '').trim()) {
+      payload.negative_tags = String(negativeTags).trim().slice(0, 500)
+    }
+    payload.auto_lyrics = false
+  } else {
+    const useCustom = custom === true && Boolean(mergedStyle)
+    payload.custom = useCustom
+    if (useCustom) {
+      payload.style = mergedStyle
+      if (cleanTitle) payload.title = cleanTitle
+      if (String(negativeTags || '').trim()) {
+        payload.negative_tags = String(negativeTags).trim().slice(0, 500)
+      }
+      payload.auto_lyrics = true
+    } else {
+      payload.prompt = (cleanPrompt || cleanStyle).slice(0, 3000)
+    }
+  }
+
+  if (duration !== undefined && duration !== null && String(duration).trim() !== '') {
+    const durNum = Number(duration)
+    if (Number.isFinite(durNum) && durNum > 0) {
+      payload.duration = Math.min(360, Math.max(10, Math.round(durNum)))
+    }
+  }
+  const cleanGender = String(vocalGender || '').trim()
+  if (!isInstrumental && /^(?:male|female)$/i.test(cleanGender)) {
+    payload.vocal_gender = cleanGender[0].toUpperCase() + cleanGender.slice(1).toLowerCase()
+  }
+  const cleanFmt = String(audioFormat || '').trim().toLowerCase()
+  if (cleanFmt && SUNO_AUDIO_FORMATS.has(cleanFmt)) {
+    payload.audio_format = cleanFmt
+  }
+  const cleanVariety = String(variety || '').trim().toLowerCase()
+  if (cleanVariety && /^(?:off|normal|high|extra|max)$/.test(cleanVariety)) {
+    payload.variety = cleanVariety
+  }
+  if (maxMode === true) {
+    payload.max_mode = true
+  }
+  for (const [k, v] of [
+    ['style_weight', styleWeight],
+    ['weirdness_constraint', weirdnessConstraint],
+    ['audio_weight', audioWeight],
+  ]) {
+    if (v !== undefined && v !== null && String(v).trim() !== '') {
+      const n = Number(v)
+      if (Number.isFinite(n) && n >= 0 && n <= 1) payload[k] = n
+    }
+  }
+  return payload
+}
+
+/** Suno 音效生成 payload 构造（POST /v1/music/generations/sounds） */
+export function buildSunoSoundsPayload({
+  prompt = '',
+  category = 'sfx',
+  loopHint = false,
+  version = 'v6.1',
+  bpm,
+  key = '',
+  audioFormat = '',
+} = {}) {
+  const basePrompt = String(prompt || '').trim()
+  if (!basePrompt) {
+    throw new ApimartError('请填写音效场景描述', { kind: 'bad-request' })
+  }
+  const isAmbience = String(category || '').trim().toLowerCase() === 'ambience'
+  const wantLoop = isAmbience && Boolean(loopHint)
+  const enrichedPrompt =
+    wantLoop && !/loop|seamless|循环/i.test(basePrompt)
+      ? `${basePrompt}, seamless ambient background loop`
+      : basePrompt
+  const cleanVer = String(version || 'v6.1').trim().toLowerCase()
+  const payload = {
+    model: 'suno',
+    prompt: enrichedPrompt.slice(0, 2000),
+    type: wantLoop ? 'loop' : 'one-shot',
+    ...(SUNO_VERSIONS.has(cleanVer) ? { version: cleanVer } : {}),
+  }
+  if (bpm !== undefined && bpm !== null && String(bpm).trim() !== '') {
+    const n = Number(bpm)
+    if (Number.isFinite(n) && n >= 1 && n <= 300) payload.bpm = Math.round(n)
+  }
+  const cleanKey = String(key || '').trim()
+  if (cleanKey && SUNO_KEY_RE.test(cleanKey) && cleanKey !== 'B#' && cleanKey !== 'B#m') {
+    payload.key = cleanKey
+  }
+  const cleanFmt = String(audioFormat || '').trim().toLowerCase()
+  if (cleanFmt && SUNO_AUDIO_FORMATS.has(cleanFmt)) {
+    payload.audio_format = cleanFmt
+  }
+  return payload
+}
+
+/** Suno AI 歌词生成 payload 构造（POST /v1/music/generations/lyrics，不传 version） */
+export function buildSunoLyricsPayload({ prompt = '', lyricsModel = '' } = {}) {
+  const cleanPrompt = String(prompt || '').trim()
+  if (!cleanPrompt) {
+    throw new ApimartError('请填写歌词主题或剧情描述', { kind: 'bad-request' })
+  }
+  const payload = {
+    model: 'suno',
+    prompt: cleanPrompt.slice(0, 2000),
+  }
+  const lm = String(lyricsModel || '').trim().toLowerCase()
+  if (lm === 'classic' || lm === 'remi') {
+    payload.lyrics_model = lm
+  }
+  return payload
+}
+
+/** Flow Music / Suno 主生成（POST /v1/music/generations） */
 export async function submitMusic({ baseUrl, apiKey, payload, signal, timeoutMs = SUBMIT_TIMEOUT_MS, fetchImpl = defaultFetchImpl }) {
   const j = await requestJson(`${resolveBaseUrl(baseUrl)}/music/generations`, {
     apiKey,
@@ -778,9 +1026,41 @@ export async function submitMusic({ baseUrl, apiKey, payload, signal, timeoutMs 
     timeoutMs,
     fetchImpl,
   })
-  const first = Array.isArray(j?.data) ? j.data[0] : undefined
+  const first = Array.isArray(j?.data) ? j.data[0] : j?.data
   const taskId = String(first?.task_id ?? j?.task_id ?? '').trim()
   if (!taskId) throw new ApimartError('音乐任务没有返回 task_id', { kind: 'api' })
+  return { taskId }
+}
+
+/** Suno 音效生成（POST /v1/music/generations/sounds） */
+export async function submitSunoSounds({ baseUrl, apiKey, payload, signal, timeoutMs = SUBMIT_TIMEOUT_MS, fetchImpl = defaultFetchImpl }) {
+  const j = await requestJson(`${resolveBaseUrl(baseUrl)}/music/generations/sounds`, {
+    apiKey,
+    method: 'POST',
+    body: payload,
+    signal,
+    timeoutMs,
+    fetchImpl,
+  })
+  const first = Array.isArray(j?.data) ? j.data[0] : j?.data
+  const taskId = String(first?.task_id ?? j?.task_id ?? '').trim()
+  if (!taskId) throw new ApimartError('音效任务没有返回 task_id', { kind: 'api' })
+  return { taskId }
+}
+
+/** Suno AI 歌词生成（POST /v1/music/generations/lyrics） */
+export async function submitSunoLyrics({ baseUrl, apiKey, payload, signal, timeoutMs = SUBMIT_TIMEOUT_MS, fetchImpl = defaultFetchImpl }) {
+  const j = await requestJson(`${resolveBaseUrl(baseUrl)}/music/generations/lyrics`, {
+    apiKey,
+    method: 'POST',
+    body: payload,
+    signal,
+    timeoutMs,
+    fetchImpl,
+  })
+  const first = Array.isArray(j?.data) ? j.data[0] : j?.data
+  const taskId = String(first?.task_id ?? j?.task_id ?? '').trim()
+  if (!taskId) throw new ApimartError('歌词任务没有返回 task_id', { kind: 'api' })
   return { taskId }
 }
 
@@ -804,11 +1084,77 @@ export async function getTask({
   return j?.data && typeof j.data === 'object' ? j.data : j
 }
 
-export function musicUrlFromTask(data) {
+/** 提取音乐任务返回的全部音轨元数据（兼容 Flow Music 的 clip_id 与 Suno 的 audio_id / 多首返回） */
+export function musicTracksFromTask(data) {
   const list = data?.result?.music
-  if (!Array.isArray(list) || !list.length) return ''
-  const first = list[0]
-  return String(first?.audio_url || first?.wav_url || first?.file_url || '').trim()
+  if (!Array.isArray(list) || !list.length) return []
+  return list
+    .map((item, idx) => {
+      if (!item || typeof item !== 'object') return null
+      const audioUrl = String(item.audio_url || item.wav_url || item.file_url || '').trim()
+      if (!audioUrl) return null
+      const dur = Number(item.duration_seconds ?? item.duration)
+      return {
+        index: idx + 1,
+        clipId: String(item.clip_id || item.audio_id || item.id || '').trim(),
+        audioUrl,
+        wavUrl: String(item.wav_url || '').trim(),
+        coverUrl: String(item.image_large_url || item.image_url || '').trim(),
+        title: String(item.title || '').trim(),
+        duration: Number.isFinite(dur) && dur > 0 ? Math.round(dur * 100) / 100 : 0,
+        lyrics: String(item.lyrics || '').trim(),
+        tags: String(item.display_tags || item.tags || '').trim(),
+        lyricsTimingMarkers: Array.isArray(item.lyrics_timing_markers) ? item.lyrics_timing_markers : undefined,
+        bpm: Number.isFinite(Number(item.bpm)) && Number(item.bpm) > 0 ? Number(item.bpm) : undefined,
+      }
+    })
+    .filter(Boolean)
+}
+
+export function musicUrlFromTask(data) {
+  const tracks = musicTracksFromTask(data)
+  return tracks[0]?.audioUrl || ''
+}
+
+/** 提取歌词任务返回的结构化歌词（兼容 result.lyrics[] / result.text / 字符串 result.lyrics） */
+export function lyricsFromTask(data) {
+  const result = data?.result || data
+  if (!result || typeof result !== 'object') return { title: '', lyrics: '', tags: '' }
+  if (Array.isArray(result.lyrics) && result.lyrics.length > 0) {
+    const first = result.lyrics[0]
+    if (typeof first === 'string') {
+      return { title: String(result.title || '').trim(), lyrics: first.trim(), tags: String(result.tags || '').trim() }
+    }
+    if (first && typeof first === 'object') {
+      return {
+        title: String(first.title || result.title || '').trim(),
+        lyrics: String(first.text || first.lyrics || '').trim(),
+        tags: String(first.tags || result.tags || '').trim(),
+      }
+    }
+  }
+  if (typeof result.lyrics === 'string' && result.lyrics.trim()) {
+    return {
+      title: String(result.title || '').trim(),
+      lyrics: result.lyrics.trim(),
+      tags: String(result.tags || '').trim(),
+    }
+  }
+  if (typeof result.text === 'string' && result.text.trim()) {
+    return {
+      title: String(result.title || '').trim(),
+      lyrics: result.text.trim(),
+      tags: String(result.tags || '').trim(),
+    }
+  }
+  if (Array.isArray(result.music) && result.music[0]?.lyrics) {
+    return {
+      title: String(result.music[0].title || '').trim(),
+      lyrics: String(result.music[0].lyrics || '').trim(),
+      tags: String(result.music[0].tags || '').trim(),
+    }
+  }
+  return { title: '', lyrics: '', tags: '' }
 }
 
 export async function pollMusicTask(opts) {
