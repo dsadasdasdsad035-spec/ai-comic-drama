@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'react'
+import './audioSubtitlePolish.css'
 import { callText } from './api'
 import {
   isValidSubtitleSrt,
@@ -125,81 +126,110 @@ export default function SubtitleAssetPanel({
   }, [linkedShots, sourceShotIds.length, promptSource, promptNote, srtBody, settings, textPickKey, set])
 
   return (
-    <aside className="inspector" data-subtitle-asset-panel>
+    <aside className="inspector asp-panel" data-subtitle-asset-panel>
       <header className="panel-head">
         <b>字幕素材卡</b>
         <span className="panel-sid">{node.id.slice(0, 14)}</span>
       </header>
-      <label className="field">
-        <span>标题</span>
-        <input value={d.title} onChange={(e) => set({ title: e.target.value })} />
+
+      <label className="asp-row">
+        <span className="asp-row-label">标题</span>
+        <input value={d.title} onChange={(e) => set({ title: e.target.value })} placeholder="字幕卡标题" />
       </label>
-      <p className="st-hint">
-        可直接填入台词/草稿或连线分镜，用文本模型<strong>直接生成 SRT</strong>并下载；不写回镜头台词，整集导出仍用各镜 dialogue。
-      </p>
-      <div className="field">
-        <span>引用字段</span>
-        <select
-          value={promptSource}
-          onChange={(e) => set({ promptSource: e.target.value as ShotPromptField })}
-        >
-          <option value="dialogue">台词 dialogue</option>
-          <option value="video_prompt">出片提示词</option>
-        </select>
-      </div>
-      <div className="field">
-        <span>已引用分镜</span>
-        <span className="st-hint">
-          {linkedShots.length
-            ? linkedShots.map((s) => s.no || s.id).join('、')
-            : '无（可选：不连线则直接按下方正文/说明生成）'}
-        </span>
-      </div>
-      <label className="field">
-        <span>生成说明（可选）</span>
+
+      {/* 核心区：SRT 正文 + 主操作行 */}
+      <div className="asp-section">
+        <div className="asp-section-head">
+          <span className="asp-section-title">SRT 正文</span>
+          {linkedShots.length ? (
+            <span className="asp-pill asp-pill--ok">已引 {linkedShots.length} 镜</span>
+          ) : (
+            <span className="asp-pill">独立文本</span>
+          )}
+        </div>
         <textarea
           className="prompt-box"
-          rows={2}
-          value={promptNote}
-          onChange={(e) => setPromptNote(e.target.value)}
-          placeholder="写给文本模型的额外要求（如目标总时长、风格或断句要求）"
-        />
-      </label>
-      <CapModelSelect
-        cap="text"
-        caps={['text', 'textPro']}
-        label="文本模型"
-        settings={settings}
-        value={textPickKey}
-        onChange={(key) => onPick('text', key)}
-      />
-      <label className="field">
-        <span>SRT 正文</span>
-        <textarea
-          className="prompt-box"
-          rows={12}
+          rows={11}
           value={srtBody}
           onChange={(e) => set({ srtBody: e.target.value })}
-          placeholder="可直接粘贴台词草稿再点「生成 SRT」，也可直接手写/修改标准 SRT 正文"
+          placeholder="粘贴台词草稿后点「生成 SRT」，或直接编辑标准 SRT 正文"
           data-subtitle-srt-body
         />
-      </label>
-      <button
-        type="button"
-        className="gen-go"
-        disabled={llmBusy}
-        onClick={() => void generateSrt()}
-        data-subtitle-generate-srt
-      >
-        {llmBusy ? '生成中…' : '生成 SRT'}
-      </button>
-      <button type="button" className="btn" onClick={exportSrt} data-subtitle-export>
-        下载 SRT 文件
-      </button>
-      {exportErr ? <p className="st-hint error-text">{exportErr}</p> : null}
-      <button className="btn-ghost reset" onClick={() => onDelete(node.id)}>
-        删除素材卡
-      </button>
+        <div className="asp-action-row">
+          <button
+            type="button"
+            className="gen-go"
+            disabled={llmBusy}
+            onClick={() => void generateSrt()}
+            data-subtitle-generate-srt
+          >
+            {llmBusy ? '生成中…' : '生成 SRT'}
+          </button>
+          <button type="button" className="btn-mini ghost" onClick={exportSrt} data-subtitle-export>
+            下载 SRT
+          </button>
+        </div>
+        {exportErr ? <p className="st-hint error-text" style={{ margin: 0 }}>{exportErr}</p> : null}
+      </div>
+
+      {/* 低频进阶参数默认折叠：模型、引用字段、生成说明 */}
+      <details className="asp-fold">
+        <summary>
+          <span className="asp-fold-summary-main">
+            <span>生成与引用设置</span>
+            {linkedShots.length ? <span className="asp-pill">{linkedShots.length} 镜</span> : null}
+          </span>
+        </summary>
+        <div className="asp-fold-body">
+          <CapModelSelect
+            cap="text"
+            caps={['text', 'textPro']}
+            label="文本模型"
+            settings={settings}
+            value={textPickKey}
+            onChange={(key) => onPick('text', key)}
+            compact
+          />
+          <label className="asp-row">
+            <span className="asp-row-label">引用字段</span>
+            <select
+              value={promptSource}
+              onChange={(e) => set({ promptSource: e.target.value as ShotPromptField })}
+            >
+              <option value="dialogue">台词 dialogue</option>
+              <option value="video_prompt">出片提示词</option>
+            </select>
+          </label>
+          <div className="asp-row">
+            <span className="asp-row-label">引用分镜</span>
+            <span className="st-hint" style={{ margin: 0 }}>
+              {linkedShots.length
+                ? linkedShots.map((s) => s.no || s.id).join('、')
+                : '无（直接按正文/说明生成）'}
+            </span>
+          </div>
+          <label className="field">
+            <span>生成说明（可选）</span>
+            <textarea
+              className="prompt-box"
+              rows={2}
+              value={promptNote}
+              onChange={(e) => setPromptNote(e.target.value)}
+              placeholder="目标总时长、风格或断句要求"
+            />
+          </label>
+          <p className="st-hint" style={{ margin: 0 }}>
+            不写回镜头台词；整集导出仍使用各镜 dialogue。
+          </p>
+        </div>
+      </details>
+
+      <div className="asp-secondary-bar">
+        <span className="st-hint" style={{ margin: 0 }}>素材操作</span>
+        <button type="button" className="asp-danger-btn" onClick={() => onDelete(node.id)}>
+          删除素材卡
+        </button>
+      </div>
     </aside>
   )
 }

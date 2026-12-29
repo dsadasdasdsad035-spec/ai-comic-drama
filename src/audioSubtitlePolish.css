@@ -1,0 +1,340 @@
+/* Audio / Subtitle / TimedVoice 面板极简紧凑样式（100% ChatGPT Dark/Light 语义 Token） */
+
+.asp-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--text);
+}
+
+.asp-panel .panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* 紧凑行：label 在左，控件在右 */
+.asp-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.asp-row-label {
+  flex: 0 0 56px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.asp-row > input,
+.asp-row > select {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  padding: 2px 8px;
+  font-size: var(--fs-sm);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--text);
+}
+
+.asp-row > input:focus,
+.asp-row > select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+/* 紧凑卡片块 */
+.asp-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: var(--r-md);
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.asp-section--warn {
+  border-color: var(--warn);
+  background: var(--warn-dim);
+}
+
+.asp-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.asp-section-title {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+/* 状态胶囊 */
+.asp-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--r-full);
+  font-size: var(--fs-2xs);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.asp-pill--ok {
+  background: var(--ok-dim);
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.asp-pill--warn {
+  background: var(--warn-dim);
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+/* 播放器紧凑条 */
+.asp-player {
+  width: 100%;
+  height: 30px;
+}
+
+.asp-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 紧凑分段 Tab */
+.asp-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--r-md);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+}
+
+.asp-tab {
+  height: 24px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.asp-tab:hover {
+  color: var(--text);
+}
+
+.asp-tab.is-active {
+  background: var(--panel-2);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.asp-tab-badge {
+  padding: 0 5px;
+  border-radius: var(--r-full);
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-size: var(--fs-2xs);
+}
+
+/* 低频进阶参数默认折叠区 */
+.asp-fold {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.asp-fold > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-2);
+  cursor: pointer;
+  user-select: none;
+  background: var(--chrome-2);
+}
+
+.asp-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.asp-fold > summary::before {
+  content: '▸';
+  font-size: var(--fs-2xs);
+  color: var(--muted);
+  margin-right: 4px;
+  transition: transform var(--dur-fast) var(--ease);
+}
+
+.asp-fold[open] > summary::before {
+  content: '▾';
+  color: var(--accent);
+}
+
+.asp-fold[open] > summary {
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+}
+
+.asp-fold-summary-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.asp-fold-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 8px;
+}
+
+/* 逐句情绪列表 */
+.asp-cue-list {
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-right: 2px;
+}
+
+.asp-cue-row {
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+  border-radius: var(--r-sm);
+  padding: 5px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--bg);
+}
+
+.asp-cue-text {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.asp-cue-idx {
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+
+.asp-cue-controls {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.asp-cue-controls select {
+  height: 22px;
+  padding: 0 4px;
+  font-size: var(--fs-2xs);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--text);
+  flex: 1 1 60px;
+  min-width: 0;
+}
+
+.asp-cue-emphasis {
+  height: 22px;
+  padding: 2px 6px;
+  font-size: var(--fs-2xs);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--text);
+}
+
+/* 紧凑操作行与次级操作收口 */
+.asp-action-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.asp-action-row > .gen-go {
+  flex: 1 1 auto;
+}
+
+.asp-secondary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.asp-link-btn {
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.asp-link-btn:hover:not(:disabled) {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+
+.asp-danger-btn {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  padding: 3px 8px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+
+.asp-danger-btn:hover {
+  border-color: var(--danger);
+  color: var(--danger);
+  background: var(--danger-dim);
+}

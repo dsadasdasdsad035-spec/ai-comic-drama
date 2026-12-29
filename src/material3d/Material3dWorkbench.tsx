@@ -38,14 +38,16 @@ import {
   type Material3dTransform,
 } from './material3dTypes'
 import Material3dAddPanel, { type PropSource } from './Material3dAddPanel'
+import Material3dCameraPanel, { type OrbitSliderKey } from './Material3dCameraPanel'
 import Material3dDebugPanel from './Material3dDebugPanel'
+import Material3dEnvironmentPanel from './Material3dEnvironmentPanel'
 import Material3dHierarchyPanel from './Material3dHierarchyPanel'
-import Material3dShotPanel from './Material3dShotPanel'
-import type { OrbitSliderKey } from './Material3dCameraPanel'
 import { applyCameraPose, readCameraPose, setRadiusLimits, type OrbitPose } from './createEngine'
 import { FIT_BETA, FIT_MIN_DIAGONAL, degToRad, fitDistanceForBox, poseNearlyEqual } from './orbitPose'
+import './material3dPolish.css'
 
 export type Material3dRailTab = 'library' | 'compose' | 'shot' | 'debug'
+type AccordionSection = Material3dRailTab | 'environment'
 
 type Props = {
   projectName: string
@@ -793,12 +795,24 @@ export default function Material3dWorkbench({
     }
   }
 
+  const [openAccordion, setOpenAccordion] = useState<AccordionSection | null>('compose')
+  const toggleAccordion = (section: AccordionSection) => {
+    setOpenAccordion((prev) => (prev === section ? null : section))
+    if (section !== 'environment') {
+      setRailTab(section)
+    }
+  }
+  const openRailSection = (tab: Material3dRailTab) => {
+    setRailTab(tab)
+    setOpenAccordion(tab)
+  }
+
   return (
     <div className="m3d-workbench" data-m3d-workbench data-m3d-workbench-ready={ready ? 'true' : undefined}>
       <header className="m3d-command-bar">
         <div className="m3d-command-primary">
-          <button type="button" className="m3d-back" onClick={onClose}>
-            ← 场景列表
+          <button type="button" className="m3d-back" onClick={onClose} title="返回场景列表">
+            ← 列表
           </button>
           <input
             className="m3d-scene-name"
@@ -809,180 +823,252 @@ export default function Material3dWorkbench({
           <div className="m3d-stat-chips" aria-label="场景统计">
             <span className="m3d-chip-stat">{sceneDoc.objects.length} 对象</span>
             <span className="m3d-chip-stat">{sceneDoc.cameras.length} 机位</span>
-            {!ready ? <span className="m3d-chip-stat m3d-chip-stat--muted">视口加载中…</span> : null}
+            {!ready ? <span className="m3d-chip-stat m3d-chip-stat--muted">加载中…</span> : null}
           </div>
         </div>
         <nav className="m3d-workflow-steps" aria-label="分镜工作流">
-          <button type="button" className={railTab === 'library' ? 'on' : undefined} onClick={() => setRailTab('library')}>
+          <button
+            type="button"
+            className={openAccordion === 'library' ? 'on' : undefined}
+            onClick={() => openRailSection('library')}
+            title="素材库与 Sculta"
+          >
             ① 素材
           </button>
-          <button type="button" className={railTab === 'compose' ? 'on' : undefined} onClick={() => setRailTab('compose')}>
+          <button
+            type="button"
+            className={openAccordion === 'compose' ? 'on' : undefined}
+            onClick={() => openRailSection('compose')}
+            title="场景层级与变换"
+          >
             ② 编排
           </button>
-          <button type="button" className={railTab === 'shot' ? 'on' : undefined} onClick={() => setRailTab('shot')}>
+          <button
+            type="button"
+            className={openAccordion === 'shot' || openAccordion === 'environment' ? 'on' : undefined}
+            onClick={() => openRailSection('shot')}
+            title="相机机位与分镜"
+          >
             ③ 分镜
           </button>
         </nav>
         <div className="m3d-command-actions">
-          <button type="button" className="btn-ghost" disabled={!ready || savingShot} onClick={() => void exportScreenshot()}>
-            {savingShot ? '导出中…' : '视口截图'}
+          <button
+            type="button"
+            className="btn-ghost"
+            disabled={!ready || savingShot}
+            onClick={() => void exportScreenshot()}
+            title="保存当前 3D 视口截图到项目素材"
+          >
+            {savingShot ? '导出中…' : '截图'}
           </button>
         </div>
       </header>
 
       <div className="m3d-body">
-        <aside className="m3d-rail m3d-rail--split">
-          <nav className="m3d-rail-nav" aria-label="侧栏面板">
-            <button
-              type="button"
-              className={railTab === 'library' ? 'on' : undefined}
-              data-m3d-rail="library"
-              onClick={() => setRailTab('library')}
-            >
-              <span className="m3d-rail-nav-title">素材库</span>
-              <span className="m3d-rail-nav-hint">立板与模型</span>
-            </button>
-            <button
-              type="button"
-              className={railTab === 'compose' ? 'on' : undefined}
-              data-m3d-rail="compose"
-              onClick={() => setRailTab('compose')}
-            >
-              <span className="m3d-rail-nav-title">编排</span>
-              {sceneDoc.objects.length ? <span className="m3d-rail-nav-badge">{sceneDoc.objects.length}</span> : null}
-            </button>
-            <button
-              type="button"
-              className={railTab === 'shot' ? 'on' : undefined}
-              data-m3d-rail="shot"
-              onClick={() => setRailTab('shot')}
-            >
-              <span className="m3d-rail-nav-title">分镜</span>
-              {sceneDoc.cameras.length ? <span className="m3d-rail-nav-badge">{sceneDoc.cameras.length}</span> : null}
-            </button>
-            <button
-              type="button"
-              className={railTab === 'debug' ? 'on' : undefined}
-              data-m3d-rail="debug"
-              onClick={() => setRailTab('debug')}
-            >
-              <span className="m3d-rail-nav-title">调试</span>
-            </button>
-          </nav>
-          <div className="m3d-rail-body">
-            {railTab === 'library' ? (
-              <Material3dAddPanel
-                designOptions={designOptions}
-                gltfAssets={gltfAssets}
-                cc0Props={cc0Props}
-                itchProps={itchProps}
-                cc0Filtered={cc0Filtered}
-                characterFiltered={characterFiltered}
-                animalFiltered={animalFiltered}
-                furnitureGapFillCount={furnitureGapFillProps.length}
-                furnitureReady={furnitureReady}
-                furnitureGroup={furnitureGroup}
-                onFurnitureGroup={setFurnitureGroup}
-                furnitureGroupCounts={furnitureGroupCounts}
-                itchFiltered={itchFiltered}
-                charactersReady={charactersReady}
-                animalsReady={animalsReady}
-                propSource={propSource}
-                onPropSource={setPropSource}
-                propQuery={propQuery}
-                onPropQuery={setPropQuery}
-                samplesReady={samplesReady}
-                itchVendorReady={itchVendorReady}
-                importingProp={importingProp}
-                onAddBillboard={addBillboard}
-                onAddGltf={addGltf}
-                onImportCc0={(p) => void importCc0ToAssets(p)}
-                onImportItch={(p) => void importItchToAssets(p)}
-                projectName={projectName}
-                settings={settings}
-                toast={toast}
-                onScultaModelReady={(m) => {
-                  const bust = m.meta?.codeHash || String(Date.now())
-                  const nextUrl = `${m.url}${m.url.includes('?') ? '&' : '?'}v=${encodeURIComponent(bust)}`
-                  addGltf(nextUrl)
-                }}
-              />
-            ) : null}
-            {railTab === 'compose' ? (
-              <Material3dHierarchyPanel
-                objects={sceneDoc.objects}
-                designs={designs}
-                selectedId={selectedId}
-                onSelect={selectObject}
-                onRemove={removeObject}
-                onPatchObject={patchObject}
-                onTransformChange={handleTransformChange}
-                onOpenLibrary={() => setRailTab('library')}
-                onOpenDebug={() => {
-                  setRailTab('debug')
-                  setInspectorOpen(true)
-                }}
-              />
-            ) : null}
-            {railTab === 'shot' ? (
-              <Material3dShotPanel
-                environment={sceneDoc.environment}
-                cameras={sceneDoc.cameras}
-                bookmarkLabel={bookmarkLabel}
-                pose={pose}
-                onEnvironmentChange={onEnvironmentChange}
-                onBookmarkLabel={setBookmarkLabel}
-                onPoseChange={applyPoseFromSlider}
-                onSliderActive={setSliderActive}
-                onFitView={() => {
-                  fitView()
-                }}
-                onTopView={toTopView}
-                onFrontView={toFrontView}
-                onSave={saveBookmark}
-                onRestore={restoreBookmark}
-                onRemove={removeBookmark}
-                onCopyMarkdown={() => void copyStoryboardMarkdown()}
-                onExportJson={exportStoryboardJson}
-              />
-            ) : null}
-            {railTab === 'debug' ? (
-              <Material3dDebugPanel
-                inspectorOpen={inspectorOpen}
-                inspectorShowExplorer={inspectorShowExplorer}
-                inspectorTab={inspectorTab}
-                onToggleInspector={() => setInspectorOpen((v) => !v)}
-                onInspectorShowExplorer={setInspectorShowExplorer}
-                onInspectorTab={setInspectorTab}
-                onInspectorPopup={openInspectorPopup}
-                inspectorHostRef={inspectorHostRef}
-              />
-            ) : null}
-          </div>
-        </aside>
         <div className="m3d-stage">
           <canvas ref={canvasRef} className="m3d-canvas" data-m3d-canvas />
           <div className="m3d-viewport-hud" aria-hidden>
             <div className="m3d-viewport-hud-row">
-              <span>左键旋转 · 滚轮缩放 · 中键/Ctrl+左键平移 · 点选对象后 Gizmo 移动</span>
+              <span>左键旋转 · 滚轮缩放 · 中键/Ctrl+左键平移 · 点选对象 Gizmo 移动</span>
             </div>
             {selectedId ? (
               <div className="m3d-viewport-hud-row">
                 <span className="m3d-viewport-hud-strong">已选中对象</span>
-                <button type="button" className="btn-mini ghost" onClick={() => setRailTab('compose')}>
-                  在编排中编辑
+                <button type="button" className="btn-mini ghost" onClick={() => openRailSection('compose')}>
+                  编辑变换
                 </button>
               </div>
             ) : sceneDoc.objects.length === 0 ? (
               <div className="m3d-viewport-hud-row">
                 <span className="m3d-viewport-hud-strong">从「素材库」放入第一个对象</span>
-                <button type="button" className="btn-mini primary" onClick={() => setRailTab('library')}>
+                <button type="button" className="btn-mini primary" onClick={() => openRailSection('library')}>
                   打开素材库
                 </button>
               </div>
             ) : null}
           </div>
         </div>
+
+        <aside className="m3d-rail m3d-rail--accordion" aria-label="右侧参数面板">
+          <div className="m3d-acc-list">
+            <section className={`m3d-acc-item${openAccordion === 'compose' ? ' is-open' : ''}`}>
+              <button
+                type="button"
+                className="m3d-acc-trigger"
+                aria-expanded={openAccordion === 'compose'}
+                data-m3d-rail="compose"
+                onClick={() => toggleAccordion('compose')}
+              >
+                <span className="m3d-acc-trigger-left">
+                  <span className="m3d-acc-chevron">▸</span>
+                  <span>层级树与变换</span>
+                </span>
+                {sceneDoc.objects.length ? <span className="m3d-acc-badge">{sceneDoc.objects.length}</span> : null}
+              </button>
+              {openAccordion === 'compose' ? (
+                <div className="m3d-acc-body">
+                  <Material3dHierarchyPanel
+                    objects={sceneDoc.objects}
+                    designs={designs}
+                    selectedId={selectedId}
+                    onSelect={selectObject}
+                    onRemove={removeObject}
+                    onPatchObject={patchObject}
+                    onTransformChange={handleTransformChange}
+                    onOpenLibrary={() => openRailSection('library')}
+                    onOpenDebug={() => {
+                      openRailSection('debug')
+                      setInspectorOpen(true)
+                    }}
+                  />
+                </div>
+              ) : null}
+            </section>
+
+            <section className={`m3d-acc-item${openAccordion === 'library' ? ' is-open' : ''}`}>
+              <button
+                type="button"
+                className="m3d-acc-trigger"
+                aria-expanded={openAccordion === 'library'}
+                data-m3d-rail="library"
+                onClick={() => toggleAccordion('library')}
+              >
+                <span className="m3d-acc-trigger-left">
+                  <span className="m3d-acc-chevron">▸</span>
+                  <span>素材库与 Sculta</span>
+                </span>
+              </button>
+              {openAccordion === 'library' ? (
+                <div className="m3d-acc-body">
+                  <Material3dAddPanel
+                    designOptions={designOptions}
+                    gltfAssets={gltfAssets}
+                    cc0Props={cc0Props}
+                    itchProps={itchProps}
+                    cc0Filtered={cc0Filtered}
+                    characterFiltered={characterFiltered}
+                    animalFiltered={animalFiltered}
+                    furnitureGapFillCount={furnitureGapFillProps.length}
+                    furnitureReady={furnitureReady}
+                    furnitureGroup={furnitureGroup}
+                    onFurnitureGroup={setFurnitureGroup}
+                    furnitureGroupCounts={furnitureGroupCounts}
+                    itchFiltered={itchFiltered}
+                    charactersReady={charactersReady}
+                    animalsReady={animalsReady}
+                    propSource={propSource}
+                    onPropSource={setPropSource}
+                    propQuery={propQuery}
+                    onPropQuery={setPropQuery}
+                    samplesReady={samplesReady}
+                    itchVendorReady={itchVendorReady}
+                    importingProp={importingProp}
+                    onAddBillboard={addBillboard}
+                    onAddGltf={addGltf}
+                    onImportCc0={(p) => void importCc0ToAssets(p)}
+                    onImportItch={(p) => void importItchToAssets(p)}
+                    projectName={projectName}
+                    settings={settings}
+                    toast={toast}
+                    onScultaModelReady={(m) => {
+                      const bust = m.meta?.codeHash || String(Date.now())
+                      const nextUrl = `${m.url}${m.url.includes('?') ? '&' : '?'}v=${encodeURIComponent(bust)}`
+                      addGltf(nextUrl)
+                    }}
+                  />
+                </div>
+              ) : null}
+            </section>
+
+            <section className={`m3d-acc-item${openAccordion === 'environment' ? ' is-open' : ''}`}>
+              <button
+                type="button"
+                className="m3d-acc-trigger"
+                aria-expanded={openAccordion === 'environment'}
+                data-m3d-rail="environment"
+                onClick={() => toggleAccordion('environment')}
+              >
+                <span className="m3d-acc-trigger-left">
+                  <span className="m3d-acc-chevron">▸</span>
+                  <span>环境灯光</span>
+                </span>
+              </button>
+              {openAccordion === 'environment' ? (
+                <div className="m3d-acc-body">
+                  <Material3dEnvironmentPanel environment={sceneDoc.environment} onChange={onEnvironmentChange} />
+                </div>
+              ) : null}
+            </section>
+
+            <section className={`m3d-acc-item${openAccordion === 'shot' ? ' is-open' : ''}`}>
+              <button
+                type="button"
+                className="m3d-acc-trigger"
+                aria-expanded={openAccordion === 'shot'}
+                data-m3d-rail="shot"
+                onClick={() => toggleAccordion('shot')}
+              >
+                <span className="m3d-acc-trigger-left">
+                  <span className="m3d-acc-chevron">▸</span>
+                  <span>相机机位与分镜</span>
+                </span>
+                {sceneDoc.cameras.length ? <span className="m3d-acc-badge">{sceneDoc.cameras.length}</span> : null}
+              </button>
+              {openAccordion === 'shot' ? (
+                <div className="m3d-acc-body">
+                  <Material3dCameraPanel
+                    pose={pose}
+                    onPoseChange={applyPoseFromSlider}
+                    onSliderActive={setSliderActive}
+                    onFitView={() => {
+                      fitView()
+                    }}
+                    onTopView={toTopView}
+                    onFrontView={toFrontView}
+                    cameras={sceneDoc.cameras}
+                    bookmarkLabel={bookmarkLabel}
+                    onBookmarkLabel={setBookmarkLabel}
+                    onSave={saveBookmark}
+                    onRestore={restoreBookmark}
+                    onRemove={removeBookmark}
+                    onCopyMarkdown={() => void copyStoryboardMarkdown()}
+                    onExportJson={exportStoryboardJson}
+                  />
+                </div>
+              ) : null}
+            </section>
+
+            <section className={`m3d-acc-item${openAccordion === 'debug' ? ' is-open' : ''}`}>
+              <button
+                type="button"
+                className="m3d-acc-trigger"
+                aria-expanded={openAccordion === 'debug'}
+                data-m3d-rail="debug"
+                onClick={() => toggleAccordion('debug')}
+              >
+                <span className="m3d-acc-trigger-left">
+                  <span className="m3d-acc-chevron">▸</span>
+                  <span>调试检视器</span>
+                </span>
+              </button>
+              {openAccordion === 'debug' ? (
+                <div className="m3d-acc-body">
+                  <Material3dDebugPanel
+                    inspectorOpen={inspectorOpen}
+                    inspectorShowExplorer={inspectorShowExplorer}
+                    inspectorTab={inspectorTab}
+                    onToggleInspector={() => setInspectorOpen((v) => !v)}
+                    onInspectorShowExplorer={setInspectorShowExplorer}
+                    onInspectorTab={setInspectorTab}
+                    onInspectorPopup={openInspectorPopup}
+                    inspectorHostRef={inspectorHostRef}
+                  />
+                </div>
+              ) : null}
+            </section>
+          </div>
+        </aside>
       </div>
     </div>
   )

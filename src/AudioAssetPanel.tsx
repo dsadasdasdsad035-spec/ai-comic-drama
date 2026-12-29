@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import './audioSubtitlePolish.css'
 import {
   callText,
   listVoicesCached,
@@ -56,14 +57,14 @@ type TimedVoiceMeta = {
 }
 
 const EMOTION_ACCENT: Record<CueVoiceEmotion, string> = {
-  neutral: 'rgba(148, 163, 184, 0.45)',
-  calm: '#38bdf8',
-  happy: '#f59e0b',
-  sad: '#60a5fa',
-  angry: '#f87171',
-  fearful: '#c084fc',
-  disgusted: '#84cc16',
-  surprised: '#fb923c',
+  neutral: 'var(--line-2)',
+  calm: 'var(--accent)',
+  happy: 'var(--warn)',
+  sad: 'var(--badge-scene)',
+  angry: 'var(--danger)',
+  fearful: 'var(--edge-flashback)',
+  disgusted: 'var(--ok)',
+  surprised: 'var(--badge-prop)',
 }
 
 type AudioMode = 'subtitle' | 'free'
@@ -283,9 +284,9 @@ export default function AudioAssetPanel({
   }
 
   const voiceSection = (
-    <div className="aud-card">
-      <div className="aud-card-head">
-        <span className="aud-card-title">声线配置</span>
+    <div className="asp-section">
+      <div className="asp-section-head">
+        <span className="asp-section-title">声线配置</span>
       </div>
       <CapModelSelect
         cap="voice"
@@ -295,9 +296,10 @@ export default function AudioAssetPanel({
         onChange={(key) => onPick('audio', key)}
         storageKey="sb-model-timed-voice"
         filterEntry={(m) => !isMusicAudioModel(m)}
+        compact
       />
-      <label className="field">
-        <span>配音音色</span>
+      <label className="asp-row">
+        <span className="asp-row-label">配音音色</span>
         <select
           value={String(d.voiceId ?? '')}
           onChange={(e) => set({ voiceId: e.target.value })}
@@ -310,60 +312,60 @@ export default function AudioAssetPanel({
             </option>
           ))}
         </select>
-        {voiceErr ? <span className="st-hint error-text">{voiceErr}</span> : null}
-        {d.voiceId && voices.length > 0 && !voices.some((v) => v.id === d.voiceId) ? (
-          <span className="st-hint error-text">
-            卡上音色不在当前模型目录里，生成会被拦截；请改选或更换配音模型
-          </span>
-        ) : null}
       </label>
+      {voiceErr ? <span className="st-hint error-text">{voiceErr}</span> : null}
+      {d.voiceId && voices.length > 0 && !voices.some((v) => v.id === d.voiceId) ? (
+        <span className="st-hint error-text">
+          卡上音色不在当前模型目录里，生成会被拦截；请改选或更换配音模型
+        </span>
+      ) : null}
     </div>
   )
 
   return (
-    <aside className="inspector aud-inspector" data-audio-asset-panel>
+    <aside className="inspector aud-inspector asp-panel" data-audio-asset-panel>
       <header className="panel-head">
         <b>音频素材卡</b>
         <span className="panel-sid">{node.id.slice(0, 14)}</span>
       </header>
 
-      {/* 标题输入 */}
-      <label className="field">
-        <span>标题</span>
+      {/* 标题输入（紧凑单行） */}
+      <label className="asp-row">
+        <span className="asp-row-label">标题</span>
         <input value={d.title} onChange={(e) => set({ title: e.target.value })} placeholder="配音名称" />
       </label>
 
       {/* 顶部即时试听 / 空态预览 */}
-      <div className="aud-player-card">
+      <div className="asp-section">
         {d.url ? (
           <>
-            <audio controls src={d.url} className="aud-player" />
+            <audio controls src={d.url} className="aud-player asp-player" />
             {meta ? (
-              <div className="aud-meta-row">
-                <span className="aud-pill">{meta.cueCount} 句</span>
-                <span className="aud-pill">{meta.seconds.toFixed(1)}s</span>
-                <span className="aud-pill">{meta.voice || '默认音色'}</span>
+              <div className="asp-meta-strip">
+                <span className="asp-pill">{meta.cueCount} 句</span>
+                <span className="asp-pill">{meta.seconds.toFixed(1)}s</span>
+                <span className="asp-pill">{meta.voice || '默认音色'}</span>
               </div>
             ) : null}
           </>
         ) : (
-          <div className="aud-empty-preview">
-            <span className="st-hint">尚未生成或上传音频</span>
-            <div className="aud-quick-actions">
+          <div className="asp-section-head">
+            <span className="st-hint" style={{ margin: 0 }}>未上传音频</span>
+            <div className="asp-action-row">
               <button
                 type="button"
                 className="btn-mini ghost"
                 disabled={uploading}
                 onClick={() => fileRef.current?.click()}
               >
-                {uploading ? '上传中…' : '本地上传'}
+                {uploading ? '上传中…' : '上传'}
               </button>
               <button
                 type="button"
                 className="btn-mini ghost"
                 onClick={() => setPickerOpen(true)}
               >
-                从素材库选
+                素材库
               </button>
             </div>
           </div>
@@ -379,23 +381,23 @@ export default function AudioAssetPanel({
       </div>
 
       {/* 双模式分段切换 */}
-      <div className="aud-tabs" role="tablist" aria-label="配音模式">
+      <div className="asp-tabs" role="tablist" aria-label="配音模式">
         <button
           type="button"
           role="tab"
           aria-selected={mode === 'subtitle'}
-          className={`aud-tab ${mode === 'subtitle' ? 'is-active' : ''}`}
+          className={`asp-tab ${mode === 'subtitle' ? 'is-active' : ''}`}
           onClick={() => setMode('subtitle')}
           data-audio-mode-subtitle
         >
           按字幕配音
-          {cueCount > 0 ? <span className="aud-tab-badge">{cueCount}</span> : null}
+          {cueCount > 0 ? <span className="asp-tab-badge">{cueCount}</span> : null}
         </button>
         <button
           type="button"
           role="tab"
           aria-selected={mode === 'free'}
-          className={`aud-tab ${mode === 'free' ? 'is-active' : ''}`}
+          className={`asp-tab ${mode === 'free' ? 'is-active' : ''}`}
           onClick={() => setMode('free')}
           data-audio-mode-free
         >
@@ -406,173 +408,180 @@ export default function AudioAssetPanel({
       {mode === 'subtitle' ? (
         <>
           {/* 字幕来源状态卡 */}
-          <div className="aud-card">
-            <div className="aud-card-head">
-              <span className="aud-card-title">字幕时间轴来源</span>
+          <div className="asp-section">
+            <div className="asp-section-head">
+              <span className="asp-section-title">字幕时间轴</span>
               {subtitle ? (
-                <span className={`aud-status-dot ${cueCount > 0 ? 'is-ok' : 'is-warn'}`}>
+                <span className={`asp-pill ${cueCount > 0 ? 'asp-pill--ok' : 'asp-pill--warn'}`}>
                   {cueCount > 0 ? `${cueCount} 句就绪` : '无 SRT'}
                 </span>
               ) : (
-                <span className="aud-status-dot">未连线</span>
+                <span className="asp-pill">未连线</span>
               )}
             </div>
             {subtitle ? (
               <div className="aud-source-info">
                 <span className="aud-source-name">「{subtitle.title}」</span>
                 {subIds.length > 1 ? (
-                  <span className="st-hint">已连 {subIds.length} 张，生成时使用第一张</span>
+                  <span className="st-hint">已连 {subIds.length} 张，使用第一张</span>
                 ) : null}
                 {!cueCount ? (
                   <span className="st-hint error-text">这张字幕卡还没有 SRT 正文</span>
                 ) : null}
               </div>
             ) : (
-              <span className="st-hint">从画布上的字幕卡拖一条虚线到本卡即可绑定时间轴</span>
+              <span className="st-hint" style={{ margin: 0 }}>从画布字幕卡连线到本卡即可绑定时间轴</span>
             )}
           </div>
 
           {voiceSection}
 
-          {/* 逐句情绪导演卡 */}
-          <div className="aud-card" data-timed-voice-emotion-section>
-            <div className="aud-card-head">
-              <span className="aud-card-title">逐句情绪导演</span>
+          {/* 逐句情绪导演卡（低频进阶参数默认折叠） */}
+          <details className="asp-fold" data-timed-voice-emotion-section>
+            <summary>
+              <span className="asp-fold-summary-main">
+                <span>逐句情绪导演</span>
+                {hasAnyCustomPerf ? <span className="asp-pill asp-pill--ok">已配置</span> : <span className="asp-pill">可选</span>}
+              </span>
               {hasAnyCustomPerf ? (
                 <button
                   type="button"
-                  className="aud-link-btn"
+                  className="asp-link-btn"
                   disabled={dirBusy || running}
-                  onClick={resetCuePerfs}
+                  onClick={(e) => {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    resetCuePerfs()
+                  }}
                   data-timed-voice-reset-emotion
                 >
                   重置全部
                 </button>
-              ) : (
-                <span className="st-hint" style={{ margin: 0 }}>可选</span>
-              )}
-            </div>
-            <textarea
-              className="prompt-box"
-              rows={3}
-              value={directorNote}
-              onChange={(e) => set({ directorNote: e.target.value })}
-              placeholder="可直接粘贴多行 [台词与情绪指令]，或写导演说明（如：前两句压低气声，最后一句爆发）"
-              data-timed-voice-director-note
-            />
-            <CapModelSelect
-              cap="text"
-              caps={['text', 'textPro']}
-              label="情绪分析模型"
-              settings={settings}
-              value={pick.text || pick.textPro || ''}
-              onChange={(key) => onPick('text', key)}
-              storageKey="sb-model-cue-emotion"
-              compact
-              disabled={dirBusy || running}
-            />
-            <button
-              type="button"
-              className="btn aud-ai-btn"
-              disabled={dirBusy || running}
-              onClick={() => void analyzeCueEmotions()}
-              data-timed-voice-analyze-emotion
-            >
-              {dirBusy ? 'AI 分析中…' : 'AI 分析逐句情绪'}
-            </button>
-            {dirErr ? <span className="st-hint error-text">{dirErr}</span> : null}
+              ) : null}
+            </summary>
+            <div className="asp-fold-body">
+              <textarea
+                className="prompt-box"
+                rows={2}
+                value={directorNote}
+                onChange={(e) => set({ directorNote: e.target.value })}
+                placeholder="导演说明（如：前两句压低气声，最后一句爆发）"
+                data-timed-voice-director-note
+              />
+              <CapModelSelect
+                cap="text"
+                caps={['text', 'textPro']}
+                label="情绪分析模型"
+                settings={settings}
+                value={pick.text || pick.textPro || ''}
+                onChange={(key) => onPick('text', key)}
+                storageKey="sb-model-cue-emotion"
+                compact
+                disabled={dirBusy || running}
+              />
+              <button
+                type="button"
+                className="btn aud-ai-btn"
+                disabled={dirBusy || running}
+                onClick={() => void analyzeCueEmotions()}
+                data-timed-voice-analyze-emotion
+              >
+                {dirBusy ? 'AI 分析中…' : 'AI 分析逐句情绪'}
+              </button>
+              {dirErr ? <span className="st-hint error-text">{dirErr}</span> : null}
 
-            {cues.length > 0 ? (
-              <div className="aud-cue-list" data-timed-voice-cue-list>
-                {cues.map((c, idx) => {
-                  const p = cuePerfs[idx]
-                    ? normalizeCueVoicePerformance(cuePerfs[idx])
-                    : defaultCuePerformance()
-                  return (
-                    <div
-                      key={`${idx}-${c.startMs}`}
-                      className="aud-cue-row"
-                      style={{ borderLeftColor: EMOTION_ACCENT[p.emotion] }}
-                      data-timed-voice-cue-row={idx}
-                    >
-                      <div className="aud-cue-text" title={c.text}>
-                        <span className="aud-cue-idx">#{idx + 1}</span>
-                        <span>{c.text}</span>
-                      </div>
-                      <div className="aud-cue-controls">
-                        <select
-                          aria-label={`第 ${idx + 1} 句情绪`}
-                          value={p.emotion}
-                          onChange={(e) =>
-                            updateCuePerf(idx, { emotion: e.target.value as CueVoiceEmotion })
-                          }
-                          data-cue-emotion={idx}
-                        >
-                          {CUE_EMOTION_OPTIONS.map((o) => (
-                            <option key={o.value} value={o.value}>
-                              {o.label}
-                            </option>
-                          ))}
-                        </select>
-                        {p.emotion !== 'neutral' ? (
+              {cues.length > 0 ? (
+                <div className="asp-cue-list" data-timed-voice-cue-list>
+                  {cues.map((c, idx) => {
+                    const p = cuePerfs[idx]
+                      ? normalizeCueVoicePerformance(cuePerfs[idx])
+                      : defaultCuePerformance()
+                    return (
+                      <div
+                        key={`${idx}-${c.startMs}`}
+                        className="asp-cue-row"
+                        style={{ borderLeftColor: EMOTION_ACCENT[p.emotion] }}
+                        data-timed-voice-cue-row={idx}
+                      >
+                        <div className="asp-cue-text" title={c.text}>
+                          <span className="asp-cue-idx">#{idx + 1}</span>
+                          <span>{c.text}</span>
+                        </div>
+                        <div className="asp-cue-controls">
                           <select
-                            aria-label={`第 ${idx + 1} 句强度`}
-                            value={String(p.intensity ?? 3)}
+                            aria-label={`第 ${idx + 1} 句情绪`}
+                            value={p.emotion}
                             onChange={(e) =>
-                              updateCuePerf(idx, { intensity: Number(e.target.value) })
+                              updateCuePerf(idx, { emotion: e.target.value as CueVoiceEmotion })
                             }
-                            data-cue-intensity={idx}
+                            data-cue-emotion={idx}
                           >
-                            {[1, 2, 3, 4, 5].map((n) => (
-                              <option key={n} value={n}>
-                                强{n}
+                            {CUE_EMOTION_OPTIONS.map((o) => (
+                              <option key={o.value} value={o.value}>
+                                {o.label}
                               </option>
                             ))}
                           </select>
-                        ) : null}
-                        <select
-                          aria-label={`第 ${idx + 1} 句语速`}
-                          value={p.pace}
-                          onChange={(e) =>
-                            updateCuePerf(idx, { pace: e.target.value as CueVoicePace })
-                          }
-                          data-cue-pace={idx}
-                        >
-                          {CUE_PACE_OPTIONS.map((o) => (
-                            <option key={o.value} value={o.value}>
-                              {o.label}
-                            </option>
-                          ))}
-                        </select>
-                        <select
-                          aria-label={`第 ${idx + 1} 句音量`}
-                          value={p.volume}
-                          onChange={(e) =>
-                            updateCuePerf(idx, { volume: e.target.value as CueVoiceVolume })
-                          }
-                          data-cue-volume={idx}
-                        >
-                          {CUE_VOLUME_OPTIONS.map((o) => (
-                            <option key={o.value} value={o.value}>
-                              {o.label}
-                            </option>
-                          ))}
-                        </select>
+                          {p.emotion !== 'neutral' ? (
+                            <select
+                              aria-label={`第 ${idx + 1} 句强度`}
+                              value={String(p.intensity ?? 3)}
+                              onChange={(e) =>
+                                updateCuePerf(idx, { intensity: Number(e.target.value) })
+                              }
+                              data-cue-intensity={idx}
+                            >
+                              {[1, 2, 3, 4, 5].map((n) => (
+                                <option key={n} value={n}>
+                                  强{n}
+                                </option>
+                              ))}
+                            </select>
+                          ) : null}
+                          <select
+                            aria-label={`第 ${idx + 1} 句语速`}
+                            value={p.pace}
+                            onChange={(e) =>
+                              updateCuePerf(idx, { pace: e.target.value as CueVoicePace })
+                            }
+                            data-cue-pace={idx}
+                          >
+                            {CUE_PACE_OPTIONS.map((o) => (
+                              <option key={o.value} value={o.value}>
+                                {o.label}
+                              </option>
+                            ))}
+                          </select>
+                          <select
+                            aria-label={`第 ${idx + 1} 句音量`}
+                            value={p.volume}
+                            onChange={(e) =>
+                              updateCuePerf(idx, { volume: e.target.value as CueVoiceVolume })
+                            }
+                            data-cue-volume={idx}
+                          >
+                            {CUE_VOLUME_OPTIONS.map((o) => (
+                              <option key={o.value} value={o.value}>
+                                {o.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <input
+                          className="asp-cue-emphasis"
+                          aria-label={`第 ${idx + 1} 句语气/重音说明`}
+                          value={p.emphasis || ''}
+                          onChange={(e) => updateCuePerf(idx, { emphasis: e.target.value })}
+                          placeholder="语气/重音说明（可选）"
+                          data-cue-emphasis={idx}
+                        />
                       </div>
-                      <input
-                        aria-label={`第 ${idx + 1} 句语气/重音说明`}
-                        value={p.emphasis || ''}
-                        onChange={(e) => updateCuePerf(idx, { emphasis: e.target.value })}
-                        placeholder="语气/重音说明（可选，如：低沉傲慢，“彪哥”重音上扬）"
-                        style={{ fontSize: 11, padding: '3px 6px' }}
-                        data-cue-emphasis={idx}
-                      />
-                    </div>
-                  )
-                })}
-              </div>
-            ) : null}
-          </div>
+                    )
+                  })}
+                </div>
+              ) : null}
+            </div>
+          </details>
 
           {/* 唯一主按钮（按字幕配音） */}
           {onGenerateTimedVoice ? (
@@ -590,12 +599,12 @@ export default function AudioAssetPanel({
           {/* 生成报告 & 溢出预警 */}
           {meta ? (
             <div
-              className={`aud-card ${meta.overflow.length ? 'aud-card-warn' : ''}`}
+              className={`asp-section ${meta.overflow.length ? 'asp-section--warn' : ''}`}
               data-timed-voice-report
             >
-              <div className="aud-card-head">
-                <span className="aud-card-title">生成结果</span>
-                <span className={`aud-status-dot ${meta.overflow.length ? 'is-warn' : 'is-ok'}`}>
+              <div className="asp-section-head">
+                <span className="asp-section-title">生成结果</span>
+                <span className={`asp-pill ${meta.overflow.length ? 'asp-pill--warn' : 'asp-pill--ok'}`}>
                   {meta.overflow.length ? `${meta.overflow.length} 句超时` : '全部对齐'}
                 </span>
               </div>
@@ -615,8 +624,7 @@ export default function AudioAssetPanel({
               {subtitle && meta.audioSecs && meta.audioSecs.length === cues.length ? (
                 <button
                   type="button"
-                  className="btn"
-                  style={{ marginTop: 4 }}
+                  className="btn-mini ghost"
                   onClick={() => {
                     const synced = syncSrtWithAudioSecs(subtitle.srtBody, meta.audioSecs!)
                     patch(subtitle.node.id, { srtBody: synced })
@@ -636,11 +644,11 @@ export default function AudioAssetPanel({
           {voiceSection}
 
           {/* 自由配音文本区 */}
-          <div className="aud-card">
-            <div className="aud-card-head">
-              <span className="aud-card-title">配音文案</span>
+          <div className="asp-section">
+            <div className="asp-section-head">
+              <span className="asp-section-title">配音文案</span>
               {linkedShots.length ? (
-                <span className="aud-status-dot is-ok">
+                <span className="asp-pill asp-pill--ok">
                   已引 {linkedShots.map((s) => s.no || s.id).join('、')}
                 </span>
               ) : null}
@@ -653,8 +661,8 @@ export default function AudioAssetPanel({
               placeholder="输入要配音的台词或旁白，也可从分镜卡连线引用台词"
             />
             {linkedShots.length ? (
-              <label className="field" style={{ marginTop: 4 }}>
-                <span>分镜引用字段</span>
+              <label className="asp-row">
+                <span className="asp-row-label">引用字段</span>
                 <select
                   value={(d.promptSource || 'dialogue') as ShotPromptField}
                   onChange={(e) => set({ promptSource: e.target.value as ShotPromptField })}
@@ -682,13 +690,11 @@ export default function AudioAssetPanel({
 
       {d.genError ? <p className="st-hint error-text">{d.genError}</p> : null}
 
-      {/* 导出音频 / 黑屏 MP4 */}
+      {/* 导出音频 / 黑屏 MP4（紧凑单行） */}
       {d.url ? (
-        <div className="aud-card">
-          <div className="aud-card-head">
-            <span className="aud-card-title">导出音频 / 视频</span>
-          </div>
-          <div className="asset-upload-row">
+        <div className="asp-section">
+          <div className="asp-row">
+            <span className="asp-row-label">导出</span>
             <select
               value={exportFmt}
               onChange={(e) => setExportFmt(e.target.value)}
@@ -716,10 +722,12 @@ export default function AudioAssetPanel({
       ) : null}
 
       {/* 高级折叠区：文件替换 / URL / 备注 */}
-      <details className="aud-details">
-        <summary>文件来源与备注</summary>
-        <div className="aud-details-body">
-          <div className="aud-quick-actions">
+      <details className="asp-fold">
+        <summary>
+          <span className="asp-fold-summary-main">文件来源与备注</span>
+        </summary>
+        <div className="asp-fold-body">
+          <div className="asp-action-row">
             <button
               type="button"
               className="btn-mini ghost"
@@ -736,8 +744,8 @@ export default function AudioAssetPanel({
               从素材库选
             </button>
           </div>
-          <label className="field">
-            <span>音频地址</span>
+          <label className="asp-row">
+            <span className="asp-row-label">音频地址</span>
             <input
               value={d.url}
               onChange={(e) => set({ url: e.target.value })}
@@ -756,9 +764,12 @@ export default function AudioAssetPanel({
         </div>
       </details>
 
-      <button className="btn-ghost reset" onClick={() => onDelete(node.id)}>
-        删除素材卡
-      </button>
+      <div className="asp-secondary-bar">
+        <span className="st-hint" style={{ margin: 0 }}>素材操作</span>
+        <button type="button" className="asp-danger-btn" onClick={() => onDelete(node.id)}>
+          删除素材卡
+        </button>
+      </div>
 
       {pickerOpen ? (
         <MediaPicker

@@ -1,0 +1,609 @@
+/* Material3d Studio & Workbench — 极简精修样式（100% ChatGPT Dark/Light 语义 Token） */
+
+/* ---------- 场景列表页（Material3dStudio） ---------- */
+.m3d-studio {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  height: 100%;
+  overflow-y: auto;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.m3d-studio-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+}
+
+.m3d-studio-title {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.m3d-studio-lede {
+  margin: var(--sp-1) 0 0;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.m3d-studio-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  list-style: none;
+  margin: var(--sp-2) 0 0;
+  padding: 0;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.m3d-studio-steps li {
+  padding: 2px 8px;
+  border-radius: var(--r-full);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+}
+
+.m3d-studio-empty-wrap {
+  display: flex;
+  justify-content: center;
+  padding: var(--sp-5) 0;
+}
+
+.m3d-studio-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-5);
+  width: min(460px, 100%);
+  background: var(--panel);
+  border: 1px dashed var(--line-2);
+  border-radius: var(--r-lg);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+
+.m3d-studio-empty:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--panel-2);
+}
+
+.m3d-studio-empty span {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  text-align: center;
+}
+
+.m3d-scene-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: var(--sp-3);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.m3d-scene-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+
+.m3d-scene-card:hover {
+  border-color: var(--line-2);
+  background: var(--panel-2);
+}
+
+.m3d-scene-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.m3d-scene-card-name {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  color: var(--text);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  padding: 2px 4px;
+}
+
+.m3d-scene-card-name:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--bg-2);
+}
+
+.m3d-scene-card-time {
+  font-size: var(--fs-2xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.m3d-scene-card-stats {
+  display: flex;
+  gap: var(--sp-2);
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+
+.m3d-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-top: var(--sp-1);
+}
+
+/* ---------- 工作台（Material3dWorkbench）：28px 顶部工具条 + 75% 3D 视口 + 右侧手风琴 ---------- */
+.m3d-workbench {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.m3d-command-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  height: 28px;
+  min-height: 28px;
+  max-height: 28px;
+  padding: 0 var(--sp-2);
+  background: var(--chrome-1);
+  border-bottom: 1px solid var(--chrome-line);
+  flex: 0 0 28px;
+  overflow: hidden;
+}
+
+.m3d-command-primary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.m3d-back {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.m3d-back:hover {
+  color: var(--text);
+  border-color: var(--line-2);
+}
+
+.m3d-scene-name {
+  height: 22px;
+  width: clamp(100px, 16vw, 190px);
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.m3d-scene-name:hover {
+  border-color: var(--line);
+  background: var(--bg-2);
+}
+
+.m3d-scene-name:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--bg-2);
+}
+
+.m3d-stat-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.m3d-chip-stat {
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--r-full);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: var(--fs-2xs);
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.m3d-chip-stat--muted {
+  color: var(--muted);
+}
+
+.m3d-workflow-steps {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  padding: 1px;
+  flex: 0 0 auto;
+}
+
+.m3d-workflow-steps button {
+  height: 20px;
+  padding: 0 7px;
+  border: none;
+  border-radius: calc(var(--r-sm) - 1px);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.m3d-workflow-steps button:hover {
+  color: var(--text);
+}
+
+.m3d-workflow-steps button.on {
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.m3d-command-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.m3d-command-actions button {
+  height: 22px;
+  padding: 0 8px;
+  font-size: var(--fs-xs);
+  line-height: 1;
+  border-radius: var(--r-sm);
+  white-space: nowrap;
+}
+
+/* 主体：左 75%+ 3D 视口，右 ~25% 手风琴参数面板 */
+.m3d-body {
+  display: flex;
+  flex-direction: row;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-2);
+}
+
+.m3d-stage {
+  flex: 1 1 75%;
+  min-width: 0;
+  position: relative;
+  display: flex;
+  background: var(--bg-2);
+}
+
+.m3d-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  outline: none;
+}
+
+.m3d-viewport-hud {
+  position: absolute;
+  left: var(--sp-2);
+  bottom: var(--sp-2);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.m3d-viewport-hud-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: var(--r-sm);
+  background: var(--chrome-1);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: var(--fs-2xs);
+  pointer-events: auto;
+  width: fit-content;
+}
+
+.m3d-viewport-hud-strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* 右侧参数面板：约 25% 宽度，手风琴折叠 */
+.m3d-rail.m3d-rail--accordion {
+  flex: 0 0 25%;
+  width: clamp(256px, 25%, 320px);
+  max-width: 320px;
+  min-width: 248px;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+  border-right: none;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.m3d-acc-list {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.m3d-acc-item {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--line);
+  flex: 0 0 auto;
+}
+
+.m3d-acc-item.is-open {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.m3d-acc-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border: none;
+  background: var(--chrome-2);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  flex: 0 0 auto;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.m3d-acc-trigger:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.m3d-acc-item.is-open > .m3d-acc-trigger {
+  background: var(--panel-2);
+  color: var(--text);
+  border-bottom: 1px solid var(--line);
+}
+
+.m3d-acc-trigger-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.m3d-acc-chevron {
+  font-size: var(--fs-2xs);
+  color: var(--muted);
+  transition: transform var(--dur-fast) var(--ease);
+  display: inline-block;
+  width: 10px;
+  text-align: center;
+}
+
+.m3d-acc-item.is-open > .m3d-acc-trigger .m3d-acc-chevron {
+  transform: rotate(90deg);
+  color: var(--accent);
+}
+
+.m3d-acc-badge {
+  padding: 0 5px;
+  height: 16px;
+  line-height: 16px;
+  border-radius: var(--r-full);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+}
+
+.m3d-acc-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 10px;
+  background: var(--panel);
+}
+
+/* 紧凑化内部面板块 */
+.m3d-rail--accordion .m3d-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.m3d-rail--accordion .m3d-panel-block {
+  padding: 8px;
+  border-radius: var(--r-md);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.m3d-rail--accordion .m3d-panel-block--accent {
+  border-color: var(--accent-line);
+}
+
+.m3d-rail--accordion .m3d-panel-block-head h5 {
+  margin: 0;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.m3d-rail--accordion .m3d-panel-block-head p {
+  margin: 2px 0 0;
+  font-size: var(--fs-2xs);
+  color: var(--muted);
+}
+
+.m3d-rail--accordion .m3d-env-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+
+.m3d-rail--accordion .m3d-env-row > span {
+  min-width: 52px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.m3d-rail--accordion .m3d-env-row input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+
+.m3d-rail--accordion .m3d-env-row small {
+  min-width: 34px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  color: var(--text-2);
+}
+
+.m3d-rail--accordion .m3d-transform-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.m3d-rail--accordion .m3d-transform-row {
+  display: grid;
+  grid-template-columns: 36px repeat(3, minmax(0, 1fr));
+  align-items: center;
+  gap: 4px;
+}
+
+.m3d-rail--accordion .m3d-transform-label {
+  font-size: var(--fs-2xs);
+  color: var(--muted);
+}
+
+.m3d-rail--accordion .m3d-transform-field {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  padding: 2px 4px;
+}
+
+.m3d-rail--accordion .m3d-transform-field span {
+  font-size: var(--fs-2xs);
+  color: var(--muted);
+  font-family: var(--font-mono);
+}
+
+.m3d-rail--accordion .m3d-transform-field input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-family: var(--font-mono);
+  padding: 0;
+}
+
+.m3d-rail--accordion .m3d-transform-field input:focus {
+  outline: none;
+}
+
+.m3d-rail--accordion .m3d-catalog {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.m3d-rail--accordion .m3d-catalog-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 5px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.m3d-rail--accordion .m3d-catalog-row.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}

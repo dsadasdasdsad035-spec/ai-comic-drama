@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { getProject, patchProject, type AppSettings, type DesignSheet, type ProjectAsset, type ProjectData } from '../api'
 import { newMaterial3dScene, type Material3dScene } from './material3dTypes'
+import './material3dPolish.css'
 
 const LazyMaterial3dWorkbench = lazy(() => import('./Material3dWorkbench'))
 
