@@ -11025,3 +11025,368 @@
     animation: none;
   }
 }
+
+/* ==========================================================================
+   item 995 轨道 2：Bots 进阶 5 大子面板极简精修
+   - 统一 48px 极简单行列表 + 点击展开/抽屉编辑
+   - 100% 语义 Token，零硬编码色值，零功能删减
+   ========================================================================== */
+
+/* ---------- 共用工具条压至 ≤ 44px ---------- */
+.bot-trigger-panel .bot-panel-toolbar,
+.bot-memory-panel .bot-mem-topbar,
+.bp2-la-panel .bp2-la-bar,
+.bp2-conn-topbar {
+  min-height: 40px;
+  padding: 6px 0;
+  gap: 8px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+}
+
+/* ---------- 1. 触发器：48px 极简单行列表 ---------- */
+.bot-trigger-panel .bot-trigger-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border-top: 1px solid var(--line);
+}
+
+.bot-trigger-panel .bot-trigger-card {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 6px 10px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.bot-trigger-panel .bot-trigger-card:hover {
+  background: var(--panel-2);
+}
+
+.bot-trigger-panel .bot-trigger-left {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.bot-trigger-panel .bot-trigger-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.bot-trigger-panel .bot-trigger-name {
+  font-size: var(--fs-md);
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bot-trigger-panel .bot-trigger-bot {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bot-trigger-panel .bot-trigger-mid {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.bot-trigger-panel .bot-cron-info,
+.bot-trigger-panel .bot-webhook-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.bot-trigger-panel .bot-cron-human,
+.bot-trigger-panel .bot-cron-next,
+.bot-trigger-panel .bot-webhook-url {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bot-trigger-panel .bot-trigger-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.bot-trigger-panel .bot-trigger-status-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bot-trigger-panel .bot-trigger-last-time {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+/* ---------- 2. 记忆：48px 极简单行 + 悬停操作 + 点击展开 ---------- */
+.bot-memory-panel .bot-mem-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border-top: 1px solid var(--line);
+}
+
+.bot-memory-panel .bot-mem-card {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 8px 10px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.bot-memory-panel .bot-mem-card:hover {
+  background: var(--panel-2);
+}
+
+.bot-memory-panel .bot-mem-card.is-expanded {
+  align-items: flex-start;
+  background: var(--panel);
+}
+
+.bot-memory-panel .bot-mem-card-head {
+  display: contents;
+}
+
+.bot-memory-panel .bot-mem-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  order: 1;
+}
+
+.bot-memory-panel .bot-mem-card-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  order: 2;
+  font-size: var(--fs-md);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bot-memory-panel .bot-mem-card.is-expanded .bot-mem-card-body {
+  white-space: pre-wrap;
+  overflow: visible;
+  text-overflow: unset;
+  line-height: 1.55;
+}
+
+.bot-memory-panel .bot-mem-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  order: 3;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+
+.bot-memory-panel .bot-mem-card:hover .bot-mem-card-actions,
+.bot-memory-panel .bot-mem-card:focus-within .bot-mem-card-actions,
+.bot-memory-panel .bot-mem-card.is-expanded .bot-mem-card-actions,
+.bot-memory-panel .bot-mem-card.is-confirming .bot-mem-card-actions {
+  opacity: 1;
+}
+
+/* ---------- 3. 连接器：紧凑 3 列轻卡 ---------- */
+.bp2-conn-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 1100px) {
+  .bp2-conn-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .bp2-conn-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.bp2-conn-card {
+  padding: 12px;
+  gap: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow: none;
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+
+.bp2-conn-card:hover {
+  border-color: var(--line-2);
+}
+
+.bp2-conn-card .bp2-conn-workspace {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.bp2-conn-card .bp2-feishu-ws-box {
+  padding: 6px 8px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+
+/* ---------- 4. 巡检（Look-around）：48px 极简单行建议 + 点击展开 ---------- */
+.bp2-la-panel .bp2-sug-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border-top: 1px solid var(--line);
+}
+
+.bp2-la-panel .bp2-sug-card {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-height: 48px;
+  padding: 8px 10px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.bp2-la-panel .bp2-sug-card:hover {
+  background: var(--panel-2);
+}
+
+.bp2-la-panel .bp2-sug-card.is-high {
+  border-left: 2px solid var(--danger);
+  padding-left: 8px;
+}
+
+.bp2-la-panel .bp2-sug-card.is-expanded {
+  background: var(--panel);
+}
+
+.bp2-la-panel .bp2-sug-row1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.bp2-la-panel .bp2-sug-summary {
+  flex: 1 1 200px;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bp2-la-panel .bp2-sug-card.is-expanded .bp2-sug-summary {
+  flex: 1 0 100%;
+  white-space: pre-wrap;
+  overflow: visible;
+  text-overflow: unset;
+  line-height: 1.5;
+}
+
+.bp2-la-panel .bp2-sug-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  margin-top: 0;
+}
+
+/* ---------- 5. 编排（OrchRunPanel）：极简无厚框 + 48px 单行 ---------- */
+.orch-panel {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 8px 0;
+}
+
+.orch-panel .orch-gate-card,
+.orch-panel .orch-gate-settled {
+  min-height: 48px;
+  padding: 8px 10px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.orch-panel .orch-gate-card.is-pending {
+  background: var(--warn-dim);
+  border-left: 2px solid var(--warn);
+  padding-left: 10px;
+}
+
+.orch-panel .orch-step-row,
+.orch-panel .orch-step-card {
+  min-height: 48px;
+  padding: 6px 10px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.orch-panel .orch-step-row:hover,
+.orch-panel .orch-step-card:hover {
+  background: var(--panel-2);
+}
+

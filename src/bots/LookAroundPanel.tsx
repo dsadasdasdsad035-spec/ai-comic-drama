@@ -78,6 +78,7 @@ export const LookAroundPanel: React.FC<LookAroundPanelProps> = ({
   const [acceptingIds, setAcceptingIds] = useState<Record<string, boolean>>({})
   const [acceptedMap, setAcceptedMap] = useState<Record<string, number>>({})
   const [leavingIds, setLeavingIds] = useState<Record<string, boolean>>({})
+  const [expandedId, setExpandedId] = useState<string | null>(null)
 
   // 5 秒内支持撤销的忽略 Toast
   const [undoState, setUndoState] = useState<{ suggestion: LookAroundSuggestion; timerId: number } | null>(null)
@@ -334,13 +335,18 @@ export const LookAroundPanel: React.FC<LookAroundPanelProps> = ({
             const acceptedItemId = acceptedMap[sug.id] || sug.acceptedItemId
             const isAccepting = Boolean(acceptingIds[sug.id])
             const isLeaving = Boolean(leavingIds[sug.id])
+            const isExpanded = expandedId === sug.id
 
             return (
               <article
                 key={sug.id}
                 className={`bp2-sug-card ${sug.severity === 'high' ? 'is-high' : ''} ${
                   isLeaving ? 'is-leaving' : ''
-                }`}
+                } ${isExpanded ? 'is-expanded' : ''}`}
+                onClick={(e) => {
+                  if ((e.target as HTMLElement).closest('button')) return
+                  setExpandedId((prev) => (prev === sug.id ? null : sug.id))
+                }}
               >
                 <div className="bp2-sug-row1">
                   <div className="bp2-sug-head">
