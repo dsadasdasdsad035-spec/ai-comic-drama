@@ -3362,12 +3362,13 @@ body.si-resizing {
 }
 
 .m3d-command-bar {
+  min-height: 44px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
-  padding: 10px 12px;
+  padding: 6px 12px;
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   background: var(--panel);
@@ -3396,11 +3397,12 @@ body.si-resizing {
 }
 
 .m3d-scene-name {
-  font-size: var(--fs-md);
+  font-size: var(--fs-sm);
   font-weight: 600;
+  height: 28px;
   min-width: 120px;
-  max-width: min(280px, 40vw);
-  padding: 6px 10px;
+  max-width: min(260px, 36vw);
+  padding: 0 10px;
   border: 1px solid transparent;
   border-radius: var(--r-sm);
   background: var(--panel-2);
@@ -3462,8 +3464,8 @@ body.si-resizing {
 
 .m3d-body {
   display: grid;
-  grid-template-columns: minmax(300px, 400px) 1fr;
-  gap: 14px;
+  grid-template-columns: minmax(240px, 25%) 1fr;
+  gap: 12px;
   flex: 1;
   min-height: 0;
 }
@@ -3480,7 +3482,7 @@ body.si-resizing {
 
 .m3d-rail--split {
   display: grid;
-  grid-template-columns: 88px minmax(0, 1fr);
+  grid-template-columns: 64px minmax(0, 1fr);
   align-items: stretch;
 }
 
@@ -3488,7 +3490,7 @@ body.si-resizing {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 8px 6px;
+  padding: 6px 4px;
   border-right: 1px solid var(--line);
   background: var(--bg-2);
 }
@@ -3496,16 +3498,18 @@ body.si-resizing {
 .m3d-rail-nav button {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
+  justify-content: center;
   gap: 2px;
   width: 100%;
-  padding: 8px 6px;
+  min-height: 28px;
+  padding: 6px 4px;
   border: 1px solid transparent;
   border-radius: var(--r-sm);
   background: transparent;
   color: var(--muted);
   cursor: pointer;
-  text-align: left;
+  text-align: center;
 }
 
 .m3d-rail-nav button.on {
@@ -26936,4 +26940,140 @@ button.crumb:hover {
     transition: none;
     animation: none;
   }
+}
+
+/* ==========================================================================
+   AssetVideoBoard 16:9 紧凑视频画框与悬停浮层（item 989 轨道 B）
+   ========================================================================== */
+.avb-compact-card {
+  border-radius: var(--r-lg);
+  overflow: visible;
+  position: relative;
+}
+
+.avb-thumb-16x9 {
+  aspect-ratio: 16 / 9;
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+  background: var(--bg-2);
+}
+
+.avb-hover-overlay {
+  position: absolute;
+  inset: auto 8px 8px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+
+.avb-compact-card:hover .avb-hover-overlay,
+.avb-compact-card:focus-within .avb-hover-overlay {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.avb-hover-btn {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-2);
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.avb-hover-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.avb-compact-body {
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.avb-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.avb-more-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.avb-more-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.avb-more-btn:hover {
+  background: var(--panel-2);
+  border-color: var(--line);
+  color: var(--text);
+}
+
+.avb-more-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 4px);
+  min-width: 132px;
+  padding: 4px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line-2);
+  background: var(--panel);
+  box-shadow: var(--shadow-pop);
+  z-index: var(--z-dropdown);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.avb-more-menu button,
+.avb-more-menu a {
+  height: 28px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  text-decoration: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.avb-more-menu button:hover,
+.avb-more-menu a:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.avb-more-menu button.danger {
+  color: var(--danger);
 }

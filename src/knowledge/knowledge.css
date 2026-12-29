@@ -15,15 +15,15 @@
   overflow: hidden;
 }
 
-/* ---- 顶部 48px 上下文带 ---- */
+/* ---- 顶部 44px 紧凑上下文带 ---- */
 .kb-topbar {
-  height: 48px;
+  height: 44px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 0 20px;
+  gap: 12px;
+  padding: 0 16px;
   background: var(--chrome-2);
   border-bottom: 1px solid var(--chrome-line);
 }
@@ -108,13 +108,13 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 30px;
-  padding: 0 12px;
+  height: 28px;
+  padding: 0 11px;
   border: none;
   border-radius: 6px;
   background: var(--accent);
   color: var(--accent-ink);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
@@ -146,13 +146,13 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 30px;
+  height: 28px;
   padding: 0 10px;
   border: 1px solid var(--line-2);
   border-radius: 6px;
   background: var(--panel-2);
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -667,7 +667,7 @@
 }
 
 .kb-doc-row {
-  height: 44px;
+  height: 42px;
   padding: 0 12px;
   display: flex;
   align-items: center;

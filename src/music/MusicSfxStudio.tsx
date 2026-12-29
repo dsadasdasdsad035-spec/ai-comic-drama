@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { AudioLines, Music2, Sparkles, Volume2, Wand2 } from 'lucide-react'
+import { AudioLines, ChevronDown, ChevronRight, Music2, Sparkles, Volume2, Wand2 } from 'lucide-react'
 import {
   bindProjectAudioAsset,
   deleteProjectAudioAssetApi,
@@ -119,6 +119,7 @@ export default function MusicSfxStudio({
   const [negativeTags, setNegativeTags] = useState('')
   const [vocalGender, setVocalGender] = useState('')
   const [selectedMoods, setSelectedMoods] = useState<string[]>([])
+  const [musicAdvOpen, setMusicAdvOpen] = useState(false)
   const [musicRunning, setMusicRunning] = useState(false)
   const [musicError, setMusicError] = useState('')
 
@@ -724,69 +725,82 @@ export default function MusicSfxStudio({
                 />
               </div>
 
-              {/* 6. 紧凑三列高级参数区 */}
-              <div className="ms-param-grid">
-                <div className="ms-param-cell">
-                  <label htmlFor="ms-bpm-input">{isFlow ? '节拍 BPM (60-180)' : '节拍提示 BPM'}</label>
-                  <input
-                    id="ms-bpm-input"
-                    type="number"
-                    min={40}
-                    max={240}
-                    placeholder="如 118"
-                    value={musicBpm}
-                    onChange={(e) => setMusicBpm(e.target.value)}
-                  />
-                </div>
-                <div className="ms-param-cell">
-                  <label htmlFor="ms-dur-input">目标时长 (≤{activeEngineMeta.maxSeconds}s)</label>
-                  <input
-                    id="ms-dur-input"
-                    type="number"
-                    min={isFlow ? 1 : 10}
-                    max={activeEngineMeta.maxSeconds}
-                    placeholder="120"
-                    value={musicLength}
-                    onChange={(e) => setMusicLength(e.target.value)}
-                  />
-                </div>
-                {isFlow ? (
-                  <div className="ms-param-cell">
-                    <label htmlFor="ms-seed-input">风格种子 (Seed)</label>
-                    <input
-                      id="ms-seed-input"
-                      type="number"
-                      min={0}
-                      placeholder="随机"
-                      value={musicSeed}
-                      onChange={(e) => setMusicSeed(e.target.value)}
-                    />
+              {/* 6. 高级参数折叠区（BPM / 时长 / Seed / 声线 / 排除元素，默认折叠） */}
+              <div className="ms-adv-fold">
+                <button
+                  type="button"
+                  className="ms-adv-trigger"
+                  onClick={() => setMusicAdvOpen((v) => !v)}
+                  aria-expanded={musicAdvOpen}
+                >
+                  <span>高级参数（BPM / 时长 / {isFlow ? 'Seed' : !instrumental ? '声线' : '排除元素'}）</span>
+                  {musicAdvOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                </button>
+                {musicAdvOpen ? (
+                  <div className="ms-param-grid">
+                    <div className="ms-param-cell">
+                      <label htmlFor="ms-bpm-input">{isFlow ? '节拍 BPM (60-180)' : '节拍提示 BPM'}</label>
+                      <input
+                        id="ms-bpm-input"
+                        type="number"
+                        min={40}
+                        max={240}
+                        placeholder="如 118"
+                        value={musicBpm}
+                        onChange={(e) => setMusicBpm(e.target.value)}
+                      />
+                    </div>
+                    <div className="ms-param-cell">
+                      <label htmlFor="ms-dur-input">目标时长 (≤{activeEngineMeta.maxSeconds}s)</label>
+                      <input
+                        id="ms-dur-input"
+                        type="number"
+                        min={isFlow ? 1 : 10}
+                        max={activeEngineMeta.maxSeconds}
+                        placeholder="120"
+                        value={musicLength}
+                        onChange={(e) => setMusicLength(e.target.value)}
+                      />
+                    </div>
+                    {isFlow ? (
+                      <div className="ms-param-cell">
+                        <label htmlFor="ms-seed-input">风格种子 (Seed)</label>
+                        <input
+                          id="ms-seed-input"
+                          type="number"
+                          min={0}
+                          placeholder="随机"
+                          value={musicSeed}
+                          onChange={(e) => setMusicSeed(e.target.value)}
+                        />
+                      </div>
+                    ) : !instrumental ? (
+                      <div className="ms-param-cell">
+                        <label htmlFor="ms-gender-select">人声性别</label>
+                        <select
+                          id="ms-gender-select"
+                          value={vocalGender}
+                          onChange={(e) => setVocalGender(e.target.value)}
+                        >
+                          <option value="">自动</option>
+                          <option value="Female">女声 Female</option>
+                          <option value="Male">男声 Male</option>
+                        </select>
+                      </div>
+                    ) : (
+                      <div className="ms-param-cell">
+                        <label htmlFor="ms-neg-input">排除元素</label>
+                        <input
+                          id="ms-neg-input"
+                          type="text"
+                          placeholder="如 vocals, metal"
+                          value={negativeTags}
+                          onChange={(e) => setNegativeTags(e.target.value)}
+                        />
+                      </div>
+                    )}
                   </div>
-                ) : !instrumental ? (
-                  <div className="ms-param-cell">
-                    <label htmlFor="ms-gender-select">人声性别</label>
-                    <select
-                      id="ms-gender-select"
-                      value={vocalGender}
-                      onChange={(e) => setVocalGender(e.target.value)}
-                    >
-                      <option value="">自动</option>
-                      <option value="Female">女声 Female</option>
-                      <option value="Male">男声 Male</option>
-                    </select>
-                  </div>
-                ) : (
-                  <div className="ms-param-cell">
-                    <label htmlFor="ms-neg-input">排除元素</label>
-                    <input
-                      id="ms-neg-input"
-                      type="text"
-                      placeholder="如 vocals, metal"
-                      value={negativeTags}
-                      onChange={(e) => setNegativeTags(e.target.value)}
-                    />
-                  </div>
-                )}
+                ) : null}
               </div>
 
               {musicError ? <div className="ms-error-banner">{musicError}</div> : null}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Download, MoreHorizontal, Play, Plus, Trash2 } from 'lucide-react'
 import type { ProjectAsset } from './api'
 import { getProject, ingestShot3dReference, patchProject } from './api'
 import { assetMediaType } from './mediaPick'
@@ -41,11 +42,27 @@ function VideoCard({
 }) {
   const poster = useVideoFirstFrame(item.url)
   const [playing, setPlaying] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [durationLabel, setDurationLabel] = useState('')
+  const menuRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!menuOpen) return
+    const onDocClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDocClick)
+    return () => document.removeEventListener('mousedown', onDocClick)
+  }, [menuOpen])
+
+  const displayName = item.title || fileNameOf(item.url)
 
   return (
-    <article className="asset-video-card" data-asset-video-card>
+    <article className="asset-video-card avb-compact-card" data-asset-video-card>
       <div
-        className="asset-video-thumb"
+        className="asset-video-thumb avb-thumb-16x9"
         onMouseEnter={() => setPlaying(true)}
         onMouseLeave={() => setPlaying(false)}
       >
@@ -58,32 +75,103 @@ function VideoCard({
             playsInline
             autoPlay
             preload="metadata"
+            onLoadedMetadata={(e) => {
+              const d = e.currentTarget.duration
+              if (Number.isFinite(d) && d > 0) setDurationLabel(`${d.toFixed(1)}s`)
+            }}
           />
         ) : poster ? (
           <img src={poster} alt="" className="asset-video-poster" />
         ) : (
           <div className="asset-video-ph" aria-hidden>
-            ▶
+            <Play size={22} />
           </div>
         )}
-        <span className="asset-video-badge">视频</span>
-      </div>
-      <div className="asset-video-body">
-        <h3 className="asset-video-title" title={item.title}>
-          {item.title || fileNameOf(item.url)}
-        </h3>
-        {item.note ? <p className="asset-video-note">{item.note}</p> : null}
-        <p className="asset-video-path mono" title={item.url}>
-          {fileNameOf(item.url)}
-        </p>
-        <div className="asset-video-actions">
-          <button type="button" className="btn-mini primary" onClick={onPublish}>
-            发布素材卡
+        <span className="asset-video-badge mono">{durationLabel ? `${durationLabel} · 视频` : '视频'}</span>
+        <div className="avb-hover-overlay">
+          <button
+            type="button"
+            className="avb-hover-btn"
+            title="悬停/点击播放预览"
+            onClick={() => setPlaying((v) => !v)}
+          >
+            <Play size={12} />
+            <span>{playing ? '暂停' : '播放'}</span>
           </button>
-          <button type="button" className="btn-mini ghost" onClick={onRemove}>
-            从库移除
+          <button
+            type="button"
+            className="avb-hover-btn primary"
+            title="发布为画布参考视频卡"
+            onClick={onPublish}
+          >
+            <Plus size={12} />
+            <span>设为参考</span>
           </button>
         </div>
+      </div>
+      <div className="asset-video-body avb-compact-body">
+        <div className="avb-title-row">
+          <h3 className="asset-video-title" title={displayName}>
+            {displayName}
+          </h3>
+          <div className="avb-more-wrap" ref={menuRef}>
+            <button
+              type="button"
+              className="avb-more-btn"
+              title="更多操作"
+              aria-label="更多操作"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((o) => !o)}
+            >
+              <MoreHorizontal size={14} />
+            </button>
+            {menuOpen ? (
+              <div className="avb-more-menu" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false)
+                    onPublish()
+                  }}
+                >
+                  <Plus size={12} />
+                  <span>发布素材卡</span>
+                </button>
+                <a
+                  role="menuitem"
+                  href={item.url}
+                  download={fileNameOf(item.url)}
+                  onClick={() => setMenuOpen(false)}
+                >
+                  <Download size={12} />
+                  <span>下载视频</span>
+                </a>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="danger"
+                  onClick={() => {
+                    setMenuOpen(false)
+                    onRemove()
+                  }}
+                >
+                  <Trash2 size={12} />
+                  <span>从库移除</span>
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </div>
+        {item.note ? (
+          <p className="asset-video-note" title={item.note}>
+            {item.note}
+          </p>
+        ) : (
+          <p className="asset-video-path mono" title={item.url}>
+            {fileNameOf(item.url)}
+          </p>
+        )}
       </div>
     </article>
   )
