@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import './inspectorPreviewPolish.css'
 import type { ShotEdgeType, ShotNodeType } from './data'
 import { assembleAnimatic, type ExportJoin, type ExportSegment } from './api'
 import { EXPORT_SIZES, renderSubtitlePng } from './subtitles'
@@ -603,7 +604,7 @@ export default function Preview({
   const capBottom = stageHeight * CAPTION_STYLE.bottomRatio
 
   return (
-    <div className="pv-mask" onClick={onClose}>
+    <div className="pv-mask pv-polish" onClick={onClose}>
       <div
         className="pv"
         ref={shellRef}
