@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import type { AppSettings, Cap } from './api'
 import type { AssetNodeType, ShotNodeType } from './data'
 import { isMusicAudioModel, resolveMusicModelKey } from './assetCardGeneration'
@@ -29,6 +29,7 @@ export default function MusicAssetPanel({
   shotNodes = [],
 }: Props) {
   const d = node.data
+  const [advOpen, setAdvOpen] = useState(false)
   const set = (p: Record<string, unknown>) => patch(node.id, p)
   const linkedLabel = useMemo(() => {
     const linked = resolveShotsFromSourceIds(shotNodes, d.sourceShotIds ?? [])
@@ -113,42 +114,63 @@ export default function MusicAssetPanel({
           placeholder="BPM、乐器、情绪；可连线分镜合并进描述"
         />
       </label>
-      <label className="field">
-        <span>目标时长（秒，上限 {maxSeconds}s）</span>
-        <input
-          type="number"
-          min={isSuno ? 10 : 1}
-          max={maxSeconds}
-          value={Number(d.musicLength) || 60}
-          onChange={(e) =>
-            set({
-              musicLength: Math.min(maxSeconds, Math.max(1, Math.round(Number(e.target.value) || 60))),
-            })
-          }
-        />
-      </label>
-      <label className="field">
-        <span>节拍 BPM（可选，60–180）</span>
-        <input
-          type="number"
-          min={40}
-          max={240}
-          value={String(d.musicBpm ?? '')}
-          onChange={(e) => set({ musicBpm: e.target.value })}
-          placeholder="如 118"
-        />
-      </label>
-      {!isSuno ? (
-        <label className="field">
-          <span>随机种子 Seed（可选，复现曲风）</span>
-          <input
-            type="number"
-            min={0}
-            value={String(d.musicSeed ?? '')}
-            onChange={(e) => set({ musicSeed: e.target.value })}
-            placeholder="留空随机"
-          />
-        </label>
+      <button
+        type="button"
+        className="btn-ghost"
+        onClick={() => setAdvOpen((v) => !v)}
+        style={{
+          height: 28,
+          padding: '0 8px',
+          fontSize: 12,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          width: '100%',
+        }}
+      >
+        <span>高级参数（时长 / BPM{!isSuno ? ' / Seed' : ''}）</span>
+        <span>{advOpen ? '▴' : '▾'}</span>
+      </button>
+      {advOpen ? (
+        <>
+          <label className="field">
+            <span>目标时长（秒，上限 {maxSeconds}s）</span>
+            <input
+              type="number"
+              min={isSuno ? 10 : 1}
+              max={maxSeconds}
+              value={Number(d.musicLength) || 60}
+              onChange={(e) =>
+                set({
+                  musicLength: Math.min(maxSeconds, Math.max(1, Math.round(Number(e.target.value) || 60))),
+                })
+              }
+            />
+          </label>
+          <label className="field">
+            <span>节拍 BPM（可选，60–180）</span>
+            <input
+              type="number"
+              min={40}
+              max={240}
+              value={String(d.musicBpm ?? '')}
+              onChange={(e) => set({ musicBpm: e.target.value })}
+              placeholder="如 118"
+            />
+          </label>
+          {!isSuno ? (
+            <label className="field">
+              <span>随机种子 Seed（可选，复现曲风）</span>
+              <input
+                type="number"
+                min={0}
+                value={String(d.musicSeed ?? '')}
+                onChange={(e) => set({ musicSeed: e.target.value })}
+                placeholder="留空随机"
+              />
+            </label>
+          ) : null}
+        </>
       ) : null}
       {!instrumental ? (
         <label className="field">

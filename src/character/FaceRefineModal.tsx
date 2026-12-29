@@ -398,6 +398,7 @@ export function FaceRefineModal({
   const [makeupRefName, setMakeupRefName] = useState<string>('')
   const [makeupRefDragOver, setMakeupRefDragOver] = useState<boolean>(false)
   const [makeupPanelOpen, setMakeupPanelOpen] = useState<boolean>(true)
+  const [makeupSection, setMakeupSection] = useState<'preset' | 'detail' | 'ref'>('preset')
   const makeupFileInputRef = useRef<HTMLInputElement | null>(null)
 
   // P1 局部涂抹参数
@@ -916,221 +917,297 @@ export function FaceRefineModal({
 
       {makeupPanelOpen ? (
         <div className="fr-makeup-body">
-          {/* 1. 妆容风格预设 */}
+          {/* 1. 妆容风格预设（手风琴第 1 段，默认展开） */}
           <div className="fr-makeup-sub">
-            <div className="fr-section-head">
-              <span className="fr-makeup-sub-title">妆容风格预设</span>
-              <span className="fr-section-hint">点击联动推荐局部妆容，再点取消</span>
-            </div>
-            <div className="fr-preset-grid fr-makeup-preset-grid">
-              {MAKEUP_STYLE_PRESETS.map((mp) => {
-                const active = makeupStyle === mp.id
-                return (
-                  <button
-                    key={mp.id}
-                    type="button"
-                    aria-pressed={active}
-                    className={`fr-preset-pill${active ? ' is-active' : ''}`}
-                    disabled={submitting}
-                    onClick={() => toggleMakeupStyle(mp)}
-                  >
-                    <span className="fr-preset-name">{mp.label}</span>
-                    <span className="fr-preset-desc">{mp.desc}</span>
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-
-          {/* 2. 局部妆容精调：口红色号与质地、眼妆/眼线、腮红、眉形 */}
-          <div className="fr-makeup-sub">
-            <div className="fr-section-head">
-              <span className="fr-makeup-sub-title">口红色号与质地</span>
-              <span className="fr-section-hint">单选可取消，可与风格预设叠用</span>
-            </div>
-            <div className="fr-chips" role="group" aria-label="口红色号">
-              {LIP_COLOR_OPTIONS.map((item) => {
-                const active = lipColor === item.id
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    aria-pressed={active}
-                    className={`fr-chip${active ? ' is-active' : ''}`}
-                    disabled={submitting}
-                    onClick={() => setLipColor((prev) => (prev === item.id ? '' : item.id))}
-                  >
-                    {item.label}
-                  </button>
-                )
-              })}
-            </div>
-            <div className="fr-segmented fr-segmented-4" role="group" aria-label="口红质地">
-              {LIP_FINISH_OPTIONS.map((item) => {
-                const active = lipFinish === item.id
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    aria-pressed={active}
-                    className={`fr-seg-btn${active ? ' is-active' : ''}`}
-                    disabled={submitting}
-                    onClick={() => setLipFinish((prev) => (prev === item.id ? '' : item.id))}
-                  >
-                    {item.label}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-
-          <div className="fr-makeup-sub">
-            <div className="fr-section-head">
-              <span className="fr-makeup-sub-title">眼妆 / 眼线</span>
-              <span className="fr-section-hint">单选可取消</span>
-            </div>
-            <div className="fr-chips" role="group" aria-label="眼妆与眼线">
-              {EYE_MAKEUP_OPTIONS.map((item) => {
-                const active = eyeMakeup === item.id
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    aria-pressed={active}
-                    className={`fr-chip${active ? ' is-active' : ''}`}
-                    disabled={submitting}
-                    onClick={() => setEyeMakeup((prev) => (prev === item.id ? '' : item.id))}
-                  >
-                    {item.label}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-
-          <div className="fr-makeup-sub">
-            <div className="fr-section-head">
-              <span className="fr-makeup-sub-title">腮红</span>
-              <span className="fr-section-hint">单选可取消</span>
-            </div>
-            <div className="fr-chips" role="group" aria-label="腮红">
-              {BLUSH_OPTIONS.map((item) => {
-                const active = blush === item.id
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    aria-pressed={active}
-                    className={`fr-chip${active ? ' is-active' : ''}`}
-                    disabled={submitting}
-                    onClick={() => setBlush((prev) => (prev === item.id ? '' : item.id))}
-                  >
-                    {item.label}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-
-          <div className="fr-makeup-sub">
-            <div className="fr-section-head">
-              <span className="fr-makeup-sub-title">眉形</span>
-              <span className="fr-section-hint">单选可取消</span>
-            </div>
-            <div className="fr-chips" role="group" aria-label="眉形">
-              {EYEBROW_OPTIONS.map((item) => {
-                const active = eyebrow === item.id
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    aria-pressed={active}
-                    className={`fr-chip${active ? ' is-active' : ''}`}
-                    disabled={submitting}
-                    onClick={() => setEyebrow((prev) => (prev === item.id ? '' : item.id))}
-                  >
-                    {item.label}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-
-          {/* 3. 可选上传 1 张参考妆容图 */}
-          <div className="fr-makeup-sub">
-            <div className="fr-section-head">
-              <span className="fr-makeup-sub-title">参考妆容图（可选 · 最多 1 张）</span>
-              <span className="fr-section-hint">透传至生图编辑通道，仅迁移妆效</span>
-            </div>
-            <input
-              ref={makeupFileInputRef}
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              className="fr-file-input-hidden"
-              disabled={submitting}
-              onChange={(e) => {
-                handleMakeupRefFile(e.target.files?.[0])
-                e.currentTarget.value = ''
+            <button
+              type="button"
+              className="fr-accordion-trigger"
+              aria-expanded={makeupSection === 'preset'}
+              onClick={() => setMakeupSection((cur) => (cur === 'preset' ? 'detail' : 'preset'))}
+              style={{
+                width: '100%',
+                height: 28,
+                padding: '0 8px',
+                borderRadius: 6,
+                border: '1px solid var(--line)',
+                background: makeupSection === 'preset' ? 'var(--panel-2)' : 'var(--bg-2)',
+                color: 'var(--text)',
+                fontSize: 12,
+                fontWeight: 600,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                cursor: 'pointer',
               }}
-            />
-            {makeupRefImageUrl ? (
-              <div className="fr-makeup-ref-preview">
-                <img
-                  className="fr-makeup-ref-thumb"
-                  src={makeupRefImageUrl}
-                  alt="参考妆容图预览"
-                />
-                <div className="fr-makeup-ref-meta">
-                  <span className="fr-makeup-ref-name" title={makeupRefName}>
-                    {makeupRefName || '已上传参考妆容图'}
-                  </span>
-                  <span className="fr-section-hint">
-                    将随本次请求透传给后端编辑通道，保持原角色身份不变
-                  </span>
-                  <div className="fr-makeup-ref-actions">
+            >
+              <span>妆容预设{makeupStyle ? ' · 已选' : ''}</span>
+              <span style={{ color: 'var(--muted)', fontSize: 11 }}>{makeupSection === 'preset' ? '▾' : '▸'}</span>
+            </button>
+            {makeupSection === 'preset' ? (
+              <div className="fr-preset-grid fr-makeup-preset-grid">
+                {MAKEUP_STYLE_PRESETS.map((mp) => {
+                  const active = makeupStyle === mp.id
+                  return (
                     <button
+                      key={mp.id}
                       type="button"
-                      className="fr-mini-pill"
+                      aria-pressed={active}
+                      className={`fr-preset-pill${active ? ' is-active' : ''}`}
                       disabled={submitting}
-                      onClick={() => makeupFileInputRef.current?.click()}
+                      onClick={() => toggleMakeupStyle(mp)}
                     >
-                      更换图片
+                      <span className="fr-preset-name">{mp.label}</span>
+                      <span className="fr-preset-desc">{mp.desc}</span>
                     </button>
-                    <button
-                      type="button"
-                      className="fr-mini-pill is-danger"
-                      disabled={submitting}
-                      onClick={clearMakeupRef}
-                    >
-                      移除
-                    </button>
+                  )
+                })}
+              </div>
+            ) : null}
+          </div>
+
+          {/* 2. 局部微调（手风琴第 2 段：口红 / 眼妆 / 腮红 / 眉形） */}
+          <div className="fr-makeup-sub">
+            <button
+              type="button"
+              className="fr-accordion-trigger"
+              aria-expanded={makeupSection === 'detail'}
+              onClick={() => setMakeupSection((cur) => (cur === 'detail' ? 'preset' : 'detail'))}
+              style={{
+                width: '100%',
+                height: 28,
+                padding: '0 8px',
+                borderRadius: 6,
+                border: '1px solid var(--line)',
+                background: makeupSection === 'detail' ? 'var(--panel-2)' : 'var(--bg-2)',
+                color: 'var(--text)',
+                fontSize: 12,
+                fontWeight: 600,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                cursor: 'pointer',
+              }}
+            >
+              <span>局部微调（口红 / 眼妆 / 腮红 / 眉形）</span>
+              <span style={{ color: 'var(--muted)', fontSize: 11 }}>{makeupSection === 'detail' ? '▾' : '▸'}</span>
+            </button>
+            {makeupSection === 'detail' ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 4 }}>
+                <div className="fr-makeup-sub">
+                  <div className="fr-section-head">
+                    <span className="fr-makeup-sub-title">口红色号与质地</span>
+                    <span className="fr-section-hint">单选可取消，可与风格预设叠用</span>
+                  </div>
+                  <div className="fr-chips" role="group" aria-label="口红色号">
+                    {LIP_COLOR_OPTIONS.map((item) => {
+                      const active = lipColor === item.id
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          aria-pressed={active}
+                          className={`fr-chip${active ? ' is-active' : ''}`}
+                          disabled={submitting}
+                          onClick={() => setLipColor((prev) => (prev === item.id ? '' : item.id))}
+                        >
+                          {item.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <div className="fr-segmented fr-segmented-4" role="group" aria-label="口红质地">
+                    {LIP_FINISH_OPTIONS.map((item) => {
+                      const active = lipFinish === item.id
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          aria-pressed={active}
+                          className={`fr-seg-btn${active ? ' is-active' : ''}`}
+                          disabled={submitting}
+                          onClick={() => setLipFinish((prev) => (prev === item.id ? '' : item.id))}
+                        >
+                          {item.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                <div className="fr-makeup-sub">
+                  <div className="fr-section-head">
+                    <span className="fr-makeup-sub-title">眼妆 / 眼线</span>
+                    <span className="fr-section-hint">单选可取消</span>
+                  </div>
+                  <div className="fr-chips" role="group" aria-label="眼妆与眼线">
+                    {EYE_MAKEUP_OPTIONS.map((item) => {
+                      const active = eyeMakeup === item.id
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          aria-pressed={active}
+                          className={`fr-chip${active ? ' is-active' : ''}`}
+                          disabled={submitting}
+                          onClick={() => setEyeMakeup((prev) => (prev === item.id ? '' : item.id))}
+                        >
+                          {item.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                <div className="fr-makeup-sub">
+                  <div className="fr-section-head">
+                    <span className="fr-makeup-sub-title">腮红</span>
+                    <span className="fr-section-hint">单选可取消</span>
+                  </div>
+                  <div className="fr-chips" role="group" aria-label="腮红">
+                    {BLUSH_OPTIONS.map((item) => {
+                      const active = blush === item.id
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          aria-pressed={active}
+                          className={`fr-chip${active ? ' is-active' : ''}`}
+                          disabled={submitting}
+                          onClick={() => setBlush((prev) => (prev === item.id ? '' : item.id))}
+                        >
+                          {item.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                <div className="fr-makeup-sub">
+                  <div className="fr-section-head">
+                    <span className="fr-makeup-sub-title">眉形</span>
+                    <span className="fr-section-hint">单选可取消</span>
+                  </div>
+                  <div className="fr-chips" role="group" aria-label="眉形">
+                    {EYEBROW_OPTIONS.map((item) => {
+                      const active = eyebrow === item.id
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          aria-pressed={active}
+                          className={`fr-chip${active ? ' is-active' : ''}`}
+                          disabled={submitting}
+                          onClick={() => setEyebrow((prev) => (prev === item.id ? '' : item.id))}
+                        >
+                          {item.label}
+                        </button>
+                      )
+                    })}
                   </div>
                 </div>
               </div>
-            ) : (
-              <button
-                type="button"
-                className={`fr-makeup-dropzone${makeupRefDragOver ? ' is-dragover' : ''}`}
-                disabled={submitting}
-                onClick={() => makeupFileInputRef.current?.click()}
-                onDragOver={(e) => {
-                  e.preventDefault()
-                  if (!submitting) setMakeupRefDragOver(true)
-                }}
-                onDragLeave={() => setMakeupRefDragOver(false)}
-                onDrop={(e) => {
-                  e.preventDefault()
-                  setMakeupRefDragOver(false)
-                  if (submitting) return
-                  handleMakeupRefFile(e.dataTransfer.files?.[0])
-                }}
-              >
-                <span className="fr-makeup-dropzone-title">+ 上传参考妆容图</span>
-                <span className="fr-section-hint">
-                  点击或拖拽 PNG / JPG / WebP（≤ 10MB），学习妆面配色与晕染质地
-                </span>
-              </button>
-            )}
+            ) : null}
+          </div>
+
+          {/* 3. 参考妆容图（手风琴第 3 段） */}
+          <div className="fr-makeup-sub">
+            <button
+              type="button"
+              className="fr-accordion-trigger"
+              aria-expanded={makeupSection === 'ref'}
+              onClick={() => setMakeupSection((cur) => (cur === 'ref' ? 'preset' : 'ref'))}
+              style={{
+                width: '100%',
+                height: 28,
+                padding: '0 8px',
+                borderRadius: 6,
+                border: '1px solid var(--line)',
+                background: makeupSection === 'ref' ? 'var(--panel-2)' : 'var(--bg-2)',
+                color: 'var(--text)',
+                fontSize: 12,
+                fontWeight: 600,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                cursor: 'pointer',
+              }}
+            >
+              <span>参考妆容图{makeupRefImageUrl ? ' · 已上传' : ''}</span>
+              <span style={{ color: 'var(--muted)', fontSize: 11 }}>{makeupSection === 'ref' ? '▾' : '▸'}</span>
+            </button>
+            {makeupSection === 'ref' ? (
+              <div style={{ paddingTop: 4 }}>
+                <input
+                  ref={makeupFileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="fr-file-input-hidden"
+                  disabled={submitting}
+                  onChange={(e) => {
+                    handleMakeupRefFile(e.target.files?.[0])
+                    e.currentTarget.value = ''
+                  }}
+                />
+                {makeupRefImageUrl ? (
+                  <div className="fr-makeup-ref-preview">
+                    <img
+                      className="fr-makeup-ref-thumb"
+                      src={makeupRefImageUrl}
+                      alt="参考妆容图预览"
+                    />
+                    <div className="fr-makeup-ref-meta">
+                      <span className="fr-makeup-ref-name" title={makeupRefName}>
+                        {makeupRefName || '已上传参考妆容图'}
+                      </span>
+                      <span className="fr-section-hint">
+                        将随本次请求透传给后端编辑通道，保持原角色身份不变
+                      </span>
+                      <div className="fr-makeup-ref-actions">
+                        <button
+                          type="button"
+                          className="fr-mini-pill"
+                          disabled={submitting}
+                          onClick={() => makeupFileInputRef.current?.click()}
+                        >
+                          更换图片
+                        </button>
+                        <button
+                          type="button"
+                          className="fr-mini-pill is-danger"
+                          disabled={submitting}
+                          onClick={clearMakeupRef}
+                        >
+                          移除
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className={`fr-makeup-dropzone${makeupRefDragOver ? ' is-dragover' : ''}`}
+                    disabled={submitting}
+                    onClick={() => makeupFileInputRef.current?.click()}
+                    onDragOver={(e) => {
+                      e.preventDefault()
+                      if (!submitting) setMakeupRefDragOver(true)
+                    }}
+                    onDragLeave={() => setMakeupRefDragOver(false)}
+                    onDrop={(e) => {
+                      e.preventDefault()
+                      setMakeupRefDragOver(false)
+                      if (submitting) return
+                      handleMakeupRefFile(e.dataTransfer.files?.[0])
+                    }}
+                  >
+                    <span className="fr-makeup-dropzone-title">+ 上传参考妆容图</span>
+                    <span className="fr-section-hint">
+                      点击或拖拽 PNG / JPG / WebP（≤ 10MB），学习妆面配色与晕染质地
+                    </span>
+                  </button>
+                )}
+              </div>
+            ) : null}
           </div>
         </div>
       ) : null}

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Download, Mic, Plus, Trash2, Upload, Volume2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { ChevronDown, ChevronRight, Download, Mic, Pause, Play, Plus, Trash2, Upload, Volume2 } from 'lucide-react'
 import { listVoicesCached, type AppSettings, type VoiceOption } from '../api'
 import { CapModelSelect, readStoredModelKey } from '../ModelSelect'
 
@@ -39,6 +39,34 @@ export default function VoiceLibraryTab({ projectName, settings = null, toast }:
   const [generatedUrl, setGeneratedUrl] = useState('')
   const [generating, setGenerating] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [createAdvOpen, setCreateAdvOpen] = useState(false)
+  const [expandedId, setExpandedId] = useState<string>('')
+  const [playingId, setPlayingId] = useState<string>('')
+  const audioRef = useRef<HTMLAudioElement | null>(null)
+
+  const togglePlayVoice = (v: ProjectVoice) => {
+    if (!v.sampleUrl) return
+    if (playingId === v.id) {
+      audioRef.current?.pause()
+      setPlayingId('')
+      return
+    }
+    if (audioRef.current) {
+      audioRef.current.pause()
+    }
+    const audio = new Audio(v.sampleUrl)
+    audioRef.current = audio
+    setPlayingId(v.id)
+    audio.onended = () => setPlayingId((cur) => (cur === v.id ? '' : cur))
+    audio.onerror = () => setPlayingId((cur) => (cur === v.id ? '' : cur))
+    void audio.play().catch(() => setPlayingId(''))
+  }
+
+  useEffect(() => {
+    return () => {
+      audioRef.current?.pause()
+    }
+  }, [])
 
   const effectiveAudioKey = useMemo(
     () => modelKey || settings?.defaults?.audio || '',
@@ -210,17 +238,6 @@ export default function VoiceLibraryTab({ projectName, settings = null, toast }:
           />
         </label>
 
-        <label style={{ fontSize: 12, color: 'var(--muted)' }}>
-          音色描述（供大模型参考）
-          <textarea
-            rows={2}
-            placeholder="例如：低沉沙哑的中年男性，语速沉稳，带轻微磁性"
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            style={{ width: '100%', marginTop: 4 }}
-          />
-        </label>
-
         <CapModelSelect
           cap="voice"
           label="TTS 模型"
@@ -241,15 +258,48 @@ export default function VoiceLibraryTab({ projectName, settings = null, toast }:
           </select>
         </label>
 
-        <label style={{ fontSize: 12, color: 'var(--muted)' }}>
-          试听台词
-          <input
-            type="text"
-            value={sampleText}
-            onChange={(e) => setSampleText(e.target.value)}
-            style={{ width: '100%', marginTop: 4 }}
-          />
-        </label>
+        <button
+          type="button"
+          className="btn-ghost"
+          onClick={() => setCreateAdvOpen((o) => !o)}
+          style={{
+            height: 28,
+            padding: '0 8px',
+            fontSize: 12,
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            color: 'var(--text-2)',
+          }}
+        >
+          <span>调参（音色描述 / 试听台词）</span>
+          {createAdvOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        </button>
+
+        {createAdvOpen ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '6px 8px', background: 'var(--bg-2)', borderRadius: 7, border: '1px solid var(--line)' }}>
+            <label style={{ fontSize: 12, color: 'var(--muted)' }}>
+              音色描述（供大模型参考）
+              <textarea
+                rows={2}
+                placeholder="例如：低沉沙哑的中年男性，语速沉稳，带轻微磁性"
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+
+            <label style={{ fontSize: 12, color: 'var(--muted)' }}>
+              试听台词
+              <input
+                type="text"
+                value={sampleText}
+                onChange={(e) => setSampleText(e.target.value)}
+                style={{ width: '100%', marginTop: 4 }}
+              />
+            </label>
+          </div>
+        ) : null}
 
         <div style={{ display: 'flex', gap: 8 }}>
           <button
@@ -294,59 +344,132 @@ export default function VoiceLibraryTab({ projectName, settings = null, toast }:
             暂无固定音色，请在左侧创建或上传干声。
           </div>
         ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 10 }}>
-            {voices.map((v) => (
-              <div key={v.id} style={{ border: '1px solid var(--line)', borderRadius: 8, padding: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: 13 }}>
-                    <Volume2 size={14} />
-                    <span>{v.name}</span>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    title="删除音色"
-                    onClick={() => void handleDelete(v.id)}
-                    style={{ padding: '2px 6px', fontSize: 12 }}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {voices.map((v) => {
+              const isPlaying = playingId === v.id
+              const isOpen = expandedId === v.id
+              return (
+                <div
+                  key={v.id}
+                  style={{
+                    border: '1px solid var(--line)',
+                    borderRadius: 8,
+                    background: 'var(--bg-2)',
+                    overflow: 'hidden',
+                  }}
+                >
+                  <div
+                    style={{
+                      minHeight: 52,
+                      padding: '6px 10px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 10,
+                    }}
                   >
-                    <Trash2 size={13} />
-                  </button>
-                </div>
-                {v.prompt ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>{v.prompt}</div> : null}
-                {v.sampleUrl ? <audio src={v.sampleUrl} controls style={{ width: '100%', height: 32 }} /> : null}
-                {v.sampleUrl ? (
-                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 2 }}>
-                    <select
-                      defaultValue="mp3"
-                      id={`fmt-${v.id}`}
-                      style={{ fontSize: 12, padding: '2px 6px' }}
+                    <button
+                      type="button"
+                      disabled={!v.sampleUrl}
+                      onClick={() => togglePlayVoice(v)}
+                      title={isPlaying ? '暂停试听' : '试听音色'}
+                      style={{
+                        width: 28,
+                        height: 28,
+                        borderRadius: '999px',
+                        border: '1px solid var(--line-2)',
+                        background: isPlaying ? 'var(--accent)' : 'var(--panel)',
+                        color: isPlaying ? 'var(--accent-ink)' : 'var(--text)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                        cursor: v.sampleUrl ? 'pointer' : 'not-allowed',
+                      }}
                     >
-                      <option value="mp3">MP3</option>
-                      <option value="wav">WAV</option>
-                      <option value="m4a">M4A</option>
-                      <option value="ogg">OGG</option>
-                      <option value="flac">FLAC</option>
-                    </select>
+                      {isPlaying ? <Pause size={12} /> : <Play size={12} />}
+                    </button>
+
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: 13, color: 'var(--text)' }}>
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{v.name}</span>
+                      </div>
+                      {v.prompt ? (
+                        <div style={{ fontSize: 11.5, color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {v.prompt}
+                        </div>
+                      ) : null}
+                    </div>
+
                     <button
                       type="button"
                       className="btn-ghost"
-                      onClick={() => {
-                        const sel = document.getElementById(`fmt-${v.id}`) as HTMLSelectElement | null
-                        const fmt = sel?.value || 'mp3'
-                        window.open(
-                          `/api/voice-library/export?name=${encodeURIComponent(projectName)}&id=${encodeURIComponent(v.id)}&format=${encodeURIComponent(fmt)}`,
-                          '_blank',
-                        )
-                      }}
-                      style={{ fontSize: 12, padding: '2px 8px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                      onClick={() => setExpandedId((cur) => (cur === v.id ? '' : v.id))}
+                      style={{ height: 24, padding: '0 8px', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 3, flexShrink: 0 }}
                     >
-                      <Download size={12} />
-                      <span>导出下载</span>
+                      <span>调参</span>
+                      {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                    </button>
+
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      title="删除音色"
+                      onClick={() => void handleDelete(v.id)}
+                      style={{ width: 24, height: 24, padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+                    >
+                      <Trash2 size={13} />
                     </button>
                   </div>
-                ) : null}
-              </div>
-            ))}
+
+                  {isOpen ? (
+                    <div
+                      style={{
+                        padding: '8px 10px 10px',
+                        borderTop: '1px solid var(--line)',
+                        background: 'var(--panel)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                      }}
+                    >
+                      {v.prompt ? <div style={{ fontSize: 12, color: 'var(--text-2)' }}>{v.prompt}</div> : null}
+                      {v.sampleUrl ? <audio src={v.sampleUrl} controls style={{ width: '100%', height: 32 }} /> : null}
+                      {v.sampleUrl ? (
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                          <select
+                            defaultValue="mp3"
+                            id={`fmt-${v.id}`}
+                            style={{ fontSize: 12, height: 26, padding: '0 6px' }}
+                          >
+                            <option value="mp3">MP3</option>
+                            <option value="wav">WAV</option>
+                            <option value="m4a">M4A</option>
+                            <option value="ogg">OGG</option>
+                            <option value="flac">FLAC</option>
+                          </select>
+                          <button
+                            type="button"
+                            className="btn-ghost"
+                            onClick={() => {
+                              const sel = document.getElementById(`fmt-${v.id}`) as HTMLSelectElement | null
+                              const fmt = sel?.value || 'mp3'
+                              window.open(
+                                `/api/voice-library/export?name=${encodeURIComponent(projectName)}&id=${encodeURIComponent(v.id)}&format=${encodeURIComponent(fmt)}`,
+                                '_blank',
+                              )
+                            }}
+                            style={{ height: 26, fontSize: 12, padding: '0 8px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                          >
+                            <Download size={12} />
+                            <span>导出下载</span>
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              )
+            })}
           </div>
         )}
       </div>
