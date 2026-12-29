@@ -125,8 +125,18 @@ export function startService(opts) {
           stopping = true
           if (child.exitCode !== null || child.signalCode !== null) return
           const exited = new Promise((done) => child.once('exit', done))
-          child.kill('SIGTERM')
-          const killer = setTimeout(() => child.kill('SIGKILL'), KILL_GRACE_MS)
+          try {
+            child.kill('SIGTERM')
+          } catch {
+            /* ignore */
+          }
+          const killer = setTimeout(() => {
+            try {
+              child.kill('SIGKILL')
+            } catch {
+              /* ignore */
+            }
+          }, KILL_GRACE_MS)
           killer.unref?.()
           await exited
           clearTimeout(killer)
@@ -164,12 +174,13 @@ export function startService(opts) {
  * 时 execPath 就是一个普通 Node），再回退到 PATH 里的 node。
  */
 export function resolveNodeBinary(root) {
+  const nodeName = process.platform === 'win32' ? 'node.exe' : 'node'
   const candidates = [
     process.env.SB_DESKTOP_NODE,
-    // 打包后：<App>.app/Contents/Resources/bin/node
-    process.resourcesPath ? path.join(process.resourcesPath, 'bin', 'node') : '',
-    // 开发时：<仓库>/desktop/bin/node
-    path.join(root, 'desktop', 'bin', 'node'),
+    // 打包后：<App>.app/Contents/Resources/bin/node 或 <Win>/resources/bin/node.exe
+    process.resourcesPath ? path.join(process.resourcesPath, 'bin', nodeName) : '',
+    // 开发时：<仓库>/desktop/bin/node(.exe)
+    path.join(root, 'desktop', 'bin', nodeName),
   ].filter(Boolean)
   for (const c of candidates) {
     try {
@@ -184,7 +195,8 @@ export function resolveNodeBinary(root) {
 
 /** 是否需要用 ELECTRON_RUN_AS_NODE 启动（即用的是 Electron 自带 Node） */
 export function isElectronBinary(nodeBin) {
-  return path.basename(nodeBin).toLowerCase() === 'electron' || nodeBin.includes('Electron.app')
+  const base = path.basename(nodeBin).toLowerCase()
+  return base === 'electron' || base === 'electron.exe' || nodeBin.includes('Electron.app')
 }
 
 /**
@@ -196,13 +208,20 @@ export function isElectronBinary(nodeBin) {
  * 不存在的路径塞进 env 把候选链打断。
  */
 export function bundledRuntimeEnv(root) {
+  const ext = process.platform === 'win32' ? '.exe' : ''
   // 随包二进制与 node 同目录：打包后是 Resources/bin，开发时是 desktop/bin
   const dir = path.dirname(resolveNodeBinary(root))
   // Blender 体积大，单独放 Resources/blender（与 bin 同级），两条都试以兼顾开发与打包
-  const blenderCandidates = [
-    path.join(dir, 'blender', 'Blender.app', 'Contents', 'MacOS', 'Blender'),
-    path.join(dir, '..', 'blender', 'Blender.app', 'Contents', 'MacOS', 'Blender'),
-  ]
+  const blenderCandidates =
+    process.platform === 'win32'
+      ? [
+          path.join(dir, 'blender', 'blender.exe'),
+          path.join(dir, '..', 'blender', 'blender.exe'),
+        ]
+      : [
+          path.join(dir, 'blender', 'Blender.app', 'Contents', 'MacOS', 'Blender'),
+          path.join(dir, '..', 'blender', 'Blender.app', 'Contents', 'MacOS', 'Blender'),
+        ]
   const env = {}
   const pick = (p) => {
     try {
@@ -211,8 +230,8 @@ export function bundledRuntimeEnv(root) {
       return ''
     }
   }
-  const ffmpeg = pick(path.join(dir, 'ffmpeg'))
-  const ffprobe = pick(path.join(dir, 'ffprobe'))
+  const ffmpeg = pick(path.join(dir, `ffmpeg${ext}`))
+  const ffprobe = pick(path.join(dir, `ffprobe${ext}`))
   const blender = blenderCandidates.map(pick).find(Boolean) || ''
   if (ffmpeg) env.FFMPEG_PATH = ffmpeg
   if (ffprobe) env.FFPROBE_PATH = ffprobe

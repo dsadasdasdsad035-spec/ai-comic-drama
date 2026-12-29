@@ -1,0 +1,132 @@
+name: Build Desktop
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Build target platform'
+        required: true
+        default: 'win'
+        type: choice
+        options:
+          - win
+          - mac
+          - all
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-win:
+    name: Build Windows x64 (.exe)
+    if: github.event_name == 'push' || inputs.target == 'win' || inputs.target == 'all'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Prepare Windows x64 runtime binaries & native modules
+        run: node desktop/scripts/fetch-runtime-win.mjs
+
+      - name: Build frontend and server bundles
+        run: npm run build
+
+      - name: Package Windows x64 NSIS installer (.exe)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --config desktop/electron-builder.yml --win nsis --x64
+
+      - name: Generate SHA-256 checksums
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Path desktop/dist -Filter "*.exe" -File
+          if ($files.Count -eq 0) {
+            throw "No .exe installer found in desktop/dist"
+          }
+          $lines = foreach ($f in $files) {
+            $hash = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash  $($f.Name)"
+          }
+          $lines | Set-Content -Path desktop/dist/SHA256SUMS-win-x64.txt -Encoding UTF8
+          Get-Content desktop/dist/SHA256SUMS-win-x64.txt
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: storyboard-canvas-win-x64
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/SHA256SUMS-win-x64.txt
+          if-no-files-found: error
+
+      - name: Upload Windows release assets (tag only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            desktop/dist/*.exe
+            desktop/dist/SHA256SUMS-win-x64.txt
+
+  build-mac:
+    name: Build macOS arm64 (.dmg)
+    if: github.event_name == 'push' || inputs.target == 'mac' || inputs.target == 'all'
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Prepare macOS arm64 runtime binaries
+        run: node desktop/scripts/fetch-runtime.mjs
+
+      - name: Build frontend and server bundles
+        run: npm run build
+
+      - name: Package macOS arm64 DMG
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          SKIP_NOTARIZE: '1'
+        run: npx electron-builder --config desktop/electron-builder.yml --mac dmg --arm64
+
+      - name: Generate SHA-256 checksums
+        run: |
+          cd desktop/dist
+          shasum -a 256 *.dmg > SHA256SUMS-mac-arm64.txt
+          cat SHA256SUMS-mac-arm64.txt
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: storyboard-canvas-mac-arm64
+          path: |
+            desktop/dist/*.dmg
+            desktop/dist/SHA256SUMS-mac-arm64.txt
+          if-no-files-found: error
+
+      - name: Upload macOS release assets (tag only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            desktop/dist/*.dmg
+            desktop/dist/SHA256SUMS-mac-arm64.txt

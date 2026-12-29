@@ -24,9 +24,11 @@ function bundledPath(name) {
   }
 }
 
+const BIN_EXT = process.platform === 'win32' ? '.exe' : ''
+
 const CANDIDATES = [
   process.env.FFMPEG_PATH,
-  bundledPath('ffmpeg'),
+  bundledPath(`ffmpeg${BIN_EXT}`),
   '/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg',
   '/opt/homebrew/bin/ffmpeg',
   '/usr/local/bin/ffmpeg',
@@ -62,11 +64,11 @@ function fromPath(name) {
 /** 返回 { ffmpeg, ffprobe }；找不到时返回空串，由调用方给出可读错误 */
 export function resolveFfmpeg() {
   if (cached) return cached
-  const ffmpeg = firstExisting(CANDIDATES) || fromPath('ffmpeg')
+  const ffmpeg = firstExisting(CANDIDATES) || fromPath(`ffmpeg${BIN_EXT}`)
   let ffprobe = ''
   if (ffmpeg) {
-    const sibling = ffmpeg.replace(/ffmpeg(\.exe)?$/, (m) => (m.includes('.exe') ? 'ffprobe.exe' : 'ffprobe'))
-    ffprobe = firstExisting([process.env.FFPROBE_PATH, sibling]) || fromPath('ffprobe')
+    const sibling = ffmpeg.replace(/ffmpeg(\.exe)?$/i, (m) => (m.toLowerCase().includes('.exe') ? 'ffprobe.exe' : 'ffprobe'))
+    ffprobe = firstExisting([process.env.FFPROBE_PATH, sibling]) || fromPath(`ffprobe${BIN_EXT}`)
   }
   cached = { ffmpeg, ffprobe }
   return cached

@@ -1,10 +1,11 @@
-# electron-builder 打包配置（macOS only）
+# electron-builder 打包配置（macOS arm64 + Windows x64）
 #
 # 结构约定（见 design 决策 4/5）：
-#   <App>.app/Contents/Resources/app/      服务端与前端产物，保持仓库相对结构
-#   <App>.app/Contents/Resources/app/server/index.mjs  ← server/index.mjs 用 dirname/.. 算 ROOT
-#   <App>.app/Contents/Resources/bin/node|ffmpeg|ffprobe
-#   <App>.app/Contents/Resources/blender/Blender.app
+#   macOS: <App>.app/Contents/Resources/app/      服务端与前端产物，保持仓库相对结构
+#   Win:   <App>/resources/app/                   同上
+#   <Resources>/app/server/index.mjs  ← server/index.mjs 用 dirname/.. 算 ROOT
+#   <Resources>/bin/node(.exe)|ffmpeg(.exe)|ffprobe(.exe)
+#   macOS: <Resources>/blender/Blender.app
 #
 # 为什么不把这些打进 asar：服务进程是 spawn 出来的纯 Node，看不到 asar 内部文件。
 
@@ -75,19 +76,6 @@ extraResources:
   - from: node_modules/nodemailer
     to: app/node_modules/nodemailer
 
-  # ---- 随包运行时二进制 ----
-  - from: desktop/bin/node
-    to: bin/node
-  - from: desktop/bin/ffmpeg
-    to: bin/ffmpeg
-  - from: desktop/bin/ffprobe
-    to: bin/ffprobe
-  - from: desktop/bin/blender/Blender.app
-    to: blender/Blender.app
-  - from: desktop/bin/blender-bridge
-    to: app/blender-bridge
-    filter:
-      - '**/*'
   # 创意室 Blender 三维专家：profile bundle 解析 file: 依赖
   - from: node_modules/dsh-blender-plugin
     to: app/node_modules/dsh-blender-plugin
@@ -100,6 +88,20 @@ mac:
     - target: dmg
       arch:
         - arm64
+  # macOS 专属随包运行时二进制（与顶层 extraResources 合并）
+  extraResources:
+    - from: desktop/bin/node
+      to: bin/node
+    - from: desktop/bin/ffmpeg
+      to: bin/ffmpeg
+    - from: desktop/bin/ffprobe
+      to: bin/ffprobe
+    - from: desktop/bin/blender/Blender.app
+      to: blender/Blender.app
+    - from: desktop/bin/blender-bridge
+      to: app/blender-bridge
+      filter:
+        - '**/*'
   # Hardened Runtime 是公证的前提；entitlements 见 desktop/build/entitlements.mac.plist
   hardenedRuntime: true
   gatekeeperAssess: false
@@ -115,6 +117,28 @@ mac:
 
 win:
   icon: desktop/build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: ${productName}-${version}-win-${arch}.${ext}
+  # Windows x64 专属随包运行时二进制（由 desktop/scripts/fetch-runtime-win.mjs 准备）
+  extraResources:
+    - from: desktop/bin/node.exe
+      to: bin/node.exe
+    - from: desktop/bin/ffmpeg.exe
+      to: bin/ffmpeg.exe
+    - from: desktop/bin/ffprobe.exe
+      to: bin/ffprobe.exe
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 分镜画布
+  uninstallDisplayName: 分镜画布
+  perMachine: false
 
 linux:
   icon: desktop/build/icon.png
