@@ -1,0 +1,95 @@
+/* ============================================================================
+   SkillSelect：素材生图统一技能选择器
+   100% 沿用 ChatGPT Dark / Light 语义 Token，零硬编码色值。
+   ============================================================================ */
+
+.sks-root {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-family: var(--font-sans);
+}
+
+.sks-label {
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.sks-select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.sks-select {
+  appearance: auto;
+  max-width: 210px;
+  padding: 4px 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs);
+  line-height: 1.3;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease);
+}
+
+.sks-root.is-compact .sks-select {
+  padding: 3px 8px;
+  font-size: var(--fs-2xs);
+  max-width: 185px;
+}
+
+.sks-root.is-active .sks-select {
+  background: var(--accent-dim);
+  border-color: var(--accent-line);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.sks-select:hover:not(:disabled) {
+  border-color: var(--accent-line);
+  background: var(--panel);
+}
+
+.sks-select:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.sks-select:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sks-prompt-preview {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--accent-line);
+  background: var(--accent-dim);
+  font-size: var(--fs-2xs);
+  color: var(--text);
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.sks-prompt-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 3px;
+  color: var(--accent);
+  font-weight: 600;
+}

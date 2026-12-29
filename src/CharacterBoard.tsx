@@ -4,7 +4,9 @@ import { BOARD_LIST_PAGE_SIZE, characterListMatch, useBoardListFilter } from './
 import { generateImage, type AppSettings } from './api'
 import { estimateImageCreditsFromSettings, type ImageResolution, type Pricing } from './pricing'
 import { ImageResolutionSelect, readStoredImageResolution, writeStoredImageResolution } from './ImageResolutionSelect'
-import { TURNAROUND_SUFFIX, type CharacterSheet } from './characters'
+import { SkillSelect, SKILL_STORAGE_KEYS, readStoredSkillId, writeStoredSkillId } from './SkillSelect'
+import { composeSkillPrompt } from './skills/api'
+import type { CharacterSheet } from './characters'
 import CharacterCard from './CharacterCard'
 import { CapModelSelect } from './ModelSelect'
 import { IMAGE_CAPS } from './modelCaps'
@@ -67,6 +69,8 @@ export type CharacterBoardProps = {
   onPickViewModel: (key: string) => void
   viewRes?: ImageResolution
   onChangeViewRes?: (v: ImageResolution) => void
+  skillId?: string
+  onChangeSkillId?: (skillId: string) => void
   settings: AppSettings | null
   price?: Pricing
   projectName: string
@@ -94,6 +98,8 @@ export default function CharacterBoard({
   onPickViewModel,
   viewRes,
   onChangeViewRes,
+  skillId,
+  onChangeSkillId,
   settings,
   projectName,
   onPersist,
@@ -119,6 +125,20 @@ export default function CharacterBoard({
       }
     },
     [onChangeViewRes],
+  )
+  const [localSkillId, setLocalSkillId] = useState<string>(() =>
+    readStoredSkillId(SKILL_STORAGE_KEYS.character, ''),
+  )
+  const effectiveSkillId = skillId ?? localSkillId
+  const handleSkillChange = useCallback(
+    (next: string) => {
+      if (onChangeSkillId) onChangeSkillId(next)
+      else {
+        setLocalSkillId(next)
+        writeStoredSkillId(SKILL_STORAGE_KEYS.character, next)
+      }
+    },
+    [onChangeSkillId],
   )
   const [tipOpen, setTipOpen] = useState(true)
   const [refineCharId, setRefineCharId] = useState<string | null>(null)
@@ -151,10 +171,21 @@ export default function CharacterBoard({
         }).credits,
       })
       try {
+        let finalPrompt = anchor
+        if (effectiveSkillId) {
+          const composed = await composeSkillPrompt({
+            skillId: effectiveSkillId,
+            kind: 'character',
+            prompt: anchor,
+            appearance: lookCn.trim() || undefined,
+            context: [c.name, c.role, c.age].filter(Boolean).join(' · ') || undefined,
+          })
+          finalPrompt = composed.prompt
+        }
         const extraRefs = (c.referenceImages ?? []).filter((u) => u && u !== newFaceUrl)
         const refImages = [newFaceUrl, ...extraRefs].slice(0, 4)
         const res = await generateImage({
-          prompt: `${anchor}, ${TURNAROUND_SUFFIX}`,
+          prompt: finalPrompt,
           ratio: '16:9',
           resolution: effectiveViewRes,
           n: 2,
@@ -183,7 +214,7 @@ export default function CharacterBoard({
         toast(`「${c.name}」重新生成视图失败：${msg}`)
       }
     },
-    [projectName, patch, price, viewModel, effectiveViewRes, settings, onPersist, toast],
+    [projectName, patch, price, viewModel, effectiveViewRes, effectiveSkillId, settings, onPersist, toast],
   )
 
   const handleApplyFaceRefine = useCallback(
@@ -330,6 +361,7 @@ export default function CharacterBoard({
                 onRename={(name) => onRename(c.id, name)}
                 viewModel={viewModel}
                 viewRes={effectiveViewRes}
+                skillId={effectiveSkillId}
                 projectName={projectName}
                 onPersist={onPersist}
                 onPublishSheet={() => onPublishSheet(c.id)}
@@ -437,6 +469,14 @@ export default function CharacterBoard({
               onChange={handleViewResChange}
               fallbackPricing={price}
               storageKey="storyboard-char-view-res"
+            />
+            <SkillSelect
+              compact
+              kind="character"
+              value={effectiveSkillId}
+              onChange={handleSkillChange}
+              storageKey={SKILL_STORAGE_KEYS.character}
+              className="wb-field"
             />
           </>
         }

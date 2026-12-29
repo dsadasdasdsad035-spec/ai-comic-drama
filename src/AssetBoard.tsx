@@ -11,7 +11,9 @@ import {
   type ProjectAsset,
   type ProjectData,
 } from './api'
-import { buildDesignPrompt, designRatio } from './designExtract'
+import { designRatio } from './designExtract'
+import { SkillSelect, SKILL_STORAGE_KEYS, readStoredSkillId, writeStoredSkillId } from './SkillSelect'
+import { composeSkillPrompt } from './skills/api'
 import {
   buildDesignViewPrompt,
   DESIGN_SUBTYPE_SPECS,
@@ -172,6 +174,29 @@ export default function AssetBoard({
     setCharViewResState(v)
     writeStoredImageResolution('storyboard-char-view-res', v)
   }, [])
+  const [charSkillId, setCharSkillIdState] = useState<string>(() =>
+    readStoredSkillId(SKILL_STORAGE_KEYS.character, ''),
+  )
+  const setCharSkillId = useCallback((v: string) => {
+    setCharSkillIdState(v)
+    writeStoredSkillId(SKILL_STORAGE_KEYS.character, v)
+  }, [])
+  const [sceneSkillId, setSceneSkillIdState] = useState<string>(() =>
+    readStoredSkillId(SKILL_STORAGE_KEYS.scene, ''),
+  )
+  const setSceneSkillId = useCallback((v: string) => {
+    setSceneSkillIdState(v)
+    writeStoredSkillId(SKILL_STORAGE_KEYS.scene, v)
+  }, [])
+  const [propSkillId, setPropSkillIdState] = useState<string>(() =>
+    readStoredSkillId(SKILL_STORAGE_KEYS.prop, ''),
+  )
+  const setPropSkillId = useCallback((v: string) => {
+    setPropSkillIdState(v)
+    writeStoredSkillId(SKILL_STORAGE_KEYS.prop, v)
+  }, [])
+  const [polishing, setPolishing] = useState<Record<string, boolean>>({})
+  const [composedPrompts, setComposedPrompts] = useState<Record<string, string>>({})
   const { characters } = characterProps
   const [lexiconOpen, setLexiconOpen] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -337,8 +362,29 @@ export default function AssetBoard({
       }).credits,
     })
     try {
+      const activeSkillId = d.kind === 'scene' ? sceneSkillId : propSkillId
+      let finalPrompt = d.promptEn.trim()
+      if (activeSkillId) {
+        const composed = await composeSkillPrompt({
+          skillId: activeSkillId,
+          kind: d.kind,
+          prompt: finalPrompt,
+          context: [d.name, d.summaryCn, project?.style ? `画风：${project.style}` : '']
+            .filter(Boolean)
+            .join('；') || undefined,
+        })
+        finalPrompt = composed.prompt
+        setComposedPrompts((x) => ({ ...x, [d.id]: finalPrompt }))
+      } else {
+        setComposedPrompts((x) => {
+          if (!(d.id in x)) return x
+          const next = { ...x }
+          delete next[d.id]
+          return next
+        })
+      }
       const res = await generateImage({
-        prompt: buildDesignPrompt(d, project?.style),
+        prompt: finalPrompt,
         ratio: designRatio(d),
         resolution: designRes,
         n: 2,
@@ -371,6 +417,44 @@ export default function AssetBoard({
       endTask(tid, msg)
     } finally {
       setRunning((x) => {
+        const next = { ...x }
+        delete next[d.id]
+        return next
+      })
+    }
+  }
+
+  const polishDesignWithSkill = async (d: DesignSheet) => {
+    const activeSkillId = d.kind === 'scene' ? sceneSkillId : propSkillId
+    if (!activeSkillId) return
+    const basePrompt = d.promptEn.trim() || d.summaryCn.trim() || d.name
+    if (!basePrompt) {
+      setErrors((x) => ({ ...x, [d.id]: '先填中文摘要或英文锚点再润色' }))
+      return
+    }
+    setErrors((x) => {
+      const next = { ...x }
+      delete next[d.id]
+      return next
+    })
+    setPolishing((x) => ({ ...x, [d.id]: true }))
+    try {
+      const composed = await composeSkillPrompt({
+        skillId: activeSkillId,
+        kind: d.kind,
+        prompt: basePrompt,
+        context: [d.name, d.summaryCn, project?.style ? `画风：${project.style}` : '']
+          .filter(Boolean)
+          .join('；') || undefined,
+      })
+      setComposedPrompts((x) => ({ ...x, [d.id]: composed.prompt }))
+      updateDesign(d.id, { promptEn: composed.prompt })
+      toast(`已按技能「${activeSkillId}」润色并回填英文锚点`)
+    } catch (e) {
+      const msg = (e as Error).message || '技能润色失败'
+      setErrors((x) => ({ ...x, [d.id]: msg }))
+    } finally {
+      setPolishing((x) => {
         const next = { ...x }
         delete next[d.id]
         return next
@@ -914,6 +998,14 @@ export default function AssetBoard({
                 fallbackPricing={price}
                 storageKey="storyboard-char-view-res"
               />
+              <SkillSelect
+                compact
+                kind="character"
+                value={charSkillId}
+                onChange={setCharSkillId}
+                storageKey={SKILL_STORAGE_KEYS.character}
+                className="wb-field"
+              />
             </>
           ) : (
           <>
@@ -936,6 +1028,14 @@ export default function AssetBoard({
               onChange={setDesignRes}
               fallbackPricing={price}
               storageKey="storyboard-asset-design-res"
+            />
+            <SkillSelect
+              compact
+              kind={tab === 'prop' ? 'prop' : 'scene'}
+              value={tab === 'prop' ? propSkillId : sceneSkillId}
+              onChange={tab === 'prop' ? setPropSkillId : setSceneSkillId}
+              storageKey={tab === 'prop' ? SKILL_STORAGE_KEYS.prop : SKILL_STORAGE_KEYS.scene}
+              className="wb-field"
             />
             <span className="board-hint wb-bar-optional">默认 2 张候选</span>
           </>
@@ -1160,6 +1260,8 @@ export default function AssetBoard({
           {...characterProps}
           viewRes={charViewRes}
           onChangeViewRes={setCharViewRes}
+          skillId={charSkillId}
+          onChangeSkillId={setCharSkillId}
           settings={settings}
           projectName={projectName}
           price={price}
@@ -1276,6 +1378,17 @@ export default function AssetBoard({
                 <DesignCard
                   d={d}
                   projectStyle={project?.style}
+                  skillId={d.kind === 'scene' ? sceneSkillId : propSkillId}
+                  polishing={Boolean(polishing[d.id])}
+                  composedPrompt={composedPrompts[d.id]}
+                  onClearComposedPrompt={() =>
+                    setComposedPrompts((x) => {
+                      const next = { ...x }
+                      delete next[d.id]
+                      return next
+                    })
+                  }
+                  onPolish={() => void polishDesignWithSkill(d)}
                   running={isCardRunning}
                   viewRunning={viewRunning}
                   error={errors[d.id]}
@@ -1401,6 +1514,11 @@ export default function AssetBoard({
 function DesignCard({
   d,
   projectStyle,
+  skillId,
+  polishing,
+  composedPrompt,
+  onClearComposedPrompt,
+  onPolish,
   running,
   viewRunning,
   error,
@@ -1422,6 +1540,11 @@ function DesignCard({
 }: {
   d: DesignSheet
   projectStyle?: string
+  skillId?: string
+  polishing?: boolean
+  composedPrompt?: string
+  onClearComposedPrompt?: () => void
+  onPolish?: () => void
   running: boolean
   viewRunning: Record<string, boolean>
   error?: string
@@ -1694,6 +1817,19 @@ function DesignCard({
         <p>{d.summaryCn || '（未填）'}</p>
         <span className="char-label">英文锚点</span>
         <code className="char-en">{d.promptEn || '（未填，生成设定图前必须补）'}</code>
+        {composedPrompt ? (
+          <div className="sks-prompt-preview" data-skill-composed-prompt>
+            <div className="sks-prompt-preview-head">
+              <span>技能扩写最终 Prompt{skillId ? ` · ${skillId}` : ''}</span>
+              {onClearComposedPrompt ? (
+                <button type="button" className="btn-mini ghost" onClick={onClearComposedPrompt}>
+                  收起
+                </button>
+              ) : null}
+            </div>
+            <div>{composedPrompt}</div>
+          </div>
+        ) : null}
         {projectStyle && <span className="char-label">项目画风锁：{projectStyle}</span>}
       </div>
 
@@ -1708,10 +1844,21 @@ function DesignCard({
       {error && <div className="gen-error">{error}</div>}
 
       <div className="char-actions">
-        <button className="btn" disabled={running} onClick={onGenerate}>
+        <button className="btn" disabled={running || polishing} onClick={onGenerate}>
           {d.image ? '重出设定图' : '生成设定图'}
           {generateCostLabel ? ` · ${generateCostLabel}` : ''}
         </button>
+        {skillId && onPolish ? (
+          <button
+            type="button"
+            className="btn-ghost"
+            disabled={running || polishing}
+            onClick={onPolish}
+            title={`使用当前技能（${skillId}）仅润色并回填英文锚点，便于微调后再出图`}
+          >
+            {polishing ? '润色中…' : '✨ 仅按技能润色'}
+          </button>
+        ) : null}
         <button
           className="btn-ghost"
           disabled={running}

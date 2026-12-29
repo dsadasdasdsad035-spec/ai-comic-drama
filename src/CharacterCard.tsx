@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { generateImage, generateVoice, listVoicesCached, type AppSettings, type VoiceOption } from './api'
+import { composeSkillPrompt } from './skills/api'
 import { ACCEPT_ATTR, uploadImageFile } from './mediaUpload'
 import {
   DEFAULT_VOICE_SAMPLE_TEXT,
   ORBIT_SHEET_COLUMNS,
   ORBIT_SHEET_ROWS,
-  TURNAROUND_SUFFIX,
   identityFingerprint,
   isVoiceSampleUsable,
   orbitIdentityFingerprint,
@@ -75,6 +75,7 @@ type Props = {
   onRename: (name: string) => void
   viewModel?: string
   viewRes?: ImageResolution
+  skillId?: string
   price?: Pricing
   projectName: string
   onPersist: (next: CharacterSheet[]) => void
@@ -109,6 +110,7 @@ export default function CharacterCard({
   onRename,
   viewModel,
   viewRes = '1K',
+  skillId = '',
   price,
   projectName,
   onPersist,
@@ -333,6 +335,36 @@ export default function CharacterCard({
     if (name && name !== c.name) onRename(name)
   }
 
+  const [polishing, setPolishing] = useState(false)
+  const [lastComposedPrompt, setLastComposedPrompt] = useState('')
+
+  const polishWithSkill = async () => {
+    if (!skillId) return
+    const basePrompt = c.lookEn.trim() || c.lookCn.trim() || c.name
+    if (!basePrompt) {
+      patch(c.id, { state: 'error', error: '先填外观描述或英文锚点再润色' })
+      return
+    }
+    setPolishing(true)
+    patch(c.id, { error: undefined })
+    try {
+      const composed = await composeSkillPrompt({
+        skillId,
+        kind: 'character',
+        prompt: basePrompt,
+        appearance: c.lookCn.trim() || undefined,
+        context: [c.name, c.role, c.age, c.palette].filter(Boolean).join(' · ') || undefined,
+      })
+      setLastComposedPrompt(composed.prompt)
+      const next = patch(c.id, { lookEn: composed.prompt, error: undefined })
+      onPersist(next)
+    } catch (e) {
+      patch(c.id, { state: 'error', error: (e as Error).message || '技能润色失败' })
+    } finally {
+      setPolishing(false)
+    }
+  }
+
   const generateTurnaround = async () => {
     if (!projectName) {
       patch(c.id, { state: 'error', error: '先选择项目再生成三视图' })
@@ -347,9 +379,23 @@ export default function CharacterCard({
       cost: twoViewEst.credits,
     })
     try {
+      let finalPrompt = c.lookEn.trim()
+      if (skillId) {
+        const composed = await composeSkillPrompt({
+          skillId,
+          kind: 'character',
+          prompt: finalPrompt,
+          appearance: c.lookCn.trim() || undefined,
+          context: [c.name, c.role, c.age, c.palette].filter(Boolean).join(' · ') || undefined,
+        })
+        finalPrompt = composed.prompt
+        setLastComposedPrompt(finalPrompt)
+      } else {
+        setLastComposedPrompt('')
+      }
       const refs = c.referenceImages ?? []
       const res = await generateImage({
-        prompt: `${c.lookEn}, ${TURNAROUND_SUFFIX}`,
+        prompt: finalPrompt,
         ratio: '16:9',
         resolution: viewRes,
         n: 2,
@@ -907,9 +953,37 @@ export default function CharacterCard({
         )}
       </div>
       <div className="char-look">
-        <span className="char-label">外观锚点</span>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+          <span className="char-label">外观锚点</span>
+          {skillId ? (
+            <button
+              type="button"
+              className="btn-mini ghost"
+              disabled={polishing || c.state === 'running'}
+              onClick={() => void polishWithSkill()}
+              title={`使用当前技能（${skillId}）仅润色并回填英文锚点，便于微调后再出图`}
+            >
+              {polishing ? '润色中…' : '✨ 仅按技能润色'}
+            </button>
+          ) : null}
+        </div>
         <p>{c.lookCn || '（未填）'}</p>
         <code className="char-en">{c.lookEn || '（未填，生成三视图前必须补）'}</code>
+        {lastComposedPrompt ? (
+          <div className="sks-prompt-preview" data-skill-composed-prompt>
+            <div className="sks-prompt-preview-head">
+              <span>技能扩写最终 Prompt{skillId ? ` · ${skillId}` : ''}</span>
+              <button
+                type="button"
+                className="btn-mini ghost"
+                onClick={() => setLastComposedPrompt('')}
+              >
+                收起
+              </button>
+            </div>
+            <div>{lastComposedPrompt}</div>
+          </div>
+        ) : null}
       </div>
       <div className="char-tags">
         {c.palette && <span className="char-palette">{c.palette}</span>}

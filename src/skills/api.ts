@@ -57,3 +57,39 @@ export async function resetSkillOverride(id: string): Promise<SkillTextRecord> {
   if (!j.skill) throw new Error('恢复默认失败：响应缺少 skill')
   return j.skill
 }
+
+export type ComposeSkillPromptRequest = {
+  skillId: string
+  kind: 'character' | 'scene' | 'prop'
+  prompt: string
+  context?: string
+  appearance?: string
+  modelKey?: string
+}
+
+export type ComposeSkillPromptResponse = {
+  ok: true
+  prompt: string
+  skillId: string
+  kind: 'character' | 'scene' | 'prop'
+  model?: string
+  modelKey?: string
+  modelLabel?: string
+  provider?: string
+}
+
+/** 调用服务端按所选技能规范扩写生图 Prompt（服务端走默认文本模型 + 统一计费） */
+export async function composeSkillPrompt(
+  req: ComposeSkillPromptRequest,
+): Promise<ComposeSkillPromptResponse> {
+  const res = await fetch('/api/skills/compose-prompt', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(req),
+  })
+  const j = await readJson<ComposeSkillPromptResponse>(res)
+  if (typeof j.prompt !== 'string' || !j.prompt.trim()) {
+    throw new Error('技能扩写未返回有效提示词')
+  }
+  return j as ComposeSkillPromptResponse
+}

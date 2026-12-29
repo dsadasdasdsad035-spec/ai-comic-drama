@@ -49,6 +49,7 @@ export const REMOTE_MODEL_ROUTES = [
   '/api/storyboard-grid/generate',
   '/api/sculta/generate',
   '/api/prompt-cases/vlm-proxy',
+  '/api/skills/compose-prompt',
   '/api/stock/search',
   '/api/bots',
   '/api/uploads',

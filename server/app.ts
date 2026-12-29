@@ -5397,6 +5397,275 @@ export function createAppHandler({ root }: { root: string }) {
           return
         }
 
+        // ---- 技能扩写：按已安装 SKILL.md 规范扩写素材生图 Prompt（统一文本模型 + 统一计费） ----
+        if (url === '/api/skills/compose-prompt') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          if (req.method !== 'POST') {
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '只支持 POST' }))
+            return
+          }
+          let textProvider: { id?: string; label?: string; kind?: string; baseUrl?: string } | undefined
+          let textBase = ''
+          let apimartBillingCtx: ReturnType<typeof guardApimartText> | null = null
+          try {
+            const body = await readJson(req)
+            const rawSkillId = String(body.skillId || '').trim()
+            const assetKind = String(body.kind || '').trim()
+            const rawPrompt = String(body.prompt ?? body.input ?? '').trim()
+            const context = String(body.context || '').trim()
+            const appearance = String(body.appearance || '').trim()
+
+            if (!rawSkillId) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: 'skillId 不能为空' }))
+              return
+            }
+            if (assetKind !== 'character' && assetKind !== 'scene' && assetKind !== 'prop') {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: 'kind 必须是 character、scene 或 prop' }))
+              return
+            }
+            if (!rawPrompt) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: 'prompt / input 不能为空' }))
+              return
+            }
+
+            const rootDir = resolveRoot(root)
+            dbPath(rootDir)
+            const skillId = safeSkillId(rawSkillId)
+            const overrides = listSkillOverrides()
+            const installs = listSkillInstalls()
+            const disk = listSkillFiles(root)
+            const diskById = new Map(disk.skills.map((s) => [s.id, s]))
+            const catalog = mergeSkillCatalog(disk.skills, installs)
+            const matched = catalog.find((c: { id: string }) => c.id === skillId)
+            if (!matched) {
+              res.statusCode = 404
+              res.end(JSON.stringify({ ok: false, message: `技能「${skillId}」不存在` }))
+              return
+            }
+
+            const builtin = diskById.get(skillId)?.text || matched.text
+            const ov = overrides[skillId]
+            const skillText =
+              matched.source === 'skillhub' || matched.source === 'upload'
+                ? matched.text
+                : ov
+                  ? withBuiltinFrontmatter(builtin, ov.body)
+                  : builtin
+
+            // 附带读取最多 2 份 references/*.md 规范片段（总长度控制在 6000 字符内）
+            const refSnippets: string[] = []
+            const attachments = diskById.get(skillId)?.attachments || []
+            let refBudget = 6000
+            for (const att of attachments) {
+              if (refSnippets.length >= 2 || refBudget <= 400) break
+              if (!/^references\/.+\.(md|txt)$/i.test(att.path)) continue
+              try {
+                const sub = readSkillSubFile(root, skillId, att.path)
+                const clipped = sub.text.slice(0, refBudget).trim()
+                if (clipped) {
+                  refSnippets.push(`### ${att.path}\n${clipped}`)
+                  refBudget -= clipped.length
+                }
+              } catch {
+                /* 忽略单个不可读附件 */
+              }
+            }
+
+            const kindLabelMap: Record<string, string> = {
+              character: '角色设定图（人物外观/服装/三视图或定妆）',
+              scene: '场景设定图（环境构图/光影/氛围）',
+              prop: '道具设定图（材质/结构/细节）',
+            }
+
+            const systemPrompt = [
+              `你是一名专业的影视/漫剧 AI 生图提示词专家。请严格遵循下方技能规范（SKILL.md），将用户输入的${kindLabelMap[assetKind]}描述扩写为可直接提交给生图模型的最终提示词（Prompt）。`,
+              '要求：',
+              '1. 严格吸收技能规范中的构图、画风、镜头语言、材质光影与约束要求；',
+              '2. 保留用户原始主体、外貌、服装、道具或场景核心信息，不擅自更改核心设定；',
+              '3. 只输出最终可直接用于生图的纯文本 Prompt，不要输出解释、标题、Markdown 代码块或前后缀说明。',
+              '',
+              `=== 技能规范（${skillId}） ===`,
+              skillText.slice(0, 12000),
+              ...(refSnippets.length ? ['', '=== 技能参考规范 ===', refSnippets.join('\n\n')] : []),
+            ].join('\n')
+
+            const userParts = [
+              `素材类型：${assetKind}（${kindLabelMap[assetKind]}）`,
+              `原始提示词 / 描述：\n${rawPrompt}`,
+            ]
+            if (appearance) userParts.push(`外观补充：\n${appearance}`)
+            if (context) userParts.push(`项目/剧情上下文：\n${context}`)
+            const userPrompt = userParts.join('\n\n')
+
+            const modelKey = String(body.modelKey || '').trim()
+            const rawModel = String(body.model || '').trim()
+            const picked = pickTextModelByRequest(modelKey, rawModel, body.tier)
+            if (picked.error || !picked.entry) {
+              res.statusCode = 400
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  kind: picked.error || 'no-text-model',
+                  message:
+                    picked.error === 'model-key-not-found'
+                      ? `模型表里找不到可用的文本模型「${modelKey || rawModel}」，请到设置页检查环节模型或重新选择`
+                      : '设置页还没有可用的文本模型，先添加一条 text / textPro 模型',
+                }),
+              )
+              return
+            }
+
+            const entry = picked.entry
+            const provider = picked.provider
+            const model = entry.model
+            const providerKind: ProviderKind = provider?.kind || 'ark'
+            const key = providerKey(provider)
+            if (!key) {
+              res.statusCode = 400
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  message: missingKeyMessage(provider),
+                  kind: 'no-key',
+                }),
+              )
+              return
+            }
+            if (providerKind === 'elevenlabs') {
+              throw new Error('ElevenLabs 渠道不支持文本生成，请换文本模型')
+            }
+
+            apimartBillingCtx = guardApimartText({
+              provider,
+              providerKind: providerKind || '*',
+              req,
+              model,
+              body: { system: systemPrompt, prompt: userPrompt },
+            })
+            if (apimartBillingCtx?.error) {
+              res.statusCode = apimartBillingCtx.error.status || 402
+              res.end(JSON.stringify({ ok: false, ...apimartBillingCtx.error }))
+              return
+            }
+
+            const base = providerBaseUrl(provider)
+            textProvider = provider
+            textBase = base
+
+            const messages = convertChatMessages(
+              [
+                { role: 'system', content: systemPrompt },
+                { role: 'user', content: userPrompt },
+              ],
+              { providerKind, vision: modelHasCap(entry, 'vision') },
+            )
+
+            const proxyMeta = {
+              model,
+              modelKey: entry.key,
+              modelLabel: entry.label,
+              provider: provider?.label || providerKind,
+            }
+
+            if (isMockTextProvider(provider, entry)) {
+              if (apimartBillingCtx) {
+                releaseApimartHold(apimartBillingCtx, 'mock_text_provider')
+                apimartBillingCtx = null
+              }
+              const mocked = `[skill:${skillId}] ${rawPrompt}`
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  prompt: mocked,
+                  skillId,
+                  kind: assetKind,
+                  ...proxyMeta,
+                }),
+              )
+              return
+            }
+
+            const endpoint = `${base}/chat/completions`
+            const providerBody = {
+              model,
+              messages,
+              temperature: 0.5,
+            }
+            const r = await fetch(endpoint, {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify(providerBody),
+            })
+            const raw = await r.text()
+            if (!r.ok) {
+              if (providerKind === 'apimart' && (r.status === 402 || /insufficient|balance|credit|quota/i.test(raw))) {
+                if (apimartBillingCtx) releaseApimartHold(apimartBillingCtx)
+                const up = upstreamApimartBillingMessage(new Error(raw.slice(0, 200)))
+                res.statusCode = 402
+                res.end(JSON.stringify({ ok: false, ...up }))
+                return
+              }
+              throw new Error(`${provider?.label || providerKind} ${r.status}: ${raw.slice(0, 300)}`)
+            }
+
+            const j = parseChatBody(raw, r.headers.get('content-type') || '')
+            const message = j?.choices?.[0]?.message
+            const rawOut = String(message?.content ?? j?.reply ?? '').trim()
+            const cleanedPrompt = rawOut
+              .replace(/^```(?:text|prompt|markdown)?\s*/i, '')
+              .replace(/\s*```$/, '')
+              .trim()
+
+            if (!cleanedPrompt) {
+              throw new Error('技能扩写模型未返回有效提示词')
+            }
+
+            try {
+              if (apimartBillingCtx) {
+                finalizeApimartText(apimartBillingCtx, j?.usage, {
+                  response: j,
+                  headers: r.headers,
+                  outputText: cleanedPrompt,
+                  toolCalls: [],
+                })
+                apimartBillingCtx = null
+              }
+            } catch (billErr: any) {
+              apimartBillingCtx = null
+              res.statusCode = 402
+              res.end(JSON.stringify({ ok: false, kind: 'billing', message: billErr?.message || String(billErr) }))
+              return
+            }
+
+            res.end(
+              JSON.stringify({
+                ok: true,
+                prompt: cleanedPrompt,
+                skillId,
+                kind: assetKind,
+                usage: j?.usage,
+                ...proxyMeta,
+              }),
+            )
+          } catch (e: any) {
+            releaseApimartHold(apimartBillingCtx || undefined)
+            const overflow = isContextOverflowText(e?.message)
+            res.statusCode = overflow ? 400 : 500
+            res.end(
+              JSON.stringify(
+                overflow
+                  ? { ok: false, kind: 'context-overflow', message: CONTEXT_OVERFLOW_HINT }
+                  : { ok: false, message: explainTextFetchError(e, textProvider, textBase) },
+              ),
+            )
+          }
+          return
+        }
+
         // ---- 技能：内置 SKILL.md + 市场安装 + 用户覆盖 ----
         if (url === '/api/skills' || url.startsWith('/api/skills/')) {
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
