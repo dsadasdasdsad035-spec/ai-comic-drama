@@ -55,6 +55,7 @@ import {
 /** 素材卡编辑面板：类型 / 标题 / 图片或视频地址 */
 function AssetPanel({
   node,
+  onClose,
   patch,
   onDelete,
   projectName,
@@ -72,6 +73,7 @@ function AssetPanel({
   canvasNodes = [],
 }: {
   node: AssetNodeType
+  onClose?: () => void
   patch: (id: string, p: Record<string, unknown>) => void
   onDelete: (id: string) => void
   projectName: string
@@ -202,6 +204,11 @@ function AssetPanel({
       <header className="panel-head">
         <b>素材卡</b>
         <span className="panel-sid">{node.id.slice(0, 14)}</span>
+        {onClose ? (
+          <button type="button" className="tr-x" onClick={onClose} title="关闭检查器" aria-label="关闭检查器">
+            ×
+          </button>
+        ) : null}
       </header>
       <div className="si-asset-scroll">
       <div className="field">
@@ -833,6 +840,7 @@ function ManualUrlAdd({
 
 type Props = {
   node: ShotNodeType | null
+  onClose?: () => void
   patch: (id: string, patch: Partial<ShotData>) => void
   onDelete: (id: string) => void
   onReset: () => void
@@ -925,13 +933,14 @@ function AudioVoiceRefSelect({
 }
 
 export default function Inspector(props: Props) {
-  if (!props.node) return <EmptyInspector onReset={props.onReset} />
+  if (!props.node) return null
   if ((props.node as unknown as AssetNodeType).type === 'asset') {
     const asset = props.node as unknown as AssetNodeType
     if (asset.data.kind === 'music') {
       return (
         <MusicAssetPanel
           node={asset}
+          onClose={props.onClose}
           patch={props.patch as unknown as (id: string, p: Record<string, unknown>) => void}
           onDelete={props.onDelete}
           settings={props.settings}
@@ -946,6 +955,7 @@ export default function Inspector(props: Props) {
       return (
         <AudioAssetPanel
           node={asset}
+          onClose={props.onClose}
           patch={props.patch as unknown as (id: string, p: Record<string, unknown>) => void}
           onDelete={props.onDelete}
           projectName={props.projectName}
@@ -963,6 +973,7 @@ export default function Inspector(props: Props) {
       return (
         <SubtitleAssetPanel
           node={asset}
+          onClose={props.onClose}
           patch={props.patch as unknown as (id: string, p: Record<string, unknown>) => void}
           onDelete={props.onDelete}
           projectName={props.projectName}
@@ -976,6 +987,7 @@ export default function Inspector(props: Props) {
     return (
       <AssetPanel
         node={asset}
+        onClose={props.onClose}
         patch={props.patch as unknown as (id: string, p: Record<string, unknown>) => void}
         onDelete={props.onDelete}
         projectName={props.projectName}
@@ -995,26 +1007,6 @@ export default function Inspector(props: Props) {
     )
   }
   return <InspectorBody {...props} node={props.node} />
-}
-
-function EmptyInspector({ onReset }: { onReset: () => void }) {
-  return (
-    <aside className="inspector">
-      <div className="panel-empty">
-        <h3>未选中镜头</h3>
-        <p>点击画布上的分镜卡片查看参数。</p>
-        <ul>
-          <li><b>V</b> 选择模式 · 拖动卡片、拉连线</li>
-          <li><b>P</b> 画笔 · 在画面上画构图标记</li>
-          <li><b>R</b> 框选 · 圈出主体位置</li>
-          <li>把图片<b>拖进卡片</b>即可替换参考图</li>
-          <li>点连线中间的文字可切换关系类型</li>
-          <li>编辑内容自动存在浏览器本地</li>
-        </ul>
-        <button className="btn-ghost reset" onClick={onReset}>恢复示例分镜</button>
-      </div>
-    </aside>
-  )
 }
 
 const VIDEO_MODE_LABEL: Record<ShotVideoRequest['mode'], string> = {
@@ -1085,6 +1077,7 @@ function InspectorSection({
 
 function InspectorBody({
   node,
+  onClose,
   patch,
   onDelete,
   onReset,
@@ -1370,17 +1363,30 @@ function InspectorBody({
             </div>
           </div>
         </div>
-        <details className="si-menu">
-          <summary title="更多操作" aria-label="更多操作">
-            ⋯
-          </summary>
-          <div className="si-menu-pop">
-            {d.shotId && <button onClick={copyShotId}>复制稳定 ID</button>}
-            <button className="danger" onClick={confirmDelete}>
-              删除镜头
+        <div className="si-head-actions">
+          <details className="si-menu">
+            <summary title="更多操作" aria-label="更多操作">
+              ⋯
+            </summary>
+            <div className="si-menu-pop">
+              {d.shotId && <button onClick={copyShotId}>复制稳定 ID</button>}
+              <button className="danger" onClick={confirmDelete}>
+                删除镜头
+              </button>
+            </div>
+          </details>
+          {onClose ? (
+            <button
+              type="button"
+              className="si-close"
+              onClick={onClose}
+              title="关闭检查器 (Esc)"
+              aria-label="关闭检查器"
+            >
+              ×
             </button>
-          </div>
-        </details>
+          ) : null}
+        </div>
       </header>
 
       <nav className="si-tabs" role="tablist" aria-label="镜头检查器">

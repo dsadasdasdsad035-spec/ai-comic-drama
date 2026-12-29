@@ -8,6 +8,7 @@ import { estimateMusicActionCreditsFromSettings } from './pricing'
 
 type Props = {
   node: AssetNodeType
+  onClose?: () => void
   patch: (id: string, p: Record<string, unknown>) => void
   onDelete: (id: string) => void
   settings: AppSettings | null
@@ -20,6 +21,7 @@ type Props = {
 /** 画布音乐素材卡：支持 Flow Music（version / bpm / seed / ≤300s）与 Suno V6/V6.1（纯音乐/带词模式） */
 export default function MusicAssetPanel({
   node,
+  onClose,
   patch,
   onDelete,
   settings,
@@ -52,6 +54,11 @@ export default function MusicAssetPanel({
       <header className="panel-head">
         <b>音乐素材卡</b>
         <span className="panel-sid">{node.id.slice(0, 14)}</span>
+        {onClose ? (
+          <button type="button" className="tr-x" onClick={onClose} title="关闭检查器" aria-label="关闭检查器">
+            ×
+          </button>
+        ) : null}
       </header>
       <label className="field">
         <span>标题</span>

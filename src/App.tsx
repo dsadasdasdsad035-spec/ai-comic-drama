@@ -4710,6 +4710,15 @@ function Shell() {
     return () => window.clearTimeout(t)
   }, [nodes, edges, characters, epNo, projectName, readyProject, flushCanvasLayout])
 
+  const clearSelection = useCallback(() => {
+    setSelId(null)
+    setSelEdgeId(null)
+    setSelRef(null)
+    setNodes((nds) =>
+      nds.some((n) => n.selected) ? nds.map((n) => (n.selected ? { ...n, selected: false } : n)) : nds,
+    )
+  }, [setNodes])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement
@@ -4720,13 +4729,17 @@ function Shell() {
       else if (k === 'r') setTool('rect')
       else if (k === 'g') setGuides((g) => !g)
       else if (k === 'escape') {
+        if (e.defaultPrevented) return
+        if (document.querySelector('[role="dialog"], dialog[open], .modal-backdrop, .mp-backdrop')) return
         setTool('none')
-        setSelId(null)
+        setCtx(null)
+        setEdgeCtx(null)
+        clearSelection()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [clearSelection])
 
 
   const api = useMemo(
@@ -5728,9 +5741,10 @@ function Shell() {
               onSetRelation={setEdgeRelation}
               onClose={() => setSelEdgeId(null)}
             />
-          ) : (
+          ) : selected ? (
             <LazyInspector
             node={selected}
+            onClose={clearSelection}
             patch={patch}
             onDelete={removeShot}
             onReset={resetAll}
@@ -5774,7 +5788,7 @@ function Shell() {
             shotNodes={allShotNodes}
             canvasNodes={nodes}
           />
-          )}
+          ) : null}
           </Suspense>
         </main>
         </div>

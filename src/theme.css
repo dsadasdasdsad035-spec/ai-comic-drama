@@ -347,6 +347,7 @@ kbd {
 
 .canvas {
   flex: 1;
+  min-width: 0;
   position: relative;
   background: radial-gradient(1200px 700px at 30% 0%, var(--panel-2) 0%, var(--canvas) 70%);
 }
@@ -896,7 +897,7 @@ body.si-resizing {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding-right: 26px;
+  padding-right: 52px;
   min-width: 0;
 }
 
@@ -961,10 +962,43 @@ body.si-resizing {
   text-overflow: ellipsis;
 }
 
-.si-menu {
+.si-head-actions {
   position: absolute;
   top: 7px;
   right: 9px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.si-menu {
+  position: relative;
+}
+
+.si-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.si-close:hover {
+  border-color: var(--line);
+  color: var(--text);
+}
+
+.si-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .si-menu > summary {

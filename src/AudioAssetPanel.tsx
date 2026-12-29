@@ -71,6 +71,7 @@ type AudioMode = 'subtitle' | 'free'
 
 export default function AudioAssetPanel({
   node,
+  onClose,
   patch,
   onDelete,
   projectName,
@@ -83,6 +84,7 @@ export default function AudioAssetPanel({
   canvasNodes,
 }: {
   node: AssetNodeType
+  onClose?: () => void
   patch: (id: string, p: Record<string, unknown>) => void
   onDelete: (id: string) => void
   projectName: string
@@ -327,6 +329,11 @@ export default function AudioAssetPanel({
       <header className="panel-head">
         <b>音频素材卡</b>
         <span className="panel-sid">{node.id.slice(0, 14)}</span>
+        {onClose ? (
+          <button type="button" className="tr-x" onClick={onClose} title="关闭检查器" aria-label="关闭检查器">
+            ×
+          </button>
+        ) : null}
       </header>
 
       {/* 标题输入（紧凑单行） */}
