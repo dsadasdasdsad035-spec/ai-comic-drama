@@ -27,17 +27,17 @@
   white-space: nowrap;
 }
 
-/* 顶部上下文带（高 48px，底 --chrome-2，下描边 --chrome-line） */
+/* 顶部上下文带（高 44px，底 --chrome-2，下描边 --chrome-line） */
 .bp-header {
-  height: 48px;
-  min-height: 48px;
-  padding: 0 24px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0 20px;
   background: var(--chrome-2);
   border-bottom: 1px solid var(--chrome-line);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
 }
 
 .bp-header-left {
@@ -143,13 +143,14 @@
   color: var(--danger);
 }
 
-/* 筛选工具栏（16px 24px 12px） */
+/* 筛选工具栏（单行 36px 紧凑条） */
 .bp-toolbar {
-  padding: 16px 24px 12px;
+  min-height: 36px;
+  padding: 6px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
@@ -259,9 +260,10 @@
 .bp-table thead th {
   background: var(--panel-2);
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 500;
-  padding: 9px 12px;
+  height: 32px;
+  padding: 0 10px;
   text-align: left;
   border-bottom: 1px solid var(--line);
   white-space: nowrap;
@@ -276,7 +278,7 @@
 }
 
 .bp-table tbody tr {
-  height: 52px;
+  height: 42px;
   border-bottom: 1px solid var(--line);
   transition: background var(--dur-fast) var(--ease);
 }
@@ -294,7 +296,7 @@
 }
 
 .bp-table td {
-  padding: 8px 12px;
+  padding: 4px 10px;
   vertical-align: middle;
 }
 
@@ -978,28 +980,29 @@
 }
 
 .bp-console-head {
-  padding: 0 var(--sp-5);
+  min-height: 44px;
+  padding: 0 20px;
   background: var(--chrome-2);
   border-bottom: 1px solid var(--chrome-line);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--sp-4);
+  gap: var(--sp-3);
   flex-wrap: wrap;
 }
 
 .bp-console-head-left {
   display: flex;
   align-items: center;
-  gap: var(--sp-4);
+  gap: var(--sp-3);
   min-width: 0;
   flex-wrap: wrap;
 }
 
 .bp-console-title {
   margin: 0;
-  padding: 12px 0;
-  font-size: var(--fs-lg);
+  padding: 8px 0;
+  font-size: var(--fs-md);
   font-weight: 600;
   color: var(--text);
   letter-spacing: -0.01em;
@@ -1009,14 +1012,15 @@
 .bp-console-tabs {
   display: flex;
   align-items: stretch;
-  gap: 4px;
+  gap: 2px;
 }
 
 .bp-console-tab {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 13px 14px 11px;
+  gap: 5px;
+  height: 44px;
+  padding: 0 12px;
   background: transparent;
   border: none;
   border-bottom: 2px solid transparent;
@@ -1061,12 +1065,12 @@
   border-bottom: 1px solid var(--line);
 }
 
-/* 等宽 KPI 汇总卡网格 */
+/* 紧凑 52px 概览条风格 KPI 网格 */
 .bp-kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--sp-3);
-  padding: var(--sp-4) var(--sp-5) var(--sp-2);
+  gap: var(--sp-2);
+  padding: 8px 20px 4px;
 }
 
 @media (max-width: 960px) {
@@ -1076,13 +1080,15 @@
 }
 
 .bp-kpi-card {
+  min-height: 52px;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  padding: 12px 14px;
+  border-radius: var(--r-md);
+  padding: 6px 12px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  justify-content: center;
+  gap: 2px;
   min-width: 0;
 }
 
@@ -1099,7 +1105,7 @@
 .bp-kpi-value {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 20px;
+  font-size: 16px;
   font-weight: 600;
   line-height: 1.2;
   color: var(--text);
@@ -1134,13 +1140,14 @@
   text-overflow: ellipsis;
 }
 
-/* 筛选条与筛选标签 */
+/* 筛选条（单行 36px 紧凑条） */
 .bp-filter-bar {
-  padding: var(--sp-3) var(--sp-5);
+  min-height: 36px;
+  padding: 6px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
@@ -1739,14 +1746,14 @@
 }
 
 .bp-bulk-bar {
-  margin: var(--sp-3) var(--sp-5) 0;
-  padding: 10px 14px;
-  border-radius: var(--r-lg);
+  margin: 6px 20px 0;
+  padding: 6px 12px;
+  border-radius: var(--r-md);
   background: var(--panel);
   border: 1px solid var(--line);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .bp-bulk-row {
@@ -2133,4 +2140,142 @@
   .bp-bulk-scope-toggle {
     transition: none;
   }
+}
+
+/* ==========================================================================
+   AccountPage / WalletPanel / LedgerPanel / RechargePanel 极简精修覆盖
+   不触碰 src/theme.css，100% 复用 ChatGPT Dark / Light 语义 Token
+   ========================================================================== */
+
+.acct-page .st-topbar {
+  min-height: 44px;
+  padding: 6px 20px;
+}
+
+.acct-wallet-compact {
+  padding: 0;
+  overflow: hidden;
+}
+
+.acct-overview-bar {
+  min-height: 52px;
+  padding: 8px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: var(--panel);
+}
+
+.acct-overview-metrics {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.acct-overview-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.acct-overview-label {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.acct-overview-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+
+.acct-overview-subnum {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.acct-overview-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--line-2);
+  flex-shrink: 0;
+}
+
+.acct-overview-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.acct-meter-slim {
+  height: 2px;
+  margin: 0;
+  border-radius: 0;
+}
+
+.acct-identity-compact {
+  min-height: 36px;
+  padding: 6px 16px;
+  margin: 0;
+  border-top: 1px solid var(--line);
+  border-bottom: none;
+  background: var(--bg-2);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.acct-avatar-sm {
+  width: 22px;
+  height: 22px;
+  font-size: 11px;
+}
+
+.acct-identity-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  flex-wrap: wrap;
+}
+
+.acct-identity-inline .acct-identity-mail {
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+
+/* 近期流水：42px 高密度 IDE 表格行，等宽右对齐金额 */
+.acct-page .acct-table th {
+  height: 32px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+
+.acct-page .acct-table tbody tr {
+  height: 42px;
+}
+
+.acct-page .acct-table td {
+  padding: 4px 10px;
+  vertical-align: middle;
+}
+
+.acct-page .acct-table td.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }

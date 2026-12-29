@@ -10,6 +10,7 @@
  */
 import { useEffect } from 'react'
 import { AlertTriangle, ChevronLeft, Loader2 } from 'lucide-react'
+import '../billing/billing.css'
 import { AdminPanel } from './AdminPanel'
 import { AuthPanel } from './AuthPanel'
 import { LedgerPanel } from './LedgerPanel'
