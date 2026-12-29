@@ -4,9 +4,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Clock,
   Download,
-  Film,
   FileVideo,
   Layers,
   Loader2,
@@ -74,10 +72,10 @@ type InputMode = 'upload' | 'project'
 const ACTIVE_STATUSES = new Set<JobStatus>(['queued', 'uploading', 'processing', 'downloading'])
 
 const STAGE_STEPS: { id: JobStatus; label: string }[] = [
-  { id: 'queued', label: '排队等待' },
-  { id: 'uploading', label: '上传视频' },
-  { id: 'processing', label: '深度推理' },
-  { id: 'downloading', label: '下载回传' },
+  { id: 'queued', label: '排队' },
+  { id: 'uploading', label: '上传' },
+  { id: 'processing', label: '推理' },
+  { id: 'downloading', label: '回传' },
 ]
 
 function isActiveStatus(status: JobStatus): boolean {
@@ -254,9 +252,29 @@ function normalizeJob(raw: Record<string, unknown>): DepthCaptureJob {
             ? raw.size
             : undefined,
     gradioUrl: String(raw.gradioUrl || raw.gradio_url || params.gradioUrl || '').trim() || undefined,
-    maxLen: typeof maxLenVal === 'number' ? maxLenVal : maxLenVal !== '' && maxLenVal !== undefined && maxLenVal !== null && Number.isFinite(Number(maxLenVal)) ? Number(maxLenVal) : undefined,
-    targetFps: typeof targetFpsVal === 'number' ? targetFpsVal : targetFpsVal !== '' && targetFpsVal !== undefined && targetFpsVal !== null && Number.isFinite(Number(targetFpsVal)) ? Number(targetFpsVal) : undefined,
-    grayscale: typeof grayscaleVal === 'boolean' ? grayscaleVal : grayscaleVal === 'true' ? true : grayscaleVal === 'false' ? false : undefined,
+    maxLen:
+      typeof maxLenVal === 'number'
+        ? maxLenVal
+        : maxLenVal !== '' && maxLenVal !== undefined && maxLenVal !== null && Number.isFinite(Number(maxLenVal))
+          ? Number(maxLenVal)
+          : undefined,
+    targetFps:
+      typeof targetFpsVal === 'number'
+        ? targetFpsVal
+        : targetFpsVal !== '' &&
+            targetFpsVal !== undefined &&
+            targetFpsVal !== null &&
+            Number.isFinite(Number(targetFpsVal))
+          ? Number(targetFpsVal)
+          : undefined,
+    grayscale:
+      typeof grayscaleVal === 'boolean'
+        ? grayscaleVal
+        : grayscaleVal === 'true'
+          ? true
+          : grayscaleVal === 'false'
+            ? false
+            : undefined,
   }
 }
 
@@ -271,20 +289,12 @@ function fileNameOf(url: string): string {
   }
 }
 
-function formatBytes(bytes?: number): string {
-  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return '--'
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
-}
-
 function formatDurationMs(ms?: number): string {
   if (ms == null || !Number.isFinite(ms) || ms < 0) return '--'
   const totalSec = Math.floor(ms / 1000)
   const mins = Math.floor(totalSec / 60)
   const secs = totalSec % 60
-  if (mins > 0) return `${mins}m ${String(secs).padStart(2, '0')}s`
+  if (mins > 0) return `${mins}m${String(secs).padStart(2, '0')}s`
   if (ms < 10_000) return `${(ms / 1000).toFixed(1)}s`
   return `${totalSec}s`
 }
@@ -294,17 +304,6 @@ function formatTimecode(seconds: number): string {
   const mins = Math.floor(seconds / 60)
   const secs = seconds % 60
   return `${String(mins).padStart(2, '0')}:${secs < 10 ? '0' : ''}${secs.toFixed(1)}`
-}
-
-function formatCreatedAt(iso?: string): string {
-  if (!iso) return '--'
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  const mm = String(d.getMonth() + 1).padStart(2, '0')
-  const dd = String(d.getDate()).padStart(2, '0')
-  const hh = String(d.getHours()).padStart(2, '0')
-  const mi = String(d.getMinutes()).padStart(2, '0')
-  return `${mm}-${dd} ${hh}:${mi}`
 }
 
 function computeJobElapsedMs(job: DepthCaptureJob, nowMs: number): number | undefined {
@@ -370,13 +369,13 @@ export default function DepthCapturePanel({
   const [maxLen, setMaxLen] = useState(0)
   const [targetFps, setTargetFps] = useState(-1)
   const [grayscale, setGrayscale] = useState(false)
+  const [jobTitle, setJobTitle] = useState('')
 
   // ---- 输入区 ----
   const [inputMode, setInputMode] = useState<InputMode>('upload')
   const [localFile, setLocalFile] = useState<File | null>(null)
   const [localPreviewUrl, setLocalPreviewUrl] = useState('')
   const [selectedProjectUrl, setSelectedProjectUrl] = useState('')
-  const [jobTitle, setJobTitle] = useState('')
   const [dragging, setDragging] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -411,7 +410,6 @@ export default function DepthCapturePanel({
     [jobs, selectedJobId],
   )
 
-  // 本地视频 ObjectURL 生命周期管理
   useEffect(() => {
     if (!localFile) {
       setLocalPreviewUrl('')
@@ -424,7 +422,6 @@ export default function DepthCapturePanel({
     }
   }, [localFile])
 
-  // 项目视频列表更新时默认选中第一条（仅当当前未选中或原选中项已不在列表）
   useEffect(() => {
     if (!projectVideos.length) {
       setSelectedProjectUrl('')
@@ -435,74 +432,76 @@ export default function DepthCapturePanel({
     }
   }, [projectVideos, selectedProjectUrl])
 
-  // 加载配置与连通状态
-  const loadConfig = useCallback(async (customUrl?: string) => {
-    setConfigLoading(true)
-    try {
-      const qs = new URLSearchParams({ probe: '1' })
-      if (customUrl?.trim()) qs.set('gradioUrl', customUrl.trim())
-      const res = await apiFetch(`/api/depth-capture/config?${qs.toString()}`)
-      const data = await readJson(res)
-      const normalized = normalizeConfig(data)
-      setConfig(normalized)
-      if (!customUrl && !gradioUrlInput) {
-        setGradioUrlInput(normalized.gradioUrl)
+  const loadConfig = useCallback(
+    async (customUrl?: string) => {
+      setConfigLoading(true)
+      try {
+        const qs = new URLSearchParams({ probe: '1' })
+        if (customUrl?.trim()) qs.set('gradioUrl', customUrl.trim())
+        const res = await apiFetch(`/api/depth-capture/config?${qs.toString()}`)
+        const data = await readJson(res)
+        const normalized = normalizeConfig(data)
+        setConfig(normalized)
+        if (!customUrl && !gradioUrlInput) {
+          setGradioUrlInput(normalized.gradioUrl)
+        }
+      } catch (e) {
+        const msg = (e as Error).message || '无法读取深度捕捉服务状态'
+        setConfig({
+          defaultGradioUrl: DEFAULT_GRADIO_URL,
+          gradioUrl: customUrl?.trim() || DEFAULT_GRADIO_URL,
+          reachable: false,
+          status: 'unreachable',
+          message: msg,
+        })
+      } finally {
+        setConfigLoading(false)
       }
-    } catch (e) {
-      const msg = (e as Error).message || '无法读取深度捕捉服务状态'
-      setConfig({
-        defaultGradioUrl: DEFAULT_GRADIO_URL,
-        gradioUrl: customUrl?.trim() || DEFAULT_GRADIO_URL,
-        reachable: false,
-        status: 'unreachable',
-        message: msg,
-      })
-    } finally {
-      setConfigLoading(false)
-    }
-  }, [gradioUrlInput])
+    },
+    [gradioUrlInput],
+  )
 
-  // 加载历史作业列表
-  const loadJobs = useCallback(async (opts?: { silent?: boolean; preferId?: string }) => {
-    if (!opts?.silent) setJobsLoading(true)
-    try {
-      const res = await apiFetch('/api/depth-capture/jobs')
-      const data = await readJson(res)
-      const rawList = Array.isArray(data)
-        ? data
-        : Array.isArray(data.jobs)
-          ? data.jobs
-          : Array.isArray(data.items)
-            ? data.items
-            : []
-      const list = rawList
-        .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
-        .map(normalizeJob)
-        .filter((j) => Boolean(j.id))
-        .sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''))
-      setJobs(list)
-      setSelectedJobId((prev) => {
-        if (opts?.preferId && list.some((j) => j.id === opts.preferId)) return opts.preferId
-        if (prev && list.some((j) => j.id === prev)) return prev
-        return list[0]?.id || ''
-      })
-    } catch (e) {
-      if (!opts?.silent) {
-        toast((e as Error).message || '读取深度捕捉历史失败')
+  const loadJobs = useCallback(
+    async (opts?: { silent?: boolean; preferId?: string }) => {
+      if (!opts?.silent) setJobsLoading(true)
+      try {
+        const res = await apiFetch('/api/depth-capture/jobs')
+        const data = await readJson(res)
+        const rawList = Array.isArray(data)
+          ? data
+          : Array.isArray(data.jobs)
+            ? data.jobs
+            : Array.isArray(data.items)
+              ? data.items
+              : []
+        const list = rawList
+          .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+          .map(normalizeJob)
+          .filter((j) => Boolean(j.id))
+          .sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''))
+        setJobs(list)
+        setSelectedJobId((prev) => {
+          if (opts?.preferId && list.some((j) => j.id === opts.preferId)) return opts.preferId
+          if (prev && list.some((j) => j.id === prev)) return prev
+          return list[0]?.id || ''
+        })
+      } catch (e) {
+        if (!opts?.silent) {
+          toast((e as Error).message || '读取深度捕捉历史失败')
+        }
+      } finally {
+        if (!opts?.silent) setJobsLoading(false)
       }
-    } finally {
-      if (!opts?.silent) setJobsLoading(false)
-    }
-  }, [toast])
+    },
+    [toast],
+  )
 
   useEffect(() => {
     void loadConfig()
     void loadJobs()
-    // 仅挂载时初始化拉取一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // 进行中作业每秒推进本地已耗时显示
   const selectedIsActive = Boolean(selectedJob && isActiveStatus(selectedJob.status))
   const anyJobActive = useMemo(() => jobs.some((j) => isActiveStatus(j.status)), [jobs])
 
@@ -512,7 +511,6 @@ export default function DepthCapturePanel({
     return () => window.clearInterval(timer)
   }, [anyJobActive])
 
-  // 选中作业处于非终态时，每 1.8s 轮询 GET /api/depth-capture/jobs/:jobId
   useEffect(() => {
     if (!selectedJobId || !selectedIsActive) return
     let alive = true
@@ -568,13 +566,11 @@ export default function DepthCapturePanel({
     }
   }, [selectedJobId, selectedIsActive, loadJobs, toast])
 
-  // 切换选中作业时重置同步时间码显示
   useEffect(() => {
     setSyncTime(0)
     setSyncDuration(0)
   }, [selectedJobId])
 
-  // 确认弹窗 Esc 关闭
   useEffect(() => {
     if (!deleteTarget) return
     const onKeyDown = (e: KeyboardEvent) => {
@@ -769,753 +765,476 @@ export default function DepthCapturePanel({
     ? STAGE_STEPS.findIndex((s) => s.id === selectedJob.status)
     : -1
 
+  // 左视口当前预览地址：优先本地/项目待提交视频，否则回显当前选中历史任务的原视频
+  const leftPreviewUrl =
+    inputMode === 'upload'
+      ? localPreviewUrl || selectedJob?.sourceVideoUrl || ''
+      : selectedProjectVideo?.url || selectedJob?.sourceVideoUrl || ''
+
   return (
     <div className="dc-panel" data-depth-capture-panel>
-      {/* 顶部单行连通状态条 + 可折叠推理参数 */}
-      <section className="dc-config-card" aria-label="Depth Anything V2 服务状态与参数">
-        <div className="dc-config-bar">
-          <div className="dc-config-left">
-            <span className="dc-config-title">
-              <Layers size={14} aria-hidden="true" />
-              深度捕捉
-            </span>
-            {configLoading ? (
-              <span className="dc-badge is-muted">
-                <span className="dc-badge-dot" />
-                检测中…
-              </span>
-            ) : config?.reachable ? (
-              <span className="dc-badge is-ok" title={config.message || 'Gradio 服务可连通'}>
-                <span className="dc-badge-dot" />
-                已连通
-                {config.latencyMs != null ? (
-                  <span className="dc-mono">{config.latencyMs}ms</span>
-                ) : null}
-              </span>
-            ) : (
-              <span className="dc-badge is-error" title={config?.message || '无法连接 Gradio 服务'}>
-                <span className="dc-badge-dot" />
-                未连通
-              </span>
-            )}
-            <code className="dc-config-url dc-mono" title={effectiveGradioUrl}>
-              {effectiveGradioUrl}
-            </code>
-            <span className="dc-config-summary dc-mono" title="当前推理参数摘要">
-              {maxLen <= 0 ? '不限帧' : `${maxLen}帧`} · {targetFps === -1 ? '原FPS' : `${targetFps}fps`} ·{' '}
-              {grayscale ? '灰度' : '伪彩'}
-            </span>
-          </div>
-
-          <div className="dc-config-right">
-            <button
-              type="button"
-              className="dc-icon-btn"
-              disabled={configLoading}
-              onClick={() => void loadConfig(gradioUrlInput)}
-              aria-label="重新检测 Gradio 连通性"
-              title={config?.message ? `重新检测（${config.message}）` : '重新检测当前 Gradio 地址连通性'}
-            >
-              <RefreshCw size={13} className={configLoading ? 'dc-spin' : ''} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className={`dc-pill-btn ${configOpen ? 'is-open' : ''}`}
-              aria-expanded={configOpen}
-              onClick={() => setConfigOpen((v) => !v)}
-            >
-              <SlidersHorizontal size={12} aria-hidden="true" />
-              <span>推理参数</span>
-              {configOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-            </button>
-          </div>
+      {/* 1. 36px 极细单行状态栏 */}
+      <header className="dc-topbar">
+        <div className="dc-topbar-left">
+          <span
+            className={`dc-dot ${
+              configLoading ? 'is-muted' : config?.reachable ? 'is-ok' : 'is-error'
+            }`}
+            title={config?.message || (config?.reachable ? 'Gradio 已连通' : 'Gradio 未连通')}
+          />
+          <span className="dc-title">深度捕捉</span>
+          <span className="dc-status-text dc-mono">
+            {configLoading
+              ? '检测中…'
+              : config?.reachable
+                ? config.latencyMs != null
+                  ? `已连通 ${config.latencyMs}ms`
+                  : '已连通'
+                : '未连通'}
+          </span>
+          <button
+            type="button"
+            className="dc-icon-btn"
+            disabled={configLoading}
+            onClick={() => void loadConfig(gradioUrlInput)}
+            aria-label="重新检测连通性"
+            title="重新检测"
+          >
+            <RefreshCw size={12} className={configLoading ? 'dc-spin' : ''} />
+          </button>
         </div>
 
-        {configOpen ? (
-          <div className="dc-config-drawer">
-            <label className="dc-field">
-              <span className="dc-field-label">
-                Gradio 服务地址
-                <span className="dc-field-hint">可覆写默认 HF Space 或自托管端点</span>
-              </span>
-              <div className="dc-input-row">
-                <input
-                  type="url"
-                  className="dc-input dc-mono"
-                  value={gradioUrlInput}
-                  placeholder={defaultGradioUrl}
-                  onChange={(e) => setGradioUrlInput(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className="dc-btn dc-btn-sm dc-btn-ghost"
-                  onClick={() => setGradioUrlInput(defaultGradioUrl)}
-                  title="恢复默认 Gradio 地址"
-                >
-                  恢复默认
-                </button>
-              </div>
-            </label>
+        <div className="dc-topbar-right">
+          <button
+            type="button"
+            className={`dc-settings-btn ${configOpen ? 'is-open' : ''}`}
+            aria-expanded={configOpen}
+            onClick={() => setConfigOpen((v) => !v)}
+          >
+            <SlidersHorizontal size={12} />
+            <span>参数设置</span>
+            {configOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+          </button>
+        </div>
+      </header>
 
-            <label className="dc-field">
-              <span className="dc-field-label">
-                最大帧数 (maxLen)
-                <span className="dc-field-hint">0 = 不限制，完整保持原视频时长</span>
-              </span>
+      {/* 参数设置折叠浮层（默认完全隐藏，未点开时零表单干扰） */}
+      {configOpen ? (
+        <div className="dc-settings-drawer">
+          <label className="dc-field">
+            <span className="dc-field-label">Gradio 地址</span>
+            <div className="dc-input-row">
+              <input
+                type="url"
+                className="dc-input dc-mono"
+                value={gradioUrlInput}
+                placeholder={defaultGradioUrl}
+                onChange={(e) => setGradioUrlInput(e.target.value)}
+              />
+              <button
+                type="button"
+                className="dc-btn dc-btn-sm dc-btn-ghost"
+                onClick={() => setGradioUrlInput(defaultGradioUrl)}
+              >
+                默认
+              </button>
+            </div>
+          </label>
+
+          <label className="dc-field">
+            <span className="dc-field-label">最大帧数 (0=不限)</span>
+            <input
+              type="number"
+              min={0}
+              max={1000}
+              step={16}
+              className="dc-input dc-mono"
+              value={maxLen}
+              onChange={(e) => {
+                const raw = e.target.value.trim()
+                if (raw === '') {
+                  setMaxLen(0)
+                  return
+                }
+                const n = Number(raw)
+                setMaxLen(Number.isFinite(n) ? Math.max(0, Math.min(1000, Math.round(n))) : 0)
+              }}
+            />
+          </label>
+
+          <div className="dc-field">
+            <span className="dc-field-label">目标帧率 (-1=原FPS)</span>
+            <div className="dc-input-row">
               <input
                 type="number"
-                min={0}
-                max={1000}
-                step={16}
+                min={-1}
+                max={30}
+                step={1}
+                aria-label="目标帧率"
                 className="dc-input dc-mono"
-                value={maxLen}
+                style={{ width: 68 }}
+                value={targetFps}
                 onChange={(e) => {
-                  const raw = e.target.value.trim()
-                  if (raw === '') {
-                    setMaxLen(0)
-                    return
-                  }
-                  const n = Number(raw)
-                  setMaxLen(Number.isFinite(n) ? Math.max(0, Math.min(1000, Math.round(n))) : 0)
+                  const n = Number(e.target.value)
+                  setTargetFps(Number.isFinite(n) ? Math.max(-1, Math.min(30, n)) : -1)
                 }}
               />
-            </label>
-
-            <div className="dc-field">
-              <span className="dc-field-label">
-                目标帧率 (targetFps)
-                <span className="dc-field-hint">-1 为原帧率</span>
-              </span>
-              <div className="dc-fps-row">
-                <input
-                  type="number"
-                  min={-1}
-                  max={30}
-                  step={1}
-                  aria-label="目标帧率"
-                  className="dc-input dc-mono"
-                  value={targetFps}
-                  onChange={(e) => {
-                    const n = Number(e.target.value)
-                    setTargetFps(Number.isFinite(n) ? Math.max(-1, Math.min(30, n)) : -1)
-                  }}
-                />
-                <div className="dc-fps-presets">
-                  {([-1, 15, 24] as const).map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      className={`dc-btn dc-btn-sm ${targetFps === preset ? 'dc-btn-accent' : 'dc-btn-ghost'} dc-mono`}
-                      onClick={() => setTargetFps(preset)}
-                    >
-                      {preset === -1 ? '原帧率' : `${preset}`}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <div className="dc-field">
-              <span className="dc-field-label">
-                深度着色模式
-                <span className="dc-field-hint">{grayscale ? 'grayscale = true' : 'grayscale = false'}</span>
-              </span>
-              <div className="dc-segmented" role="group" aria-label="深度着色模式">
+              {([-1, 15, 24] as const).map((preset) => (
                 <button
+                  key={preset}
                   type="button"
-                  className={`dc-segmented-btn ${!grayscale ? 'is-active' : ''}`}
-                  onClick={() => setGrayscale(false)}
+                  className={`dc-btn dc-btn-sm ${targetFps === preset ? 'dc-btn-accent' : 'dc-btn-ghost'} dc-mono`}
+                  onClick={() => setTargetFps(preset)}
                 >
-                  伪彩色
+                  {preset === -1 ? '原' : preset}
                 </button>
-                <button
-                  type="button"
-                  className={`dc-segmented-btn ${grayscale ? 'is-active' : ''}`}
-                  onClick={() => setGrayscale(true)}
-                >
-                  灰度深度
-                </button>
-              </div>
+              ))}
             </div>
           </div>
-        ) : null}
-      </section>
 
-      {/* 主工作区：左侧输入+历史，右侧实时进度+双屏对比 */}
-      <div className="dc-grid">
-        <div className="dc-sidebar">
-          {/* MP4 输入卡片 */}
-          <section className="dc-card" aria-label="输入视频">
-            <div className="dc-card-head">
-              <h2 className="dc-card-title">
-                <Film size={15} aria-hidden="true" />
-                MP4 视频输入
-              </h2>
-              <span className="dc-card-meta dc-mono">
-                {maxLen <= 0 ? '不限帧数' : `${maxLen} 帧`} · {targetFps === -1 ? '原帧率' : `${targetFps}fps`} ·{' '}
-                {grayscale ? '灰度' : '伪彩'}
-              </span>
+          <div className="dc-field">
+            <span className="dc-field-label">着色模式</span>
+            <div className="dc-seg">
+              <button
+                type="button"
+                className={`dc-seg-btn ${!grayscale ? 'is-active' : ''}`}
+                onClick={() => setGrayscale(false)}
+              >
+                伪彩
+              </button>
+              <button
+                type="button"
+                className={`dc-seg-btn ${grayscale ? 'is-active' : ''}`}
+                onClick={() => setGrayscale(true)}
+              >
+                灰度
+              </button>
             </div>
+          </div>
 
-            <div className="dc-segmented" role="tablist" aria-label="视频来源切换">
+          <label className="dc-field">
+            <span className="dc-field-label">任务名称（选填）</span>
+            <input
+              type="text"
+              className="dc-input"
+              placeholder="默认取视频名"
+              value={jobTitle}
+              onChange={(e) => setJobTitle(e.target.value)}
+            />
+          </label>
+        </div>
+      ) : null}
+
+      {/* 2. 主体：干净宽敞的左右双栏大视口 */}
+      <div className="dc-viewports">
+        {/* 左视口：极简上传 / 原视频预览 */}
+        <section className="dc-pane" aria-label="原视频输入与预览">
+          <div className="dc-pane-bar">
+            <div className="dc-seg" role="tablist" aria-label="视频来源">
               <button
                 type="button"
                 role="tab"
                 aria-selected={inputMode === 'upload'}
-                className={`dc-segmented-btn ${inputMode === 'upload' ? 'is-active' : ''}`}
+                className={`dc-seg-btn ${inputMode === 'upload' ? 'is-active' : ''}`}
                 onClick={() => setInputMode('upload')}
               >
-                上传本地 MP4
+                本地上传
               </button>
               <button
                 type="button"
                 role="tab"
                 aria-selected={inputMode === 'project'}
-                className={`dc-segmented-btn ${inputMode === 'project' ? 'is-active' : ''}`}
+                className={`dc-seg-btn ${inputMode === 'project' ? 'is-active' : ''}`}
                 onClick={() => setInputMode('project')}
               >
-                项目已有视频 (<span className="dc-mono">{projectVideos.length}</span>)
+                项目视频 ({projectVideos.length})
               </button>
             </div>
 
-            {inputMode === 'upload' ? (
-              <>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="video/mp4,video/*,.mp4,.mov,.webm,.mkv"
-                  hidden
-                  onChange={(e) => {
-                    acceptLocalFile(e.target.files?.[0])
-                    e.target.value = ''
-                  }}
-                />
-                <div
-                  className={`dc-dropzone ${dragging ? 'is-dragging' : ''}`}
-                  role="button"
-                  tabIndex={0}
-                  aria-label="拖拽或点击选择本地 MP4 视频文件"
-                  onClick={() => fileInputRef.current?.click()}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      fileInputRef.current?.click()
-                    }
-                  }}
-                  onDragEnter={(e) => {
-                    e.preventDefault()
-                    dragDepthRef.current += 1
-                    setDragging(true)
-                  }}
-                  onDragOver={(e) => {
-                    e.preventDefault()
-                  }}
-                  onDragLeave={(e) => {
-                    e.preventDefault()
-                    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
-                    if (dragDepthRef.current === 0) setDragging(false)
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault()
-                    dragDepthRef.current = 0
-                    setDragging(false)
-                    acceptLocalFile(e.dataTransfer.files?.[0])
-                  }}
+            <div className="dc-pane-actions">
+              {inputMode === 'project' && projectVideos.length > 0 ? (
+                <select
+                  className="dc-mini-select"
+                  aria-label="选择项目视频"
+                  value={selectedProjectUrl}
+                  onChange={(e) => setSelectedProjectUrl(e.target.value)}
                 >
-                  <Upload size={20} className="dc-dropzone-icon" aria-hidden="true" />
-                  <span className="dc-dropzone-title">
-                    {localFile ? '点击或拖入替换视频文件' : '拖拽 MP4 到此处，或点击选择'}
-                  </span>
-                  <span className="dc-dropzone-sub">支持 .mp4 / .mov / .webm 等常见视频格式</span>
-                </div>
+                  {projectVideos.map((v) => (
+                    <option key={v.id} value={v.url}>
+                      {v.title}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
 
-                {localFile ? (
-                  <>
-                    <div className="dc-file-pill">
-                      <div className="dc-file-info">
-                        <span className="dc-file-name" title={localFile.name}>
-                          {localFile.name}
-                        </span>
-                        <span className="dc-file-size dc-mono">
-                          {formatBytes(localFile.size)}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        className="dc-icon-btn"
-                        aria-label="清除已选视频"
-                        onClick={() => setLocalFile(null)}
-                      >
-                        <X size={14} />
-                      </button>
-                    </div>
-                    {localPreviewUrl ? (
-                      <video
-                        src={localPreviewUrl}
-                        className="dc-input-preview"
-                        controls
-                        playsInline
-                        preload="metadata"
-                      />
-                    ) : null}
-                  </>
-                ) : null}
-              </>
-            ) : projectVideos.length === 0 ? (
-              <div className="dc-empty-inline">
-                <FileVideo size={18} style={{ marginBottom: 4 }} aria-hidden="true" />
-                <div>
-                  {projectName
-                    ? '当前项目视频库与分镜成片暂无可用视频，请先切到「上传本地 MP4」或先在视频库导入素材。'
-                    : '尚未选择项目，请切到「上传本地 MP4」直接上传。'}
-                </div>
-              </div>
-            ) : (
-              <>
-                <label className="dc-field">
-                  <span className="dc-field-label">快捷选择项目视频</span>
-                  <select
-                    className="dc-select"
-                    value={selectedProjectUrl}
-                    onChange={(e) => setSelectedProjectUrl(e.target.value)}
-                  >
-                    {projectVideos.map((v) => (
-                      <option key={v.id} value={v.url}>
-                        [{v.source === 'shot' ? '镜头成片' : '视频库'}] {v.title}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <div className="dc-proj-list" role="listbox" aria-label="项目视频快捷列表">
-                  {projectVideos.map((v) => {
-                    const on = v.url === selectedProjectUrl
-                    return (
-                      <button
-                        key={v.id}
-                        type="button"
-                        role="option"
-                        aria-selected={on}
-                        className={`dc-proj-item ${on ? 'is-selected' : ''}`}
-                        onClick={() => setSelectedProjectUrl(v.url)}
-                        title={v.url}
-                      >
-                        <span className="dc-proj-item-name">{v.title}</span>
-                        <span className="dc-proj-item-tag">
-                          {v.source === 'shot' ? '镜头' : '视频库'}
-                        </span>
-                      </button>
-                    )
-                  })}
-                </div>
-
-                {selectedProjectVideo ? (
-                  <video
-                    src={selectedProjectVideo.url}
-                    className="dc-input-preview"
-                    controls
-                    playsInline
-                    preload="metadata"
-                  />
-                ) : null}
-              </>
-            )}
-
-            <label className="dc-field">
-              <span className="dc-field-label">
-                任务名称
-                <span className="dc-field-hint">选填，默认取视频名</span>
-              </span>
-              <input
-                type="text"
-                className="dc-input"
-                placeholder={
-                  inputMode === 'upload'
-                    ? localFile?.name.replace(/\.[^.]+$/, '') || '例如：主角转身动作深度'
-                    : selectedProjectVideo?.title || '例如：镜 03 动作深度参考'
-                }
-                value={jobTitle}
-                onChange={(e) => setJobTitle(e.target.value)}
-              />
-            </label>
-
-            <button
-              type="button"
-              className="dc-btn dc-btn-primary"
-              disabled={!canSubmit}
-              onClick={() => void handleSubmit()}
-            >
-              {submitting ? (
-                <>
-                  <Loader2 size={14} className="dc-spin" aria-hidden="true" />
-                  提交任务中…
-                </>
-              ) : (
-                <>
-                  <Layers size={14} aria-hidden="true" />
-                  生成深度动作视频
-                </>
-              )}
-            </button>
-          </section>
-
-          {/* 历史捕捉记录列表 */}
-          <section className="dc-card" aria-label="历史捕捉记录">
-            <div className="dc-card-head">
-              <h2 className="dc-card-title">
-                <Clock size={15} aria-hidden="true" />
-                历史捕捉记录
-              </h2>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span className="dc-card-meta dc-mono">{jobs.length} 条</span>
+              {inputMode === 'upload' && localFile ? (
                 <button
                   type="button"
                   className="dc-icon-btn"
-                  aria-label="刷新历史记录"
-                  disabled={jobsLoading}
-                  onClick={() => void loadJobs()}
-                  title="刷新记录列表"
+                  aria-label="清除已选视频"
+                  title="重新选择视频"
+                  onClick={() => setLocalFile(null)}
                 >
-                  <RefreshCw size={13} className={jobsLoading ? 'dc-spin' : ''} />
+                  <X size={13} />
                 </button>
-              </div>
-            </div>
+              ) : null}
 
-            {jobsLoading && jobs.length === 0 ? (
-              <div className="dc-empty-inline">正在加载历史记录…</div>
-            ) : jobs.length === 0 ? (
-              <div className="dc-empty-inline">暂无历史深度捕捉记录，提交首个视频后将在此展示。</div>
+              <button
+                type="button"
+                className="dc-btn dc-btn-sm dc-btn-primary"
+                disabled={!canSubmit}
+                onClick={() => void handleSubmit()}
+              >
+                {submitting ? (
+                  <>
+                    <Loader2 size={12} className="dc-spin" /> 提交中
+                  </>
+                ) : (
+                  <>
+                    <Layers size={12} /> 生成深度视频
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="video/mp4,video/*,.mp4,.mov,.webm,.mkv"
+            hidden
+            onChange={(e) => {
+              acceptLocalFile(e.target.files?.[0])
+              e.target.value = ''
+            }}
+          />
+
+          <div
+            className={`dc-stage-box ${dragging ? 'is-dragging' : ''}`}
+            onDragEnter={(e) => {
+              e.preventDefault()
+              dragDepthRef.current += 1
+              setDragging(true)
+            }}
+            onDragOver={(e) => e.preventDefault()}
+            onDragLeave={(e) => {
+              e.preventDefault()
+              dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+              if (dragDepthRef.current === 0) setDragging(false)
+            }}
+            onDrop={(e) => {
+              e.preventDefault()
+              dragDepthRef.current = 0
+              setDragging(false)
+              acceptLocalFile(e.dataTransfer.files?.[0])
+            }}
+          >
+            {leftPreviewUrl ? (
+              <video
+                ref={origVideoRef}
+                src={leftPreviewUrl}
+                className="dc-video"
+                controls
+                playsInline
+                preload="metadata"
+                onTimeUpdate={(e) => setSyncTime(e.currentTarget.currentTime)}
+                onLoadedMetadata={(e) => {
+                  if (Number.isFinite(e.currentTarget.duration)) {
+                    setSyncDuration(e.currentTarget.duration)
+                  }
+                }}
+              />
+            ) : inputMode === 'project' && projectVideos.length === 0 ? (
+              <div className="dc-empty-stage">
+                <FileVideo size={22} />
+                <span>当前项目暂无可用视频</span>
+              </div>
             ) : (
-              <ul className="dc-history-list">
-                {jobs.map((job) => {
-                  const selected = job.id === selectedJobId
-                  const elapsed = computeJobElapsedMs(job, nowMs)
-                  return (
-                    <li
-                      key={job.id}
-                      className={`dc-history-item ${selected ? 'is-selected' : ''}`}
-                      onClick={() => setSelectedJobId(job.id)}
-                    >
-                      <div className="dc-history-main">
-                        <div className="dc-history-top">
-                          <span className="dc-history-title" title={job.title}>
-                            {job.title}
-                          </span>
-                          <span className={`dc-badge ${statusBadgeClass(job.status)}`}>
-                            <span className="dc-badge-dot" />
-                            {statusLabel(job.status)}
-                          </span>
-                        </div>
-                        <div className="dc-history-meta dc-mono">
-                          <span>{formatCreatedAt(job.createdAt)}</span>
-                          <span>耗时 {formatDurationMs(elapsed)}</span>
-                          {job.maxLen != null ? (
-                            <span>{job.maxLen <= 0 ? '不限帧数' : `${job.maxLen} 帧`}</span>
-                          ) : null}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className="dc-icon-btn is-danger"
-                        aria-label={`删除记录 ${job.title}`}
-                        title="删除记录"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          setDeleteTarget(job)
-                        }}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
+              <button
+                type="button"
+                className="dc-drop-trigger"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Upload size={24} />
+                <span>拖拽 MP4 到此处，或点击选择视频</span>
+              </button>
             )}
-          </section>
-        </div>
+          </div>
+        </section>
 
-        {/* 右侧主预览区 */}
-        <section className="dc-stage" aria-label="深度捕捉预览与双屏对比">
-          {!selectedJob ? (
-            <div className="dc-stage-empty">
-              <div className="dc-stage-empty-icon">
-                <Layers size={22} aria-hidden="true" />
-              </div>
-              <h3>输入 MP4 生成深度动作视频</h3>
-              <p>
-                在左侧上传本地 MP4 或直接选用当前项目视频，提交后将自动通过 Depth Anything V2 /
-                Gradio 提取时序一致的深度动作视频，完成后可在此左右双屏同步对比并一键下载。
-              </p>
+        {/* 右视口：深度结果大视口预览 + 同步播放 + 一键下载 */}
+        <section className="dc-pane" aria-label="深度结果预览">
+          <div className="dc-pane-bar">
+            <div className="dc-pane-title-wrap">
+              <span className="dc-pane-title">
+                {selectedJob ? selectedJob.title : '深度结果'}
+              </span>
+              {selectedJob ? (
+                <span className={`dc-badge ${statusBadgeClass(selectedJob.status)}`}>
+                  {statusLabel(selectedJob.status)}
+                </span>
+              ) : null}
             </div>
-          ) : (
-            <>
-              <header className="dc-stage-head">
-                <div className="dc-stage-title-group">
-                  <div className="dc-stage-title-row">
-                    <h2 className="dc-stage-title">{selectedJob.title}</h2>
-                    <span className={`dc-badge ${statusBadgeClass(selectedJob.status)}`}>
-                      <span className="dc-badge-dot" />
-                      {statusLabel(selectedJob.status)}
-                    </span>
-                  </div>
-                  <div className="dc-stage-params dc-mono">
-                    <span>创建 {formatCreatedAt(selectedJob.createdAt)}</span>
-                    <span>耗时 {formatDurationMs(computeJobElapsedMs(selectedJob, nowMs))}</span>
-                    {selectedJob.maxLen != null ? (
-                      <span>
-                        maxLen {selectedJob.maxLen <= 0 ? '0（不限）' : selectedJob.maxLen}
-                      </span>
-                    ) : null}
-                    {selectedJob.targetFps != null ? (
-                      <span>
-                        FPS {selectedJob.targetFps === -1 ? '原帧率' : selectedJob.targetFps}
-                      </span>
-                    ) : null}
-                    {selectedJob.grayscale != null ? (
-                      <span>{selectedJob.grayscale ? '灰度深度' : '伪彩色'}</span>
-                    ) : null}
-                    {selectedJob.fileSize != null ? (
-                      <span>{formatBytes(selectedJob.fileSize)}</span>
-                    ) : null}
-                  </div>
-                </div>
 
-                <div className="dc-stage-actions">
-                  {selectedJob.status === 'done' && selectedJob.depthVideoUrl ? (
-                    <a
-                      className="dc-btn dc-btn-accent"
-                      href={selectedJob.depthVideoUrl}
-                      download={downloadNameForJob(selectedJob)}
-                    >
-                      <Download size={14} aria-hidden="true" />
-                      下载深度视频
-                    </a>
-                  ) : null}
+            <div className="dc-pane-actions">
+              {selectedJob?.status === 'done' && selectedJob.depthVideoUrl ? (
+                <>
+                  <span className="dc-time dc-mono">
+                    {formatTimecode(syncTime)} / {formatTimecode(syncDuration)}
+                  </span>
                   <button
                     type="button"
-                    className="dc-btn dc-btn-ghost"
-                    onClick={() => setDeleteTarget(selectedJob)}
+                    className="dc-icon-btn"
+                    title="同步播放"
+                    aria-label="同步播放"
+                    onClick={handleSyncPlay}
                   >
-                    <Trash2 size={14} aria-hidden="true" />
-                    删除
+                    <Play size={13} />
                   </button>
+                  <button
+                    type="button"
+                    className="dc-icon-btn"
+                    title="同步暂停"
+                    aria-label="同步暂停"
+                    onClick={handleSyncPause}
+                  >
+                    <Pause size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="dc-icon-btn"
+                    title="重新对齐开头"
+                    aria-label="重新对齐开头"
+                    onClick={handleSyncReset}
+                  >
+                    <RotateCcw size={13} />
+                  </button>
+                  <a
+                    className="dc-btn dc-btn-sm dc-btn-accent"
+                    href={selectedJob.depthVideoUrl}
+                    download={downloadNameForJob(selectedJob)}
+                  >
+                    <Download size={12} /> 下载
+                  </a>
+                </>
+              ) : null}
+              {selectedJob ? (
+                <button
+                  type="button"
+                  className="dc-icon-btn is-danger"
+                  title="删除当前记录"
+                  aria-label="删除当前记录"
+                  onClick={() => setDeleteTarget(selectedJob)}
+                >
+                  <Trash2 size={13} />
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="dc-stage-box">
+            {!selectedJob ? (
+              <div className="dc-empty-stage">
+                <Layers size={22} />
+                <span>选择左侧视频并点击「生成深度视频」</span>
+              </div>
+            ) : isActiveStatus(selectedJob.status) ? (
+              <div className="dc-progress-stage">
+                <div className="dc-progress-head">
+                  <Loader2 size={15} className="dc-spin" />
+                  <span>{statusLabel(selectedJob.status)}</span>
+                  <span className="dc-mono">
+                    {formatDurationMs(computeJobElapsedMs(selectedJob, nowMs))}
+                    {selectedJob.progress != null ? ` · ${selectedJob.progress}%` : ''}
+                  </span>
                 </div>
-              </header>
-
-              {/* 非终态：实时进度视图 */}
-              {isActiveStatus(selectedJob.status) ? (
-                <>
-                  <div className="dc-progress-card">
-                    <div className="dc-progress-top">
-                      <span className="dc-progress-title">
-                        <Loader2 size={16} className="dc-spin" aria-hidden="true" />
-                        正在执行：{statusLabel(selectedJob.status)}
+                <div className="dc-progress-track">
+                  <div
+                    className={`dc-progress-fill ${selectedJob.progress == null ? 'is-indeterminate' : ''}`}
+                    style={
+                      selectedJob.progress != null ? { width: `${selectedJob.progress}%` } : undefined
+                    }
+                  />
+                </div>
+                <div className="dc-step-row">
+                  {STAGE_STEPS.map((step, idx) => {
+                    const isDone = activeStepIndex > idx
+                    const isCurrent = activeStepIndex === idx
+                    return (
+                      <span
+                        key={step.id}
+                        className={`dc-step-pill ${isDone ? 'is-done' : isCurrent ? 'is-active' : ''}`}
+                      >
+                        {isDone ? <CheckCircle2 size={11} /> : null}
+                        {step.label}
                       </span>
-                      <span className="dc-progress-elapsed dc-mono">
-                        已耗时 {formatDurationMs(computeJobElapsedMs(selectedJob, nowMs))}
-                        {selectedJob.progress != null ? ` · ${selectedJob.progress}%` : ''}
-                      </span>
-                    </div>
-
-                    <div className="dc-steps" aria-label="任务阶段">
-                      {STAGE_STEPS.map((step, idx) => {
-                        const isDone = activeStepIndex > idx
-                        const isCurrent = activeStepIndex === idx
-                        return (
-                          <div
-                            key={step.id}
-                            className={`dc-step ${isDone ? 'is-done' : isCurrent ? 'is-active' : ''}`}
-                          >
-                            {isDone ? (
-                              <CheckCircle2 size={13} aria-hidden="true" />
-                            ) : isCurrent ? (
-                              <Loader2 size={13} className="dc-spin" aria-hidden="true" />
-                            ) : (
-                              <span className="dc-mono">{idx + 1}.</span>
-                            )}
-                            <span>{step.label}</span>
-                          </div>
-                        )
-                      })}
-                    </div>
-
-                    <div className="dc-progress-track" aria-hidden="true">
-                      <div
-                        className={`dc-progress-fill ${selectedJob.progress == null ? 'is-indeterminate' : ''}`}
-                        style={
-                          selectedJob.progress != null ? { width: `${selectedJob.progress}%` } : undefined
-                        }
-                      />
-                    </div>
-
-                    <p className="dc-progress-msg">
-                      {selectedJob.message ||
-                        '每 1.8 秒自动轮询后端进度，完成后将自动展示原视频与深度动作视频双屏对比。'}
-                    </p>
-                  </div>
-
-                  {selectedJob.sourceVideoUrl ? (
-                    <div className="dc-video-pane">
-                      <div className="dc-video-pane-head">
-                        <span className="dc-video-pane-title">原视频 MP4（已提交）</span>
-                        <span className="dc-video-pane-sub dc-mono">
-                          {fileNameOf(selectedJob.sourceVideoUrl)}
-                        </span>
-                      </div>
-                      <div className="dc-video-box">
-                        <video
-                          src={selectedJob.sourceVideoUrl}
-                          className="dc-video-el"
-                          controls
-                          playsInline
-                          preload="metadata"
-                        />
-                      </div>
-                    </div>
-                  ) : null}
-                </>
-              ) : null}
-
-              {/* 失败状态 */}
-              {selectedJob.status === 'failed' ? (
-                <>
-                  <div className="dc-error-box" role="alert">
-                    <AlertCircle size={18} style={{ flexShrink: 0, marginTop: 1 }} aria-hidden="true" />
-                    <div className="dc-error-content">
-                      <span className="dc-error-title">深度捕捉任务失败</span>
-                      <p className="dc-error-text">
-                        {selectedJob.error || selectedJob.message || '上游推理异常，请检查 Gradio 服务连通性或重试。'}
-                      </p>
-                    </div>
-                  </div>
-                  {selectedJob.sourceVideoUrl ? (
-                    <div className="dc-video-pane">
-                      <div className="dc-video-pane-head">
-                        <span className="dc-video-pane-title">原视频 MP4</span>
-                        <span className="dc-video-pane-sub dc-mono">
-                          {fileNameOf(selectedJob.sourceVideoUrl)}
-                        </span>
-                      </div>
-                      <div className="dc-video-box">
-                        <video
-                          src={selectedJob.sourceVideoUrl}
-                          className="dc-video-el"
-                          controls
-                          playsInline
-                          preload="metadata"
-                        />
-                      </div>
-                    </div>
-                  ) : null}
-                </>
-              ) : null}
-
-              {/* 完成状态：左右双屏对比播放 */}
-              {selectedJob.status === 'done' ? (
-                <>
-                  <div className="dc-sync-bar">
-                    <div className="dc-sync-controls">
-                      <button
-                        type="button"
-                        className="dc-btn dc-btn-sm dc-btn-primary"
-                        onClick={handleSyncPlay}
-                      >
-                        <Play size={13} aria-hidden="true" />
-                        同步播放
-                      </button>
-                      <button
-                        type="button"
-                        className="dc-btn dc-btn-sm"
-                        onClick={handleSyncPause}
-                      >
-                        <Pause size={13} aria-hidden="true" />
-                        同步暂停
-                      </button>
-                      <button
-                        type="button"
-                        className="dc-btn dc-btn-sm dc-btn-ghost"
-                        onClick={handleSyncReset}
-                      >
-                        <RotateCcw size={13} aria-hidden="true" />
-                        重新对齐开头
-                      </button>
-                    </div>
-                    <span className="dc-sync-time dc-mono">
-                      {formatTimecode(syncTime)} / {formatTimecode(syncDuration)}
-                    </span>
-                  </div>
-
-                  <div className="dc-compare-grid">
-                    <div className="dc-video-pane">
-                      <div className="dc-video-pane-head">
-                        <span className="dc-video-pane-title">原视频 MP4</span>
-                        <span className="dc-video-pane-sub dc-mono">
-                          {fileNameOf(selectedJob.sourceVideoUrl) || '源视频'}
-                        </span>
-                      </div>
-                      <div className="dc-video-box">
-                        {selectedJob.sourceVideoUrl ? (
-                          <video
-                            ref={origVideoRef}
-                            src={selectedJob.sourceVideoUrl}
-                            className="dc-video-el"
-                            controls
-                            playsInline
-                            preload="metadata"
-                            onTimeUpdate={(e) => setSyncTime(e.currentTarget.currentTime)}
-                            onLoadedMetadata={(e) => {
-                              if (Number.isFinite(e.currentTarget.duration)) {
-                                setSyncDuration(e.currentTarget.duration)
-                              }
-                            }}
-                          />
-                        ) : (
-                          <div className="dc-video-empty">该记录未返回原视频预览地址</div>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="dc-video-pane">
-                      <div className="dc-video-pane-head">
-                        <span className="dc-video-pane-title">深度动作视频 MP4</span>
-                        <span className="dc-video-pane-sub dc-mono">
-                          {fileNameOf(selectedJob.depthVideoUrl) || '深度视频'}
-                        </span>
-                      </div>
-                      <div className="dc-video-box">
-                        {selectedJob.depthVideoUrl ? (
-                          <video
-                            ref={depthVideoRef}
-                            src={selectedJob.depthVideoUrl}
-                            className="dc-video-el"
-                            controls
-                            playsInline
-                            preload="metadata"
-                            onTimeUpdate={(e) => {
-                              if (!selectedJob.sourceVideoUrl) {
-                                setSyncTime(e.currentTarget.currentTime)
-                              }
-                            }}
-                            onLoadedMetadata={(e) => {
-                              if (!selectedJob.sourceVideoUrl && Number.isFinite(e.currentTarget.duration)) {
-                                setSyncDuration(e.currentTarget.duration)
-                              }
-                            }}
-                          />
-                        ) : (
-                          <div className="dc-video-empty">尚未获取到深度视频地址</div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                </>
-              ) : null}
-            </>
-          )}
+                    )
+                  })}
+                </div>
+              </div>
+            ) : selectedJob.status === 'failed' ? (
+              <div className="dc-error-stage" role="alert">
+                <AlertCircle size={20} />
+                <span>{selectedJob.error || selectedJob.message || '推理失败，请重试'}</span>
+              </div>
+            ) : selectedJob.depthVideoUrl ? (
+              <video
+                ref={depthVideoRef}
+                src={selectedJob.depthVideoUrl}
+                className="dc-video"
+                controls
+                playsInline
+                preload="metadata"
+                onTimeUpdate={(e) => {
+                  if (!leftPreviewUrl) setSyncTime(e.currentTarget.currentTime)
+                }}
+                onLoadedMetadata={(e) => {
+                  if (!leftPreviewUrl && Number.isFinite(e.currentTarget.duration)) {
+                    setSyncDuration(e.currentTarget.duration)
+                  }
+                }}
+              />
+            ) : (
+              <div className="dc-empty-stage">尚未获取到深度视频</div>
+            )}
+          </div>
         </section>
       </div>
 
-      {/* 站内语义二次确认弹窗（严禁使用 window.confirm） */}
+      {/* 极简底部历史记录条（仅当有历史记录时显示） */}
+      {jobs.length > 0 ? (
+        <div className="dc-history-strip" aria-label="历史捕捉记录">
+          <span className="dc-history-label">历史 ({jobs.length})</span>
+          <div className="dc-history-pills">
+            {jobs.map((job) => {
+              const selected = job.id === selectedJobId
+              return (
+                <button
+                  key={job.id}
+                  type="button"
+                  className={`dc-history-pill ${selected ? 'is-selected' : ''}`}
+                  onClick={() => setSelectedJobId(job.id)}
+                  title={`${job.title} · ${statusLabel(job.status)}`}
+                >
+                  <span className={`dc-dot-sm ${statusBadgeClass(job.status)}`} />
+                  <span className="dc-history-pill-name">{job.title}</span>
+                </button>
+              )
+            })}
+          </div>
+          <button
+            type="button"
+            className="dc-icon-btn"
+            aria-label="刷新历史"
+            disabled={jobsLoading}
+            onClick={() => void loadJobs()}
+          >
+            <RefreshCw size={12} className={jobsLoading ? 'dc-spin' : ''} />
+          </button>
+        </div>
+      ) : null}
+
+      {/* 站内语义二次确认弹窗 */}
       {deleteTarget ? (
         <div
           className="dc-modal-backdrop"
@@ -1528,11 +1247,9 @@ export default function DepthCapturePanel({
         >
           <div className="dc-modal" onClick={(e) => e.stopPropagation()}>
             <h3 id="dc-delete-title" className="dc-modal-title">
-              删除深度捕捉记录「{deleteTarget.title}」？
+              删除「{deleteTarget.title}」？
             </h3>
-            <p className="dc-modal-body">
-              删除后将移除该条历史记录及其关联的深度视频产物，且无法撤销。项目视频库中的原始视频素材不受影响。
-            </p>
+            <p className="dc-modal-body">删除后将移除该条记录及深度视频产物，原素材不受影响。</p>
             <div className="dc-modal-actions">
               <button
                 type="button"
