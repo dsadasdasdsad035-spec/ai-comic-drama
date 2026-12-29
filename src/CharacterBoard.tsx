@@ -1,4 +1,6 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { MoreHorizontal } from 'lucide-react'
+import './assetsBoardPolish.css'
 import { BoardListToolbar } from './BoardListToolbar'
 import { BOARD_LIST_PAGE_SIZE, characterListMatch, useBoardListFilter } from './boardListFilter'
 import { generateImage, type AppSettings } from './api'
@@ -143,7 +145,20 @@ export default function CharacterBoard({
   const [tipOpen, setTipOpen] = useState(true)
   const [refineCharId, setRefineCharId] = useState<string | null>(null)
   const [refineHistory, setRefineHistory] = useState<Record<string, FaceRefineHistoryEntry[]>>({})
+  const [batchMenuOpen, setBatchMenuOpen] = useState(false)
+  const batchMenuRef = useRef<HTMLDivElement>(null)
   const list = useBoardListFilter(characters, characterListMatch)
+
+  useEffect(() => {
+    if (!batchMenuOpen) return
+    const onDocDown = (e: MouseEvent) => {
+      if (batchMenuRef.current && !batchMenuRef.current.contains(e.target as Node)) {
+        setBatchMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDocDown)
+    return () => document.removeEventListener('mousedown', onDocDown)
+  }, [batchMenuOpen])
 
   const refineTarget = useMemo(
     () => (refineCharId ? characters.find((c) => c.id === refineCharId) ?? null : null),
@@ -335,7 +350,7 @@ export default function CharacterBoard({
         />
       ) : null}
 
-      <div className="char-grid">
+      <div className="ab-polish-grid">
         {characters.length > 0 && list.filteredCount === 0 ? (
           <div className="char-empty-board">没有匹配的角色，换个关键词试试。</div>
         ) : null}
@@ -350,61 +365,32 @@ export default function CharacterBoard({
                 ? '请先生成或上传角色主图或参考图后再进行面部微调'
                 : '打开面部真实感微调（全局写实 / 局部涂抹重绘）'
           return (
-            <div className="fr-card-wrap" key={c.id}>
-              <CharacterCard
-                c={c}
-                patch={patch}
-                canInject={Boolean(selectedShot)}
-                onInject={() => onInject(c.id)}
-                settings={settings}
-                onDelete={() => onDelete(c.id)}
-                onRename={(name) => onRename(c.id, name)}
-                viewModel={viewModel}
-                viewRes={effectiveViewRes}
-                skillId={effectiveSkillId}
-                projectName={projectName}
-                onPersist={onPersist}
-                onPublishSheet={() => onPublishSheet(c.id)}
-                selectedShot={selectedShot}
-                selectedBudget={selectedShotBudget}
-                missing={missing}
-                onImageMissing={onImageMissing}
-                price={price}
-              />
-              <div className="fr-card-bar" data-char-face-refine-bar={c.id}>
-                <div className="fr-card-bar-left">
-                  <button
-                    type="button"
-                    className="fr-trigger-btn"
-                    data-char-face-refine-btn={c.id}
-                    disabled={!canRefine}
-                    title={refineDisabledTitle}
-                    onClick={() => setRefineCharId(c.id)}
-                  >
-                    面部微调
-                  </button>
-                  {historyStack.length > 0 ? (
-                    <span className="fr-refined-badge" title="本次会话已应用面部微调">
-                      已微调{historyStack.length > 1 ? ` ×${historyStack.length}` : ''}
-                    </span>
-                  ) : null}
-                </div>
-                {historyStack.length > 0 ? (
-                  <div className="fr-card-bar-right">
-                    <button
-                      type="button"
-                      className="fr-undo-btn"
-                      data-char-face-refine-undo={c.id}
-                      disabled={c.state === 'running'}
-                      title="恢复到应用上次面部微调前的主图与外观描述"
-                      onClick={() => handleUndoFaceRefine(c)}
-                    >
-                      撤回上次微调
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-            </div>
+            <CharacterCard
+              key={c.id}
+              c={c}
+              patch={patch}
+              canInject={Boolean(selectedShot)}
+              onInject={() => onInject(c.id)}
+              settings={settings}
+              onDelete={() => onDelete(c.id)}
+              onRename={(name) => onRename(c.id, name)}
+              viewModel={viewModel}
+              viewRes={effectiveViewRes}
+              skillId={effectiveSkillId}
+              projectName={projectName}
+              onPersist={onPersist}
+              onPublishSheet={() => onPublishSheet(c.id)}
+              selectedShot={selectedShot}
+              selectedBudget={selectedShotBudget}
+              missing={missing}
+              onImageMissing={onImageMissing}
+              price={price}
+              onOpenFaceRefine={() => setRefineCharId(c.id)}
+              canFaceRefine={canRefine}
+              faceRefineTitle={refineDisabledTitle}
+              faceRefineCount={historyStack.length}
+              onUndoFaceRefine={() => handleUndoFaceRefine(c)}
+            />
           )
         })}
         {characters.length === 0 && (
@@ -444,7 +430,7 @@ export default function CharacterBoard({
   }
 
   return (
-    <div className="board">
+    <div className="board ab-polish-board">
       <WorkbenchBar
         scope={<span className="wb-bar-title">角色</span>}
         scopeDetail={scopeDetail}
@@ -483,20 +469,40 @@ export default function CharacterBoard({
         actions={
           <>
             <button
-              className={characters.length === 0 ? 'btn primary' : 'btn'}
+              type="button"
+              className="ab-btn-primary-sm"
               onClick={onAdd}
               title="新建一张角色卡"
             >
               + 新建角色
             </button>
             {characters.length > 0 && (
-              <button
-                className={charsOn ? 'btn-ghost' : 'btn primary'}
-                onClick={onToggleChars}
-                title="把角色卡显示到画布上（画布视图可见，可拖到分镜旁）"
-              >
-                {charsOn ? '角色已在画布' : '全部上画布'}
-              </button>
+              <div className="ab-menu-wrap" ref={batchMenuRef}>
+                <button
+                  type="button"
+                  className="ab-btn-icon-28"
+                  aria-label="批量操作"
+                  aria-expanded={batchMenuOpen}
+                  title="批量操作"
+                  onClick={() => setBatchMenuOpen((v) => !v)}
+                >
+                  <MoreHorizontal size={15} />
+                </button>
+                {batchMenuOpen && (
+                  <div className="ab-menu-pop" role="menu">
+                    <button
+                      type="button"
+                      className="ab-menu-item"
+                      onClick={() => {
+                        setBatchMenuOpen(false)
+                        onToggleChars()
+                      }}
+                    >
+                      <span>{charsOn ? '角色已在画布（点击切换）' : '全部上画布'}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
           </>
         }

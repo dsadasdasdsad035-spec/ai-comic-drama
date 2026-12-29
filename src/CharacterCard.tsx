@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { ChevronDown, ChevronUp, Eye, MoreHorizontal, Sparkles } from 'lucide-react'
+import './assetsBoardPolish.css'
 import { generateImage, generateVoice, listVoicesCached, type AppSettings, type VoiceOption } from './api'
 import { composeSkillPrompt } from './skills/api'
 import { ACCEPT_ATTR, uploadImageFile } from './mediaUpload'
@@ -84,6 +86,11 @@ type Props = {
   selectedBudget?: { used: number; max: number | null; expression: boolean; omitted: number } | null
   missing: Set<string>
   onImageMissing: (ref: string) => void
+  onOpenFaceRefine?: () => void
+  canFaceRefine?: boolean
+  faceRefineTitle?: string
+  faceRefineCount?: number
+  onUndoFaceRefine?: () => void
 }
 
 type Tab = 'turnaround' | 'sheet' | 'voice' | 'preview'
@@ -119,11 +126,31 @@ export default function CharacterCard({
   selectedBudget,
   missing,
   onImageMissing,
+  onOpenFaceRefine,
+  canFaceRefine,
+  faceRefineTitle,
+  faceRefineCount = 0,
+  onUndoFaceRefine,
 }: Props) {
   const fileRef = useRef<HTMLInputElement>(null)
   const exprFileRef = useRef<HTMLInputElement>(null)
   const refFileRef = useRef<HTMLInputElement>(null)
   const voiceSelectRef = useRef<HTMLSelectElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [lightboxOpen, setLightboxOpen] = useState(false)
+
+  useEffect(() => {
+    if (!menuOpen) return
+    const onDocDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDocDown)
+    return () => document.removeEventListener('mousedown', onDocDown)
+  }, [menuOpen])
   const [refBusy, setRefBusy] = useState(false)
   const [refError, setRefError] = useState('')
   const [cropPending, setCropPending] = useState<CropPending | null>(null)
@@ -1380,119 +1407,352 @@ export default function CharacterCard({
     </div>
   )
 
+  const refCount = (c.referenceImages ?? []).length
+  const summaryText = [
+    c.lookCn.trim() || c.lookEn.trim() || '未填外貌描述',
+    refCount > 0 ? `${refCount} 张参考图` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
   return (
-    <div className={`char-card char-card-v2 ${editing ? 'editing' : ''}`} data-char-card={c.id}>
-      <div className="char-head">
-        <span className="char-name">{c.name}</span>
-        <span className="char-role">{c.role || '未定位'}</span>
-        <span className="char-age">{c.age || '年龄未填'}</span>
-        <span className={`char-status ${status === '就绪' ? 'ok' : status === '生成中' ? 'run' : 'warn'}`}>
-          {status}
-        </span>
-        <span className="char-head-acts">
-          <button className="btn-mini" onClick={openEdit} title="编辑身份锚点、试音稿">
-            编辑
-          </button>
+    <div className={`ab-card char-card-v2 ${editing ? 'editing' : ''}`} data-char-card={c.id}>
+      {/* 1. 顶部满画幅画框 */}
+      <div className="ab-card-media">
+        {imageMissing ? (
+          <div className="ab-card-empty char-missing">
+            <span>图片文件缺失</span>
+            <span className="ab-card-empty-sub">文件已不在项目媒体目录，请重新生成或清除引用</span>
+          </div>
+        ) : c.image ? (
+          <img src={c.image} alt={c.name} onError={() => c.image && onImageMissing(c.image)} />
+        ) : (
+          <div className="ab-card-empty">
+            <span>还没有三视图</span>
+            <span className="ab-card-empty-sub">{c.lookCn || c.lookEn || '点下方「生成」出正/侧/背三视图'}</span>
+          </div>
+        )}
+
+        {c.state === 'running' && (
+          <div className="gen-overlay">
+            <span className="spinner" />
+            生成中
+          </div>
+        )}
+
+        <div className="ab-card-badges">
+          <span className="ab-badge">{viewRes}</span>
+          {candidates.length > 1 ? <span className="ab-badge">{candidates.length} 候选</span> : null}
+          {status !== '就绪' ? (
+            <span className={`ab-badge ${status === '错误' || status === '缺图' ? 'warn' : ''}`}>{status}</span>
+          ) : null}
+          {faceRefineCount > 0 ? (
+            <span className="ab-badge ok" title="本次会话已应用面部微调">
+              已微调{faceRefineCount > 1 ? ` ×${faceRefineCount}` : ''}
+            </span>
+          ) : null}
+        </div>
+
+        <div className="ab-card-hover-acts">
           <button
-            className="btn-mini danger"
-            onClick={() => {
-              if (window.confirm(`删除角色「${c.name}」？相关参考连线会一起解除`)) onDelete()
-            }}
-            title="删除这张角色卡"
+            type="button"
+            className="ab-hover-btn"
+            disabled={!hasUsableImage}
+            title={hasUsableImage ? '放大预览角色图' : '暂无可预览图片'}
+            aria-label="放大预览"
+            onClick={() => setLightboxOpen(true)}
           >
-            删除
+            <Eye size={14} />
           </button>
-        </span>
-      </div>
-
-      <div className="char-tabs" role="tablist" aria-label="角色资料">
-        <button
-          role="tab"
-          aria-selected={tab === 'turnaround'}
-          className={tab === 'turnaround' ? 'on' : ''}
-          onClick={() => setTab('turnaround')}
-        >
-          三视图
-        </button>
-        <button
-          role="tab"
-          aria-selected={tab === 'voice'}
-          className={tab === 'voice' ? 'on' : ''}
-          data-char-tab="voice"
-          data-voice-ready={voiceUi.tabDot}
-          onClick={() => setTab('voice')}
-        >
-          声音
-        </button>
-        <button
-          role="tab"
-          aria-selected={tab === 'preview'}
-          className={tab === 'preview' ? 'on' : ''}
-          data-char-tab="preview"
-          onClick={() => setTab('preview')}
-        >
-          预览
-        </button>
-      </div>
-
-      <div className="char-main" role="tabpanel">
-        {tab === 'turnaround'
-          ? renderTurnaround()
-          : tab === 'voice'
-            ? renderVoice()
-            : renderPreview()}
-      </div>
-
-      <div className="char-summary">
-        <span className="char-voice-summary" title={voiceLabel}>
-          声音：{voiceSummary}
-        </span>
-        <span>表情 {expressionDone}/8{!sheet && legacyCount ? '（旧）' : ''}</span>
-        <span className="char-budget" title="视频参考图随连线提交；表情默认关闭，开启后只带说话角色一张">
-          {selectedShot
-            ? selectedBudget
-              ? `本镜 ${selectedShot.no} · 参考 ${selectedBudget.used}${selectedBudget.max != null ? `/${selectedBudget.max}` : ''} · 表情${selectedBudget.expression ? '开' : '关'}${selectedBudget.omitted ? ` · 省略 ${selectedBudget.omitted}` : ''}`
-              : `本镜 ${selectedShot.no} · 视频表情默认关`
-            : '未选中镜头'}
-        </span>
-      </div>
-
-      <div className="char-primary">
-        <button className="btn" disabled={primary.disabled} onClick={primary.run}>
-          {primary.label}
-          {` · ${twoViewEst.label}`}
-        </button>
-      </div>
-
-      <details className="char-more">
-        <summary>更多</summary>
-        <div className="char-more-body">
-          <button className="btn-mini ghost" onClick={() => fileRef.current?.click()}>
-            上传三视图
-          </button>
-          <button className="btn-mini ghost" onClick={onInject} disabled={!canInject}>
-            注入镜头
-          </button>
-          {imageMissing && (
-            <button className="btn-mini ghost" onClick={clearImage}>
-              清除缺失引用
+          {onOpenFaceRefine ? (
+            <button
+              type="button"
+              className="ab-hover-btn"
+              data-char-face-refine-btn={c.id}
+              disabled={!canFaceRefine}
+              title={faceRefineTitle || '面部美妆与写实微调'}
+              aria-label="面部美妆"
+              onClick={onOpenFaceRefine}
+            >
+              <Sparkles size={14} />
             </button>
-          )}
-          <input
-            ref={fileRef}
-            type="file"
-            accept={ACCEPT_ATTR}
-            hidden
-            onChange={(e) => {
-              const file = e.target.files?.[0]
-              if (file) void uploadTurnaround(file)
-              e.target.value = ''
-            }}
+          ) : null}
+        </div>
+
+        {candidates.length > 1 && (
+          <div className="cand-bar">
+            {candidates.map((url, i) => (
+              <button
+                key={url}
+                className={`cand-dot ${i === activeIdx ? 'on' : ''}`}
+                onClick={() => void selectTurnaroundCandidate(url, i)}
+                title={`候选 ${i + 1}`}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* 2. 底部极简 2 行信息栏 */}
+      <div className="ab-card-body">
+        <div className="ab-card-row1">
+          <span
+            className="ab-card-title"
+            title={[c.name, c.role, c.age, status].filter(Boolean).join(' · ')}
+          >
+            {c.name}
+          </span>
+          <div className="ab-card-row1-acts">
+            <button
+              type="button"
+              className={`ab-card-main-btn ${hasUsableImage ? 'is-redraw' : 'is-generate'}`}
+              disabled={primary.disabled}
+              onClick={primary.run}
+              title={`${primary.label} · ${twoViewEst.label}`}
+            >
+              {c.state === 'running' ? '生成中…' : hasUsableImage ? '重绘' : '生成'}
+            </button>
+
+            <div className="ab-menu-wrap" ref={menuRef}>
+              <button
+                type="button"
+                className="ab-card-more-btn"
+                aria-label="更多操作"
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen((v) => !v)}
+              >
+                <MoreHorizontal size={14} />
+              </button>
+              {menuOpen && (
+                <div className="ab-menu-pop" role="menu">
+                  {skillId ? (
+                    <button
+                      type="button"
+                      className="ab-menu-item"
+                      disabled={polishing || c.state === 'running'}
+                      onClick={() => {
+                        setMenuOpen(false)
+                        void polishWithSkill()
+                      }}
+                    >
+                      <span>{polishing ? '润色中…' : '✨ 仅按技能润色'}</span>
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="ab-menu-item"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      openEdit()
+                    }}
+                  >
+                    <span>编辑资料 / 重命名</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ab-menu-item"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      fileRef.current?.click()
+                    }}
+                  >
+                    <span>上传三视图</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ab-menu-item"
+                    disabled={!canInject}
+                    onClick={() => {
+                      setMenuOpen(false)
+                      onInject()
+                    }}
+                  >
+                    <span>注入当前镜头</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ab-menu-item"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      setTab('voice')
+                      setExpanded(true)
+                    }}
+                  >
+                    <span>声音与试音</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ab-menu-item"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      setTab('preview')
+                      setExpanded(true)
+                    }}
+                  >
+                    <span>角色预览 / 转盘</span>
+                  </button>
+                  {faceRefineCount > 0 && onUndoFaceRefine ? (
+                    <button
+                      type="button"
+                      className="ab-menu-item"
+                      data-char-face-refine-undo={c.id}
+                      disabled={c.state === 'running'}
+                      onClick={() => {
+                        setMenuOpen(false)
+                        onUndoFaceRefine()
+                      }}
+                    >
+                      <span>撤回上次微调</span>
+                    </button>
+                  ) : null}
+                  {imageMissing ? (
+                    <button
+                      type="button"
+                      className="ab-menu-item"
+                      onClick={() => {
+                        setMenuOpen(false)
+                        clearImage()
+                      }}
+                    >
+                      <span>清除缺失引用</span>
+                    </button>
+                  ) : null}
+                  <div className="ab-menu-sep" />
+                  <button
+                    type="button"
+                    className="ab-menu-item danger"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      if (window.confirm(`删除角色「${c.name}」？相关参考连线会一起解除`)) onDelete()
+                    }}
+                  >
+                    <span>删除角色</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="ab-card-row2">
+          <span className="ab-card-summary" title={summaryText}>
+            {summaryText}
+          </span>
+          <button
+            type="button"
+            className="ab-card-expand-btn"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((v) => !v)}
+          >
+            {expanded ? (
+              <>
+                收起 <ChevronUp size={12} />
+              </>
+            ) : (
+              <>
+                编辑参数 <ChevronDown size={12} />
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {c.state === 'error' && c.error && <div className="gen-error ab-card-error">{c.error}</div>}
+
+      {/* 3. 默认折叠的进阶编辑区（100% 保留原有全部页签与字段） */}
+      {expanded && (
+        <div className="ab-card-expand">
+          <div className="char-tabs" role="tablist" aria-label="角色资料">
+            <button
+              role="tab"
+              aria-selected={tab === 'turnaround'}
+              className={tab === 'turnaround' ? 'on' : ''}
+              onClick={() => setTab('turnaround')}
+            >
+              外观与参考
+            </button>
+            <button
+              role="tab"
+              aria-selected={tab === 'sheet'}
+              className={tab === 'sheet' ? 'on' : ''}
+              onClick={() => setTab('sheet')}
+            >
+              表情 ({expressionDone}/8)
+            </button>
+            <button
+              role="tab"
+              aria-selected={tab === 'voice'}
+              className={tab === 'voice' ? 'on' : ''}
+              data-char-tab="voice"
+              data-voice-ready={voiceUi.tabDot}
+              onClick={() => setTab('voice')}
+            >
+              声音
+            </button>
+            <button
+              role="tab"
+              aria-selected={tab === 'preview'}
+              className={tab === 'preview' ? 'on' : ''}
+              data-char-tab="preview"
+              onClick={() => setTab('preview')}
+            >
+              预览
+            </button>
+          </div>
+
+          <div className="char-main" role="tabpanel">
+            {tab === 'turnaround'
+              ? renderTurnaround()
+              : tab === 'sheet'
+                ? renderSheet()
+                : tab === 'voice'
+                  ? renderVoice()
+                  : renderPreview()}
+          </div>
+
+          <div className="char-summary">
+            <span className="char-voice-summary" title={voiceLabel}>
+              声音：{voiceSummary}
+            </span>
+            <span className="char-budget" title="视频参考图随连线提交；表情默认关闭，开启后只带说话角色一张">
+              {selectedShot
+                ? selectedBudget
+                  ? `本镜 ${selectedShot.no} · 参考 ${selectedBudget.used}${selectedBudget.max != null ? `/${selectedBudget.max}` : ''} · 表情${selectedBudget.expression ? '开' : '关'}${selectedBudget.omitted ? ` · 省略 ${selectedBudget.omitted}` : ''}`
+                  : `本镜 ${selectedShot.no} · 视频表情默认关`
+                : '未选中镜头'}
+            </span>
+          </div>
+        </div>
+      )}
+
+      <input
+        ref={fileRef}
+        type="file"
+        accept={ACCEPT_ATTR}
+        hidden
+        onChange={(e) => {
+          const file = e.target.files?.[0]
+          if (file) void uploadTurnaround(file)
+          e.target.value = ''
+        }}
+      />
+
+      {lightboxOpen && hasUsableImage && c.image ? (
+        <div
+          className="ab-lightbox-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${c.name} 放大预览`}
+          onClick={() => setLightboxOpen(false)}
+        >
+          <img
+            className="ab-lightbox-img"
+            src={c.image}
+            alt={c.name}
+            onClick={(e) => e.stopPropagation()}
           />
         </div>
-      </details>
-
-      {c.state === 'error' && c.error && <div className="gen-error">{c.error}</div>}
+      ) : null}
 
       <CharacterImageCropModal
         open={Boolean(cropPending)}

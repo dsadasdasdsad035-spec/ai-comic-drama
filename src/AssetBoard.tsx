@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Layers, Music2 } from 'lucide-react'
+import { ChevronDown, ChevronUp, Eye, Layers, MoreHorizontal, Music2, Wand2 } from 'lucide-react'
+import './assetsBoardPolish.css'
 import {
   generateImage,
   getProject,
@@ -218,11 +219,24 @@ export default function AssetBoard({
   const [cropBusy, setCropBusy] = useState(false)
   const [refineDesignId, setRefineDesignId] = useState<string | null>(null)
   const [refineHistory, setRefineHistory] = useState<Record<string, AssetRefineHistoryEntry[]>>({})
+  const [batchMenuOpen, setBatchMenuOpen] = useState(false)
+  const batchMenuRef = useRef<HTMLDivElement>(null)
   const designsRef = useRef(designs)
   const savedSigRef = useRef('')
   const epochRef = useRef(0)
   /** 空板起始提示：本次会话关掉就不再出现 */
   const [tipOpen, setTipOpen] = useState(true)
+
+  useEffect(() => {
+    if (!batchMenuOpen) return
+    const onDocDown = (e: MouseEvent) => {
+      if (batchMenuRef.current && !batchMenuRef.current.contains(e.target as Node)) {
+        setBatchMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDocDown)
+    return () => document.removeEventListener('mousedown', onDocDown)
+  }, [batchMenuOpen])
   useEffect(() => {
     designsRef.current = designs
   }, [designs])
@@ -936,7 +950,7 @@ export default function AssetBoard({
   const canPush = Boolean(projectName && ready === projectName && withImage > 0)
 
   return (
-    <div className="board">
+    <div className="board ab-polish-board">
       <WorkbenchBar
         scope={<span className="wb-bar-title">素材</span>}
         scopeDetail={
@@ -1053,26 +1067,46 @@ export default function AssetBoard({
           ) : tab === 'character' ? (
             <>
               <button
-                className={characters.length === 0 ? 'btn primary' : 'btn'}
+                type="button"
+                className="ab-btn-primary-sm"
                 onClick={characterProps.onAdd}
                 title="新建一张角色卡"
               >
                 + 新建角色
               </button>
               {characters.length > 0 ? (
-                <button
-                  className={characterProps.charsOn ? 'btn-ghost' : 'btn primary'}
-                  onClick={characterProps.onToggleChars}
-                  title="把角色卡显示到画布上（画布视图可见，可拖到分镜旁）"
-                >
-                  {characterProps.charsOn ? '角色已在画布' : '全部上画布'}
-                </button>
+                <div className="ab-menu-wrap" ref={batchMenuRef}>
+                  <button
+                    type="button"
+                    className="ab-btn-icon-28"
+                    aria-label="批量操作"
+                    aria-expanded={batchMenuOpen}
+                    title="批量操作"
+                    onClick={() => setBatchMenuOpen((v) => !v)}
+                  >
+                    <MoreHorizontal size={15} />
+                  </button>
+                  {batchMenuOpen && (
+                    <div className="ab-menu-pop" role="menu">
+                      <button
+                        type="button"
+                        className="ab-menu-item"
+                        onClick={() => {
+                          setBatchMenuOpen(false)
+                          characterProps.onToggleChars()
+                        }}
+                      >
+                        <span>{characterProps.charsOn ? '角色已在画布（点击切换）' : '全部上画布'}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
               ) : null}
             </>
           ) : tab === 'depth' || tab === 'music' ? null : tab === 'video' ? (
             <button
               type="button"
-              className="btn primary"
+              className="ab-btn-primary-sm"
               data-asset-video-add
               disabled={!projectName || ready !== projectName}
               onClick={() => setVideoAddOpen(true)}
@@ -1081,42 +1115,69 @@ export default function AssetBoard({
               + 添加视频
             </button>
           ) : (
-          <>
-            <button
-              className="btn-ghost"
-              disabled={!projectName || ready !== projectName}
-              onClick={() => setStockOpen(true)}
-              title="检索公开图库，把图片 / 视频 / 音频下载进项目"
-            >
-              在线素材列表
-            </button>
-            <button
-              className="btn-ghost"
-              disabled={!projectName || ready !== projectName}
-              onClick={() => addDesign('scene')}
-              title="手工新建一张场景卡（不依赖拆解）"
-              data-add-design="scene"
-            >
-              + 场景卡
-            </button>
-            <button
-              className="btn-ghost"
-              disabled={!projectName || ready !== projectName}
-              onClick={() => addDesign('prop')}
-              title="手工新建一张道具卡（不依赖拆解）"
-              data-add-design="prop"
-            >
-              + 道具卡
-            </button>
-            <button
-              className={canPush ? 'btn primary' : 'btn'}
-              disabled={!canPush}
-              onClick={pushAll}
-              title="把所有有图的场景/道具加入画布"
-            >
-              全部加入画布
-            </button>
-          </>
+            <>
+              <button
+                type="button"
+                className="ab-btn-primary-sm"
+                disabled={!projectName || ready !== projectName}
+                onClick={() => addDesign(tab === 'prop' ? 'prop' : 'scene')}
+                title={`手工新建一张${tab === 'prop' ? '道具' : '场景'}卡`}
+                data-add-design={tab === 'prop' ? 'prop' : 'scene'}
+              >
+                + 新建{tab === 'prop' ? '道具' : '场景'}
+              </button>
+              <div className="ab-menu-wrap" ref={batchMenuRef}>
+                <button
+                  type="button"
+                  className="ab-btn-icon-28"
+                  aria-label="批量操作"
+                  aria-expanded={batchMenuOpen}
+                  title="批量操作与更多新建"
+                  onClick={() => setBatchMenuOpen((v) => !v)}
+                >
+                  <MoreHorizontal size={15} />
+                </button>
+                {batchMenuOpen && (
+                  <div className="ab-menu-pop" role="menu">
+                    <button
+                      type="button"
+                      className="ab-menu-item"
+                      disabled={!canPush}
+                      onClick={() => {
+                        setBatchMenuOpen(false)
+                        pushAll()
+                      }}
+                    >
+                      <span>全部加入画布</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="ab-menu-item"
+                      disabled={!projectName || ready !== projectName}
+                      onClick={() => {
+                        setBatchMenuOpen(false)
+                        setStockOpen(true)
+                      }}
+                    >
+                      <span>在线素材列表</span>
+                    </button>
+                    <div className="ab-menu-sep" />
+                    <button
+                      type="button"
+                      className="ab-menu-item"
+                      disabled={!projectName || ready !== projectName}
+                      data-add-design={tab === 'prop' ? 'scene' : 'prop'}
+                      onClick={() => {
+                        setBatchMenuOpen(false)
+                        addDesign(tab === 'prop' ? 'scene' : 'prop')
+                      }}
+                    >
+                      <span>+ 新建{tab === 'prop' ? '场景' : '道具'}卡</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </>
           )
         }
       />
@@ -1341,7 +1402,7 @@ export default function AssetBoard({
           pageSize={BOARD_LIST_PAGE_SIZE}
         />
       ) : null}
-      <div className="char-grid" data-asset-design-grid>
+      <div className="ab-polish-grid" data-asset-design-grid>
         {loading ? (
           <div className="char-empty-board">正在读取素材设定…</div>
         ) : !projectName ? (
@@ -1358,7 +1419,7 @@ export default function AssetBoard({
                 </button>
               </>
             ) : (
-              `还没有${kindLabel(tab)}设定，点右上角「+ ${tab === 'scene' ? '场景' : '道具'}卡」或打开工作台 Pi 助手。`
+              `还没有${kindLabel(tab)}设定，点右上角「+ 新建${tab === 'scene' ? '场景' : '道具'}」或打开工作台 Pi 助手。`
             )}
           </div>
         ) : designList.filteredCount === 0 ? (
@@ -1374,81 +1435,53 @@ export default function AssetBoard({
                 ? `请先生成或上传${KIND_LABEL[d.kind]}主图后再进行标注精修`
                 : '打开标注精修（图钉/框选多处修改、画笔局部重绘、氛围材质预设）'
             return (
-              <div className="ar-card-wrap" key={d.id}>
-                <DesignCard
-                  d={d}
-                  projectStyle={project?.style}
-                  skillId={d.kind === 'scene' ? sceneSkillId : propSkillId}
-                  polishing={Boolean(polishing[d.id])}
-                  composedPrompt={composedPrompts[d.id]}
-                  onClearComposedPrompt={() =>
-                    setComposedPrompts((x) => {
-                      const next = { ...x }
-                      delete next[d.id]
-                      return next
-                    })
-                  }
-                  onPolish={() => void polishDesignWithSkill(d)}
-                  running={isCardRunning}
-                  viewRunning={viewRunning}
-                  error={errors[d.id]}
-                  onCanvas={onCanvasDesignIds.has(d.id)}
-                  price={price}
-                  generateCostLabel={
-                    estimateImageCreditsFromSettings(settings, 2, {
-                      modelKey: imageModelKey,
-                      cap: 'image',
-                      resolution: designRes,
-                      fallbackPricing: price,
-                    }).label
-                  }
-                  onUpdate={updateDesign}
-                  onDelete={() => removeDesign(d)}
-                  onGenerate={() => void generate(d)}
-                  onGenerateView={(viewKey) => void generateView(d, viewKey)}
-                  onGenerateAllViews={() => void generateAllViews(d)}
-                  onUpload={(file) => void uploadDesignImage(d, file)}
-                  onUploadView={(viewKey, file) => void uploadDesignViewImage(d, viewKey, file)}
-                  onChoose={(idx) => chooseCandidate(d, idx)}
-                  onPush={() => pushOne(d)}
-                  onPushView={(viewKey, viewLabel, url) => onPushView?.(d, viewKey, viewLabel, url)}
-                  missing={missing}
-                  onImageMissing={onImageMissing}
-                />
-                <div className="ar-card-bar" data-asset-refine-bar={d.id}>
-                  <div className="ar-card-bar-left">
-                    <button
-                      type="button"
-                      className="ar-trigger-btn"
-                      data-asset-refine-btn={d.id}
-                      disabled={!hasUsableImage || isCardRunning}
-                      title={refineDisabledTitle}
-                      onClick={() => setRefineDesignId(d.id)}
-                    >
-                      标注精修
-                    </button>
-                    {historyStack.length > 0 ? (
-                      <span className="ar-refined-badge" title="本次会话已应用标注精修">
-                        已精修{historyStack.length > 1 ? ` ×${historyStack.length}` : ''}
-                      </span>
-                    ) : null}
-                  </div>
-                  {historyStack.length > 0 ? (
-                    <div className="ar-card-bar-right">
-                      <button
-                        type="button"
-                        className="ar-undo-btn"
-                        data-asset-refine-undo={d.id}
-                        disabled={isCardRunning}
-                        title="恢复到应用上次标注精修前的主图与中文摘要"
-                        onClick={() => handleUndoAssetRefine(d)}
-                      >
-                        撤回上次精修
-                      </button>
-                    </div>
-                  ) : null}
-                </div>
-              </div>
+              <DesignCard
+                key={d.id}
+                d={d}
+                designRes={designRes}
+                projectStyle={project?.style}
+                skillId={d.kind === 'scene' ? sceneSkillId : propSkillId}
+                polishing={Boolean(polishing[d.id])}
+                composedPrompt={composedPrompts[d.id]}
+                onClearComposedPrompt={() =>
+                  setComposedPrompts((x) => {
+                    const next = { ...x }
+                    delete next[d.id]
+                    return next
+                  })
+                }
+                onPolish={() => void polishDesignWithSkill(d)}
+                running={isCardRunning}
+                viewRunning={viewRunning}
+                error={errors[d.id]}
+                onCanvas={onCanvasDesignIds.has(d.id)}
+                price={price}
+                generateCostLabel={
+                  estimateImageCreditsFromSettings(settings, 2, {
+                    modelKey: imageModelKey,
+                    cap: 'image',
+                    resolution: designRes,
+                    fallbackPricing: price,
+                  }).label
+                }
+                onUpdate={updateDesign}
+                onDelete={() => removeDesign(d)}
+                onGenerate={() => void generate(d)}
+                onGenerateView={(viewKey) => void generateView(d, viewKey)}
+                onGenerateAllViews={() => void generateAllViews(d)}
+                onUpload={(file) => void uploadDesignImage(d, file)}
+                onUploadView={(viewKey, file) => void uploadDesignViewImage(d, viewKey, file)}
+                onChoose={(idx) => chooseCandidate(d, idx)}
+                onPush={() => pushOne(d)}
+                onPushView={(viewKey, viewLabel, url) => onPushView?.(d, viewKey, viewLabel, url)}
+                missing={missing}
+                onImageMissing={onImageMissing}
+                onOpenRefine={() => setRefineDesignId(d.id)}
+                canRefine={hasUsableImage && !isCardRunning}
+                refineTitle={refineDisabledTitle}
+                refineCount={historyStack.length}
+                onUndoRefine={() => handleUndoAssetRefine(d)}
+              />
             )
           })
         )}
@@ -1513,6 +1546,7 @@ export default function AssetBoard({
 
 function DesignCard({
   d,
+  designRes = '1K',
   projectStyle,
   skillId,
   polishing,
@@ -1523,7 +1557,6 @@ function DesignCard({
   viewRunning,
   error,
   onCanvas,
-  price,
   generateCostLabel,
   onUpdate,
   onDelete,
@@ -1537,8 +1570,14 @@ function DesignCard({
   onPushView,
   missing,
   onImageMissing,
+  onOpenRefine,
+  canRefine,
+  refineTitle,
+  refineCount = 0,
+  onUndoRefine,
 }: {
   d: DesignSheet
+  designRes?: ImageResolution
   projectStyle?: string
   skillId?: string
   polishing?: boolean
@@ -1563,12 +1602,31 @@ function DesignCard({
   onPushView: (viewKey: string, viewLabel: string, url: string) => void
   missing: Set<string>
   onImageMissing: (ref: string) => void
+  onOpenRefine?: () => void
+  canRefine?: boolean
+  refineTitle?: string
+  refineCount?: number
+  onUndoRefine?: () => void
 }) {
   const [editing, setEditing] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [lightboxOpen, setLightboxOpen] = useState(false)
   const [kw, setKw] = useState(d.keywords.join('、'))
   const uploadRef = useRef<HTMLInputElement | null>(null)
   const [uploadViewKey, setUploadViewKey] = useState<string | null>(null)
   const viewUploadRef = useRef<HTMLInputElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!menuOpen) return
+    const onDocDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDocDown)
+    return () => document.removeEventListener('mousedown', onDocDown)
+  }, [menuOpen])
 
   const subtype = resolveDesignSubtype(d)
   const spec = designSubtypeSpec(d)
@@ -1586,98 +1644,76 @@ function DesignCard({
 
   const candidates = d.candidates ?? []
   const imageMissing = Boolean(d.image && missing.has(d.image))
+  const hasUsableImage = Boolean(d.image && !imageMissing)
+  const summaryText = [
+    spec.mainView.label,
+    d.summaryCn.trim() || d.promptEn.trim() || '未填描述',
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
   return (
-    <div className={`char-card design-card ${editing ? 'editing' : ''}`}>
-      <div className="char-head">
-        <span className="char-name">{d.name}</span>
-        <select
-          className="btn-mini"
-          aria-label="素材子类"
-          value={subtype}
-          onChange={(e) => onUpdate(d.id, { subtype: e.target.value as DesignSubtype })}
-          title={spec.purpose}
-        >
-          {allowedSubtypes.map((st) => (
-            <option key={st} value={st}>
-              {DESIGN_SUBTYPE_SPECS[st].label}
-            </option>
-          ))}
-        </select>
-        <span className="char-role">
-          {spec.mainView.label}
-          {onCanvas ? ' · 已在画布' : ''}
-        </span>
-        <span className="char-head-acts">
-          <button className="btn-mini" onClick={toggleEdit}>
-            {editing ? '收起' : '编辑'}
-          </button>
-          <button className="btn-mini danger" onClick={onDelete} title="只删除设定，不删除画布上已发布的素材卡">
-            删除
-          </button>
-        </span>
-      </div>
-
-      {editing && (
-        <div className="char-edit">
-          <label className="wide">
-            <span>名称</span>
-            <input value={d.name} onChange={(e) => onUpdate(d.id, { name: e.target.value })} />
-          </label>
-          <label className="wide">
-            <span>中文摘要</span>
-            <textarea
-              rows={2}
-              value={d.summaryCn}
-              onChange={(e) => onUpdate(d.id, { summaryCn: e.target.value })}
-            />
-          </label>
-          <label className="wide">
-            <span>英文锚点（生图复用）</span>
-            <textarea
-              rows={4}
-              value={d.promptEn}
-              onChange={(e) => onUpdate(d.id, { promptEn: e.target.value })}
-            />
-          </label>
-          <label className="wide">
-            <span>关键词（顿号/逗号分隔）</span>
-            <input
-              value={kw}
-              onChange={(e) => {
-                setKw(e.target.value)
-                onUpdate(d.id, {
-                  keywords: e.target.value
-                    .split(/[、,，]/)
-                    .map((s) => s.trim())
-                    .filter(Boolean),
-                })
-              }}
-            />
-          </label>
-        </div>
-      )}
-
-      <div className={`char-sheet design-sheet ${d.kind}`}>
+    <div className={`ab-card design-card ${editing ? 'editing' : ''}`}>
+      {/* 1. 顶部满画幅画框 */}
+      <div className={`ab-card-media ${d.kind === 'scene' ? 'is-scene' : ''}`}>
         {imageMissing ? (
-          <div className="char-empty char-missing">
+          <div className="ab-card-empty char-missing">
             <span>图片文件缺失</span>
-            <span className="char-empty-sub">文件已不在项目媒体目录，请重新生成</span>
+            <span className="ab-card-empty-sub">文件已不在项目媒体目录，请重新生成</span>
           </div>
         ) : d.image ? (
           <img src={d.image} alt={d.name} onError={() => d.image && onImageMissing(d.image)} />
         ) : (
-          <div className="char-empty">
+          <div className="ab-card-empty">
             <span>还没有主视图（{spec.mainView.label}）</span>
-            <span className="char-empty-sub">{spec.mainView.hint}</span>
+            <span className="ab-card-empty-sub">{spec.mainView.hint}</span>
           </div>
         )}
+
         {running && (
           <div className="gen-overlay">
             <span className="spinner" />
             生成中
           </div>
         )}
+
+        <div className="ab-card-badges">
+          <span className="ab-badge">{designRes}</span>
+          {candidates.length > 1 ? <span className="ab-badge">{candidates.length} 候选</span> : null}
+          {onCanvas ? <span className="ab-badge ok">已在画布</span> : null}
+          {refineCount > 0 ? (
+            <span className="ab-badge ok" title="本次会话已应用标注精修">
+              已精修{refineCount > 1 ? ` ×${refineCount}` : ''}
+            </span>
+          ) : null}
+        </div>
+
+        <div className="ab-card-hover-acts">
+          <button
+            type="button"
+            className="ab-hover-btn"
+            disabled={!hasUsableImage}
+            title={hasUsableImage ? '放大预览设定图' : '暂无可预览图片'}
+            aria-label="放大预览"
+            onClick={() => setLightboxOpen(true)}
+          >
+            <Eye size={14} />
+          </button>
+          {onOpenRefine ? (
+            <button
+              type="button"
+              className="ab-hover-btn"
+              data-asset-refine-btn={d.id}
+              disabled={!canRefine}
+              title={refineTitle || '标注精修'}
+              aria-label="标注精修"
+              onClick={onOpenRefine}
+            >
+              <Wand2 size={14} />
+            </button>
+          ) : null}
+        </div>
+
         {candidates.length > 1 && (
           <div className="cand-bar">
             {candidates.map((u, i) => (
@@ -1692,185 +1728,332 @@ function DesignCard({
         )}
       </div>
 
-      {spec.views.length > 0 && (
-        <div className="design-views-section" style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--line, rgba(255,255,255,0.08))' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, gap: 8 }}>
-            <span className="char-label" style={{ margin: 0 }}>
-              补充视图（主图锚定 · {spec.purpose}）
-            </span>
+      {/* 2. 底部极简 2 行信息栏 */}
+      <div className="ab-card-body">
+        <div className="ab-card-row1">
+          <span className="ab-card-title" title={d.name}>
+            {d.name}
+          </span>
+          <div className="ab-card-row1-acts">
             <button
               type="button"
-              className="btn-mini"
-              disabled={!d.image || imageMissing || running || anyViewRunning}
-              onClick={onGenerateAllViews}
-              title={!d.image ? '先生成主视图作为参考锚点' : '以主视图为参考图依次生成全部补充视图'}
+              className={`ab-card-main-btn ${hasUsableImage ? 'is-redraw' : 'is-generate'}`}
+              disabled={running || polishing}
+              onClick={onGenerate}
+              title={`${hasUsableImage ? '重出设定图' : '生成设定图'}${generateCostLabel ? ` · ${generateCostLabel}` : ''}`}
             >
-              {anyViewRunning ? '生成中…' : '一键生成全部'}
+              {running ? '生成中…' : hasUsableImage ? '重绘' : '生成'}
             </button>
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))', gap: 8 }}>
-            {spec.views.map((v) => {
-              const slot = d.views?.[v.key]
-              const vRunning = Boolean(viewRunning[`${d.id}:${v.key}`])
-              const vMissing = Boolean(slot?.image && missing.has(slot.image))
-              return (
-                <div
-                  key={v.key}
-                  style={{
-                    border: '1px solid var(--line, rgba(255,255,255,0.1))',
-                    borderRadius: 8,
-                    padding: 8,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 6,
-                    background: 'var(--bg-elev, rgba(255,255,255,0.02))',
-                  }}
-                >
-                  <div style={{ fontSize: 12, fontWeight: 600 }}>{v.label}</div>
-                  <div
-                    style={{
-                      position: 'relative',
-                      aspectRatio: v.ratio === '1:1' ? '1 / 1' : '16 / 9',
-                      borderRadius: 6,
-                      overflow: 'hidden',
-                      background: 'rgba(0,0,0,0.2)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      fontSize: 11,
-                      color: 'var(--muted, #888)',
-                      textAlign: 'center',
-                      padding: 4,
-                    }}
-                  >
-                    {vMissing ? (
-                      <span>文件缺失</span>
-                    ) : slot?.image ? (
-                      <img
-                        src={slot.image}
-                        alt={`${d.name} · ${v.label}`}
-                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                        onError={() => slot.image && onImageMissing(slot.image)}
-                      />
-                    ) : (
-                      <span>{!d.image ? '需先生成主视图' : v.hint}</span>
-                    )}
-                    {vRunning && (
-                      <div className="gen-overlay">
-                        <span className="spinner" />
-                        生成中
-                      </div>
-                    )}
-                  </div>
-                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+
+            <div className="ab-menu-wrap" ref={menuRef}>
+              <button
+                type="button"
+                className="ab-card-more-btn"
+                aria-label="更多操作"
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen((v) => !v)}
+              >
+                <MoreHorizontal size={14} />
+              </button>
+              {menuOpen && (
+                <div className="ab-menu-pop" role="menu">
+                  {skillId && onPolish ? (
                     <button
                       type="button"
-                      className="btn-mini"
-                      disabled={!d.image || imageMissing || vRunning || running}
-                      onClick={() => onGenerateView(v.key)}
-                    >
-                      {slot?.image ? '重出' : '生成'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-mini"
-                      disabled={vRunning || running}
+                      className="ab-menu-item"
+                      disabled={running || polishing}
                       onClick={() => {
-                        setUploadViewKey(v.key)
-                        viewUploadRef.current?.click()
+                        setMenuOpen(false)
+                        onPolish()
                       }}
                     >
-                      上传
+                      <span>{polishing ? '润色中…' : '✨ 仅按技能润色'}</span>
                     </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="ab-menu-item"
+                    disabled={running}
+                    onClick={() => {
+                      setMenuOpen(false)
+                      uploadRef.current?.click()
+                    }}
+                  >
+                    <span>上传设定图</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ab-menu-item"
+                    disabled={!hasUsableImage}
+                    onClick={() => {
+                      setMenuOpen(false)
+                      onPush()
+                    }}
+                  >
+                    <span>{onCanvas ? '更新画布' : '加入画布'}</span>
+                  </button>
+                  {refineCount > 0 && onUndoRefine ? (
                     <button
                       type="button"
-                      className="btn-mini"
-                      disabled={!slot?.image || vMissing}
-                      onClick={() => slot?.image && onPushView(v.key, v.label, slot.image)}
+                      className="ab-menu-item"
+                      data-asset-refine-undo={d.id}
+                      disabled={running}
+                      onClick={() => {
+                        setMenuOpen(false)
+                        onUndoRefine()
+                      }}
                     >
-                      发画布
+                      <span>撤回上次精修</span>
                     </button>
-                  </div>
+                  ) : null}
+                  <div className="ab-menu-sep" />
+                  <button
+                    type="button"
+                    className="ab-menu-item danger"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      onDelete()
+                    }}
+                  >
+                    <span>删除设定</span>
+                  </button>
                 </div>
-              )
-            })}
+              )}
+            </div>
           </div>
-          <input
-            ref={viewUploadRef}
-            type="file"
-            accept={ACCEPT_ATTR}
-            hidden
-            onChange={(e) => {
-              const file = e.target.files?.[0]
-              if (file && uploadViewKey) onUploadView(uploadViewKey, file)
-              setUploadViewKey(null)
-              e.target.value = ''
-            }}
-          />
+        </div>
+
+        <div className="ab-card-row2">
+          <span className="ab-card-summary" title={summaryText}>
+            {summaryText}
+          </span>
+          <button
+            type="button"
+            className="ab-card-expand-btn"
+            aria-expanded={editing}
+            onClick={toggleEdit}
+          >
+            {editing ? (
+              <>
+                收起 <ChevronUp size={12} />
+              </>
+            ) : (
+              <>
+                编辑参数 <ChevronDown size={12} />
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {error && <div className="gen-error ab-card-error">{error}</div>}
+
+      {/* 3. 默认折叠的进阶编辑区（100% 保留原有全部字段与补充视图） */}
+      {editing && (
+        <div className="ab-card-expand">
+          <div className="char-edit">
+            <label className="wide">
+              <span>名称</span>
+              <input value={d.name} onChange={(e) => onUpdate(d.id, { name: e.target.value })} />
+            </label>
+            <label className="wide">
+              <span>素材子类</span>
+              <select
+                aria-label="素材子类"
+                value={subtype}
+                onChange={(e) => onUpdate(d.id, { subtype: e.target.value as DesignSubtype })}
+                title={spec.purpose}
+              >
+                {allowedSubtypes.map((st) => (
+                  <option key={st} value={st}>
+                    {DESIGN_SUBTYPE_SPECS[st].label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="wide">
+              <span>中文摘要</span>
+              <textarea
+                rows={2}
+                value={d.summaryCn}
+                onChange={(e) => onUpdate(d.id, { summaryCn: e.target.value })}
+              />
+            </label>
+            <label className="wide">
+              <span>英文锚点（生图复用）</span>
+              <textarea
+                rows={4}
+                value={d.promptEn}
+                onChange={(e) => onUpdate(d.id, { promptEn: e.target.value })}
+              />
+            </label>
+            <label className="wide">
+              <span>关键词（顿号/逗号分隔）</span>
+              <input
+                value={kw}
+                onChange={(e) => {
+                  setKw(e.target.value)
+                  onUpdate(d.id, {
+                    keywords: e.target.value
+                      .split(/[、,，]/)
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                  })
+                }}
+              />
+            </label>
+          </div>
+
+          {composedPrompt ? (
+            <div className="sks-prompt-preview" data-skill-composed-prompt>
+              <div className="sks-prompt-preview-head">
+                <span>技能扩写最终 Prompt{skillId ? ` · ${skillId}` : ''}</span>
+                {onClearComposedPrompt ? (
+                  <button type="button" className="btn-mini ghost" onClick={onClearComposedPrompt}>
+                    收起
+                  </button>
+                ) : null}
+              </div>
+              <div>{composedPrompt}</div>
+            </div>
+          ) : null}
+
+          <div className="char-look">
+            <span className="char-label">关联镜号</span>
+            <p>{d.refs.length ? d.refs.join('、') : '（未标注）'}</p>
+            {projectStyle && <span className="char-label">项目画风锁：{projectStyle}</span>}
+          </div>
+
+          {d.keywords.length > 0 && (
+            <div className="char-tags">
+              {d.keywords.map((k) => (
+                <span key={k} className="char-tag">
+                  {k}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {spec.views.length > 0 && (
+            <div className="design-views-section" style={{ paddingTop: 8, borderTop: '1px solid var(--line)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, gap: 8 }}>
+                <span className="char-label" style={{ margin: 0 }}>
+                  补充视图（主图锚定 · {spec.purpose}）
+                </span>
+                <button
+                  type="button"
+                  className="btn-mini"
+                  disabled={!d.image || imageMissing || running || anyViewRunning}
+                  onClick={onGenerateAllViews}
+                  title={!d.image ? '先生成主视图作为参考锚点' : '以主视图为参考图依次生成全部补充视图'}
+                >
+                  {anyViewRunning ? '生成中…' : '一键生成全部'}
+                </button>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 8 }}>
+                {spec.views.map((v) => {
+                  const slot = d.views?.[v.key]
+                  const vRunning = Boolean(viewRunning[`${d.id}:${v.key}`])
+                  const vMissing = Boolean(slot?.image && missing.has(slot.image))
+                  return (
+                    <div
+                      key={v.key}
+                      style={{
+                        border: '1px solid var(--line)',
+                        borderRadius: 8,
+                        padding: 8,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                        background: 'var(--panel)',
+                      }}
+                    >
+                      <div style={{ fontSize: 12, fontWeight: 600 }}>{v.label}</div>
+                      <div
+                        style={{
+                          position: 'relative',
+                          aspectRatio: v.ratio === '1:1' ? '1 / 1' : '16 / 9',
+                          borderRadius: 6,
+                          overflow: 'hidden',
+                          background: 'var(--bg-2)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontSize: 11,
+                          color: 'var(--muted)',
+                          textAlign: 'center',
+                          padding: 4,
+                        }}
+                      >
+                        {vMissing ? (
+                          <span>文件缺失</span>
+                        ) : slot?.image ? (
+                          <img
+                            src={slot.image}
+                            alt={`${d.name} · ${v.label}`}
+                            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                            onError={() => slot.image && onImageMissing(slot.image)}
+                          />
+                        ) : (
+                          <span>{!d.image ? '需先生成主视图' : v.hint}</span>
+                        )}
+                        {vRunning && (
+                          <div className="gen-overlay">
+                            <span className="spinner" />
+                            生成中
+                          </div>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn-mini"
+                          disabled={!d.image || imageMissing || vRunning || running}
+                          onClick={() => onGenerateView(v.key)}
+                        >
+                          {slot?.image ? '重出' : '生成'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-mini"
+                          disabled={vRunning || running}
+                          onClick={() => {
+                            setUploadViewKey(v.key)
+                            viewUploadRef.current?.click()
+                          }}
+                        >
+                          上传
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-mini"
+                          disabled={!slot?.image || vMissing}
+                          onClick={() => slot?.image && onPushView(v.key, v.label, slot.image)}
+                        >
+                          发画布
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+              <input
+                ref={viewUploadRef}
+                type="file"
+                accept={ACCEPT_ATTR}
+                hidden
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  if (file && uploadViewKey) onUploadView(uploadViewKey, file)
+                  setUploadViewKey(null)
+                  e.target.value = ''
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
 
-      <div className="char-look">
-        <span className="char-label">关联镜号</span>
-        <p>{d.refs.length ? d.refs.join('、') : '（未标注）'}</p>
-        <span className="char-label">中文摘要</span>
-        <p>{d.summaryCn || '（未填）'}</p>
-        <span className="char-label">英文锚点</span>
-        <code className="char-en">{d.promptEn || '（未填，生成设定图前必须补）'}</code>
-        {composedPrompt ? (
-          <div className="sks-prompt-preview" data-skill-composed-prompt>
-            <div className="sks-prompt-preview-head">
-              <span>技能扩写最终 Prompt{skillId ? ` · ${skillId}` : ''}</span>
-              {onClearComposedPrompt ? (
-                <button type="button" className="btn-mini ghost" onClick={onClearComposedPrompt}>
-                  收起
-                </button>
-              ) : null}
-            </div>
-            <div>{composedPrompt}</div>
-          </div>
-        ) : null}
-        {projectStyle && <span className="char-label">项目画风锁：{projectStyle}</span>}
-      </div>
-
-      <div className="char-tags">
-        {d.keywords.map((k) => (
-          <span key={k} className="char-tag">
-            {k}
-          </span>
-        ))}
-      </div>
-
-      {error && <div className="gen-error">{error}</div>}
-
-      <div className="char-actions">
-        <button className="btn" disabled={running || polishing} onClick={onGenerate}>
-          {d.image ? '重出设定图' : '生成设定图'}
-          {generateCostLabel ? ` · ${generateCostLabel}` : ''}
-        </button>
-        {skillId && onPolish ? (
-          <button
-            type="button"
-            className="btn-ghost"
-            disabled={running || polishing}
-            onClick={onPolish}
-            title={`使用当前技能（${skillId}）仅润色并回填英文锚点，便于微调后再出图`}
-          >
-            {polishing ? '润色中…' : '✨ 仅按技能润色'}
-          </button>
-        ) : null}
-        <button
-          className="btn-ghost"
-          disabled={running}
-          onClick={() => uploadRef.current?.click()}
-          title="上传本地图片作为当前设定图；不需要先填英文锚点"
-        >
-          上传设定图
-        </button>
-        <button className="btn-ghost" disabled={!d.image || imageMissing} onClick={onPush}>
-          {onCanvas ? '更新画布' : '加入画布'}
-        </button>
-      </div>
       <input
         ref={uploadRef}
         type="file"
@@ -1882,6 +2065,23 @@ function DesignCard({
           e.target.value = ''
         }}
       />
+
+      {lightboxOpen && hasUsableImage && d.image ? (
+        <div
+          className="ab-lightbox-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${d.name} 放大预览`}
+          onClick={() => setLightboxOpen(false)}
+        >
+          <img
+            className="ab-lightbox-img"
+            src={d.image}
+            alt={d.name}
+            onClick={(e) => e.stopPropagation()}
+          />
+        </div>
+      ) : null}
     </div>
   )
 }
