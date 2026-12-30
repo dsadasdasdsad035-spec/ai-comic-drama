@@ -615,6 +615,23 @@
   width: min(980px, 100%);
 }
 
+.va-picker-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.va-picker-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.va-picker-link-btn {
+  height: 30px;
+  font-size: 12px;
+}
+
 .va-picker-bar {
   display: flex;
   align-items: center;
@@ -623,13 +640,29 @@
   flex-wrap: wrap;
 }
 
+.va-picker-empty {
+  padding: 36px 20px;
+}
+
 .va-picker-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
   gap: 14px;
-  max-height: 54vh;
+  max-height: 58vh;
   overflow-y: auto;
   padding-right: 2px;
+}
+
+.va-picker-card.is-imported {
+  border-color: var(--ok, var(--accent));
+}
+
+.va-picker-card-actions {
+  opacity: 1;
+}
+
+.va-picker-card-meta {
+  min-width: 0;
 }
 
 @media (max-width: 960px) {
