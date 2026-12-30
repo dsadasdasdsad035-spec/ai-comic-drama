@@ -1307,7 +1307,7 @@ export default function AssetBoard({
           title="特效与特技：流体、粒子、爆破、雷电、子弹时间、威亚特技"
         >
           <Sparkles size={14} aria-hidden="true" />
-          特效与特技{vfxCount !== null ? <span>{vfxCount}</span> : null}
+          特效{vfxCount !== null ? <span>{vfxCount}</span> : null}
         </button>
         <button
           type="button"
@@ -1320,7 +1320,7 @@ export default function AssetBoard({
           title="动作与武术指导：全剧武术体系定调、招式三段式拆解与参考视频绑定"
         >
           <Swords size={14} aria-hidden="true" />
-          动作与武术{actionCount !== null ? <span>{actionCount}</span> : null}
+          动作{actionCount !== null ? <span>{actionCount}</span> : null}
         </button>
         <button
           type="button"
@@ -1357,7 +1357,7 @@ export default function AssetBoard({
           title="提示词透视：参考视频拆解、视频剪辑、音频分析"
         >
           <ScanEye size={14} aria-hidden="true" />
-          提示词透视
+          拉片
         </button>
         <button
           type="button"

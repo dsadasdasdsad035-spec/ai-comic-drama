@@ -11,7 +11,7 @@ import { cc0PropDisplayTitle, cc0PropSearchHaystack } from './cc0PropDisplayTitl
 import { isGltfAssetUrl } from './isGltfAssetUrl'
 import { uploadImageFile } from '../mediaUpload'
 import { createBillboardObject, resolveDesignBillboardUrl } from './billboardFromDesign'
-import { captureViewportPng, blobToDataUrl } from './captureViewport'
+import { captureViewportPng, captureViewportThumbnail16x9, blobToDataUrl } from './captureViewport'
 import { createBabylonHost, type BabylonHost } from './createEngine'
 import { createGizmoSelection, type GizmoSelectionController } from './gizmoSelection'
 import { DebugLayerTab } from '@babylonjs/core/Debug/debugLayer'
@@ -787,6 +787,7 @@ export default function Material3dWorkbench({
       ]
       await patchProject(projectName, { assets: nextAssets })
       onAssetsAppended?.(nextAssets)
+      patchScene({ previewImage: url })
       toast('视口截图已写入项目素材（未自动发布画布卡）')
     } catch (e) {
       toast((e as Error).message || '截图失败')
@@ -807,11 +808,20 @@ export default function Material3dWorkbench({
     setOpenAccordion(tab)
   }
 
+  const handleClose = () => {
+    const host = hostRef.current
+    const thumb = captureViewportThumbnail16x9(canvasRef.current, host?.scene)
+    if (thumb) {
+      onSceneChange({ ...sceneDoc, previewImage: thumb, updatedAt: new Date().toISOString() })
+    }
+    onClose()
+  }
+
   return (
     <div className="m3d-workbench" data-m3d-workbench data-m3d-workbench-ready={ready ? 'true' : undefined}>
       <header className="m3d-command-bar">
         <div className="m3d-command-primary">
-          <button type="button" className="m3d-back" onClick={onClose} title="返回场景列表">
+          <button type="button" className="m3d-back" onClick={handleClose} title="返回场景列表">
             ← 列表
           </button>
           <input

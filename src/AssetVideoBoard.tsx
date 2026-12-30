@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Download, MoreHorizontal, Play, Plus, Trash2 } from 'lucide-react'
+import { Download, MoreHorizontal, Play, Plus, Trash2, Upload } from 'lucide-react'
 import type { ProjectAsset } from './api'
 import { getProject, ingestShot3dReference, patchProject } from './api'
 import { assetMediaType } from './mediaPick'
@@ -182,88 +182,147 @@ function VideoIngestDialog({
   busy,
   disabled,
   linkUrl,
-  ingestHint,
+  adapters,
   onLinkChange,
   onClose,
   onLinkIngest,
   onPickFile,
+  onDropFile,
+  onOpenParserTip,
 }: {
   open: boolean
   busy: boolean
   disabled?: boolean
   linkUrl: string
-  ingestHint: string
+  adapters: AdapterInfo[]
   onLinkChange: (v: string) => void
   onClose: () => void
   onLinkIngest: () => void
   onPickFile: () => void
+  onDropFile: (file: File) => void
+  onOpenParserTip: () => void
 }) {
+  const [dragging, setDragging] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [open, busy, onClose])
+
   if (!open) return null
+
+  const dtk = adapters.find((a) => a.id === 'dtk')
+  const ytdlp = adapters.find((a) => a.id === 'ytdlp')
+  const anyReady = Boolean(dtk?.ok || ytdlp?.ok)
+  const statusText = !adapters.length
+    ? '加载解析器状态…'
+    : `${dtk?.ok ? 'DTK 就绪' : 'DTK 未启用'} · ${ytdlp?.ok ? 'yt-dlp 就绪' : 'yt-dlp 未启用'}`
 
   return (
     <div
-      className="mp-backdrop"
+      className="avb-ingest-backdrop"
       data-asset-video-ingest-backdrop
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !busy) onClose()
       }}
     >
       <div
-        className="mp-dialog asset-video-ingest-dialog"
+        className="avb-ingest-dialog"
         role="dialog"
         aria-modal="true"
         aria-labelledby="asset-video-ingest-title"
         data-asset-link-ingest
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <header className="mp-head">
-          <div>
-            <b id="asset-video-ingest-title">添加视频</b>
-            <span>链接下载或上传本地文件，写入本项目视频库</span>
-          </div>
-          <button type="button" className="mp-close" aria-label="关闭" disabled={busy} onClick={onClose}>
+        <header className="avb-ingest-head">
+          <h2 id="asset-video-ingest-title">添加视频</h2>
+          <button
+            type="button"
+            className="avb-ingest-close"
+            aria-label="关闭"
+            disabled={busy}
+            onClick={onClose}
+          >
             ×
           </button>
         </header>
-        <div className="asset-video-ingest-body">
-          <p className="board-hint">
-            平台链、本地 MP4 都会落在本项目的<strong>视频库</strong>，供运镜参照与发布素材卡；解析器在设置 →
-            素材库 → 平台链接下载。
-          </p>
-          <p className="board-hint asset-ingest-adapters" data-asset-ingest-adapters>
-            {ingestHint}
-          </p>
-          <div className="asset-ingest-row">
+
+        <div className="avb-ingest-body">
+          <div className="avb-ingest-input-slot">
             <input
               type="text"
-              className="asset-ingest-url"
+              className="avb-ingest-url"
               data-asset-ingest-url
               placeholder="粘贴分享链接或整段口令（自动提取 URL）"
               value={linkUrl}
               onChange={(e) => onLinkChange(e.target.value)}
               disabled={disabled || busy}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') onLinkIngest()
+                if (e.key === 'Enter' && extractIngestUrl(linkUrl)) onLinkIngest()
               }}
             />
             <button
               type="button"
-              className="btn primary"
+              className="avb-ingest-submit"
               data-asset-ingest-submit
               disabled={disabled || busy || !extractIngestUrl(linkUrl)}
               onClick={onLinkIngest}
             >
               {busy ? '处理中…' : '链接下载'}
             </button>
-            <button type="button" className="btn-ghost" disabled={disabled || busy} onClick={onPickFile}>
-              上传本地视频
-            </button>
           </div>
-          {disabled ? <p className="board-hint asset-ingest-warn">先选择项目后再添加视频</p> : null}
+
+          <div className="avb-ingest-divider" aria-hidden="true">
+            <span>或</span>
+          </div>
+
+          <div
+            role="button"
+            tabIndex={disabled || busy ? -1 : 0}
+            className="avb-ingest-dropzone"
+            data-dragging={dragging ? 'true' : 'false'}
+            aria-disabled={disabled || busy}
+            onClick={() => {
+              if (!disabled && !busy) onPickFile()
+            }}
+            onKeyDown={(e) => {
+              if ((e.key === 'Enter' || e.key === ' ') && !disabled && !busy) {
+                e.preventDefault()
+                onPickFile()
+              }
+            }}
+            onDragOver={(e) => {
+              e.preventDefault()
+              if (!disabled && !busy) setDragging(true)
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault()
+              setDragging(false)
+              if (disabled || busy) return
+              const file = e.dataTransfer.files?.[0]
+              if (file) onDropFile(file)
+            }}
+          >
+            <Upload size={18} className="avb-ingest-drop-icon" aria-hidden="true" />
+            <span className="avb-ingest-drop-title">拖拽或点击上传本地视频</span>
+            <span className="avb-ingest-drop-sub">支持 MP4 · MOV · WebM，自动写入本项目视频库</span>
+          </div>
+
+          {disabled ? <p className="avb-ingest-warn">先选择项目后再添加视频</p> : null}
         </div>
-        <footer className="mp-foot">
-          <button type="button" className="btn-mini" disabled={busy} onClick={onClose}>
-            关闭
+
+        <footer className="avb-ingest-foot" data-asset-ingest-adapters>
+          <span className="avb-ingest-status" title={statusText}>
+            <i className={`avb-ingest-dot${anyReady ? ' ready' : ''}`} aria-hidden="true" />
+            <span>{statusText}</span>
+          </span>
+          <button type="button" className="avb-ingest-settings-link" onClick={onOpenParserTip}>
+            解析器设置 ↗
           </button>
         </footer>
       </div>
@@ -310,18 +369,6 @@ export default function AssetVideoBoard({
       alive = false
     }
   }, [])
-
-  const ingestHint = useMemo(() => {
-    const ytdlp = adapters.find((a) => a.id === 'ytdlp')
-    const dtk = adapters.find((a) => a.id === 'dtk')
-    const parts: string[] = []
-    if (ytdlp?.ok) parts.push('yt-dlp 可用（B 站等）')
-    else if (ytdlp) parts.push(`yt-dlp：${ytdlp.reason || '未配置'}`)
-    if (dtk?.ok) parts.push('DTK 可用（抖音推荐）')
-    else if (dtk) parts.push(`DTK：${dtk.reason || '未配置'}`)
-    if (!parts.length) return '加载解析器状态…'
-    return parts.join(' · ')
-  }, [adapters])
 
   const videos = useMemo(
     () =>
@@ -414,11 +461,13 @@ export default function AssetVideoBoard({
         busy={busy}
         disabled={disabled}
         linkUrl={linkUrl}
-        ingestHint={ingestHint}
+        adapters={adapters}
         onLinkChange={setLinkUrl}
         onClose={() => setIngestOpen(false)}
         onLinkIngest={() => void ingest({ url: extractIngestUrl(linkUrl) })}
         onPickFile={() => fileRef.current?.click()}
+        onDropFile={(file) => void onFile(file)}
+        onOpenParserTip={() => toast('请前往「设置 → 素材库 → 平台链接下载」配置 DTK / yt-dlp')}
       />
 
       {videos.length > 0 ? (

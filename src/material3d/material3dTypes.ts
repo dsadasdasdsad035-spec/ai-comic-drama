@@ -117,6 +117,8 @@ export type Material3dScene = {
   objects: Material3dObject[]
   cameras: Material3dBookmark[]
   environment?: Material3dEnvironment
+  /** 16:9 场景预览封面图（站内 URL 或压缩 JPEG data URL） */
+  previewImage?: string
   updatedAt: string
 }
 

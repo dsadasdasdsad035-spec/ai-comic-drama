@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { Box } from 'lucide-react'
 import { getProject, patchProject, type AppSettings, type DesignSheet, type ProjectAsset, type ProjectData } from '../api'
 import { newMaterial3dScene, type Material3dScene } from './material3dTypes'
 import './material3dPolish.css'
@@ -161,56 +162,77 @@ export default function Material3dStudio({ projectName, settings = null, designs
         </div>
       ) : (
         <ul className="m3d-scene-grid">
-          {scenes.map((s) => (
-            <li key={s.id}>
-              <article
-                className="m3d-scene-card"
-                data-m3d-scene-card={s.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => setOpenId(s.id)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault()
-                    setOpenId(s.id)
-                  }
-                }}
-              >
-                <div className="m3d-scene-card-top">
-                  <input
-                    className="m3d-scene-card-name"
-                    value={s.name}
-                    onClick={(e) => e.stopPropagation()}
-                    onChange={(e) =>
-                      updateScene(s.id, { ...s, name: e.target.value, updatedAt: new Date().toISOString() })
+          {scenes.map((s) => {
+            const exportedShot = assets.find(
+              (a) => a.note === 'material3d-viewport' && a.title?.includes(s.name) && a.url,
+            )?.url
+            const previewUrl = s.previewImage || exportedShot || ''
+            return (
+              <li key={s.id}>
+                <article
+                  className="m3d-scene-card"
+                  data-m3d-scene-card={s.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setOpenId(s.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      setOpenId(s.id)
                     }
-                  />
-                  {formatUpdated(s.updatedAt) ? (
-                    <time className="m3d-scene-card-time">{formatUpdated(s.updatedAt)}</time>
-                  ) : null}
-                </div>
-                <p className="m3d-scene-card-stats">
-                  <span>{s.objects.length} 对象</span>
-                  <span>{s.cameras.length} 机位</span>
-                </p>
-                <div className="m3d-card-actions" onClick={(e) => e.stopPropagation()}>
-                  <button type="button" className="btn primary" onClick={() => setOpenId(s.id)}>
-                    打开工作台
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    onClick={() => {
-                      if (!window.confirm(`删除「${s.name}」？`)) return
-                      setScenes((prev) => prev.filter((x) => x.id !== s.id))
-                    }}
-                  >
-                    删除
-                  </button>
-                </div>
-              </article>
-            </li>
-          ))}
+                  }}
+                >
+                  <div className="m3d-scene-thumb">
+                    {previewUrl ? (
+                      <img src={previewUrl} alt="" className="m3d-scene-thumb-img" loading="lazy" />
+                    ) : (
+                      <div className="m3d-scene-thumb-ph" aria-hidden="true">
+                        <div className="m3d-scene-thumb-grid" />
+                        <div className="m3d-scene-thumb-badge">
+                          <Box size={18} />
+                          <span>3D 视口封面</span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                  <div className="m3d-scene-card-body">
+                    <div className="m3d-scene-card-top">
+                      <input
+                        className="m3d-scene-card-name"
+                        value={s.name}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) =>
+                          updateScene(s.id, { ...s, name: e.target.value, updatedAt: new Date().toISOString() })
+                        }
+                      />
+                      {formatUpdated(s.updatedAt) ? (
+                        <time className="m3d-scene-card-time">{formatUpdated(s.updatedAt)}</time>
+                      ) : null}
+                    </div>
+                    <p className="m3d-scene-card-stats">
+                      <span>{s.objects.length} 对象</span>
+                      <span>{s.cameras.length} 机位</span>
+                    </p>
+                    <div className="m3d-card-actions" onClick={(e) => e.stopPropagation()}>
+                      <button type="button" className="m3d-card-open-btn" onClick={() => setOpenId(s.id)}>
+                        打开工作台
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        onClick={() => {
+                          if (!window.confirm(`删除「${s.name}」？`)) return
+                          setScenes((prev) => prev.filter((x) => x.id !== s.id))
+                        }}
+                      >
+                        删除
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              </li>
+            )
+          })}
         </ul>
       )}
     </div>

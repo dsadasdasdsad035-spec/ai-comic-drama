@@ -98,8 +98,7 @@
 .m3d-scene-card {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-2);
-  padding: var(--sp-3);
+  overflow: hidden;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--r-md);
@@ -110,6 +109,65 @@
 .m3d-scene-card:hover {
   border-color: var(--line-2);
   background: var(--panel-2);
+}
+
+.m3d-scene-thumb {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.m3d-scene-thumb-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.m3d-scene-thumb-ph {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--text) 6%, transparent), transparent 70%),
+    var(--bg-2);
+}
+
+.m3d-scene-thumb-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--line-2) 55%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--line-2) 55%, transparent) 1px, transparent 1px);
+  background-size: 22px 22px;
+  transform: perspective(220px) rotateX(58deg) scale(1.6) translateY(18%);
+  transform-origin: center bottom;
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.m3d-scene-thumb-badge {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+  letter-spacing: 0.04em;
+}
+
+.m3d-scene-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
 }
 
 .m3d-scene-card-top {
@@ -133,7 +191,7 @@
 
 .m3d-scene-card-name:focus {
   outline: none;
-  border-color: var(--accent);
+  border-color: var(--line-2);
   background: var(--bg-2);
 }
 
@@ -157,6 +215,26 @@
   justify-content: space-between;
   gap: var(--sp-2);
   margin-top: var(--sp-1);
+}
+
+.m3d-card-open-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-sm);
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+
+.m3d-card-open-btn:hover {
+  opacity: 0.88;
 }
 
 /* ---------- 工作台（Material3dWorkbench）：28px 顶部工具条 + 75% 3D 视口 + 右侧手风琴 ---------- */
