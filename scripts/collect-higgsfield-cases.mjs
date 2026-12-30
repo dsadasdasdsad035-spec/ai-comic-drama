@@ -94,6 +94,16 @@ const CATEGORY_META = {
     sortOrder: 80,
     tags: ['热门病毒模板', '爆款特效', '社媒短片', '趣味变形', '视觉冲击'],
   },
+  'cinematic-video': {
+    name: '电影级视频生成',
+    sortOrder: 82,
+    tags: ['电影级视频生成', 'Cinema Studio', '真实提示词', '电影运镜', '多图参考'],
+  },
+  'soul-photo': {
+    name: '时尚摄影人像',
+    sortOrder: 83,
+    tags: ['时尚摄影人像', 'Higgsfield Soul', '真实提示词', '写实人像', '摄影风格'],
+  },
   'character-design': {
     name: '角色定妆',
     sortOrder: 85,
@@ -336,20 +346,33 @@ function formatBytes(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
-async function fetchHtml(url) {
-  const res = await fetch(url, {
-    headers: { 'user-agent': USER_AGENT, accept: 'text/html,application/xhtml+xml' },
-    redirect: 'follow',
-  })
-  const html = await res.text()
-  const blocker = detectBlockers(res.status, html, res.url)
-  if (blocker) {
-    throw new Error(`BLOCKED: ${blocker} (${url})`)
+async function fetchHtml(url, maxAttempts = 3) {
+  let lastErr = null
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const res = await fetch(url, {
+        headers: { 'user-agent': USER_AGENT, accept: 'text/html,application/xhtml+xml' },
+        redirect: 'follow',
+      })
+      const html = await res.text()
+      const blocker = detectBlockers(res.status, html, res.url)
+      if (blocker) {
+        throw new Error(`BLOCKED: ${blocker} (${url})`)
+      }
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} (${url})`)
+      }
+      return html
+    } catch (err) {
+      const msg = String(err?.message || err)
+      if (msg.startsWith('BLOCKED:') || msg.startsWith('HTTP ')) throw err
+      lastErr = err
+      if (attempt < maxAttempts) {
+        await sleep(600 * attempt)
+      }
+    }
   }
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status} (${url})`)
-  }
-  return html
+  throw lastErr
 }
 
 async function downloadBinaryWithReuse(url, destPath) {
@@ -479,6 +502,115 @@ function buildPrompt(categoryName, title, desc, override) {
   return `Cinematic AI video effect inspired by "${title}" (${categoryName}): ${cleanDesc}. High production value, smooth camera motion, cohesive lighting and crisp visual details.`
 }
 
+function unescapeJsString(raw = '') {
+  try {
+    return JSON.parse(`"${raw.replace(/\\x([0-9a-fA-F]{2})/g, '\\u00$1')}"`)
+  } catch {
+    return raw
+      .replace(/\\x3C/gi, '<')
+      .replace(/\\x3E/gi, '>')
+      .replace(/\\n/g, '\n')
+      .replace(/\\t/g, ' ')
+      .replace(/\\"/g, '"')
+      .replace(/\\\\/g, '\\')
+      .trim()
+  }
+}
+
+function deriveShortTitleFromPrompt(prompt, fallback) {
+  const cleaned = prompt
+    .replace(/<<<image_\d+>>>/g, '')
+    .replace(/^\s*\d+\.\s*/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!cleaned) return fallback
+  const firstClause = cleaned.split(/[.,;!?—]/)[0].trim()
+  const base = firstClause.length >= 12 ? firstClause : cleaned
+  return base.length > 64 ? `${base.slice(0, 61).trim()}...` : base
+}
+
+/**
+ * 从 /cinematic-video-generator 公开页提取真实带 prompt 的视频案例（严禁编造提示词）
+ */
+function extractCinematicVideoEntries(html) {
+  const entries = []
+  let skippedNoPrompt = 0
+  const chunks = html.split(/job_set_type:"/)
+  for (let i = 1; i < chunks.length; i += 1) {
+    const chunk = chunks[i].slice(0, 4500)
+    const idMatch = chunk.match(/job_set_id:"([0-9a-f-]{36})"/)
+    const promptMatch = chunk.match(/prompt:"((?:[^"\\]|\\.)*)"/)
+    const rawPrompt = promptMatch ? unescapeJsString(promptMatch[1]).trim() : ''
+    if (!rawPrompt || rawPrompt.length < 15) {
+      skippedNoPrompt += 1
+      continue
+    }
+    const minVideoMatch = chunk.match(/min:\$R\[\d+\]=\{type:"video",url:"(https:\/\/[^"]+\.mp4)"/)
+    const rawVideoMatch = chunk.match(/raw:\$R\[\d+\]=\{type:"video",url:"(https:\/\/[^"]+\.mp4)"/)
+    const videoUrl = minVideoMatch?.[1] || rawVideoMatch?.[1]
+    if (!videoUrl) continue
+
+    const thumbMatch = chunk.match(/thumbnail_url:"(https:\/\/[^"]+\.(?:webp|jpg|jpeg|png))"/)
+    const inputImgs = [
+      ...new Set(
+        [...chunk.matchAll(/url:"(https:\/\/[^"]+\.(?:jpg|jpeg|png|webp))",type:"media_input"/g)].map((m) => m[1]),
+      ),
+    ].slice(0, 2)
+
+    const jobId = idMatch?.[1] || `cvg-${i}`
+    entries.push({
+      id: `hf-cinematic-${jobId.slice(0, 8)}`,
+      slug: `cinematic-${jobId.slice(0, 8)}`,
+      title: deriveShortTitleFromPrompt(rawPrompt, `Cinema Studio #${i}`),
+      prompt: rawPrompt,
+      videoUrl,
+      posterUrl: thumbMatch?.[1] || inputImgs[0] || null,
+      inputImageUrls: inputImgs,
+      pageUrl: `${BASE_URL}/cinematic-video-generator`,
+      categoryKey: 'cinematic-video',
+    })
+  }
+  return { entries, skippedNoPrompt }
+}
+
+/**
+ * 从 /soul 公开页提取真实带 prompt 的时尚摄影图片案例（严禁编造提示词）
+ */
+function extractSoulPhotoEntries(html) {
+  const entries = []
+  let skippedNoPrompt = 0
+  const marker = 'paramsFor:"soul",params:$R['
+  let pos = 0
+  while ((pos = html.indexOf(marker, pos)) !== -1) {
+    const windowStr = html.slice(Math.max(0, pos - 120), pos + 3000)
+    pos += marker.length
+    const idMatch = windowStr.match(/id:"([0-9a-f-]{36})"/)
+    const promptMatch = windowStr.match(/prompt:"((?:[^"\\]|\\.)*)"/)
+    const rawPrompt = promptMatch ? unescapeJsString(promptMatch[1]).replace(/^\s*\d+\.\s*/, '').trim() : ''
+    if (!rawPrompt || rawPrompt.length < 15) {
+      skippedNoPrompt += 1
+      continue
+    }
+    const styleNameMatch = windowStr.match(/style:\$R\[\d+\]=\{id:"[^"]+",name:"([^"]+)"/)
+    const previewMatch = windowStr.match(/preview:\$R\[\d+\]=\{type:"static"[^}]*?source:"(https:\/\/[^"]+)"/)
+    if (!previewMatch?.[1]) continue
+
+    const itemId = idMatch?.[1] || `soul-${entries.length + 1}`
+    const styleName = styleNameMatch?.[1] || 'Soul'
+    entries.push({
+      id: `hf-soul-${itemId.slice(0, 8)}`,
+      slug: `soul-${itemId.slice(0, 8)}`,
+      title: `${styleName} — ${deriveShortTitleFromPrompt(rawPrompt, styleName)}`,
+      styleName,
+      prompt: rawPrompt,
+      imageUrl: previewMatch[1],
+      pageUrl: `${BASE_URL}/soul/job/${itemId}`,
+      categoryKey: 'soul-photo',
+    })
+  }
+  return { entries, skippedNoPrompt }
+}
+
 async function main() {
   for (const dir of [OUT_DIR, VIDEOS_DIR, REFS_DIR, IMAGES_DIR, MUSIC_DIR, AUDIO_DIR]) {
     fs.mkdirSync(dir, { recursive: true })
@@ -491,6 +623,10 @@ async function main() {
   let blockReason = null
   let downloadedVideos = 0
   let reusedVideos = 0
+  let downloadedImages = 0
+  let reusedImages = 0
+  let skippedNoPrompt = 0
+  const seenImageUrls = new Set()
 
   console.log('[collect] 1/4 访问 higgsfield.ai/apps 自动发现公开分类页...')
   let discoveredEntries = []
@@ -621,6 +757,166 @@ async function main() {
     }
   }
 
+  console.log('[collect] 2.5/4 增量采集其余带真实提示词的公开板块（/cinematic-video-generator, /soul）...')
+  if (!blocked) {
+    try {
+      await sleep(REQUEST_DELAY_MS)
+      const cvgHtml = await fetchHtml(`${BASE_URL}/cinematic-video-generator`)
+      const { entries: cvgEntries, skippedNoPrompt: cvgSkipped } = extractCinematicVideoEntries(cvgHtml)
+      skippedNoPrompt += cvgSkipped
+      console.log(`  [scan] /cinematic-video-generator: 发现 ${cvgEntries.length} 条带真实提示词视频（跳过无提示词 ${cvgSkipped} 条）`)
+
+      const cvgMeta = CATEGORY_META['cinematic-video']
+      for (const entry of cvgEntries) {
+        if (blocked) break
+        if (seenVideoUrls.has(entry.videoUrl)) continue
+        seenVideoUrls.add(entry.videoUrl)
+
+        try {
+          const videoFileName = `${entry.slug}.mp4`
+          const videoDest = path.join(VIDEOS_DIR, videoFileName)
+          const videoRes = await downloadBinaryWithReuse(entry.videoUrl, videoDest)
+          if (videoRes.reused) reusedVideos += 1
+          else {
+            downloadedVideos += 1
+            await sleep(REQUEST_DELAY_MS)
+          }
+
+          let posterPath = null
+          const referenceAssets = []
+
+          if (entry.posterUrl) {
+            const pExt = path.extname(new URL(entry.posterUrl).pathname) || '.webp'
+            const pName = `${entry.slug}-poster${pExt}`
+            const pDest = path.join(REFS_DIR, pName)
+            const pRes = await downloadBinaryWithReuse(entry.posterUrl, pDest)
+            if (!pRes.reused) await sleep(100)
+            posterPath = `/case-media/refs/${pName}`
+            referenceAssets.push({
+              type: 'image',
+              role: 'poster-reference',
+              path: posterPath,
+              localFile: path.relative(ROOT, pDest),
+              sourceUrl: entry.posterUrl,
+              bytes: pRes.bytes,
+            })
+          }
+
+          for (let idx = 0; idx < entry.inputImageUrls.length; idx += 1) {
+            const imgUrl = entry.inputImageUrls[idx]
+            const rExt = path.extname(new URL(imgUrl).pathname) || '.jpg'
+            const rName = `${entry.slug}-input-${idx + 1}${rExt}`
+            const rDest = path.join(REFS_DIR, rName)
+            const rRes = await downloadBinaryWithReuse(imgUrl, rDest)
+            if (!rRes.reused) await sleep(100)
+            referenceAssets.push({
+              type: 'image',
+              role: 'input-reference',
+              path: `/case-media/refs/${rName}`,
+              localFile: path.relative(ROOT, rDest),
+              sourceUrl: imgUrl,
+              bytes: rRes.bytes,
+            })
+          }
+
+          cases.push({
+            id: entry.id,
+            title: entry.title,
+            mediaType: 'video',
+            category: cvgMeta.name,
+            categoryKey: 'cinematic-video',
+            tags: buildTags('cinematic-video', entry.slug, entry.title, entry.prompt),
+            source: 'higgsfield-cinematic',
+            sourceUrl: entry.pageUrl,
+            license: 'reference-only',
+            hasRealPrompt: true,
+            description: entry.title,
+            prompt: entry.prompt,
+            mediaPath: `/case-media/videos/${videoFileName}`,
+            localFile: path.relative(ROOT, videoDest),
+            bytes: videoRes.bytes,
+            posterPath,
+            referenceAssets,
+          })
+          console.log(`  [${videoRes.reused ? 'REUSE' : 'OK'}] [${cvgMeta.name}] ${entry.title} (${formatBytes(videoRes.bytes)})`)
+        } catch (err) {
+          const msg = String(err?.message || err)
+          if (msg.startsWith('BLOCKED:')) {
+            blocked = true
+            blockReason = msg
+            break
+          }
+          console.error(`  [ERR] [cinematic-video] ${entry.slug}: ${msg}`)
+        }
+      }
+
+      if (!blocked) {
+        await sleep(REQUEST_DELAY_MS)
+        const soulHtml = await fetchHtml(`${BASE_URL}/soul`)
+        const { entries: soulEntries, skippedNoPrompt: soulSkipped } = extractSoulPhotoEntries(soulHtml)
+        skippedNoPrompt += soulSkipped
+        console.log(`  [scan] /soul: 发现 ${soulEntries.length} 条带真实提示词图片（跳过无提示词 ${soulSkipped} 条）`)
+
+        const soulMeta = CATEGORY_META['soul-photo']
+        for (const entry of soulEntries) {
+          if (blocked) break
+          if (seenImageUrls.has(entry.imageUrl)) continue
+          seenImageUrls.add(entry.imageUrl)
+
+          try {
+            const imgExt = path.extname(new URL(entry.imageUrl).pathname) || '.jpg'
+            const imgName = `${entry.slug}${imgExt}`
+            const imgDest = path.join(IMAGES_DIR, imgName)
+            const imgRes = await downloadBinaryWithReuse(entry.imageUrl, imgDest)
+            if (imgRes.reused) reusedImages += 1
+            else {
+              downloadedImages += 1
+              await sleep(150)
+            }
+            const mediaPath = `/case-media/images/${imgName}`
+            cases.push({
+              id: entry.id,
+              title: entry.title,
+              mediaType: 'image',
+              category: soulMeta.name,
+              categoryKey: 'soul-photo',
+              tags: buildTags('soul-photo', entry.slug, entry.styleName, entry.prompt, [entry.styleName]),
+              source: 'higgsfield-soul',
+              sourceUrl: entry.pageUrl,
+              license: 'reference-only',
+              hasRealPrompt: true,
+              description: `${entry.styleName} — Higgsfield Soul`,
+              prompt: entry.prompt,
+              mediaPath,
+              localFile: path.relative(ROOT, imgDest),
+              bytes: imgRes.bytes,
+              posterPath: mediaPath,
+              referenceAssets: [],
+            })
+            console.log(`  [${imgRes.reused ? 'REUSE' : 'OK'}] [${soulMeta.name}] ${entry.title} (${formatBytes(imgRes.bytes)})`)
+          } catch (err) {
+            const msg = String(err?.message || err)
+            if (msg.startsWith('BLOCKED:')) {
+              blocked = true
+              blockReason = msg
+              break
+            }
+            console.error(`  [ERR] [soul-photo] ${entry.slug}: ${msg}`)
+          }
+        }
+      }
+    } catch (err) {
+      const msg = String(err?.message || err)
+      if (msg.startsWith('BLOCKED:')) {
+        blocked = true
+        blockReason = msg
+        console.error(`[collect] 触发合规红线立即停止: ${msg}`)
+      } else {
+        throw err
+      }
+    }
+  }
+
   console.log('[collect] 3/4 整理本地学院精选图片/音乐/音频代表案例...')
   for (const asset of LOCAL_SEED_ASSETS) {
     if (!fs.existsSync(asset.srcFile)) {
@@ -693,6 +989,9 @@ async function main() {
       totalSizeHuman: formatBytes(totalBytes),
       downloadedVideos,
       reusedVideos,
+      downloadedImages,
+      reusedImages,
+      skippedNoPrompt,
       byMediaType,
       byCategory,
     },
