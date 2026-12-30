@@ -367,6 +367,22 @@ import {
 import { compileScultaModel, extractScultaCodeBlock, getScultaSpecText, getScultaStatus } from './sculta.mjs'
 // @ts-ignore 宿主导块 .mjs
 import { createDepthCaptureJob, deleteDepthCaptureJob, getDepthCaptureConfig, getDepthCaptureJob, getDepthModelsStatus, listDepthCaptureJobs, parseMultipartFormData, startDepthModelDownload } from './depth-capture.mjs'
+import {
+  VFX_CATEGORIES,
+  MARTIAL_STYLE_OPTIONS,
+  listVfxActionAssets,
+  getVfxActionAsset,
+  createVfxActionAsset,
+  updateVfxActionAsset,
+  deleteVfxActionAsset,
+  getProjectMartialStyles,
+  setProjectMartialStyles,
+  importCaseToVfxAction,
+  importDepthCaptureToAction,
+  importWhiteboxToAction,
+  listImportableActionSources,
+  saveUploadedVfxActionMedia,
+} from './vfx-action-assets.mjs'
 // @ts-ignore 宿主导块 .mjs
 import { ingestShot3dReference } from './shot3d-ingest.mjs'
 import {
@@ -12650,6 +12666,172 @@ export function createAppHandler({ root }: { root: string }) {
             const msg = e instanceof ApimartError ? e.message : (e as Error).message
             res.statusCode = e instanceof ApimartError && e.kind === 'bad-request' ? 400 : 500
             res.end(JSON.stringify({ ok: false, message: msg || 'AI 歌词生成失败', refunded }))
+          }
+          return
+        }
+
+        // ---- 项目级武术体系定调：/api/projects/:id/martial-arts-styles ----
+        const martialStylesMatch = url.match(/^\/api\/projects\/([^/]+)\/martial-arts-styles$/)
+        if (martialStylesMatch) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const rootDir = resolveRoot(root)
+            const projectId = safeProjectName(decodeURIComponent(martialStylesMatch[1]))
+            if (req.method === 'GET') {
+              const styles = getProjectMartialStyles(rootDir, projectId)
+              res.end(JSON.stringify({ ok: true, projectId, styles, options: MARTIAL_STYLE_OPTIONS }))
+              return
+            }
+            if (req.method === 'PUT') {
+              const body = (await readJson(req)) || {}
+              const styles = setProjectMartialStyles(rootDir, projectId, Array.isArray(body.styles) ? body.styles : [])
+              res.end(JSON.stringify({ ok: true, projectId, styles }))
+              return
+            }
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '只支持 GET / PUT' }))
+          } catch (e: any) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+
+        // ---- 项目级特效与动作资产库：/api/projects/:id/vfx-action-assets ----
+        const vfxActionMatch = url.match(/^\/api\/projects\/([^/]+)\/vfx-action-assets(?:\/([^/]+))?$/)
+        if (vfxActionMatch) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const rootDir = resolveRoot(root)
+            const projectId = safeProjectName(decodeURIComponent(vfxActionMatch[1]))
+            const tail = vfxActionMatch[2] ? decodeURIComponent(vfxActionMatch[2]) : ''
+            const q = new URL(req.url || '', 'http://x').searchParams
+
+            if (tail === 'import-sources' && req.method === 'GET') {
+              const sources = listImportableActionSources(rootDir, projectId)
+              res.end(JSON.stringify({ ok: true, projectId, ...sources }))
+              return
+            }
+
+            if (tail === 'import-case' && req.method === 'POST') {
+              const body = (await readJson(req)) || {}
+              const asset = importCaseToVfxAction(rootDir, projectId, body)
+              res.statusCode = 201
+              res.end(JSON.stringify({ ok: true, asset }))
+              return
+            }
+
+            if (tail === 'import-depth' && req.method === 'POST') {
+              const body = (await readJson(req)) || {}
+              const asset = importDepthCaptureToAction(rootDir, projectId, body)
+              res.statusCode = 201
+              res.end(JSON.stringify({ ok: true, asset }))
+              return
+            }
+
+            if (tail === 'import-whitebox' && req.method === 'POST') {
+              const body = (await readJson(req)) || {}
+              const asset = importWhiteboxToAction(rootDir, projectId, body)
+              res.statusCode = 201
+              res.end(JSON.stringify({ ok: true, asset }))
+              return
+            }
+
+            if (tail === 'upload' && req.method === 'POST') {
+              const chunks: Buffer[] = []
+              for await (const ch of req) chunks.push(Buffer.isBuffer(ch) ? ch : Buffer.from(ch))
+              const rawBuf = Buffer.concat(chunks)
+              const contentType = String(req.headers['content-type'] || '')
+              const parsed = parseMultipartFormData(rawBuf, contentType)
+              const filePart = parsed.files?.file || Object.values(parsed.files || {})[0]
+              if (!filePart || !filePart.data?.length) {
+                res.statusCode = 400
+                res.end(JSON.stringify({ ok: false, message: '未收到上传文件' }))
+                return
+              }
+              const saved = saveUploadedVfxActionMedia(rootDir, projectId, {
+                filename: filePart.filename || 'media.mp4',
+                mimeType: filePart.contentType || '',
+                buffer: filePart.data,
+              })
+              res.statusCode = 201
+              res.end(JSON.stringify({ ok: true, ...saved }))
+              return
+            }
+
+            if (!tail) {
+              if (req.method === 'GET') {
+                const kind = String(q.get('kind') || '').trim().toLowerCase()
+                const category = String(q.get('category') || '').trim()
+                const kw = String(q.get('q') || '').trim()
+                const assets = listVfxActionAssets(rootDir, projectId, { kind, category, q: kw })
+                const all = kind ? listVfxActionAssets(rootDir, projectId) : assets
+                const counts = {
+                  vfx: all.filter((a) => a.kind === 'vfx').length,
+                  action: all.filter((a) => a.kind === 'action').length,
+                }
+                const martialStyles = getProjectMartialStyles(rootDir, projectId)
+                res.end(
+                  JSON.stringify({
+                    ok: true,
+                    projectId,
+                    assets,
+                    counts,
+                    categories: VFX_CATEGORIES,
+                    martialStyles,
+                    martialStyleOptions: MARTIAL_STYLE_OPTIONS,
+                  }),
+                )
+                return
+              }
+              if (req.method === 'POST') {
+                const body = (await readJson(req)) || {}
+                const asset = createVfxActionAsset(rootDir, projectId, body)
+                res.statusCode = 201
+                res.end(JSON.stringify({ ok: true, asset }))
+                return
+              }
+              res.statusCode = 405
+              res.end(JSON.stringify({ ok: false, message: '只支持 GET / POST' }))
+              return
+            }
+
+            if (req.method === 'GET') {
+              const asset = getVfxActionAsset(rootDir, projectId, tail)
+              if (!asset) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: '资产不存在' }))
+                return
+              }
+              res.end(JSON.stringify({ ok: true, asset }))
+              return
+            }
+            if (req.method === 'PUT' || req.method === 'PATCH') {
+              const body = (await readJson(req)) || {}
+              const asset = updateVfxActionAsset(rootDir, projectId, tail, body)
+              if (!asset) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: '资产不存在' }))
+                return
+              }
+              res.end(JSON.stringify({ ok: true, asset }))
+              return
+            }
+            if (req.method === 'DELETE') {
+              const deleted = deleteVfxActionAsset(rootDir, projectId, tail)
+              if (!deleted) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: '资产不存在' }))
+                return
+              }
+              res.end(JSON.stringify({ ok: true, deleted: true, id: tail }))
+              return
+            }
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '不支持的请求方法' }))
+          } catch (e: any) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
           }
           return
         }

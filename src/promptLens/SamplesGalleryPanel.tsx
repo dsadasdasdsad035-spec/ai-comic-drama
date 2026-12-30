@@ -13,11 +13,14 @@ import {
   Play,
   Plus,
   Search,
+  Sparkles,
+  Swords,
   Trash2,
   Upload,
   Volume2,
   X,
 } from 'lucide-react'
+import { importCaseToVfxActionApi } from '../assets/vfxActionApi'
 import {
   createPromptCase,
   createPromptCaseCategory,
@@ -40,6 +43,7 @@ import './promptCases.css'
 type Props = {
   toast: (msg: string) => void
   isAdmin?: boolean
+  projectName?: string
 }
 
 const MEDIA_TABS: Array<{ id: '' | PromptCaseMediaType; label: string }> = [
@@ -72,9 +76,57 @@ function mediaTypeLabel(t: PromptCaseMediaType): string {
   return '音频'
 }
 
-export default function SamplesGalleryPanel({ toast, isAdmin: isAdminProp }: Props) {
+export default function SamplesGalleryPanel({ toast, isAdmin: isAdminProp, projectName }: Props) {
   const [detectedAdmin, setDetectedAdmin] = useState(false)
   const isAdmin = isAdminProp !== undefined ? isAdminProp : detectedAdmin
+  const [collectingKind, setCollectingKind] = useState<'' | 'vfx' | 'action'>('')
+
+  const resolveTargetProject = useCallback(async (): Promise<string> => {
+    if (projectName) return projectName
+    try {
+      const cached = localStorage.getItem('storyboard-current-project') || localStorage.getItem('sb:project') || ''
+      if (cached) return cached
+    } catch {
+      /* ignore */
+    }
+    try {
+      const res = await fetch('/api/projects')
+      const data = await res.json().catch(() => ({}))
+      const first = Array.isArray(data?.projects) ? data.projects[0] : Array.isArray(data) ? data[0] : null
+      return typeof first === 'string' ? first : first?.name || ''
+    } catch {
+      return ''
+    }
+  }, [projectName])
+
+  const handleCollectToProject = useCallback(
+    async (item: PromptCaseItem, kind: 'vfx' | 'action') => {
+      const target = await resolveTargetProject()
+      if (!target) {
+        toast('请先打开一个项目，再将案例收编进项目素材库')
+        return
+      }
+      setCollectingKind(kind)
+      try {
+        await importCaseToVfxActionApi(target, {
+          caseId: item.id,
+          kind,
+          name: item.title,
+          mediaType: item.media_type === 'image' ? 'image' : 'video',
+          mediaUrl: item.media_url,
+          posterUrl: item.cover_url || '',
+          prompt: item.video_prompt || item.image_prompt || '',
+          durationSec: item.duration_sec || 0,
+        })
+        toast(`已收编进「${target}」的${kind === 'vfx' ? '特效与特技' : '动作与武术'}库`)
+      } catch (e) {
+        toast(e instanceof Error ? e.message : '收编失败')
+      } finally {
+        setCollectingKind('')
+      }
+    },
+    [resolveTargetProject, toast],
+  )
 
   const [categories, setCategories] = useState<PromptCaseCategory[]>([])
   const [totalCount, setTotalCount] = useState(0)
@@ -481,6 +533,26 @@ export default function SamplesGalleryPanel({ toast, isAdmin: isAdminProp }: Pro
                     .filter(Boolean)
                     .join(' · ') || mediaTypeLabel(activeCase.media_type)}
                 </div>
+                <button
+                  type="button"
+                  className="pcl-download-btn"
+                  disabled={collectingKind === 'vfx'}
+                  onClick={() => void handleCollectToProject(activeCase, 'vfx')}
+                  title="将本案例的真实视频/图与提示词一键收编进当前项目「特效与特技」库"
+                >
+                  <Sparkles size={13} />
+                  <span>{collectingKind === 'vfx' ? '收编中…' : '收进本项目特效'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="pcl-download-btn"
+                  disabled={collectingKind === 'action'}
+                  onClick={() => void handleCollectToProject(activeCase, 'action')}
+                  title="将本案例的真实视频/图与提示词一键收编进当前项目「动作与武术」库"
+                >
+                  <Swords size={13} />
+                  <span>{collectingKind === 'action' ? '收编中…' : '收进本项目动作'}</span>
+                </button>
                 {activeCase.media_url && (
                   <a
                     href={activeCase.media_url}

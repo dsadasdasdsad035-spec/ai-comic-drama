@@ -505,6 +505,39 @@ CREATE TABLE IF NOT EXISTS project_audio_assets (
   updated_at     TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_project_audio_assets_project ON project_audio_assets(project_id, created_at DESC);
+
+-- 项目级「特效与特技 / 动作与武术」资产表（0 内置假预设，全部由用户收编或导入）
+CREATE TABLE IF NOT EXISTS project_vfx_action_assets (
+  id              TEXT PRIMARY KEY,
+  project_id      TEXT NOT NULL,
+  kind            TEXT NOT NULL DEFAULT 'vfx',
+  name            TEXT NOT NULL DEFAULT '',
+  category        TEXT NOT NULL DEFAULT '',
+  media_type      TEXT NOT NULL DEFAULT 'video',
+  media_url       TEXT NOT NULL DEFAULT '',
+  poster_url      TEXT NOT NULL DEFAULT '',
+  prompt          TEXT NOT NULL DEFAULT '',
+  source_type     TEXT NOT NULL DEFAULT 'upload',
+  source_case_id  TEXT DEFAULT '',
+  color_hex       TEXT DEFAULT '',
+  intensity       TEXT DEFAULT 'normal',
+  martial_style   TEXT DEFAULT '',
+  tempo           TEXT DEFAULT '',
+  choreo_phases   TEXT NOT NULL DEFAULT '{}',
+  tags_json       TEXT NOT NULL DEFAULT '[]',
+  duration_sec    REAL DEFAULT 0,
+  meta            TEXT NOT NULL DEFAULT '{}',
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_project_vfx_action_project ON project_vfx_action_assets(project_id, kind, created_at DESC);
+
+-- 项目级武术体系定调（多选流派标签）
+CREATE TABLE IF NOT EXISTS project_martial_styles (
+  project_id      TEXT PRIMARY KEY,
+  styles_json     TEXT NOT NULL DEFAULT '[]',
+  updated_at      TEXT NOT NULL
+);
 `
 
 /** 固定列之外的 shot 字段全部收进 extra，读写时展开合并 */
@@ -537,6 +570,10 @@ function open(root) {
   // 知识库从项目级改为独立资源：搬一次旧映射，之后由标记键把关不再跑。
   migrateKnowledgeLinks(db)
   return db
+}
+
+export function openDb(root) {
+  return open(root)
 }
 
 /** 一次性清理的持久标记键；存在即表示已执行，不再重复清理 */

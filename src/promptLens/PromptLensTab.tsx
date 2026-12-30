@@ -46,7 +46,7 @@ export default function PromptLensTab({ projectName, settings = null, toast }: P
       )}
       {subTab === 'edit' && <VideoEditPanel projectName={projectName} toast={toast} />}
       {subTab === 'audio' && <AudioAnalyzePanel toast={toast} />}
-      {subTab === 'samples' && <SamplesGalleryPanel toast={toast} />}
+      {subTab === 'samples' && <SamplesGalleryPanel toast={toast} projectName={projectName} />}
     </div>
   )
 }

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronUp, Eye, Layers, MoreHorizontal, Music2, Wand2 } from 'lucide-react'
+import { ChevronDown, ChevronUp, Eye, Layers, MoreHorizontal, Music2, Sparkles, Swords, Wand2 } from 'lucide-react'
 import './assetsBoardPolish.css'
 import {
   generateImage,
@@ -53,6 +53,8 @@ import HotspotTab from './hotspot/HotspotTab'
 import VoiceLibraryTab from './voices/VoiceLibraryTab'
 import MusicSfxStudio from './music/MusicSfxStudio'
 import DepthCapturePanel, { type DepthCaptureProjectVideo } from './assets/DepthCapturePanel'
+import VfxStuntsPanel from './assets/VfxStuntsPanel'
+import ActionMartialPanel from './assets/ActionMartialPanel'
 import { AssetRefineModal, type AssetRefineApplyPayload } from './assetRefine'
 
 type AssetRefineHistoryEntry = {
@@ -79,6 +81,8 @@ const LazyMaterial3dStudio = lazy(() => import('./material3d/Material3dStudio'))
 
 type MaterialTab =
   | DesignKind
+  | 'vfx'
+  | 'action'
   | 'video'
   | 'character'
   | 'studio3d'
@@ -201,6 +205,8 @@ export default function AssetBoard({
   const { characters } = characterProps
   const [lexiconOpen, setLexiconOpen] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [vfxCount, setVfxCount] = useState<number | null>(null)
+  const [actionCount, setActionCount] = useState<number | null>(null)
   const [stockOpen, setStockOpen] = useState(false)
   const [videoAddOpen, setVideoAddOpen] = useState(false)
   useEffect(() => {
@@ -931,7 +937,7 @@ export default function AssetBoard({
   }, [project?.material3dScenes])
   const shown = useMemo(
     () =>
-      tab === 'video' || tab === 'character' || tab === 'studio3d' ||
+      tab === 'vfx' || tab === 'action' || tab === 'video' || tab === 'character' || tab === 'studio3d' ||
       tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'music' || tab === 'depth'
         ? []
         : designs.filter((d) => d.kind === tab),
@@ -941,7 +947,7 @@ export default function AssetBoard({
     shown,
     designListMatch,
     BOARD_LIST_PAGE_SIZE,
-    tab === 'character' || tab === 'video' || tab === 'studio3d' ||
+    tab === 'vfx' || tab === 'action' || tab === 'character' || tab === 'video' || tab === 'studio3d' ||
     tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'music' || tab === 'depth' ? 'scene' : tab,
   )
   const sceneCount = designs.filter((d) => d.kind === 'scene').length
@@ -980,6 +986,14 @@ export default function AssetBoard({
                 ? projectName
                   ? `音乐与音效工坊${musicAudioCount !== null ? ` · ${musicAudioCount} 条音轨` : ''}`
                   : '音乐与音效工坊 · 先选择项目'
+              : tab === 'vfx'
+                ? projectName
+                  ? `特效与特技${vfxCount !== null ? ` · ${vfxCount} 条资产` : ''}`
+                  : '特效与特技 · 先选择项目'
+              : tab === 'action'
+                ? projectName
+                  ? `动作与武术${actionCount !== null ? ` · ${actionCount} 条招式` : ''}`
+                  : '动作与武术 · 先选择项目'
               : tab === 'depth'
                 ? projectVideos.length > 0
                   ? `深度捕捉 · ${projectVideos.length} 条项目视频可选`
@@ -990,7 +1004,7 @@ export default function AssetBoard({
           </span>
         }
         settings={
-          lexiconOpen || tab === 'video' || tab === 'studio3d' || tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'music' || tab === 'depth' ? null : tab === 'character' ? (
+          lexiconOpen || tab === 'vfx' || tab === 'action' || tab === 'video' || tab === 'studio3d' || tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'music' || tab === 'depth' ? null : tab === 'character' ? (
             <>
               <CapModelSelect
                 cap="view"
@@ -1103,7 +1117,7 @@ export default function AssetBoard({
                 </div>
               ) : null}
             </>
-          ) : tab === 'depth' || tab === 'music' ? null : tab === 'video' ? (
+          ) : tab === 'vfx' || tab === 'action' || tab === 'depth' || tab === 'music' ? null : tab === 'video' ? (
             <button
               type="button"
               className="ab-btn-primary-sm"
@@ -1208,6 +1222,32 @@ export default function AssetBoard({
         </button>
         <button
           type="button"
+          className={!lexiconOpen && tab === 'vfx' ? 'on' : ''}
+          data-asset-vfx-tab
+          onClick={() => {
+            setLexiconOpen(false)
+            setTab('vfx')
+          }}
+          title="特效与特技：流体、粒子、爆破、雷电、子弹时间、威亚特技"
+        >
+          <Sparkles size={14} aria-hidden="true" />
+          特效与特技{vfxCount !== null ? <span>{vfxCount}</span> : null}
+        </button>
+        <button
+          type="button"
+          className={!lexiconOpen && tab === 'action' ? 'on' : ''}
+          data-asset-action-tab
+          onClick={() => {
+            setLexiconOpen(false)
+            setTab('action')
+          }}
+          title="动作与武术指导：全剧武术体系定调、招式三段式拆解与参考视频绑定"
+        >
+          <Swords size={14} aria-hidden="true" />
+          动作与武术{actionCount !== null ? <span>{actionCount}</span> : null}
+        </button>
+        <button
+          type="button"
           className={tab === 'video' && !lexiconOpen ? 'on' : ''}
           data-asset-video-tab
           onClick={() => {
@@ -1307,6 +1347,10 @@ export default function AssetBoard({
                 ? '音色库：项目固定音色样本，供角色卡与画布音频生成共用'
               : tab === 'music'
                 ? '音乐与音效工坊：剧情配乐 · 主题曲 · 环境底噪 · 动作 SFX · 画布一键联动'
+              : tab === 'vfx'
+                ? '特效与特技：从案例库一键收编或上传本地参考，画布生视频一键引用'
+              : tab === 'action'
+                ? '动作与武术：定调全剧武术流派，管理三段式拆解与深度/白模动作参考'
               : tab === 'depth'
                 ? '深度捕捉：上传 MP4 或选用项目视频，生成深度动作视频并双屏对比'
               : `${withImage} 张有图 · ${designs.filter((d) => onCanvasDesignIds.has(d.id)).length} 张已在画布`}
@@ -1368,6 +1412,26 @@ export default function AssetBoard({
               .catch(() => {})
           }}
           toast={toast}
+        />
+      ) : tab === 'vfx' ? (
+        <VfxStuntsPanel
+          projectName={projectName}
+          toast={toast}
+          onCountChange={setVfxCount}
+          onOpenCaseLibrary={() => {
+            window.location.hash = '#/cases'
+          }}
+          onAddAssetCard={onAddAssetCard}
+        />
+      ) : tab === 'action' ? (
+        <ActionMartialPanel
+          projectName={projectName}
+          toast={toast}
+          onCountChange={setActionCount}
+          onOpenCaseLibrary={() => {
+            window.location.hash = '#/cases'
+          }}
+          onAddAssetCard={onAddAssetCard}
         />
       ) : tab === 'depth' ? (
         <DepthCapturePanel

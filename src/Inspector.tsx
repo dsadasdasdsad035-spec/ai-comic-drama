@@ -1,4 +1,5 @@
 import type { ShotData, VideoTake } from './types'
+import { listVfxActionAssetsApi, type VfxActionAsset } from './assets/vfxActionApi'
 import { normalizeVideoTakes } from './shotSync'
 import './inspectorPreviewPolish.css'
 import { CANDIDATE_COUNTS, effectiveSeconds, MOVES, RATIOS, SHOT_SIZES } from './types'
@@ -679,19 +680,57 @@ function ImageSlot({
  */
 function VideoSlot({
   request,
+  data,
+  onPatch,
   projectName,
   onAddAsset,
 }: {
   request: ShotVideoRequest | null
+  data: ShotData
+  onPatch: (p: Partial<ShotData>) => void
   projectName: string
   onAddAsset: (kind: 'image' | 'video' | 'audio', url: string, title: string) => void
 }) {
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [vfxActionOpen, setVfxActionOpen] = useState(false)
+  const [vfxActionList, setVfxActionList] = useState<VfxActionAsset[]>([])
+  const [vfxActionLoading, setVfxActionLoading] = useState(false)
+  const [appendPrompt, setAppendPrompt] = useState(true)
+
+  const openVfxActionPicker = async () => {
+    const next = !vfxActionOpen
+    setVfxActionOpen(next)
+    if (next && projectName) {
+      setVfxActionLoading(true)
+      try {
+        const res = await listVfxActionAssetsApi(projectName)
+        setVfxActionList(res.assets || [])
+      } catch {
+        setVfxActionList([])
+      } finally {
+        setVfxActionLoading(false)
+      }
+    }
+  }
+
+  const applyVfxActionAsset = (item: VfxActionAsset) => {
+    if (item.mediaUrl) {
+      onAddAsset(item.mediaType === 'image' ? 'image' : 'video', item.mediaUrl, item.name)
+    }
+    if (appendPrompt && item.prompt.trim()) {
+      const prev = String(data.videoPrompt || '').trim()
+      const add = item.prompt.trim()
+      if (!prev.includes(add)) {
+        onPatch({ videoPrompt: prev ? `${prev}\n${add}` : add })
+      }
+    }
+    setVfxActionOpen(false)
+  }
 
   const video = request?.video ?? null
   return (
     <section className="si-slot" data-slot="video">
-      <SlotHead label="视频" count={video ? 1 : 0} hint="连线素材 / 素材库" />
+      <SlotHead label="视频" count={video ? 1 : 0} hint="连线素材 / 素材库 / 特效动作库" />
       {video ? (
         <ul className="si-slot-list">
           <li>
@@ -704,7 +743,7 @@ function VideoSlot({
           </li>
         </ul>
       ) : (
-        <p className="refx-empty">还没有视频参考。连线视频素材，或从素材库添加。</p>
+        <p className="refx-empty">还没有视频参考。连线视频素材，或从素材库 / 特效动作库添加。</p>
       )}
       {request?.omittedVideos.length ? (
         <p className="gen-note">
@@ -719,7 +758,57 @@ function VideoSlot({
         <button type="button" className="btn-mini" onClick={() => setPickerOpen(true)}>
           添加视频
         </button>
+        <button type="button" className="btn-mini" onClick={() => void openVfxActionPicker()}>
+          {vfxActionOpen ? '收起特效/动作' : '引用特效/动作'}
+        </button>
       </div>
+      {vfxActionOpen ? (
+        <div
+          style={{
+            marginTop: 8,
+            padding: 10,
+            borderRadius: 10,
+            background: 'var(--panel-2)',
+            border: '1px solid var(--line)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+          }}
+        >
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink-2)' }}>
+            <input
+              type="checkbox"
+              checked={appendPrompt}
+              onChange={(e) => setAppendPrompt(e.target.checked)}
+            />
+            同时追加该资产提示词到生视频 Prompt
+          </label>
+          {vfxActionLoading ? (
+            <p className="refx-empty" style={{ margin: 0 }}>正在读取项目特效/动作库…</p>
+          ) : vfxActionList.length === 0 ? (
+            <p className="refx-empty" style={{ margin: 0 }}>
+              当前项目暂无特效或动作资产，请先在素材库收编或上传。
+            </p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 180, overflowY: 'auto' }}>
+              {vfxActionList.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="btn-mini"
+                  style={{ justifyContent: 'space-between', width: '100%', textAlign: 'left' }}
+                  onClick={() => applyVfxActionAsset(item)}
+                >
+                  <span>
+                    [{item.kind === 'vfx' ? '特效' : '动作'}] {item.name}
+                  </span>
+                  <span style={{ opacity: 0.7 }}>{item.category || item.martialStyle || ''}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : null}
       {pickerOpen ? (
         <MediaPicker
           projectName={projectName}
@@ -1657,6 +1746,8 @@ function InspectorBody({
           />
           <VideoSlot
             request={videoRequest}
+            data={d}
+            onPatch={set}
             projectName={projectName}
             onAddAsset={addAssetFromSlot}
           />

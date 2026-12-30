@@ -4956,6 +4956,7 @@ function Shell() {
             <Suspense fallback={VIEW_FALLBACK}>
               <LazyPromptCasesPage
                 isAdmin={isAdmin}
+                projectName={projectName}
                 toast={(m) => {
                   setToast(m)
                   window.setTimeout(() => setToast(''), 3000)
