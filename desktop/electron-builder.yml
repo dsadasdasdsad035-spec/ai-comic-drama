@@ -10,7 +10,7 @@
 # 为什么不把这些打进 asar：服务进程是 spawn 出来的纯 Node，看不到 asar 内部文件。
 
 appId: com.iidp.storyboard-canvas
-productName: StoryboardCanvas
+productName: BeanLens
 copyright: Copyright © 2026 IIDP
 
 directories:
@@ -145,8 +145,8 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: 分镜画布
-  uninstallDisplayName: 分镜画布
+  shortcutName: 豆镜
+  uninstallDisplayName: 豆镜
   perMachine: false
 
 linux:
@@ -155,7 +155,7 @@ linux:
 dmg:
   # Blender + presets 让安装包很大，ULFO 压缩换体积
   format: ULFO
-  title: 分镜画布
+  title: 豆镜
   window:
     width: 560
     height: 400

@@ -114,7 +114,7 @@ function installTray() {
   const icon = resolveTrayIcon()
   if (!icon) return
   tray = new Tray(icon)
-  tray.setToolTip('分镜画布 · Storyboard Canvas')
+  tray.setToolTip('豆镜 · BeanLens')
   const showMainWindow = () => {
     if (!win) {
       createWindow()

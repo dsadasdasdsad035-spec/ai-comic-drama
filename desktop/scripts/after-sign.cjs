@@ -19,7 +19,7 @@ exports.default = async function afterSign(context) {
   if (context.electronPlatformName !== 'darwin') return
 
   const appOutDir = context.appOutDir
-  const productName = context.packager?.appInfo?.productFilename || 'StoryboardCanvas'
+  const productName = context.packager?.appInfo?.productFilename || 'BeanLens'
   const appPath = path.join(appOutDir, `${productName}.app`)
 
   if (!fs.existsSync(appPath)) {
