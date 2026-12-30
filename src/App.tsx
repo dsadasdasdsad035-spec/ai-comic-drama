@@ -244,6 +244,7 @@ const LazyUserBillingDrawer = lazy(() =>
 const LazySettings = lazy(() => import('./Settings'))
 const LazyAccountPage = lazy(() => import('./account/AccountPage'))
 const LazyAcademyPage = lazy(() => import('./academy/AcademyPage'))
+const LazyPromptCasesPage = lazy(() => import('./promptLens/SamplesGalleryPanel'))
 const LazyBotWorkspaceView = lazy(() => import('./bots/BotWorkspaceView'))
 const LazyKnowledgeView = lazy(() => import('./knowledge/KnowledgeView'))
 const LazyAssetBoard = lazy(() => import('./AssetBoard'))
@@ -4923,6 +4924,45 @@ function Shell() {
             onOpenBillingAdmin={() => navigate(billingAdminHash())}
             onOpenDownload={() => setDownloadModalOpen(true)}
           />
+        </div>
+      ) : gated.kind === 'cases' ? (
+        <div className="app cases-global" data-cases-global>
+          <header className="topbar">
+            <nav className="crumbs" aria-label="位置">
+              <button type="button" className="crumb crumb-hub" onClick={replaceWithHub} title="返回项目大厅">
+                项目
+              </button>
+              <span className="crumb-sep" aria-hidden>
+                /
+              </span>
+              <span className="crumb crumb-view" aria-current="page">
+                提示词案例库
+              </span>
+            </nav>
+            <div className="spacer" />
+            <div className="topbar-tools">
+              <BalanceBadge
+                isLoggedIn={session.status === 'authenticated'}
+                userEmail={session.user?.email}
+                onLogin={() => navigate(accountHash())}
+                onRecharge={() => navigate(accountHash())}
+                onOpenLedger={() => setBillingDrawerOpen(true)}
+              />
+              <DownloadClientButton onClick={() => setDownloadModalOpen(true)} />
+              <ThemeToggle />
+            </div>
+          </header>
+          <div className="app-main" style={{ overflowY: 'auto' }}>
+            <Suspense fallback={VIEW_FALLBACK}>
+              <LazyPromptCasesPage
+                isAdmin={isAdmin}
+                toast={(m) => {
+                  setToast(m)
+                  window.setTimeout(() => setToast(''), 3000)
+                }}
+              />
+            </Suspense>
+          </div>
         </div>
       ) : gated.kind === 'academy' ? (
         <div className="app academy-global" data-academy-global>

@@ -262,6 +262,7 @@ import {
 } from './billing/apib-pricing-sync.mjs'
 // @ts-ignore 学院模块 .mjs
 import { ensureAcademySeeded, exportChapterZip, exportCourseZip, handleAcademyHttp, sendAcademyZipResponse } from './academy.mjs'
+import { handleCaseMediaHttp, handlePromptCasesHttp } from './prompt-cases.mjs'
 // @ts-ignore 复用静态层协商编码与 ETag 匹配工具
 import { matchesIfNoneMatch, pickEncoding } from './static-serve.mjs'
 import { handleDownloadsHttp } from './downloads.mjs'
@@ -4289,6 +4290,19 @@ export function createAppHandler({ root }: { root: string }) {
             )
           }
           return
+        }
+
+        if (url.startsWith('/case-media/')) {
+          if (await handleCaseMediaHttp(req, res, url, root)) return
+        }
+
+        if (
+          url === '/api/prompt-cases' ||
+          url.startsWith('/api/prompt-cases/') ||
+          url === '/api/admin/prompt-cases' ||
+          url.startsWith('/api/admin/prompt-cases/')
+        ) {
+          if (await handlePromptCasesHttp(req, res, url, readJson, root)) return
         }
 
         if (

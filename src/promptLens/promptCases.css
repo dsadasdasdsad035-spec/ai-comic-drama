@@ -1,0 +1,817 @@
+/* 提示词案例库 v2.0 高级电影感暗黑画廊 — 100% 沿用 ChatGPT Dark/Light 语义 Token */
+
+.pcl-root {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* ==================== 3.1 极简毛玻璃顶栏（52px） ==================== */
+.pcl-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  height: 52px;
+  padding: 0 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-bottom: 1px solid var(--line);
+}
+
+.pcl-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  min-width: 0;
+}
+
+.pcl-brand {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.pcl-type-tabs {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  height: 52px;
+}
+
+.pcl-type-tab {
+  position: relative;
+  height: 100%;
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+  cursor: pointer;
+  transition: color var(--dur-fast, 140ms) ease;
+  white-space: nowrap;
+}
+
+.pcl-type-tab:hover {
+  color: var(--text-2);
+}
+
+.pcl-type-tab.is-active {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.pcl-type-tab.is-active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1.5px;
+  background: var(--text);
+  border-radius: 999px;
+}
+
+.pcl-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.pcl-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: clamp(220px, 24vw, 340px);
+  height: 32px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid transparent;
+  padding: 0 12px;
+  gap: 8px;
+  transition: border-color var(--dur-fast, 140ms) ease, background var(--dur-fast, 140ms) ease;
+}
+
+.pcl-search-wrap:focus-within {
+  border-color: var(--line-2);
+  background: var(--panel-2);
+}
+
+.pcl-search-icon {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.pcl-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.pcl-search-input::placeholder {
+  color: var(--muted);
+}
+
+.pcl-search-clear {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 2px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.pcl-search-clear:hover {
+  color: var(--text);
+}
+
+.pcl-admin-link {
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: color var(--dur-fast, 140ms) ease, background var(--dur-fast, 140ms) ease;
+}
+
+.pcl-admin-link:hover {
+  color: var(--text);
+  background: var(--panel);
+}
+
+.pcl-admin-add {
+  height: 30px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 999px;
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: opacity var(--dur-fast, 140ms) ease;
+}
+
+.pcl-admin-add:hover {
+  opacity: 0.9;
+}
+
+/* ==================== 3.2 轻盈无框分类流（38px） ==================== */
+.pcl-cat-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 28px 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.pcl-cat-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.pcl-cat-pill {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background var(--dur-fast, 140ms) ease, color var(--dur-fast, 140ms) ease;
+}
+
+.pcl-cat-pill:hover {
+  color: var(--text-2);
+  background: color-mix(in srgb, var(--panel) 60%, transparent);
+}
+
+.pcl-cat-pill.is-active {
+  background: var(--panel-2);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.pcl-cat-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.pcl-cat-count {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  opacity: 0.7;
+}
+
+/* ==================== 3.3 无界电影画廊（Immersive Cinema Grid） ==================== */
+.pcl-grid-wrap {
+  padding: 14px 28px 40px;
+  flex: 1;
+}
+
+.pcl-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+@media (max-width: 1280px) {
+  .pcl-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px) {
+  .pcl-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pcl-topbar {
+    padding: 0 16px;
+  }
+  .pcl-cat-bar {
+    padding: 10px 16px 6px;
+  }
+  .pcl-grid-wrap {
+    padding: 12px 16px 32px;
+  }
+}
+
+@media (max-width: 560px) {
+  .pcl-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.cinema-card {
+  position: relative;
+  border: none;
+  border-radius: 14px;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  background: var(--bg-2);
+  cursor: pointer;
+  text-align: left;
+  padding: 0;
+  isolation: isolate;
+}
+
+.cinema-card-media {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cinema-card:hover .cinema-card-media {
+  transform: scale(1.03);
+}
+
+.cinema-card-audio-stage {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--accent) 18%, var(--panel)), var(--bg-2) 72%);
+}
+
+.cinema-card-wave {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 26px;
+}
+
+.cinema-card-wave span {
+  width: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 45%, transparent);
+  transition: height 200ms ease, background 200ms ease;
+}
+
+.cinema-card-wave.is-playing span {
+  background: var(--accent);
+}
+
+.cinema-card-play-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+  background: color-mix(in srgb, var(--bg-2) 70%, transparent);
+  backdrop-filter: blur(8px);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform var(--dur-fast, 140ms) ease, background var(--dur-fast, 140ms) ease;
+}
+
+.cinema-card-play-btn:hover {
+  transform: scale(1.08);
+  background: var(--panel-2);
+}
+
+.cinema-card-badge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 2;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--text) 92%, white);
+  background: color-mix(in srgb, var(--bg-2) 68%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  opacity: 0.86;
+  transition: opacity var(--dur-fast, 140ms) ease;
+}
+
+.cinema-card:hover .cinema-card-badge {
+  opacity: 1;
+}
+
+.cinema-card-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, black 80%, transparent) 0%,
+    color-mix(in srgb, black 28%, transparent) 45%,
+    transparent 100%
+  );
+  pointer-events: none;
+}
+
+.cinema-card-caption {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 12px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  pointer-events: none;
+}
+
+.cinema-card-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: color-mix(in srgb, white 95%, transparent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cinema-card-sub {
+  font-size: 11px;
+  color: color-mix(in srgb, white 65%, transparent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pcl-empty {
+  padding: 80px 20px;
+  text-align: center;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+/* ==================== 4. 电影放映室（CinemaLightboxModal） ==================== */
+.pcl-lightbox-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: color-mix(in srgb, black 84%, transparent);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.pcl-lightbox {
+  width: min(1160px, 94vw);
+  height: min(650px, 88vh);
+  border-radius: 18px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  box-shadow: 0 32px 90px color-mix(in srgb, black 72%, transparent);
+  display: flex;
+  overflow: hidden;
+}
+
+.pcl-stage {
+  flex: 1;
+  min-width: 0;
+  background: color-mix(in srgb, black 92%, var(--bg-2));
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  overflow: hidden;
+}
+
+.pcl-stage-top {
+  position: absolute;
+  top: 14px;
+  left: 16px;
+  right: 16px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.pcl-stage-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  color: color-mix(in srgb, white 90%, transparent);
+  background: color-mix(in srgb, black 55%, transparent);
+  backdrop-filter: blur(10px);
+  pointer-events: auto;
+}
+
+.pcl-stage-media {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.pcl-stage-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: linear-gradient(to top, color-mix(in srgb, black 78%, transparent), transparent);
+}
+
+.pcl-stage-meta {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  color: color-mix(in srgb, white 72%, transparent);
+}
+
+.pcl-download-btn {
+  height: 32px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 999px;
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.pcl-download-btn:hover {
+  opacity: 0.9;
+}
+
+/* 右侧 360px 杂志风信息栏 */
+.pcl-info {
+  width: 360px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--line);
+  background: var(--bg-2);
+  padding: 20px 22px 24px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.pcl-info-head {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.pcl-icon-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.pcl-icon-btn:hover {
+  color: var(--text);
+  background: var(--panel);
+}
+
+.pcl-icon-btn.is-danger:hover {
+  color: var(--danger);
+}
+
+.pcl-info-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text);
+}
+
+.pcl-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.pcl-tag {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.pcl-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pcl-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.pcl-block-label {
+  font-size: 11.5px;
+  color: var(--muted);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.pcl-copy-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.pcl-copy-btn:hover {
+  background: var(--panel);
+  color: var(--text);
+}
+
+.pcl-copy-btn.is-copied {
+  color: var(--accent);
+}
+
+.pcl-prompt-box {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--panel);
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 胶片感参考素材条 */
+.pcl-ref-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pcl-ref-item {
+  height: 54px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--panel);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pcl-ref-thumb {
+  width: 40px;
+  height: 40px;
+  border-radius: 7px;
+  object-fit: cover;
+  background: var(--bg-2);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.pcl-ref-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pcl-ref-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pcl-ref-kind {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+@media (max-width: 900px) {
+  .pcl-lightbox {
+    flex-direction: column;
+    height: 92vh;
+  }
+  .pcl-stage {
+    height: 48%;
+  }
+  .pcl-info {
+    width: 100%;
+    height: 52%;
+    border-left: none;
+    border-top: 1px solid var(--line);
+  }
+}
+
+/* ==================== 5. 管理员弹窗 ==================== */
+.pcl-modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: color-mix(in srgb, black 72%, transparent);
+  backdrop-filter: blur(12px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.pcl-modal {
+  width: min(660px, 94vw);
+  max-height: 88vh;
+  border-radius: 16px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.pcl-modal.is-compact {
+  width: min(460px, 94vw);
+}
+
+.pcl-modal-head {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.pcl-modal-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.pcl-modal-body {
+  padding: 18px 20px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pcl-modal-foot {
+  padding: 14px 20px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.pcl-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pcl-field label {
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.pcl-input,
+.pcl-select,
+.pcl-textarea {
+  width: 100%;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  padding: 8px 12px;
+  font-size: 13px;
+  outline: none;
+}
+
+.pcl-input:focus,
+.pcl-select:focus,
+.pcl-textarea:focus {
+  border-color: var(--line-2);
+}
+
+.pcl-textarea {
+  min-height: 84px;
+  resize: vertical;
+  line-height: 1.55;
+}
+
+.pcl-row-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.pcl-cat-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--panel);
+}

@@ -21,6 +21,8 @@ export type Route =
   | { kind: 'knowledge' }
   /** 全局学院与课程学习激励页（会员与管理员均可见） */
   | { kind: 'academy' }
+  /** 全局提示词案例库（电影感暗黑画廊，支持独立路由 #/cases） */
+  | { kind: 'cases' }
   /** 全局 Bot 协作工作台（多 Bot 群聊 / 触发器 / 分层记忆） */
   | { kind: 'bots' }
   /** 全局计费费率管理后台（仅 Web 端计费管理员可见） */
@@ -64,6 +66,11 @@ export function projectHash(project: string, view: ViewId): string {
 /** 全局学院页地址 */
 export function academyHash(): string {
   return '#/academy'
+}
+
+/** 全局提示词案例库地址 */
+export function casesHash(): string {
+  return '#/cases'
 }
 
 /** 全局学院章节/小节直达地址 */
@@ -149,6 +156,10 @@ export function parseHash(rawHash: string): Route {
   if (rest === 'academy' || rest.startsWith('academy?') || rest.startsWith('academy/')) {
     return { kind: 'academy' }
   }
+  // 全局提示词案例库
+  if (rest === 'cases' || rest.startsWith('cases?') || rest.startsWith('cases/')) {
+    return { kind: 'cases' }
+  }
   // 全局知识库页：库跨项目，没有项目也能进
   if (rest === 'knowledge') return { kind: 'knowledge' }
   // 全局 Bot 协作工作台
@@ -173,6 +184,7 @@ export function parseHash(rawHash: string): Route {
   // 不能因为 ViewId 里已经没有它而落到「未知视图回落概览」。
   if (rawView === 'account') return { kind: 'account' }
   if (rawView === 'academy') return { kind: 'academy' }
+  if (rawView === 'cases') return { kind: 'cases' }
   if (rawView === 'knowledge') return { kind: 'knowledge' }
   if (rawView === 'bots') return { kind: 'bots' }
   if (rawView === 'billing-admin') return { kind: 'billing-admin' }

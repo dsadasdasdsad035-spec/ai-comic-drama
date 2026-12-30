@@ -18,7 +18,7 @@ const SUB_TABS: { id: SubTab; label: string }[] = [
   { id: 'reference', label: '参考视频拆解' },
   { id: 'edit', label: '视频剪辑' },
   { id: 'audio', label: '音频分析' },
-  { id: 'samples', label: '样例画廊' },
+  { id: 'samples', label: '提示词案例库' },
 ]
 
 export default function PromptLensTab({ projectName, settings = null, toast }: Props) {
