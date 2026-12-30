@@ -46,6 +46,7 @@ type Props = {
   epNo: number
   aspect: string
   shotNodes: ShotNodeType[]
+  initialShotId?: string | null
   settings?: AppSettings | null
   onClose: () => void
   onShotPrevisUpdated: (nodeId: string, previs: ShotWhiteboxPrevis) => void
@@ -90,6 +91,7 @@ export default function WhiteboxAnimaticModal({
   epNo,
   aspect,
   shotNodes,
+  initialShotId = null,
   settings: propSettings = null,
   onClose,
   onShotPrevisUpdated,
@@ -120,6 +122,7 @@ export default function WhiteboxAnimaticModal({
 
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const voiceAudioRef = useRef<HTMLAudioElement | null>(null)
+  const activeBlockRef = useRef<HTMLDivElement | null>(null)
 
   const settings = propSettings ?? loadedSettings
 
@@ -211,9 +214,23 @@ export default function WhiteboxAnimaticModal({
   useEffect(() => {
     if (!open) return
     setError('')
+    if (initialShotId) {
+      const targetIdx = items.findIndex(
+        (it) => it.shotId === initialShotId || it.nodeId === initialShotId || it.no === initialShotId,
+      )
+      if (targetIdx >= 0) {
+        setActiveIndex(targetIdx)
+        return
+      }
+    }
     const firstReady = items.findIndex((it) => it.ready)
     setActiveIndex(firstReady >= 0 ? firstReady : 0)
-  }, [open, epNo])
+  }, [open, epNo, initialShotId])
+
+  useEffect(() => {
+    if (!open) return
+    activeBlockRef.current?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
+  }, [open, activeIndex])
 
   const usingStitched = Boolean(animatic?.videoUrl)
   const activeItem = items[activeIndex] ?? items[0] ?? null
@@ -782,6 +799,7 @@ export default function WhiteboxAnimaticModal({
               return (
                 <div
                   key={item.nodeId}
+                  ref={isActive ? activeBlockRef : undefined}
                   role="button"
                   tabIndex={0}
                   className={`wba-block ${isActive ? 'wba-block--active' : ''} ${!item.ready ? 'wba-block--missing' : ''}`}

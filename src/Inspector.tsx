@@ -34,7 +34,6 @@ import type { MaterialCropPlan } from './imageMaterialCrop'
 import { materialUploadGateFromFile, releaseMaterialCropPlan } from './materialImageGate'
 import { VideoOutgoingModelRow } from './VideoOutgoingWorkbench'
 import OutgoingVideoPromptPanel from './OutgoingVideoPromptPanel'
-import WhiteboxPrevisPanel from './WhiteboxPrevisPanel'
 import Fold from './Fold'
 import GenErrorNote from './GenErrorNote'
 import { parseUpstreamTaskIdFromError } from './videoRecover'
@@ -887,6 +886,8 @@ type Props = {
   onAddAssetRef?: (shotNodeId: string, kind: 'image' | 'video' | 'audio', url: string, title: string) => void
   /** 一键把白模预演绑定为该镜的首选 reference_video */
   onBindWhiteboxReferenceVideo?: (shotNodeId: string, videoUrl: string, title: string) => void
+  /** 直达整集白模预演工作台并自动定位当前分镜 */
+  onOpenWhiteboxAnimatic?: (shotId: string) => void
   projectStyle: string
   stagePick: StagePick
   onPickStage: (stage: Stage, key: string) => void
@@ -1128,7 +1129,7 @@ function InspectorBody({
   onPickStage,
   onAddAssetCard,
   onAddAssetRef,
-  onBindWhiteboxReferenceVideo,
+  onOpenWhiteboxAnimatic,
   hasPrevShot,
   onPublishClipFrame,
   onLinkPrevShotTail,
@@ -1136,7 +1137,6 @@ function InspectorBody({
   const [videos, setVideos] = useState<VideoFile[]>([])
   const [pickVideo, setPickVideo] = useState('')
   const [refsAccordionOpen, setRefsAccordionOpen] = useState(false)
-  const [previsAccordionOpen, setPrevisAccordionOpen] = useState(false)
   useEffect(() => {
     let alive = true
     listVideoFiles().then((v) => {
@@ -1371,11 +1371,8 @@ function InspectorBody({
     refImgCount || refVidCount || refAudCount
       ? `图 ${refImgCount} · 视 ${refVidCount} · 音 ${refAudCount}`
       : '未绑定'
-  const previsSummary = d.whiteboxPrevis?.videoUrl
-    ? videoRequest?.video?.url === d.whiteboxPrevis.videoUrl
-      ? '已绑定'
-      : '已生成'
-    : '未生成'
+  const hasWhiteboxPrevis = Boolean(d.whiteboxPrevis?.videoUrl)
+  const previsStatusLabel = hasWhiteboxPrevis ? '已就绪' : '未生成'
 
   return (
     <aside
@@ -1677,33 +1674,25 @@ function InspectorBody({
           />
         </Fold>
 
-        <Fold
-          className="si-accordion"
-          bodyClassName="si-accordion-body"
-          idPrefix="si-whitebox-previs"
-          sectionId="whiteboxPrevis"
-          title="白模预演与运镜参考"
-          meta={previsSummary}
-          open={previsAccordionOpen}
-          onToggle={() => setPrevisAccordionOpen((v) => !v)}
-        >
-          <WhiteboxPrevisPanel
-            projectName={projectName}
-            shotNodeId={node.id}
-            data={d}
-            aspect={ratio || projectAspect || '16:9'}
-            settings={settings}
-            boundVideoUrl={videoRequest?.video?.url}
-            onSavePrevis={(previs) => set({ whiteboxPrevis: previs })}
-            onBindReferenceVideo={(videoUrl, title) => {
-              if (onBindWhiteboxReferenceVideo) {
-                onBindWhiteboxReferenceVideo(node.id, videoUrl, title)
-              } else {
-                addAssetFromSlot('video', videoUrl, title)
-              }
-            }}
-          />
-        </Fold>
+        <div className="wbp-shortcut-row" data-whitebox-shortcut>
+          <span className="wbp-shortcut-meta">
+            白模预演（
+            <span
+              className={`wbp-shortcut-status ${hasWhiteboxPrevis ? 'wbp-shortcut-status--ready' : ''}`}
+            >
+              {previsStatusLabel}
+            </span>
+            ）
+          </span>
+          <button
+            type="button"
+            className="wbp-shortcut-btn"
+            onClick={() => onOpenWhiteboxAnimatic?.(String(d.shotId || d.no || node.id))}
+            disabled={!onOpenWhiteboxAnimatic}
+          >
+            打开工作台 →
+          </button>
+        </div>
       </div>
 
       </div>

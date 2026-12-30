@@ -862,6 +862,7 @@ function Shell() {
   /** 画布导入对话框 */
   const [intakeOpen, setIntakeOpen] = useState(false)
   const [whiteboxAnimaticOpen, setWhiteboxAnimaticOpen] = useState(false)
+  const [whiteboxAnimaticInitialShotId, setWhiteboxAnimaticInitialShotId] = useState<string | null>(null)
   /** 工作台保存后自增，用来刷新集栏的镜数 */
   const [epVersion, setEpVersion] = useState(0)
   /** 画布两阶段：集目录 → 单集 Flow；不持久化，刷新与左栏进画布回落目录 */
@@ -5430,7 +5431,10 @@ function Shell() {
                           ? '当前集没有镜头，无法预演'
                           : '整集白模动作预演（Blender 渲染免费，AI 编排消耗少量文本积分）'
                     }
-                    onClick={() => setWhiteboxAnimaticOpen(true)}
+                    onClick={() => {
+                      setWhiteboxAnimaticInitialShotId(null)
+                      setWhiteboxAnimaticOpen(true)
+                    }}
                     data-whitebox-animatic-trigger
                   >
                     <Clapperboard size={13} aria-hidden="true" />
@@ -5836,6 +5840,10 @@ function Shell() {
             onAddAssetCard={addAssetCardFromStock}
             onAddAssetRef={addAssetRefFromSlot}
             onBindWhiteboxReferenceVideo={bindWhiteboxReferenceVideo}
+            onOpenWhiteboxAnimatic={(shotId) => {
+              setWhiteboxAnimaticInitialShotId(shotId)
+              setWhiteboxAnimaticOpen(true)
+            }}
             hasPrevShot={selectedHasPrevShot}
             onPublishClipFrame={handlePublishClipFrame}
             onLinkPrevShotTail={handleLinkPrevShotTail}
@@ -5909,8 +5917,13 @@ function Shell() {
               epNo={epNo}
               aspect={ratio || projectAspect || '16:9'}
               shotNodes={allShotNodes}
-              onClose={() => setWhiteboxAnimaticOpen(false)}
+              initialShotId={whiteboxAnimaticInitialShotId}
+              onClose={() => {
+                setWhiteboxAnimaticOpen(false)
+                setWhiteboxAnimaticInitialShotId(null)
+              }}
               onShotPrevisUpdated={(nodeId, previs) => patch(nodeId, { whiteboxPrevis: previs })}
+              onBindReferenceVideo={bindWhiteboxReferenceVideo}
               onReloadProject={async () => {
                 await refreshProjectSnapshot()
               }}

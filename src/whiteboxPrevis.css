@@ -979,3 +979,56 @@
   border-color: var(--accent);
   color: var(--accent);
 }
+
+/* Inspector 精简快捷入口：一行直达白模预演工作台 */
+.wbp-shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.wbp-shortcut-meta {
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wbp-shortcut-status {
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.wbp-shortcut-status--ready {
+  color: var(--ok);
+}
+
+.wbp-shortcut-btn {
+  padding: 4px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-2);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.wbp-shortcut-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.wbp-shortcut-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
