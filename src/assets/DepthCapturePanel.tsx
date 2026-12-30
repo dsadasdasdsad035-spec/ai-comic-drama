@@ -17,6 +17,10 @@ import {
   Upload,
   X,
 } from 'lucide-react'
+import ProjectVideoPicker, {
+  filterProjectVideos,
+  type ProjectVideoItem,
+} from '../promptLens/ProjectVideoPicker'
 import './depthCapture.css'
 
 const DEFAULT_GRADIO_URL = 'https://depth-anything-video-depth-anything.hf.space'
@@ -423,10 +427,23 @@ export default function DepthCapturePanel({
   const defaultGradioUrl = config?.defaultGradioUrl || DEFAULT_GRADIO_URL
   const effectiveGradioUrl = gradioUrlInput.trim() || config?.gradioUrl || defaultGradioUrl
 
-  const selectedProjectVideo = useMemo(
-    () => projectVideos.find((v) => v.url === selectedProjectUrl) || null,
-    [projectVideos, selectedProjectUrl],
-  )
+  const pickerVideos = useMemo<ProjectVideoItem[]>(() => {
+    const mapped: ProjectVideoItem[] = projectVideos.map((v) => ({
+      name: fileNameOf(v.url) || v.title,
+      url: v.url,
+      size: 0,
+      mtime: 0,
+      displayTitle: v.title,
+      sourceHint: v.source,
+    }))
+    return filterProjectVideos(mapped)
+  }, [projectVideos])
+
+  const selectedProjectVideo = useMemo(() => {
+    if (!selectedProjectUrl) return null
+    if (!pickerVideos.some((v) => v.url === selectedProjectUrl)) return null
+    return projectVideos.find((v) => v.url === selectedProjectUrl) || null
+  }, [pickerVideos, projectVideos, selectedProjectUrl])
 
   const selectedJob = useMemo(
     () => jobs.find((j) => j.id === selectedJobId) || null,
@@ -446,14 +463,14 @@ export default function DepthCapturePanel({
   }, [localFile])
 
   useEffect(() => {
-    if (!projectVideos.length) {
+    if (!pickerVideos.length) {
       setSelectedProjectUrl('')
       return
     }
-    if (!selectedProjectUrl || !projectVideos.some((v) => v.url === selectedProjectUrl)) {
-      setSelectedProjectUrl(projectVideos[0].url)
+    if (!selectedProjectUrl || !pickerVideos.some((v) => v.url === selectedProjectUrl)) {
+      setSelectedProjectUrl(pickerVideos[0].url)
     }
-  }, [projectVideos, selectedProjectUrl])
+  }, [pickerVideos, selectedProjectUrl])
 
   const loadConfig = useCallback(
     async (customUrl?: string) => {
@@ -1063,24 +1080,20 @@ export default function DepthCapturePanel({
                 className={`dc-seg-btn ${inputMode === 'project' ? 'is-active' : ''}`}
                 onClick={() => setInputMode('project')}
               >
-                项目视频 ({projectVideos.length})
+                项目视频 ({pickerVideos.length})
               </button>
             </div>
 
             <div className="dc-pane-actions">
-              {inputMode === 'project' && projectVideos.length > 0 ? (
-                <select
-                  className="dc-mini-select"
-                  aria-label="选择项目视频"
+              {inputMode === 'project' && pickerVideos.length > 0 ? (
+                <ProjectVideoPicker
+                  videos={pickerVideos}
                   value={selectedProjectUrl}
-                  onChange={(e) => setSelectedProjectUrl(e.target.value)}
-                >
-                  {projectVideos.map((v) => (
-                    <option key={v.id} value={v.url}>
-                      {v.title}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setSelectedProjectUrl}
+                  placeholder="选择项目视频"
+                  ariaLabel="选择项目视频"
+                  className="dc-video-picker"
+                />
               ) : null}
 
               {inputMode === 'upload' && localFile ? (
@@ -1160,7 +1173,7 @@ export default function DepthCapturePanel({
                   }
                 }}
               />
-            ) : inputMode === 'project' && projectVideos.length === 0 ? (
+            ) : inputMode === 'project' && pickerVideos.length === 0 ? (
               <div className="dc-empty-stage">
                 <FileVideo size={22} />
                 <span>当前项目暂无可用视频</span>

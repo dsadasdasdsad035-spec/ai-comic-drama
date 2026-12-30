@@ -2,11 +2,17 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from 'react-dom'
 import { Check, ChevronDown, Film, Search, X } from 'lucide-react'
 import type { MediaItem } from '../api'
+import './promptLens.css'
 
 export type VideoSourceGroup = 'all' | 'shot' | 'whitebox' | 'depth' | 'ref'
 
+export type ProjectVideoItem = MediaItem & {
+  displayTitle?: string
+  sourceHint?: 'shot' | 'asset'
+}
+
 export type ParsedVideoMeta = {
-  item: MediaItem
+  item: ProjectVideoItem
   group: Exclude<VideoSourceGroup, 'all'> | 'other'
   sourceLabel: string
   title: string
@@ -17,12 +23,27 @@ export type ParsedVideoMeta = {
 const INCOMPLETE_FILE_RE =
   /(?:\.part(?:\.[a-z0-9]+)?|\.(?:tmp|temp|crdownload|downloading|partial))$/i
 
+function fileNameFromUrl(url: string): string {
+  if (!url) return ''
+  const clean = url.split('?')[0]
+  const part = clean.split('/').pop() || ''
+  try {
+    return decodeURIComponent(part)
+  } catch {
+    return part
+  }
+}
+
 /** 过滤 .part.mp4 等未完成临时残片文件 */
-export function filterProjectVideos(videos: MediaItem[]): MediaItem[] {
+export function filterProjectVideos<T extends Pick<MediaItem, 'name' | 'url'>>(videos: T[]): T[] {
   return (videos || []).filter((v) => {
     const name = String(v?.name || '').trim()
-    if (!name || name.startsWith('.') || name.startsWith('~')) return false
-    if (INCOMPLETE_FILE_RE.test(name)) return false
+    const urlName = fileNameFromUrl(String(v?.url || ''))
+    const checkName = name || urlName
+    if (!checkName || checkName.startsWith('.') || checkName.startsWith('~')) return false
+    if (INCOMPLETE_FILE_RE.test(checkName) || (urlName && INCOMPLETE_FILE_RE.test(urlName))) {
+      return false
+    }
     return true
   })
 }
@@ -68,8 +89,9 @@ function extractShortSuffix(stem: string): string {
   return ''
 }
 
-export function parseProjectVideoMeta(item: MediaItem): ParsedVideoMeta {
+export function parseProjectVideoMeta(item: ProjectVideoItem): ParsedVideoMeta {
   const rawName = String(item.name || '').trim()
+  const displayTitle = String(item.displayTitle || '').trim()
   const stem = rawName.replace(/\.[^.]+$/, '')
   const lower = stem.toLowerCase()
   const timeLabel = formatReadableTime(item.mtime)
@@ -196,12 +218,22 @@ export function parseProjectVideoMeta(item: MediaItem): ParsedVideoMeta {
     }
   }
 
-  // 5. 其他项目视频
+  // 5. 其他项目视频（若调用方显式标记为分镜来源，归入分镜成片）
+  if (item.sourceHint === 'shot') {
+    return {
+      item,
+      group: 'shot',
+      sourceLabel: '分镜成片',
+      title: displayTitle || stem || rawName,
+      timeLabel,
+      sizeLabel,
+    }
+  }
   return {
     item,
     group: 'other',
     sourceLabel: '项目视频',
-    title: stem || rawName,
+    title: displayTitle || stem || rawName,
     timeLabel,
     sizeLabel,
   }
@@ -216,7 +248,7 @@ const SOURCE_TABS: { id: VideoSourceGroup; label: string }[] = [
 ]
 
 type Props = {
-  videos: MediaItem[]
+  videos: ProjectVideoItem[]
   value: string
   onChange: (url: string) => void
   placeholder?: string
