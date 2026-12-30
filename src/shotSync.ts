@@ -2,7 +2,49 @@ import type { ProjectShot } from './api'
 import { resolveProdKind } from './shotProdKind'
 import { dialogueToText, parseDialogue } from './prompts'
 import { isLegacyHardCut, normalizeTransitionOut } from './transition'
-import type { ShotData } from './types'
+import type { ShotData, VideoMeta, VideoTake } from './types'
+
+type ProjectShotWithTakes = ProjectShot & { video_takes?: VideoTake[] }
+
+/**
+ * 归一化视频多版本候选列表，并兼容旧数据自动迁移现有 videoUrl 为 v1。
+ */
+export function normalizeVideoTakes(
+  takes: VideoTake[] | undefined,
+  activeUrl?: string,
+  meta?: VideoMeta,
+  seconds?: number,
+): VideoTake[] | undefined {
+  const list: VideoTake[] = []
+  const seen = new Set<string>()
+  for (const t of takes ?? []) {
+    const url = String(t?.url ?? '').trim()
+    if (!url || seen.has(url)) continue
+    seen.add(url)
+    list.push({
+      id: String(t.id || `take-${list.length + 1}`),
+      url,
+      ...(t.model ? { model: t.model } : {}),
+      ...(typeof t.duration === 'number' && Number.isFinite(t.duration) ? { duration: t.duration } : {}),
+      ...(t.resolution ? { resolution: t.resolution } : {}),
+      ...(t.prompt ? { prompt: t.prompt } : {}),
+      createdAt: t.createdAt || new Date().toISOString(),
+    })
+  }
+  const active = String(activeUrl ?? '').trim()
+  if (active && !seen.has(active)) {
+    const migrated: VideoTake = {
+      id: list.length === 0 ? 'take-v1' : `take-legacy-${list.length + 1}`,
+      url: active,
+      ...(meta?.modelKey ? { model: meta.modelKey } : {}),
+      ...(typeof seconds === 'number' && Number.isFinite(seconds) ? { duration: seconds } : {}),
+      ...(meta?.prompt ? { prompt: meta.prompt } : {}),
+      createdAt: meta?.createdAt || new Date().toISOString(),
+    }
+    list.unshift(migrated)
+  }
+  return list.length > 0 ? list : undefined
+}
 
 /**
  * LLM 重新生成之后的合并：手改过的字段保留旧值。
@@ -21,6 +63,10 @@ export function mergeGenerated(existing: ProjectShot[], generated: ProjectShot[]
     if (old.audio_ref && !g.audio_ref) merged.audio_ref = old.audio_ref
     if (old.audio_meta && !g.audio_meta) merged.audio_meta = old.audio_meta
     if (old.video_meta && !g.video_meta) merged.video_meta = old.video_meta
+    const oldTakes = (old as ProjectShotWithTakes).video_takes
+    if (oldTakes && !(g as ProjectShotWithTakes).video_takes) {
+      ;(merged as ProjectShotWithTakes).video_takes = oldTakes
+    }
     if (old.whitebox_previs && !g.whitebox_previs) merged.whitebox_previs = old.whitebox_previs
     if (old.use_expression_ref !== undefined && g.use_expression_ref === undefined) {
       merged.use_expression_ref = old.use_expression_ref
@@ -116,6 +162,7 @@ export const SHOT_PIPELINE_FIELDS = [
   'voice_meta',
   'lip_sync',
   'video_meta',
+  'video_takes',
   'video_prompt_render_meta',
   'candidates',
   'genState',
@@ -281,6 +328,7 @@ export function bizSignature(d: ShotData): string {
     video_meta: d.videoMeta,
     keyframe: localPath(d.refImage),
     clip: localPath(d.videoUrl),
+    videoTakes: (d.videoTakes ?? []).map((t) => ({ id: t.id, url: localPath(t.url) ?? t.url })),
     refExtras: d.refExtras ?? [],
     refIds: d.refIds ?? [],
     transitionOut: d.transitionOut ? normalizeTransitionOut(d.transitionOut) : null,
@@ -311,7 +359,13 @@ export function nodeToShot(
   opts?: { unlockedFields?: string[] },
 ): ProjectShot {
   const unlocked = (opts?.unlockedFields ?? []).filter(Boolean)
-  return {
+  const localTakes = (d.videoTakes ?? [])
+    .map((t) => {
+      const lp = localPath(t.url)
+      return lp ? { ...t, url: lp } : null
+    })
+    .filter((t): t is VideoTake => Boolean(t))
+  const shot: ProjectShotWithTakes = {
     id,
     episode: d.episode,
     no: d.no,
@@ -335,6 +389,7 @@ export function nodeToShot(
     video_meta: d.videoMeta,
     keyframe: localPath(d.refImage),
     clip: localPath(d.videoUrl),
+    ...(d.videoTakes !== undefined ? { video_takes: localTakes } : {}),
     cast: d.cast,
     refExtras: d.refExtras,
     refIds: d.refIds,
@@ -357,14 +412,20 @@ export function nodeToShot(
     ...(d.handEdited?.length ? { handEdited: d.handEdited } : {}),
     ...(unlocked.length ? { handEditedUnlocked: unlocked } : {}),
   }
+  return shot
 }
 
 /** project.json 镜头 → 画布卡片数据（保留节点已有的图片/视频/配音） */
 export function shotToData(s: ProjectShot, fallback: ShotData): ShotData {
+  const resolvedVideoUrl = s.clip ?? fallback.videoUrl
+  const resolvedVideoMeta = s.video_meta ?? fallback.videoMeta
+  const resolvedSeconds = Number(s.seconds) || fallback.seconds
+  const rawTakes = (s as ProjectShotWithTakes).video_takes ?? fallback.videoTakes
+  const videoTakes = normalizeVideoTakes(rawTakes, resolvedVideoUrl, resolvedVideoMeta, resolvedSeconds)
   return {
     ...fallback,
     no: s.no ?? fallback.no,
-    seconds: Number(s.seconds) || fallback.seconds,
+    seconds: resolvedSeconds,
     size: s.size || fallback.size,
     move: s.move || fallback.move,
     dialogue: typeof s.dialogue === 'string' ? s.dialogue : dialogueToText(s.dialogue),
@@ -385,9 +446,10 @@ export function shotToData(s: ProjectShot, fallback: ShotData): ShotData {
       s.video_prompt_rendered === undefined ? fallback.videoPromptRendered : s.video_prompt_rendered ?? undefined,
     videoPromptRenderMeta:
       s.video_prompt_render_meta === undefined ? fallback.videoPromptRenderMeta : s.video_prompt_render_meta ?? undefined,
-    videoMeta: s.video_meta ?? fallback.videoMeta,
+    videoMeta: resolvedVideoMeta,
     refImage: s.keyframe ?? fallback.refImage,
-    videoUrl: s.clip ?? fallback.videoUrl,
+    videoUrl: resolvedVideoUrl,
+    videoTakes,
     cast: s.cast,
     refExtras: s.refExtras,
     // 字段缺失（旧项目）才沿用画布上的值；显式 null 表示已经删掉，不能复活。

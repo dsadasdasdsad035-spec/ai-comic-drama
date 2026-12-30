@@ -248,6 +248,163 @@
   border-radius: var(--r-sm);
 }
 
+/* ==========================================================================
+   Item 1008 轨道 1：分镜卡视频多版本候选（34px 极简紧凑胶囊条）
+   100% 沿用 ChatGPT Dark / Light 语义 Token，零硬编码色值
+   ========================================================================== */
+
+.si-takes-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 2px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+}
+
+.si-takes-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.si-takes-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.si-take-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--r-pill, 999px);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: var(--fs-2xs);
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.si-take-pill:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.si-take-pill.is-active {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.si-take-pill.is-previewing {
+  border-color: var(--text-2);
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.si-take-star {
+  color: var(--accent);
+  font-size: var(--fs-2xs);
+  line-height: 1;
+}
+
+.si-take-ver {
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.si-take-model {
+  color: var(--muted);
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.si-take-pill.is-active .si-take-model,
+.si-take-pill.is-previewing .si-take-model {
+  color: var(--text-2);
+}
+
+.si-takes-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+
+.si-takes-bar.has-non-active .si-takes-actions,
+.si-takes-bar:hover .si-takes-actions,
+.si-takes-bar:focus-within .si-takes-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.si-take-set-main {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--accent);
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.si-take-set-main:hover {
+  background: var(--accent);
+  color: var(--bg);
+}
+
+.si-take-del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+
+.si-take-del:hover:not(:disabled) {
+  background: var(--panel-2);
+  border-color: var(--line);
+  color: var(--danger, var(--text));
+}
+
+.si-take-del:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+
 .pv-mask.pv-polish .pv-stage {
   flex: 1 1 auto;
   min-height: 0;

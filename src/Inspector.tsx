@@ -1,4 +1,5 @@
-import type { ShotData } from './types'
+import type { ShotData, VideoTake } from './types'
+import { normalizeVideoTakes } from './shotSync'
 import './inspectorPreviewPolish.css'
 import { CANDIDATE_COUNTS, effectiveSeconds, MOVES, RATIOS, SHOT_SIZES } from './types'
 import { hasNeighborReference } from './shotReferences'
@@ -1015,6 +1016,25 @@ const VIDEO_MODE_LABEL: Record<ShotVideoRequest['mode'], string> = {
   video: '参考视频',
 }
 
+function shortTakeModelLabel(raw?: string): string {
+  const s = String(raw ?? '').trim()
+  if (!s) return ''
+  const cleaned = s.replace(/^(apimart|ark|volc|doubao|video)[/:_-]+/i, '').trim()
+  return cleaned.length > 16 ? `${cleaned.slice(0, 15)}…` : cleaned
+}
+
+function formatTakeTooltip(take: VideoTake, index: number, isActive: boolean): string {
+  const parts: string[] = [`v${index + 1}${isActive ? '（当前主视频）' : ''}`]
+  if (take.model) parts.push(take.model)
+  if (take.resolution) parts.push(take.resolution)
+  if (typeof take.duration === 'number' && Number.isFinite(take.duration)) parts.push(`${take.duration}s`)
+  const header = parts.join(' · ')
+  const prompt = String(take.prompt ?? '').replace(/\s+/g, ' ').trim()
+  if (!prompt) return header
+  const snippet = prompt.length > 72 ? `${prompt.slice(0, 72)}…` : prompt
+  return `${header}\n${snippet}`
+}
+
 function SiReadinessBar({ request }: { request: ShotVideoRequest }) {
   const block = request.blocking[0]
   const warn = !block ? request.warnings[0] : undefined
@@ -1129,6 +1149,47 @@ function InspectorBody({
 
   const d = node.data
   const set = (p: Partial<ShotData>) => patch(node.id, p)
+  const videoTakes = useMemo(
+    () => normalizeVideoTakes(d.videoTakes, d.videoUrl, d.videoMeta, d.seconds) ?? [],
+    [d.videoTakes, d.videoUrl, d.videoMeta, d.seconds],
+  )
+  const [previewTakeId, setPreviewTakeId] = useState<string | null>(null)
+  useEffect(() => {
+    setPreviewTakeId(null)
+  }, [node.id, d.videoUrl])
+  const previewTake = useMemo(() => {
+    if (!videoTakes.length) return null
+    if (previewTakeId) {
+      const matched = videoTakes.find((t) => t.id === previewTakeId)
+      if (matched) return matched
+    }
+    return videoTakes.find((t) => t.url === d.videoUrl) ?? videoTakes[videoTakes.length - 1] ?? null
+  }, [videoTakes, previewTakeId, d.videoUrl])
+  const displayVideoUrl = previewTake?.url ?? d.videoUrl
+  const isPreviewingNonActive = Boolean(previewTake && d.videoUrl && previewTake.url !== d.videoUrl)
+
+  const handleSetMainTake = (take: VideoTake) => {
+    set({
+      videoUrl: take.url,
+      videoTakes,
+      videoMeta: {
+        url: take.url,
+        prompt: take.prompt ?? d.videoMeta?.prompt ?? '',
+        fingerprint: d.videoMeta?.fingerprint ?? '',
+        modelKey: take.model ?? d.videoMeta?.modelKey,
+        createdAt: take.createdAt || new Date().toISOString(),
+      },
+    })
+    setPreviewTakeId(null)
+  }
+
+  const handleDeleteTake = (take: VideoTake) => {
+    if (videoTakes.length <= 1) return
+    if (take.url === d.videoUrl) return
+    const nextTakes = videoTakes.filter((t) => t.id !== take.id)
+    set({ videoTakes: nextTakes })
+    if (previewTakeId === take.id) setPreviewTakeId(null)
+  }
   const activeVideoPrompt = videoRequest
     ? effectiveVideoPrompt(videoRequest, d.videoPromptOverride)
     : null
@@ -1492,12 +1553,84 @@ function InspectorBody({
         <div className="gen-box vid-box" data-shot-result>
           <div className="gen-head">
             <span>成片</span>
-            {d.videoUrl ? <span className="gen-cost">{requestSeconds}s</span> : null}
+            {displayVideoUrl ? (
+              <span className="gen-cost">
+                {previewTake?.duration ?? requestSeconds}s
+              </span>
+            ) : null}
           </div>
-          {d.videoUrl ? (
+          {displayVideoUrl ? (
             <div className="si-video-preview">
-              <video src={d.videoUrl} muted loop autoPlay playsInline controls preload="metadata" />
-              <a className="btn-ghost vid-save" href={d.videoUrl} download={`${d.shotId || d.no}.mp4`}>
+              <video
+                key={displayVideoUrl}
+                src={displayVideoUrl}
+                muted
+                loop
+                autoPlay
+                playsInline
+                controls
+                preload="metadata"
+              />
+              {videoTakes.length > 0 ? (
+                <div
+                  className={`si-takes-bar ${isPreviewingNonActive ? 'has-non-active' : ''}`}
+                  data-video-takes-bar
+                >
+                  <div className="si-takes-strip" role="tablist" aria-label="视频候选版本">
+                    {videoTakes.map((take, idx) => {
+                      const isMain = take.url === d.videoUrl
+                      const isViewing = previewTake?.id === take.id
+                      const modelName = shortTakeModelLabel(take.model)
+                      return (
+                        <button
+                          key={take.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={isViewing}
+                          className={`si-take-pill ${isMain ? 'is-active' : ''} ${isViewing && !isMain ? 'is-previewing' : ''}`}
+                          title={formatTakeTooltip(take, idx, isMain)}
+                          onClick={() => setPreviewTakeId(isMain ? null : take.id)}
+                          data-video-take-id={take.id}
+                          data-video-take-active={isMain ? 'true' : 'false'}
+                        >
+                          {isMain ? <span className="si-take-star" aria-hidden="true">★</span> : null}
+                          <span className="si-take-ver">v{idx + 1}</span>
+                          {modelName ? <span className="si-take-model">· {modelName}</span> : null}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <div className="si-takes-actions">
+                    {isPreviewingNonActive && previewTake ? (
+                      <button
+                        type="button"
+                        className="si-take-set-main"
+                        onClick={() => handleSetMainTake(previewTake)}
+                        title="设为当前主视频（同步画布与导出）"
+                      >
+                        设为主视频
+                      </button>
+                    ) : null}
+                    {videoTakes.length > 1 && previewTake ? (
+                      <button
+                        type="button"
+                        className="si-take-del"
+                        disabled={previewTake.url === d.videoUrl}
+                        onClick={() => handleDeleteTake(previewTake)}
+                        title={
+                          previewTake.url === d.videoUrl
+                            ? '当前主版本受保护，不可删除'
+                            : '删除此废片版本'
+                        }
+                        aria-label="删除当前预览版本"
+                      >
+                        🗑
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+              <a className="btn-ghost vid-save" href={displayVideoUrl} download={`${d.shotId || d.no}.mp4`}>
                 保存成片
               </a>
               <ShotClipFrameActions

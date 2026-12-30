@@ -106,7 +106,7 @@ import { isSheetUsable } from './expressionSheet'
 import { CanvasCtx } from './ctx'
 import { initialEdges, initialNodes, type AssetNodeType, type CharNodeType, type ShotEdgeType, type ShotNodeType } from './data'
 import { assetMediaType } from './mediaPick'
-import { cardWidth, effectiveSeconds, migrateMarks, uid, type Relation, type ShotData, type Tool } from './types'
+import { cardWidth, effectiveSeconds, migrateMarks, uid, type Relation, type ShotData, type Tool, type VideoTake } from './types'
 import {
   checkHealth,
   generateImage,
@@ -192,7 +192,7 @@ import {
 } from './videoPrompt'
 import { resolveVideoUpstreamRecover } from './videoRecover'
 import { COMPOSE_HINT, composeReference } from './compose'
-import { bizSignature, nodeToShot, shotToData } from './shotSync'
+import { bizSignature, nodeToShot, normalizeVideoTakes, shotToData } from './shotSync'
 import { buildShotRefIndex } from './shotRefIndex'
 import {
   assetNodesFromAssets,
@@ -4102,11 +4102,12 @@ function Shell() {
         setToast(omittedNotes.join('；'))
         window.setTimeout(() => setToast(''), 4200)
       }
+      const prevVideoUrl = node.data.videoUrl
+      const prevVideoMeta = node.data.videoMeta
       patch(id, {
         vidState: 'running',
         vidError: undefined,
         vidAt: Date.now(),
-        videoUrl: undefined,
         videoUpstreamRecover: undefined,
       })
       const effective = effectiveVideoPrompt(request, node.data.videoPromptOverride)
@@ -4157,8 +4158,34 @@ function Shell() {
           patch(id, { vidAt: Date.now() - elapsed * 1000 }),
         )
         const createdAt = new Date().toISOString()
+        const latestNode = nodesRef.current.find((n) => n.id === id)
+        const baseTakes =
+          normalizeVideoTakes(
+            latestNode?.data.videoTakes ?? node.data.videoTakes,
+            prevVideoUrl,
+            prevVideoMeta,
+            node.data.seconds,
+          ) ?? []
+        const modelLabel =
+          selectedVideoModel?.label ||
+          selectedVideoModel?.model ||
+          modelKey ||
+          undefined
+        const newTake: VideoTake = {
+          id: `take-${uid()}`,
+          url: done.url,
+          ...(modelLabel ? { model: modelLabel } : {}),
+          duration: request.seconds,
+          resolution: vidRes,
+          prompt: submittedPrompt,
+          createdAt,
+        }
+        const nextTakes = baseTakes.some((t) => t.url === done.url)
+          ? baseTakes.map((t) => (t.url === done.url ? { ...t, ...newTake, id: t.id } : t))
+          : [...baseTakes, newTake]
         const videoSaved: Partial<ShotData> = {
           videoUrl: done.url,
+          videoTakes: nextTakes,
           vidState: 'idle',
           vidAt: undefined,
           videoUpstreamRecover: undefined,
@@ -4229,20 +4256,47 @@ function Shell() {
           providerKind: recover.providerKind,
         })
         const prevMeta = node.data.videoMeta
+        const createdAt = new Date().toISOString()
+        const latestNode = nodesRef.current.find((n) => n.id === id)
+        const baseTakes =
+          normalizeVideoTakes(
+            latestNode?.data.videoTakes ?? node.data.videoTakes,
+            latestNode?.data.videoUrl ?? node.data.videoUrl,
+            prevMeta,
+            node.data.seconds,
+          ) ?? []
+        const modelLabel =
+          selectedVideoModel?.label ||
+          selectedVideoModel?.model ||
+          modelKey ||
+          undefined
+        const newTake: VideoTake = {
+          id: `take-${uid()}`,
+          url: done.url,
+          ...(modelLabel ? { model: modelLabel } : {}),
+          duration: node.data.seconds,
+          resolution: vidRes,
+          ...(prevMeta?.prompt ? { prompt: prevMeta.prompt } : {}),
+          createdAt,
+        }
+        const nextTakes = baseTakes.some((t) => t.url === done.url)
+          ? baseTakes.map((t) => (t.url === done.url ? { ...t, ...newTake, id: t.id } : t))
+          : [...baseTakes, newTake]
         const videoSaved: Partial<ShotData> = {
           videoUrl: done.url,
+          videoTakes: nextTakes,
           vidState: 'idle',
           vidAt: undefined,
           vidError: undefined,
           videoUpstreamRecover: undefined,
           videoMeta: prevMeta
-            ? { ...prevMeta, url: done.url, createdAt: new Date().toISOString() }
+            ? { ...prevMeta, url: done.url, createdAt }
             : {
                 url: done.url,
                 prompt: '',
                 fingerprint: '',
                 modelKey,
-                createdAt: new Date().toISOString(),
+                createdAt,
               },
         }
         patch(id, videoSaved)

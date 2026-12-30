@@ -103,6 +103,17 @@ export type VideoMeta = {
   createdAt: string
 }
 
+/** 分镜卡视频多版本候选记录 */
+export type VideoTake = {
+  id: string
+  url: string
+  model?: string
+  duration?: number
+  resolution?: string
+  prompt?: string
+  createdAt: string
+}
+
 export type LipSyncMode = 'off' | 'prompt' | 'provider'
 
 export type LipSyncQaFrame = {
@@ -289,6 +300,8 @@ export type ShotData = {
   genError?: string
   /** 图生视频产物 */
   videoUrl?: string
+  /** 分镜卡视频多版本候选（v1/v2/v3...），主版本与 videoUrl 对齐 */
+  videoTakes?: VideoTake[]
   vidState?: 'idle' | 'running' | 'error'
   vidError?: string
   /** 超时/失败时保留的上游 task_id，可点「重新拉取成片」 */
