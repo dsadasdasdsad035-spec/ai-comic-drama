@@ -4,23 +4,28 @@ import { CapModelSelect } from '../ModelSelect'
 import { estimateImageCreditsFromSettings, type ImageResolution } from '../pricing'
 import { ImageResolutionSelect, readStoredImageResolution, writeStoredImageResolution } from '../ImageResolutionSelect'
 import { AssetRefineStage, renderStrokesToCanvas } from './AssetRefineStage'
+import { TuningPanel } from './TuningPanel'
 import {
   ANNOTATION_QUICK_HINTS,
   annotationMarker,
+  buildPlainEffectSummary,
   formatAnnotationCoordSummary,
   formatAssetRefineError,
   INPAINT_QUICK_HINTS,
-  presetsForKind,
   type AnnotationTool,
   type AssetAnnotation,
   type AssetRefineModalProps,
   type AssetRefineMode,
   type AssetRefineResponse,
+  type AssetRefineTab,
   type AssetRefineVersion,
   type BrushStroke,
   type BrushTool,
   type CompareViewMode,
+  type PropTuning,
   type ProxyErrBody,
+  type SceneTuning,
+  type StructureStrength,
 } from './types'
 import './assetRefine.css'
 
@@ -28,6 +33,12 @@ const REFINE_TIMEOUT_MS = 200_000
 const MASK_MAX_DIM = 1536
 const MODEL_STORAGE_KEY = 'storyboard-asset-refine-image-model'
 const RES_STORAGE_KEY = 'storyboard-asset-refine-image-res'
+
+const STRUCTURE_LEVELS: Array<{ value: StructureStrength; label: string; strengthNum: number }> = [
+  { value: 'strong', label: '强锁定', strengthNum: 30 },
+  { value: 'balanced', label: '平衡', strengthNum: 65 },
+  { value: 'creative', label: '大幅重塑', strengthNum: 90 },
+]
 
 export function AssetRefineModal({
   open,
@@ -39,17 +50,20 @@ export function AssetRefineModal({
   onClose,
   onApply,
 }: AssetRefineModalProps) {
-  const presets = useMemo(() => presetsForKind(design.kind), [design.kind])
   const kindCn = design.kind === 'prop' ? '道具' : '场景'
 
   // 当前工作底图（支持弹窗内连续多轮迭代精修与逐级撤回）
   const [workingSourceUrl, setWorkingSourceUrl] = useState(sourceImageUrl)
   const [versions, setVersions] = useState<AssetRefineVersion[]>([])
 
-  const [mode, setMode] = useState<AssetRefineMode>('annotate')
+  // v2.0 双模式 Tab：全局微调 | 局部标注（两者可叠加一次提交）
+  const [activeTab, setActiveTab] = useState<AssetRefineTab>('global')
+  // 局部标注子模式（画布交互）：annotate（图钉/框选）| inpaint（画笔）| preset（纯浏览）
+  const [canvasMode, setCanvasMode] = useState<AssetRefineMode>('preset')
+
   const [modelKey, setModelKey] = useState<string>(initialModelKey || '')
   const [resolution, setResolutionState] = useState<ImageResolution>(() =>
-    readStoredImageResolution(RES_STORAGE_KEY, '1K'),
+    readStoredImageResolution(RES_STORAGE_KEY, '2K'),
   )
   const setResolution = useCallback((next: ImageResolution) => {
     setResolutionState(next)
@@ -65,20 +79,23 @@ export function AssetRefineModal({
     [settings, modelKey, resolution],
   )
 
-  // 标注模式状态
+  // v2.0 全局可视化微调状态
+  const [sceneTuning, setSceneTuning] = useState<SceneTuning>({})
+  const [propTuning, setPropTuning] = useState<PropTuning>({})
+  const [structureStrength, setStructureStrength] = useState<StructureStrength>('balanced')
+
+  // 局部标注状态（100% 保留）
   const [annotationTool, setAnnotationTool] = useState<AnnotationTool>('pin')
   const [annotations, setAnnotations] = useState<AssetAnnotation[]>([])
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null)
 
-  // 画笔模式状态
+  // 画笔蒙版状态（100% 保留）
   const [brushTool, setBrushTool] = useState<BrushTool>('brush')
   const [brushSize, setBrushSize] = useState<number>(48)
   const [strokes, setStrokes] = useState<BrushStroke[]>([])
   const [imgDim, setImgDim] = useState<{ w: number; h: number }>({ w: 1280, h: 720 })
 
-  // 预设与补充参数
-  const [presetId, setPresetId] = useState<string>('')
-  const [strength, setStrength] = useState<number>(70)
+  // 补充指令
   const [customPrompt, setCustomPrompt] = useState<string>('')
 
   // 生成与对比视图
@@ -98,13 +115,15 @@ export function AssetRefineModal({
     if (!open) return
     setWorkingSourceUrl(sourceImageUrl)
     setVersions([])
-    setMode('annotate')
+    setActiveTab('global')
+    setCanvasMode('preset')
+    setSceneTuning({})
+    setPropTuning({})
+    setStructureStrength('balanced')
     setAnnotationTool('pin')
     setAnnotations([])
     setSelectedAnnotationId(null)
     setStrokes([])
-    setPresetId('')
-    setStrength(70)
     setCustomPrompt('')
     setError('')
     setResult(null)
@@ -144,10 +163,10 @@ export function AssetRefineModal({
       if (!result && !submitting && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
         const tag = (e.target as HTMLElement | null)?.tagName
         if (tag === 'TEXTAREA' || tag === 'INPUT') return
-        if (mode === 'inpaint') {
+        if (canvasMode === 'inpaint') {
           e.preventDefault()
           setStrokes((prev) => (prev.length ? prev.slice(0, -1) : prev))
-        } else if (mode === 'annotate') {
+        } else if (canvasMode === 'annotate') {
           e.preventDefault()
           setAnnotations((prev) => (prev.length ? prev.slice(0, -1) : prev))
         }
@@ -155,7 +174,7 @@ export function AssetRefineModal({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open, submitting, mode, result, onClose])
+  }, [open, submitting, canvasMode, result, onClose])
 
   const canvasDims = useMemo(() => {
     const { w, h } = imgDim
@@ -167,13 +186,53 @@ export function AssetRefineModal({
     }
   }, [imgDim])
 
+  const hasBrushStroke = useMemo(
+    () => strokes.some((s) => s.tool === 'brush' && s.points.length > 0),
+    [strokes],
+  )
+
+  const hasGlobalTuning = useMemo(() => {
+    if (design.kind === 'scene') {
+      return Boolean(
+        sceneTuning.preset ||
+          sceneTuning.view ||
+          (sceneTuning.timeWeather && sceneTuning.timeWeather.length > 0) ||
+          typeof sceneTuning.colorTempK === 'number' ||
+          sceneTuning.lightQuality ||
+          sceneTuning.surfaceMaterial ||
+          sceneTuning.artStyle ||
+          sceneTuning.dofLens,
+      )
+    }
+    return Boolean(
+      propTuning.preset ||
+        (propTuning.materials && propTuning.materials.length > 0) ||
+        propTuning.wearLevel ||
+        propTuning.lightingBg ||
+        propTuning.craftDetail ||
+        propTuning.viewStyle,
+    )
+  }, [design.kind, sceneTuning, propTuning])
+
+  const plainSummary = useMemo(
+    () =>
+      buildPlainEffectSummary({
+        kind: design.kind,
+        sceneTuning,
+        propTuning,
+        structureStrength,
+        annotationCount: annotations.length,
+        hasMask: hasBrushStroke,
+      }),
+    [design.kind, sceneTuning, propTuning, structureStrength, annotations.length, hasBrushStroke],
+  )
+
   // 导出纯黑白蒙版 dataURL（涂抹区纯白，未涂区纯黑；与原图等比例）
   const exportMaskDataUrl = useCallback((): string => {
     const { width, height } = canvasDims
     const alphaLayer = document.createElement('canvas')
     alphaLayer.width = width
     alphaLayer.height = height
-    // 二值蒙版编码像素，不参与界面视觉呈现
     renderStrokesToCanvas(alphaLayer, strokes, 'rgb(255,255,255)')
 
     const exportCanvas = document.createElement('canvas')
@@ -187,9 +246,19 @@ export function AssetRefineModal({
     return exportCanvas.toDataURL('image/png')
   }, [canvasDims, strokes])
 
+  const handleActivateCanvasMode = useCallback((nextMode: AssetRefineMode) => {
+    setCanvasMode(nextMode)
+    if (nextMode === 'annotate' || nextMode === 'inpaint') {
+      setActiveTab('local')
+    }
+    setResult(null)
+    setError('')
+  }, [])
+
   const handleAddAnnotation = useCallback((ann: AssetAnnotation) => {
     setAnnotations((prev) => [...prev, ann])
     setSelectedAnnotationId(ann.id)
+    setActiveTab('local')
     setError('')
     window.setTimeout(() => {
       annotInputRefs.current[ann.id]?.focus()
@@ -208,7 +277,7 @@ export function AssetRefineModal({
   }, [])
 
   const handleQuickHintClick = (hint: string) => {
-    if (mode === 'annotate') {
+    if (canvasMode === 'annotate') {
       if (selectedAnnotationId) {
         const target = annotations.find((a) => a.id === selectedAnnotationId)
         if (target) {
@@ -241,14 +310,19 @@ export function AssetRefineModal({
       return
     }
 
-    if (mode === 'annotate') {
-      if (annotations.length === 0 && !presetId && !customPrompt.trim()) {
-        setError('请先在左侧画面打 ① ② ③ 图钉或拉框标注，并填写修改指令。')
-        return
-      }
+    // 决定最终提交模式：画笔蒙版优先走 inpaint（触发无损羽化融合），有图钉/框选走 annotate，纯全局微调走 preset
+    const effectiveMode: AssetRefineMode = hasBrushStroke
+      ? 'inpaint'
+      : annotations.length > 0
+        ? 'annotate'
+        : 'preset'
+
+    if (annotations.length > 0) {
       const emptyIdx = annotations.findIndex((a) => !a.instruction.trim())
       if (emptyIdx >= 0) {
         const target = annotations[emptyIdx]
+        setActiveTab('local')
+        setCanvasMode('annotate')
         setSelectedAnnotationId(target.id)
         annotInputRefs.current[target.id]?.focus()
         setError(`请为第 ${annotationMarker(emptyIdx)} 处标注填写具体的修改指令，或删除空白标注。`)
@@ -256,15 +330,15 @@ export function AssetRefineModal({
       }
     }
 
+    if (!hasGlobalTuning && annotations.length === 0 && !hasBrushStroke && !customPrompt.trim()) {
+      setError('请先在右侧选择可视化微调项、在左侧添加局部标注，或填写补充说明。')
+      return
+    }
+
     let maskDataUrl: string | undefined
-    if (mode === 'inpaint') {
-      const hasBrushStroke = strokes.some((s) => s.tool === 'brush' && s.points.length > 0)
-      if (!hasBrushStroke) {
-        setError('请先使用画笔在左侧画面涂抹需要局部重绘的区域。')
-        return
-      }
-      if (!customPrompt.trim() && !presetId) {
-        setError('请填写局部重绘修改指令，或叠加选择一项光影/材质预设。')
+    if (effectiveMode === 'inpaint') {
+      if (!customPrompt.trim() && !hasGlobalTuning) {
+        setError('画笔局部重绘需要填写重绘指令，或在「全局微调」中选择效果项。')
         return
       }
       maskDataUrl = exportMaskDataUrl()
@@ -274,10 +348,8 @@ export function AssetRefineModal({
       }
     }
 
-    if (mode === 'preset' && !presetId && !customPrompt.trim()) {
-      setError('请先选择一项氛围或材质预设，或填写补充修改指令。')
-      return
-    }
+    const strengthObj =
+      STRUCTURE_LEVELS.find((l) => l.value === structureStrength) || STRUCTURE_LEVELS[1]
 
     const controller = new AbortController()
     abortRef.current = controller
@@ -297,9 +369,9 @@ export function AssetRefineModal({
         sourceImageUrl: workingSourceUrl,
         modelKey: modelKey.trim(),
         resolution,
-        mode,
+        mode: effectiveMode,
         annotations:
-          mode === 'annotate'
+          annotations.length > 0
             ? annotations.map((a) =>
                 a.kind === 'box'
                   ? {
@@ -320,8 +392,10 @@ export function AssetRefineModal({
                     },
               )
             : [],
-        preset: presetId,
-        strength,
+        strength: strengthObj.strengthNum,
+        structureStrength,
+        ...(design.kind === 'scene' && hasGlobalTuning ? { sceneTuning } : {}),
+        ...(design.kind === 'prop' && hasGlobalTuning ? { propTuning } : {}),
         customPrompt: customPrompt.trim(),
         ...(maskDataUrl ? { maskDataUrl } : {}),
       }
@@ -366,7 +440,7 @@ export function AssetRefineModal({
         imageUrl,
         appliedPrompt,
         summaryNotes,
-        mode,
+        mode: effectiveMode,
         annotationCount: payload?.annotationCount,
         presetId: payload?.presetId,
       }
@@ -429,7 +503,7 @@ export function AssetRefineModal({
     ]
     const lastPrompt =
       result?.appliedPrompt || versions[versions.length - 1]?.appliedPrompt || ''
-    const lastMode = result?.mode || versions[versions.length - 1]?.mode || mode
+    const lastMode = result?.mode || versions[versions.length - 1]?.mode || canvasMode
     onApply({
       imageUrl: activeUrl,
       appliedPrompt: lastPrompt,
@@ -442,8 +516,10 @@ export function AssetRefineModal({
   if (!open || typeof document === 'undefined') return null
 
   const quickHints =
-    mode === 'inpaint' ? INPAINT_QUICK_HINTS[design.kind] : ANNOTATION_QUICK_HINTS[design.kind]
+    canvasMode === 'inpaint' ? INPAINT_QUICK_HINTS[design.kind] : ANNOTATION_QUICK_HINTS[design.kind]
   const canApply = Boolean(result || versions.length > 0)
+  const localBadgeCount = annotations.length + (hasBrushStroke ? 1 : 0)
+  const strengthIdx = STRUCTURE_LEVELS.findIndex((l) => l.value === structureStrength)
 
   return createPortal(
     <div
@@ -454,111 +530,18 @@ export function AssetRefineModal({
       }}
     >
       <div
-        className="ar-modal"
+        className="ar-modal ar-modal-v2"
         role="dialog"
         aria-modal="true"
-        aria-label={`${design.name} 标注精修`}
+        aria-label={`${design.name} 可视化精修`}
         onMouseDown={(e) => e.stopPropagation()}
       >
-        {/* 顶栏 */}
-        <header className="ar-header">
-          <div className="ar-header-left">
-            <h3 className="ar-title">标注精修</h3>
-            <span className={`ar-kind-badge${design.kind === 'prop' ? ' is-prop' : ''}`}>
-              {kindCn}
-            </span>
-            <span className="ar-asset-pill" title={design.name}>
-              {design.name}
-            </span>
-          </div>
-
-          <div className="ar-mode-tabs" role="tablist" aria-label="精修模式">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'annotate'}
-              className={`ar-mode-tab${mode === 'annotate' ? ' is-active' : ''}`}
-              disabled={submitting}
-              onClick={() => {
-                setMode('annotate')
-                setResult(null)
-                setError('')
-              }}
-            >
-              ①②③ 标注修改
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'inpaint'}
-              className={`ar-mode-tab${mode === 'inpaint' ? ' is-active' : ''}`}
-              disabled={submitting}
-              onClick={() => {
-                setMode('inpaint')
-                setResult(null)
-                setError('')
-              }}
-            >
-              画笔局部重绘
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'preset'}
-              className={`ar-mode-tab${mode === 'preset' ? ' is-active' : ''}`}
-              disabled={submitting}
-              onClick={() => {
-                setMode('preset')
-                setResult(null)
-                setError('')
-              }}
-            >
-              光影/材质预设
-            </button>
-          </div>
-
-          <div className="ar-header-right">
-            <CapModelSelect
-              cap="image"
-              label="生图模型"
-              settings={settings}
-              value={modelKey}
-              activeSpec={resolution}
-              onChange={setModelKey}
-              storageKey={MODEL_STORAGE_KEY}
-              compact
-              disabled={submitting}
-              className="ar-model-select"
-            />
-            <ImageResolutionSelect
-              compact
-              cap="image"
-              settings={settings}
-              modelKey={modelKey || undefined}
-              value={resolution}
-              onChange={setResolution}
-              disabled={submitting}
-              storageKey={RES_STORAGE_KEY}
-            />
-            <button
-              type="button"
-              className="ar-close-btn"
-              aria-label="关闭标注精修"
-              title={submitting ? '生成中，请先等待或取消生成' : '关闭 (Esc)'}
-              disabled={submitting}
-              onClick={onClose}
-            >
-              ×
-            </button>
-          </div>
-        </header>
-
-        {/* 主体双栏 */}
-        <div className="ar-body">
+        <div className="ar-body ar-body-v2">
+          {/* 左侧 65%：沉浸纯黑画布 + 顶部悬浮磨砂微条 + 底部实时白话摘要 */}
           <AssetRefineStage
             assetName={design.name}
             sourceImageUrl={workingSourceUrl}
-            mode={mode}
+            mode={canvasMode}
             submitting={submitting}
             elapsedSec={elapsedSec}
             onCancelGenerate={() => abortRef.current?.abort()}
@@ -589,14 +572,59 @@ export function AssetRefineModal({
             onChangeCompareView={setCompareView}
             splitPct={splitPct}
             onChangeSplitPct={setSplitPct}
+            plainSummary={plainSummary}
+            onActivateMode={handleActivateCanvasMode}
           />
 
-          {/* 右侧控制面板 */}
-          <aside className="ar-controls-col" aria-label="精修参数控制">
-            <div className="ar-controls-scroll">
+          {/* 右侧 368px：极简可视化精修面板 */}
+          <aside className="ar-controls-col ar-controls-v2" aria-label="精修参数控制">
+            {/* 顶部 48px 无框切换栏 */}
+            <header className="ar-v2-topbar">
+              <div className="ar-v2-tabs" role="tablist" aria-label="精修面板切换">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'global'}
+                  className={`ar-v2-tab${activeTab === 'global' ? ' is-active' : ''}`}
+                  disabled={submitting}
+                  onClick={() => setActiveTab('global')}
+                >
+                  全局微调
+                  {hasGlobalTuning ? <span className="ar-v2-tab-dot" aria-hidden="true" /> : null}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'local'}
+                  className={`ar-v2-tab${activeTab === 'local' ? ' is-active' : ''}`}
+                  disabled={submitting}
+                  onClick={() => {
+                    setActiveTab('local')
+                    if (canvasMode === 'preset') setCanvasMode('annotate')
+                  }}
+                >
+                  局部标注
+                  {localBadgeCount > 0 ? (
+                    <span className="ar-v2-tab-count">{localBadgeCount}</span>
+                  ) : null}
+                </button>
+              </div>
+              <button
+                type="button"
+                className="ar-close-btn"
+                aria-label="关闭可视化精修"
+                title={submitting ? '生成中，请先等待或取消生成' : '关闭 (Esc)'}
+                disabled={submitting}
+                onClick={onClose}
+              >
+                ×
+              </button>
+            </header>
+
+            <div className="ar-controls-scroll ar-v2-scroll">
               {versions.length > 0 ? (
                 <div className="ar-history-bar">
-                  <span>已迭代 {versions.length} 轮（基于新图继续精修）</span>
+                  <span>已迭代 {versions.length} 轮</span>
                   <button
                     type="button"
                     className="ar-tool-btn"
@@ -608,175 +636,169 @@ export function AssetRefineModal({
                 </div>
               ) : null}
 
-              {/* 模式 1：多处图钉/框选标注清单 */}
-              {mode === 'annotate' ? (
-                <section className="ar-section">
-                  <div className="ar-section-head">
-                    <span className="ar-section-title">多处标注修改清单</span>
-                    <span className="ar-section-hint">点击左侧画面打点或拉框，一次批量精修</span>
-                  </div>
-                  <div className="ar-annot-list">
-                    {annotations.length === 0 ? (
-                      <div className="ar-annot-empty">
-                        在左侧画面点击打 ① ② ③ 图钉，或切换到「框选区域」拖出修改框，每处填写修改要求后一次提交批量精修。
-                      </div>
-                    ) : (
-                      annotations.map((ann, idx) => {
-                        const marker = annotationMarker(idx)
-                        const selected = ann.id === selectedAnnotationId
-                        return (
-                          <div
-                            key={ann.id}
-                            className={`ar-annot-item${selected ? ' is-selected' : ''}`}
-                            onClick={() => setSelectedAnnotationId(ann.id)}
-                          >
-                            <div className="ar-annot-item-head">
-                              <span className="ar-annot-item-meta">
-                                <span className="ar-annot-marker">{marker}</span>
-                                <span className="ar-annot-coord">
-                                  {formatAnnotationCoordSummary(ann)}
-                                </span>
-                              </span>
-                              <button
-                                type="button"
-                                className="ar-annot-del"
-                                disabled={submitting}
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  handleDeleteAnnotation(ann.id)
-                                }}
-                              >
-                                删除
-                              </button>
-                            </div>
-                            <textarea
-                              ref={(el) => {
-                                annotInputRefs.current[ann.id] = el
-                              }}
-                              className="ar-annot-input"
-                              rows={2}
-                              disabled={submitting}
-                              placeholder={`输入 ${marker} 处的修改指令（例如：把招牌改为发光霓虹灯牌）`}
-                              value={ann.instruction}
-                              onFocus={() => setSelectedAnnotationId(ann.id)}
-                              onChange={(e) =>
-                                handleUpdateAnnotation(ann.id, { instruction: e.target.value })
-                              }
-                            />
-                          </div>
-                        )
-                      })
-                    )}
-                  </div>
-                </section>
-              ) : null}
-
-              {/* 模式 2：画笔局部重绘说明 */}
-              {mode === 'inpaint' ? (
-                <div className="ar-tip-box">
-                  画笔局部重绘会在服务端自动执行无损向内羽化像素融合：仅涂抹区采纳重绘结果，<strong>未涂抹区域 100% 保留原像素不变</strong>。
-                </div>
-              ) : null}
-
-              {/* 一键氛围/材质预设（预设模式为主，标注/画笔模式也可按需叠加） */}
-              <section className="ar-section">
-                <div className="ar-section-head">
-                  <span className="ar-section-title">
-                    {design.kind === 'prop' ? '道具材质与规范预设' : '场景氛围与光影预设'}
-                  </span>
-                  <span className="ar-section-hint">
-                    {mode === 'preset' ? '一键切换' : '可选叠加（再次点击取消）'}
-                  </span>
-                </div>
-                <div className="ar-preset-grid">
-                  {presets.map((p) => {
-                    const active = presetId === p.id
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        className={`ar-preset-pill${active ? ' is-active' : ''}`}
-                        disabled={submitting}
-                        onClick={() => setPresetId((curr) => (curr === p.id ? '' : p.id))}
-                      >
-                        <span className="ar-preset-name">{p.label}</span>
-                        <span className="ar-preset-desc">{p.desc}</span>
-                      </button>
-                    )
-                  })}
-                </div>
-              </section>
-
-              {/* 快捷指令示例 */}
-              {mode !== 'preset' ? (
-                <section className="ar-section">
-                  <div className="ar-section-head">
-                    <span className="ar-section-title">常用精修指令</span>
-                    <span className="ar-section-hint">
-                      {mode === 'annotate' && annotations.length > 0
-                        ? '点击填入当前选中标注'
-                        : '点击追加到下方说明'}
-                    </span>
-                  </div>
-                  <div className="ar-chip-list">
-                    {quickHints.map((hint) => (
-                      <button
-                        key={hint}
-                        type="button"
-                        className="ar-chip"
-                        disabled={submitting}
-                        onClick={() => handleQuickHintClick(hint)}
-                      >
-                        + {hint}
-                      </button>
-                    ))}
-                  </div>
-                </section>
-              ) : null}
-
-              {/* 精修幅度 */}
-              <section className="ar-section">
-                <div className="ar-section-head">
-                  <span className="ar-section-title">精修幅度</span>
-                  <span className="ar-section-hint">
-                    {strength <= 35 ? '克制微调' : strength <= 75 ? '均衡精修' : '深度重塑'}
-                  </span>
-                </div>
-                <div className="ar-slider-row">
-                  <input
-                    type="range"
-                    min={15}
-                    max={100}
-                    step={5}
-                    value={strength}
+              {activeTab === 'global' ? (
+                <>
+                  <TuningPanel
+                    kind={design.kind}
+                    sceneTuning={sceneTuning}
+                    propTuning={propTuning}
                     disabled={submitting}
-                    onChange={(e) => setStrength(Number(e.target.value))}
+                    onChangeSceneTuning={setSceneTuning}
+                    onChangePropTuning={setPropTuning}
+                    onChangeStructureStrength={setStructureStrength}
                   />
-                  <span className="ar-slider-val">{strength}%</span>
-                </div>
-              </section>
 
-              {/* 修改 / 补充指令 */}
-              <section className="ar-section">
-                <div className="ar-section-head">
-                  <span className="ar-section-title">
-                    {mode === 'inpaint' ? '局部重绘指令' : '全局补充说明（可选）'}
-                  </span>
-                  <span className="ar-section-hint">{customPrompt.length}/2400</span>
-                </div>
-                <textarea
-                  className="ar-textarea"
-                  maxLength={2400}
-                  disabled={submitting}
-                  placeholder={
-                    mode === 'inpaint'
-                      ? '描述涂抹区域要改成什么（例如：清理地面杂物并加入雨夜湿润倒影）'
-                      : '补充整体光影、材质或画风约束（例如：保持原有青蓝冷调，不要改变前景栏杆）'
-                  }
-                  value={customPrompt}
-                  onChange={(e) => setCustomPrompt(e.target.value)}
-                />
-              </section>
+                  <section className="ar-v2-sec">
+                    <div className="ar-v2-sec-head">
+                      <span className="ar-v2-sec-title">补充说明（可选）</span>
+                      <span className="ar-v2-sec-sub">{customPrompt.length}/2400</span>
+                    </div>
+                    <textarea
+                      className="ar-textarea ar-v2-textarea"
+                      maxLength={2400}
+                      rows={2}
+                      disabled={submitting}
+                      placeholder={
+                        design.kind === 'prop'
+                          ? '可补充细节要求（如：保留手柄雕花，去掉背景阴影）'
+                          : '可补充细节要求（如：保留前景路灯，天空微暗）'
+                      }
+                      value={customPrompt}
+                      onChange={(e) => setCustomPrompt(e.target.value)}
+                    />
+                  </section>
+                </>
+              ) : (
+                <>
+                  {/* 局部标注子模式切换：图钉/框选 vs 画笔涂抹 */}
+                  <div className="ar-v2-local-switch">
+                    <button
+                      type="button"
+                      className={`ar-v2-mini-pill${canvasMode !== 'inpaint' ? ' is-active' : ''}`}
+                      disabled={submitting}
+                      onClick={() => setCanvasMode('annotate')}
+                    >
+                      ①②③ 图钉 / 框选
+                    </button>
+                    <button
+                      type="button"
+                      className={`ar-v2-mini-pill${canvasMode === 'inpaint' ? ' is-active' : ''}`}
+                      disabled={submitting}
+                      onClick={() => setCanvasMode('inpaint')}
+                    >
+                      画笔局部重绘
+                    </button>
+                  </div>
+
+                  {canvasMode === 'inpaint' ? (
+                    <div className="ar-tip-box">
+                      画笔局部重绘会自动执行无损向内羽化像素融合：仅涂抹区重绘，<strong>未涂抹区 100% 保留原像素</strong>。可与「全局微调」叠加提交。
+                    </div>
+                  ) : (
+                    <section className="ar-v2-sec">
+                      <div className="ar-v2-sec-head">
+                        <span className="ar-v2-sec-title">多处标注修改清单</span>
+                        <span className="ar-v2-sec-sub">可与全局微调叠加</span>
+                      </div>
+                      <div className="ar-annot-list">
+                        {annotations.length === 0 ? (
+                          <div className="ar-annot-empty">
+                            在左侧画面点击打 ① ② ③ 图钉，或用顶部悬浮微条切到「框选」拉出修改框。
+                          </div>
+                        ) : (
+                          annotations.map((ann, idx) => {
+                            const marker = annotationMarker(idx)
+                            const selected = ann.id === selectedAnnotationId
+                            return (
+                              <div
+                                key={ann.id}
+                                className={`ar-annot-item${selected ? ' is-selected' : ''}`}
+                                onClick={() => setSelectedAnnotationId(ann.id)}
+                              >
+                                <div className="ar-annot-item-head">
+                                  <span className="ar-annot-item-meta">
+                                    <span className="ar-annot-marker">{marker}</span>
+                                    <span className="ar-annot-coord">
+                                      {formatAnnotationCoordSummary(ann)}
+                                    </span>
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="ar-annot-del"
+                                    disabled={submitting}
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      handleDeleteAnnotation(ann.id)
+                                    }}
+                                  >
+                                    删除
+                                  </button>
+                                </div>
+                                <textarea
+                                  ref={(el) => {
+                                    annotInputRefs.current[ann.id] = el
+                                  }}
+                                  className="ar-annot-input"
+                                  rows={2}
+                                  disabled={submitting}
+                                  placeholder={`输入 ${marker} 处的修改指令`}
+                                  value={ann.instruction}
+                                  onFocus={() => setSelectedAnnotationId(ann.id)}
+                                  onChange={(e) =>
+                                    handleUpdateAnnotation(ann.id, { instruction: e.target.value })
+                                  }
+                                />
+                              </div>
+                            )
+                          })
+                        )}
+                      </div>
+                    </section>
+                  )}
+
+                  <section className="ar-v2-sec">
+                    <div className="ar-v2-sec-head">
+                      <span className="ar-v2-sec-title">常用指令</span>
+                      <span className="ar-v2-sec-sub">点击填入</span>
+                    </div>
+                    <div className="ar-chip-list">
+                      {quickHints.map((hint) => (
+                        <button
+                          key={hint}
+                          type="button"
+                          className="ar-chip"
+                          disabled={submitting}
+                          onClick={() => handleQuickHintClick(hint)}
+                        >
+                          + {hint}
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+
+                  <section className="ar-v2-sec">
+                    <div className="ar-v2-sec-head">
+                      <span className="ar-v2-sec-title">
+                        {canvasMode === 'inpaint' ? '局部重绘指令' : '补充说明（可选）'}
+                      </span>
+                      <span className="ar-v2-sec-sub">{customPrompt.length}/2400</span>
+                    </div>
+                    <textarea
+                      className="ar-textarea ar-v2-textarea"
+                      maxLength={2400}
+                      rows={2}
+                      disabled={submitting}
+                      placeholder={
+                        canvasMode === 'inpaint'
+                          ? '描述涂抹区域要改成什么'
+                          : '补充整体约束或细节要求'
+                      }
+                      value={customPrompt}
+                      onChange={(e) => setCustomPrompt(e.target.value)}
+                    />
+                  </section>
+                </>
+              )}
 
               {error ? (
                 <div className="ar-error-box" role="alert">
@@ -785,25 +807,22 @@ export function AssetRefineModal({
               ) : null}
             </div>
 
-            {/* 底部动作条 */}
-            <footer className="ar-footer">
-              {canApply ? (
-                <div className="ar-footer-checks">
-                  <label className="ar-check">
-                    <input
-                      type="checkbox"
-                      checked={writeBackSummary}
-                      disabled={submitting}
-                      onChange={(e) => setWriteBackSummary(e.target.checked)}
-                    />
-                    <span>将精修摘要补充写入{kindCn}中文摘要</span>
-                  </label>
-                </div>
-              ) : null}
-
-              <div className="ar-footer-actions">
-                {result ? (
-                  <>
+            {/* 底部固定操作区 */}
+            <footer className="ar-footer ar-v2-footer">
+              {result ? (
+                <>
+                  <div className="ar-footer-checks">
+                    <label className="ar-check">
+                      <input
+                        type="checkbox"
+                        checked={writeBackSummary}
+                        disabled={submitting}
+                        onChange={(e) => setWriteBackSummary(e.target.checked)}
+                      />
+                      <span>精修摘要写入{kindCn}中文摘要</span>
+                    </label>
+                  </div>
+                  <div className="ar-footer-actions">
                     <button
                       type="button"
                       className="ar-btn"
@@ -817,17 +836,8 @@ export function AssetRefineModal({
                       className="ar-btn"
                       disabled={submitting}
                       onClick={handleContinueFromResult}
-                      title="把当前精修结果设为新底图，继续进行下一轮标注或局部涂抹"
                     >
                       继续精修
-                    </button>
-                    <button
-                      type="button"
-                      className="ar-btn is-accent"
-                      disabled={submitting}
-                      onClick={() => void handleGenerate()}
-                    >
-                      重新生成
                     </button>
                     <button
                       type="button"
@@ -837,46 +847,84 @@ export function AssetRefineModal({
                     >
                       应用到{kindCn}卡
                     </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className="ar-btn"
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* 上行：结构保持强度滑块 */}
+                  <div className="ar-v2-strength-row">
+                    <span className="ar-v2-strength-label">结构保持</span>
+                    <input
+                      type="range"
+                      className="ar-v2-strength-slider"
+                      min={0}
+                      max={2}
+                      step={1}
+                      value={strengthIdx >= 0 ? strengthIdx : 1}
                       disabled={submitting}
-                      onClick={onClose}
-                    >
-                      取消
-                    </button>
-                    {versions.length > 0 ? (
+                      aria-label="结构保持强度"
+                      onChange={(e) => {
+                        const lv = STRUCTURE_LEVELS[Number(e.target.value)]
+                        if (lv) setStructureStrength(lv.value)
+                      }}
+                    />
+                    <span className="ar-v2-strength-val">
+                      {STRUCTURE_LEVELS[strengthIdx >= 0 ? strengthIdx : 1].label}
+                    </span>
+                  </div>
+
+                  {/* 下行：模型/1K/2K/4K 规格与实时积分价 + 纯白主胶囊「✦ 开始精修」 */}
+                  <div className="ar-v2-submit-row">
+                    <div className="ar-v2-spec-group">
+                      <CapModelSelect
+                        cap="image"
+                        label="生图模型"
+                        settings={settings}
+                        value={modelKey}
+                        activeSpec={resolution}
+                        onChange={setModelKey}
+                        storageKey={MODEL_STORAGE_KEY}
+                        compact
+                        disabled={submitting}
+                        className="ar-v2-model-select"
+                      />
+                      <ImageResolutionSelect
+                        compact
+                        cap="image"
+                        settings={settings}
+                        modelKey={modelKey || undefined}
+                        value={resolution}
+                        onChange={setResolution}
+                        disabled={submitting}
+                        storageKey={RES_STORAGE_KEY}
+                      />
+                      <span className="ar-v2-price-tag" title="预计本次精修消耗积分">
+                        {refinePriceEst.label}
+                      </span>
+                    </div>
+
+                    {canApply ? (
                       <button
                         type="button"
-                        className="ar-btn is-primary"
+                        className="ar-btn"
                         disabled={submitting}
                         onClick={handleApplyFinal}
                       >
-                        应用当前结果
+                        应用
                       </button>
                     ) : null}
+
                     <button
                       type="button"
-                      className="ar-btn is-accent"
+                      className="ar-v2-primary-btn"
                       disabled={submitting}
                       onClick={() => void handleGenerate()}
                     >
-                      {submitting
-                        ? '精修生成中…'
-                        : `${
-                            mode === 'annotate'
-                              ? `生成对比${annotations.length ? `（${annotations.length} 处标注）` : ''}`
-                              : mode === 'inpaint'
-                                ? '局部重绘对比'
-                                : '套用预设对比'
-                          } · ${resolution} ${refinePriceEst.label}`}
+                      {submitting ? '精修中…' : '✦ 开始精修'}
                     </button>
-                  </>
-                )}
-              </div>
+                  </div>
+                </>
+              )}
             </footer>
           </aside>
         </div>

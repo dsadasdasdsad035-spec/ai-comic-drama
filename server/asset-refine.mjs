@@ -158,6 +158,387 @@ export const ASSET_REFINE_PRESETS = {
   ...ASSET_REFINE_PROP_PRESETS,
 }
 
+// =========================================================================
+// v2.0 可视化微调结构化字典（场景 sceneTuning / 道具 propTuning / 结构保持）
+// =========================================================================
+
+export const STRUCTURE_STRENGTH_PROMPTS = {
+  strong: {
+    label: '强锁定',
+    prompt:
+      '结构保持强度（强锁定）：严格锁定原图几何轮廓、建筑/物体外形与机位视角，仅调整光影、色彩、氛围与表面材质质感，绝不改动主体结构',
+    summary: '强锁定原结构',
+  },
+  balanced: {
+    label: '平衡微调',
+    prompt:
+      '结构保持强度（平衡微调）：完整保留原图主体构图、核心物体辨识度与空间透视，允许自然优化细节纹理与光影氛围',
+    summary: '保持主体结构',
+  },
+  creative: {
+    label: '大幅重塑',
+    prompt:
+      '结构保持强度（大幅重塑）：在保留核心场景主题/道具设计语言的前提下，允许按目标视角（如全景/360°环景/三视图）或风格要求进行合理构图延展与深度重塑',
+    summary: '允许大幅重塑',
+  },
+}
+
+const SCENE_VIEW_PROMPTS = {
+  keep: { label: '保持原视角', prompt: '' },
+  panorama: {
+    label: '全景图',
+    prompt: '视角与画幅：扩展为开阔的全景视野（wide panoramic view），展现更完整的环境纵深与左右延展空间',
+  },
+  pano_360: {
+    label: '360° 环景',
+    prompt:
+      '视角与画幅：展开为 360° 等距柱状环景图（360-degree equirectangular panorama），四周环境无缝环绕连贯展开，深景深全画面清晰',
+  },
+  ultra_wide: {
+    label: '超广角',
+    prompt: '视角与画幅：采用电影级超广角镜头（ultra-wide 16mm lens），增强近大远小的空间张力与宏阔感',
+  },
+  bird_eye: {
+    label: '鸟瞰俯拍',
+    prompt: '视角与画幅：切换为高空鸟瞰俯拍视角（high-angle bird-eye aerial view），清晰呈现整体空间布局与纵深关系',
+  },
+  low_angle: {
+    label: '低角度仰拍',
+    prompt: '视角与画幅：采用贴地低角度仰拍镜头（dramatic low-angle upward shot），凸显建筑或景物的宏伟高耸与视觉压迫感',
+  },
+  cinemascope_239: {
+    label: '2.39:1 宽银幕',
+    prompt: '视角与画幅：呈现 2.39:1 电影变形宽银幕构图感（anamorphic 2.39:1 cinemascope framing），横向视觉更具史诗电影张力',
+  },
+}
+
+const SCENE_TIME_WEATHER_PROMPTS = {
+  morning_mist: {
+    label: '清晨薄雾',
+    prompt: '时间与天气：清晨柔光与细腻薄雾（early morning soft light with delicate mist），空气通透带微凉晨曦层次',
+  },
+  golden_hour: {
+    label: '黄金时刻',
+    prompt: '时间与天气：日落黄金时刻（golden hour sunset），低角度温暖金橙色斜射日光，柔和拉长阴影与金色边缘光',
+  },
+  noon_clear: {
+    label: '正午晴空',
+    prompt: '时间与天气：正午晴朗通透日光（clear midday sunlight），高照度自然色彩与明快清晰投影',
+  },
+  blue_hour: {
+    label: '蓝调黄昏',
+    prompt: '时间与天气：日落后蓝调黄昏时刻（cinematic blue hour twilight），天空呈深邃幽蓝，室内与街区暖灯点亮形成高级冷暖对比',
+  },
+  rain_neon: {
+    label: '雨夜霓虹',
+    prompt: '时间与天气：电影级雨夜霓虹（cyberpunk rainy night with neon reflections），湿润雨地积水倒影、细密雨丝与霓虹辉光',
+  },
+  tyndall_rays: {
+    label: '丁达尔光束',
+    prompt: '大气光效：空气中透出克制真实的丁达尔斜射体积光束（volumetric Tyndall god rays），强化空间纵深感',
+  },
+  snow_dust: {
+    label: '雪雾沙尘',
+    prompt: '大气天气：空气中弥漫细腻飘雪或沧桑风尘烟雾（atmospheric snow/dust haze），增强画面叙事氛围与层次',
+  },
+}
+
+const SCENE_LIGHT_QUALITY_PROMPTS = {
+  soft: {
+    label: '柔和漫射',
+    prompt: '光质：柔和漫射自然光（soft diffused lighting），明暗过渡细腻平滑，阴影柔和',
+  },
+  hard: {
+    label: '强烈明暗硬光',
+    prompt: '光质：高反差强烈明暗硬光（high-contrast chiaroscuro hard light），阴影边缘锐利，极具悬疑戏剧张力',
+  },
+  rim_backlight: {
+    label: '逆光轮廓光',
+    prompt: '光质：电影逆光轮廓光（dramatic rim backlighting），主体边缘勾勒通透亮边，立体感突出',
+  },
+}
+
+const SCENE_MATERIAL_PROMPTS = {
+  wet_reflection: {
+    label: '潮湿反光',
+    prompt: '场景质感：地面与材质表面带真实潮湿水膜与水洼倒影（wet reflective puddles and damp surfaces）',
+  },
+  weathered_wall: {
+    label: '风化做旧墙面',
+    prompt: '场景质感：建筑墙面与设施呈现自然风化、斑驳剥落与岁月沧桑肌理（weathered aged surfaces）',
+  },
+  film_grain_35mm: {
+    label: '35mm 胶片颗粒',
+    prompt: '场景质感：叠加细腻真实的 35mm 电影胶片颗粒与胶片色彩宽容度（35mm Kodak film grain texture）',
+  },
+  clean_arch: {
+    label: '干净建筑渲染',
+    prompt: '场景质感：建筑线条利落整洁，材质干净现代，呈现高精建筑摄影质感（clean architectural photography）',
+  },
+  tilt_shift: {
+    label: '移轴微缩感',
+    prompt: '场景质感：移轴微缩模型摄影效果（tilt-shift miniature optics），上下边缘自然虚化聚焦中景',
+  },
+}
+
+const SCENE_STYLE_PROMPTS = {
+  cinematic_real: {
+    label: '写实电影摄影',
+    prompt: '画面风格：写实电影级实拍摄影（photorealistic cinematic live-action film still），杜绝廉价 CG 感',
+  },
+  guoman_cyber: {
+    label: '国漫厚涂赛博',
+    prompt: '画面风格：高端国漫厚涂赛博朋克美术风格（stylized Chinese anime painterly cyberpunk concept art）',
+  },
+  ink_wash: {
+    label: '水墨国风意境',
+    prompt: '画面风格：东方水墨国风电影意境（Chinese ink-wash poetic concept art），留白与墨韵层次雅致',
+  },
+  wasteland: {
+    label: '废土末世',
+    prompt: '画面风格：废土末世纪实美术风格（post-apocalyptic gritty wasteland realism），低饱和沧桑质感',
+  },
+  healing_handdrawn: {
+    label: '治愈手绘',
+    prompt: '画面风格：温暖治愈系手绘动画背景风格（warm healing hand-painted anime background art），色彩通透明快',
+  },
+}
+
+const SCENE_DOF_PROMPTS = {
+  deep_focus: {
+    label: '深景深全景清晰',
+    prompt: '景深与镜头：深景深（deep focus f/11），前景至远景细节均清晰锐利',
+  },
+  shallow_bokeh: {
+    label: '浅景深前景虚化',
+    prompt: '景深与镜头：电影浅景深（shallow depth of field with creamy bokeh），前后景自然虚化突出视觉焦点',
+  },
+  aerial_perspective: {
+    label: '空气透视纵深',
+    prompt: '景深与镜头：强化远中近三层空气透视纵深（strong atmospheric depth perspective）',
+  },
+  anamorphic_flare: {
+    label: '电影镜头眩光',
+    prompt: '景深与镜头：克制真实的变形宽银幕镜头横向光晕眩光（subtle anamorphic lens flare）',
+  },
+}
+
+const PROP_MATERIAL_PROMPTS = {
+  brushed_metal: {
+    label: '拉丝金属',
+    prompt: '拉丝金属材质（anisotropic brushed metal with crisp micro-scratches and realistic metallic specular highlights）',
+  },
+  aged_brass: {
+    label: '做旧黄铜',
+    prompt: '做旧古铜/黄铜材质（aged antique brass with warm bronze patina and oxidized recessed crevices）',
+  },
+  crystal_glass: {
+    label: '透明水晶玻璃',
+    prompt: '透明水晶玻璃材质（translucent crystal glass with physically accurate refraction, caustics and crisp edge specular）',
+  },
+  rough_wood: {
+    label: '粗糙木纹',
+    prompt: '天然粗糙木纹材质（organic rough wood grain with tactile pores, subtle splits and matte sheen）',
+  },
+  matte_ceramic: {
+    label: '磨砂陶瓷',
+    prompt: '细腻磨砂陶瓷材质（fine matte ceramic glaze with subtle surface micro-texture and soft diffuse roll-off）',
+  },
+  leather_fabric: {
+    label: '皮革织物',
+    prompt: '真实皮革与织物材质（tactile worn leather pores, stitched seams and woven fabric fibers）',
+  },
+  emissive_energy: {
+    label: '发光能量体',
+    prompt: '核心自发光能量体材质（controlled luminous emissive energy core with soft optical bloom and local bounce light）',
+  },
+}
+
+const PROP_WEAR_PROMPTS = {
+  brand_new: {
+    label: '全新出厂',
+    prompt: '品相与做旧：全新出厂完美状态（mint brand-new factory condition），表面整洁无划痕、质感精致',
+  },
+  light_wear: {
+    label: '轻微使用痕迹',
+    prompt: '品相与做旧：轻微自然使用痕迹（subtle everyday wear），边角略有细腻抛光磨损与生活气息，避免假新塑料感',
+  },
+  battle_worn: {
+    label: '战损划痕缺口',
+    prompt: '品相与做旧：明显战损划痕与边角磕碰缺口（battle-worn scratches, chipped paint and impact dings），充满实战沧桑感',
+  },
+  rusted: {
+    label: '生锈斑驳氧化',
+    prompt: '品相与做旧：深度氧化生锈与斑驳侵蚀（heavy oxidation, rust patches and aged corrosion patina），年代厚重感强烈',
+  },
+  muddy_scorched: {
+    label: '泥污焦痕',
+    prompt: '品相与做旧：表面沾染真实泥污、水渍与烟熏焦痕（mud splatters, damp grime and scorched burn marks）',
+  },
+}
+
+const PROP_LIGHTING_BG_PROMPTS = {
+  studio_clean: {
+    label: '棚拍纯净底',
+    prompt: '打光与背景：干净均匀的棚拍纯净纯色背景（clean neutral studio backdrop with soft contact shadow），便于作为资产参考图',
+  },
+  macro_product: {
+    label: '电影微距产品光',
+    prompt: '打光与背景：电影微距商业产品布光（cinematic macro product lighting），精准勾勒高光渐变与微观肌理',
+  },
+  dark_rim: {
+    label: '暗黑轮廓光',
+    prompt: '打光与背景：深邃暗黑背景配锐利边缘轮廓光（moody dark backdrop with dramatic rim lighting），凸显神秘主角道具气场',
+  },
+  cyber_neon_refl: {
+    label: '赛博霓虹反光',
+    prompt: '打光与背景：暗调环境叠加冷青与洋红赛博霓虹边缘反光（cyberpunk neon cyan-magenta environmental reflections）',
+  },
+}
+
+const PROP_CRAFT_PROMPTS = {
+  minimal_industrial: {
+    label: '极简工业风',
+    prompt: '工艺细节：极简现代工业设计工艺（minimalist industrial precision finish），线条克制利落',
+  },
+  precision_mecha: {
+    label: '精密机械雕花',
+    prompt: '工艺细节：精密机械结构、微雕花纹、铆钉与卡扣细节（intricate mechanical engravings, rivets and precision joinery）',
+  },
+  handcrafted_raw: {
+    label: '手工粗犷质感',
+    prompt: '工艺细节：手工锻造与粗犷锤击肌理（handcrafted artisan hammer marks and organic imperfections）',
+  },
+  antique_patina: {
+    label: '古董包浆纹路',
+    prompt: '工艺细节：传世古董温润包浆与岁月沉淀纹路（heirloom antique patina and fine aged crazing）',
+  },
+}
+
+const PROP_VIEW_STYLE_PROMPTS = {
+  keep_view: { label: '保持原视角', prompt: '' },
+  three_view: {
+    label: '三视图（正/侧/背）',
+    prompt:
+      '视角与设定：转换为标准道具三视图设定（orthographic front, side and back turnaround sheet），比例严格一致，便于一致性参考',
+  },
+  iso_45: {
+    label: '45° 立体展示',
+    prompt: '视角与设定：呈现经典 45° 三分之四立体展示视角（3/4 isometric hero product angle），充分展现立体结构',
+  },
+  realistic_photo: {
+    label: '写实摄影',
+    prompt: '画面风格：超高精度写实棚拍实物摄影（photorealistic physical prop photography）',
+  },
+  guoman_painted: {
+    label: '国漫厚涂',
+    prompt: '画面风格：精致国漫厚涂道具原画风格（stylized Chinese anime painterly prop concept art）',
+  },
+}
+
+function describeColorTempK(kelvin) {
+  if (!Number.isFinite(kelvin)) return null
+  const k = Math.max(2800, Math.min(7500, Math.round(kelvin)))
+  if (k <= 3100) {
+    return {
+      k,
+      label: `${k}K 暖烛光`,
+      prompt: `色温控制：${k}K 极暖烛光/钨丝灯色调（warm ${k}K amber candlelight color temperature）`,
+    }
+  }
+  if (k <= 4000) {
+    return {
+      k,
+      label: `${k}K 暖金电影光`,
+      prompt: `色温控制：${k}K 暖金色电影色温（warm ${k}K golden tungsten cinematic color temperature）`,
+    }
+  }
+  if (k <= 5800) {
+    return {
+      k,
+      label: `${k}K 自然中性光`,
+      prompt: `色温控制：${k}K 自然日光中性白平衡（neutral ${k}K daylight color temperature）`,
+    }
+  }
+  return {
+    k,
+    label: `${k}K 清冷电影蓝`,
+    prompt: `色温控制：${k}K 清冷电影青蓝色温（cool ${k}K cinematic steel-blue color temperature）`,
+  }
+}
+
+function normalizeStructureStrength(raw, fallbackStrength = 70) {
+  if (raw === undefined || raw === null || raw === '') return ''
+  const s = String(raw).trim().toLowerCase()
+  if (s === 'strong' || s === 'balanced' || s === 'creative') return s
+  if (fallbackStrength <= 35) return 'strong'
+  if (fallbackStrength > 75) return 'creative'
+  return 'balanced'
+}
+
+function normalizeSceneTuning(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const out = {}
+  if (typeof raw.preset === 'string' && raw.preset.trim()) out.preset = raw.preset.trim().slice(0, 64)
+  if (typeof raw.view === 'string' && SCENE_VIEW_PROMPTS[raw.view.trim()]) {
+    const v = raw.view.trim()
+    if (v !== 'keep') out.view = v
+  }
+  if (Array.isArray(raw.timeWeather)) {
+    const valid = [...new Set(raw.timeWeather.map((x) => String(x || '').trim()).filter((x) => SCENE_TIME_WEATHER_PROMPTS[x]))]
+    if (valid.length) out.timeWeather = valid
+  } else if (typeof raw.timeWeather === 'string' && SCENE_TIME_WEATHER_PROMPTS[raw.timeWeather.trim()]) {
+    out.timeWeather = [raw.timeWeather.trim()]
+  }
+  if (raw.colorTempK !== undefined && raw.colorTempK !== null && raw.colorTempK !== '') {
+    const n = Number(raw.colorTempK)
+    if (Number.isFinite(n)) out.colorTempK = Math.max(2800, Math.min(7500, Math.round(n)))
+  }
+  if (typeof raw.lightQuality === 'string' && SCENE_LIGHT_QUALITY_PROMPTS[raw.lightQuality.trim()]) {
+    out.lightQuality = raw.lightQuality.trim()
+  }
+  if (typeof raw.surfaceMaterial === 'string' && SCENE_MATERIAL_PROMPTS[raw.surfaceMaterial.trim()]) {
+    out.surfaceMaterial = raw.surfaceMaterial.trim()
+  }
+  if (typeof raw.artStyle === 'string' && SCENE_STYLE_PROMPTS[raw.artStyle.trim()]) {
+    out.artStyle = raw.artStyle.trim()
+  }
+  if (typeof raw.dofLens === 'string' && SCENE_DOF_PROMPTS[raw.dofLens.trim()]) {
+    out.dofLens = raw.dofLens.trim()
+  }
+  return Object.keys(out).length > 0 ? out : null
+}
+
+function normalizePropTuning(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const out = {}
+  if (typeof raw.preset === 'string' && raw.preset.trim()) out.preset = raw.preset.trim().slice(0, 64)
+  if (Array.isArray(raw.materials)) {
+    const valid = [...new Set(raw.materials.map((x) => String(x || '').trim()).filter((x) => PROP_MATERIAL_PROMPTS[x]))]
+    if (valid.length) out.materials = valid
+  } else if (typeof raw.material === 'string' && PROP_MATERIAL_PROMPTS[raw.material.trim()]) {
+    out.materials = [raw.material.trim()]
+  }
+  if (typeof raw.wearLevel === 'string' && PROP_WEAR_PROMPTS[raw.wearLevel.trim()]) {
+    out.wearLevel = raw.wearLevel.trim()
+  } else if (typeof raw.wear === 'string' && PROP_WEAR_PROMPTS[raw.wear.trim()]) {
+    out.wearLevel = raw.wear.trim()
+  }
+  if (typeof raw.lightingBg === 'string' && PROP_LIGHTING_BG_PROMPTS[raw.lightingBg.trim()]) {
+    out.lightingBg = raw.lightingBg.trim()
+  } else if (typeof raw.lighting === 'string' && PROP_LIGHTING_BG_PROMPTS[raw.lighting.trim()]) {
+    out.lightingBg = raw.lighting.trim()
+  }
+  if (typeof raw.craftDetail === 'string' && PROP_CRAFT_PROMPTS[raw.craftDetail.trim()]) {
+    out.craftDetail = raw.craftDetail.trim()
+  }
+  if (typeof raw.viewStyle === 'string' && PROP_VIEW_STYLE_PROMPTS[raw.viewStyle.trim()]) {
+    const v = raw.viewStyle.trim()
+    if (v !== 'keep_view') out.viewStyle = v
+  }
+  return Object.keys(out).length > 0 ? out : null
+}
+
 export function getAssetRefinePresets(assetKind) {
   if (assetKind === 'scene') return Object.values(ASSET_REFINE_SCENE_PRESETS)
   if (assetKind === 'prop') return Object.values(ASSET_REFINE_PROP_PRESETS)
@@ -383,6 +764,22 @@ export function validateAssetRefineInput(body) {
   const maskDataUrl = mode === 'inpaint' ? validateMaskDataUrl(body.maskDataUrl) : ''
   const strength = normalizeStrength(body.strength, 70)
 
+  // v2.0 结构化微调参数（兼容 sceneTuning / propTuning / adjustments）
+  const rawAdj = body.adjustments && typeof body.adjustments === 'object' ? body.adjustments : null
+  const sceneTuning =
+    assetKind === 'scene'
+      ? normalizeSceneTuning(body.sceneTuning || (rawAdj ? rawAdj : null))
+      : null
+  const propTuning =
+    assetKind === 'prop'
+      ? normalizePropTuning(body.propTuning || (rawAdj ? rawAdj : null))
+      : null
+  const structureStrength = normalizeStructureStrength(
+    body.structureStrength ?? rawAdj?.preserveStrength,
+    strength,
+  )
+  const hasStructuredTuning = Boolean(sceneTuning || propTuning)
+
   if (body.customPrompt !== undefined && body.customPrompt !== null && typeof body.customPrompt !== 'string') {
     throw new AssetRefineParamError('customPrompt 必须是字符串')
   }
@@ -417,14 +814,14 @@ export function validateAssetRefineInput(body) {
   const quality = normalizeImageQuality(body.quality)
 
   // 模式级必填检查，防止空白提交白扣费
-  if (mode === 'annotate' && annotations.length === 0 && !preset && !customPrompt) {
-    throw new AssetRefineParamError('请至少在图上添加一处图钉或框选标注，或填写修改指令')
+  if (mode === 'annotate' && annotations.length === 0 && !preset && !customPrompt && !hasStructuredTuning) {
+    throw new AssetRefineParamError('请至少在图上添加一处图钉或框选标注，或选择全局微调参数 / 填写修改指令')
   }
-  if (mode === 'inpaint' && !customPrompt && !preset) {
-    throw new AssetRefineParamError('画笔局部重绘模式需要输入修改指令或选择氛围/材质预设')
+  if (mode === 'inpaint' && !customPrompt && !preset && !hasStructuredTuning) {
+    throw new AssetRefineParamError('画笔局部重绘模式需要输入修改指令或选择全局微调参数 / 预设')
   }
-  if (mode === 'preset' && !preset && !customPrompt) {
-    throw new AssetRefineParamError('请选择一项氛围/材质预设，或填写补充修改指令')
+  if (mode === 'preset' && !preset && !customPrompt && !hasStructuredTuning) {
+    throw new AssetRefineParamError('请选择一项全局微调参数或氛围/材质预设，或填写补充修改指令')
   }
 
   return {
@@ -438,6 +835,9 @@ export function validateAssetRefineInput(body) {
     annotations,
     preset,
     strength,
+    structureStrength,
+    sceneTuning,
+    propTuning,
     customPrompt,
     maskDataUrl,
     ratio,
@@ -546,8 +946,83 @@ export function buildAssetRefinePrompt(rawInput, opts = {}) {
     notes.push(input.preset.summary || input.preset.label)
   }
 
-  // 4. 精修强度
-  segments.push(describeStrength(input.strength))
+  // 3.5 v2.0 结构化全局微调编译（sceneTuning / propTuning）
+  if (input.assetKind === 'scene' && input.sceneTuning) {
+    const st = input.sceneTuning
+    if (st.view && SCENE_VIEW_PROMPTS[st.view]?.prompt) {
+      segments.push(SCENE_VIEW_PROMPTS[st.view].prompt)
+      notes.push(SCENE_VIEW_PROMPTS[st.view].label)
+    }
+    if (Array.isArray(st.timeWeather) && st.timeWeather.length > 0) {
+      for (const tw of st.timeWeather) {
+        if (SCENE_TIME_WEATHER_PROMPTS[tw]?.prompt) {
+          segments.push(SCENE_TIME_WEATHER_PROMPTS[tw].prompt)
+          notes.push(SCENE_TIME_WEATHER_PROMPTS[tw].label)
+        }
+      }
+    }
+    if (typeof st.colorTempK === 'number') {
+      const ct = describeColorTempK(st.colorTempK)
+      if (ct) {
+        segments.push(ct.prompt)
+        notes.push(ct.label)
+      }
+    }
+    if (st.lightQuality && SCENE_LIGHT_QUALITY_PROMPTS[st.lightQuality]?.prompt) {
+      segments.push(SCENE_LIGHT_QUALITY_PROMPTS[st.lightQuality].prompt)
+      notes.push(SCENE_LIGHT_QUALITY_PROMPTS[st.lightQuality].label)
+    }
+    if (st.surfaceMaterial && SCENE_MATERIAL_PROMPTS[st.surfaceMaterial]?.prompt) {
+      segments.push(SCENE_MATERIAL_PROMPTS[st.surfaceMaterial].prompt)
+      notes.push(SCENE_MATERIAL_PROMPTS[st.surfaceMaterial].label)
+    }
+    if (st.artStyle && SCENE_STYLE_PROMPTS[st.artStyle]?.prompt) {
+      segments.push(SCENE_STYLE_PROMPTS[st.artStyle].prompt)
+      notes.push(SCENE_STYLE_PROMPTS[st.artStyle].label)
+    }
+    if (st.dofLens && SCENE_DOF_PROMPTS[st.dofLens]?.prompt) {
+      segments.push(SCENE_DOF_PROMPTS[st.dofLens].prompt)
+      notes.push(SCENE_DOF_PROMPTS[st.dofLens].label)
+    }
+  } else if (input.assetKind === 'prop' && input.propTuning) {
+    const pt = input.propTuning
+    if (Array.isArray(pt.materials) && pt.materials.length > 0) {
+      const matPrompts = pt.materials
+        .map((m) => PROP_MATERIAL_PROMPTS[m]?.prompt)
+        .filter(Boolean)
+      const matLabels = pt.materials
+        .map((m) => PROP_MATERIAL_PROMPTS[m]?.label)
+        .filter(Boolean)
+      if (matPrompts.length) {
+        segments.push(`核心材质升级：${matPrompts.join('；')}`)
+        notes.push(matLabels.join('+'))
+      }
+    }
+    if (pt.wearLevel && PROP_WEAR_PROMPTS[pt.wearLevel]?.prompt) {
+      segments.push(PROP_WEAR_PROMPTS[pt.wearLevel].prompt)
+      notes.push(PROP_WEAR_PROMPTS[pt.wearLevel].label)
+    }
+    if (pt.lightingBg && PROP_LIGHTING_BG_PROMPTS[pt.lightingBg]?.prompt) {
+      segments.push(PROP_LIGHTING_BG_PROMPTS[pt.lightingBg].prompt)
+      notes.push(PROP_LIGHTING_BG_PROMPTS[pt.lightingBg].label)
+    }
+    if (pt.craftDetail && PROP_CRAFT_PROMPTS[pt.craftDetail]?.prompt) {
+      segments.push(PROP_CRAFT_PROMPTS[pt.craftDetail].prompt)
+      notes.push(PROP_CRAFT_PROMPTS[pt.craftDetail].label)
+    }
+    if (pt.viewStyle && PROP_VIEW_STYLE_PROMPTS[pt.viewStyle]?.prompt) {
+      segments.push(PROP_VIEW_STYLE_PROMPTS[pt.viewStyle].prompt)
+      notes.push(PROP_VIEW_STYLE_PROMPTS[pt.viewStyle].label)
+    }
+  }
+
+  // 4. 结构保持强度 / 精修幅度
+  if (input.structureStrength && STRUCTURE_STRENGTH_PROMPTS[input.structureStrength]) {
+    segments.push(STRUCTURE_STRENGTH_PROMPTS[input.structureStrength].prompt)
+    notes.push(STRUCTURE_STRENGTH_PROMPTS[input.structureStrength].summary)
+  } else {
+    segments.push(describeStrength(input.strength))
+  }
 
   // 5. 补充指令
   if (input.customPrompt) {

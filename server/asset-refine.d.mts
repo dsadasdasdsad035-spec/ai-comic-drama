@@ -1,5 +1,26 @@
 export type AssetRefineKind = 'scene' | 'prop'
 export type AssetRefineMode = 'annotate' | 'inpaint' | 'preset'
+export type StructureStrength = 'strong' | 'balanced' | 'creative'
+
+export interface SceneTuningInput {
+  preset?: string
+  view?: 'keep' | 'panorama' | 'pano_360' | 'ultra_wide' | 'bird_eye' | 'low_angle' | 'cinemascope_239'
+  timeWeather?: string[]
+  colorTempK?: number
+  lightQuality?: 'soft' | 'hard' | 'rim_backlight'
+  surfaceMaterial?: 'wet_reflection' | 'weathered_wall' | 'film_grain_35mm' | 'clean_arch' | 'tilt_shift'
+  artStyle?: 'cinematic_real' | 'guoman_cyber' | 'ink_wash' | 'wasteland' | 'healing_handdrawn'
+  dofLens?: 'deep_focus' | 'shallow_bokeh' | 'aerial_perspective' | 'anamorphic_flare'
+}
+
+export interface PropTuningInput {
+  preset?: string
+  materials?: string[]
+  wearLevel?: 'brand_new' | 'light_wear' | 'battle_worn' | 'rusted' | 'muddy_scorched'
+  lightingBg?: 'studio_clean' | 'macro_product' | 'dark_rim' | 'cyber_neon_refl'
+  craftDetail?: 'minimal_industrial' | 'precision_mecha' | 'handcrafted_raw' | 'antique_patina'
+  viewStyle?: 'keep_view' | 'three_view' | 'iso_45' | 'realistic_photo' | 'guoman_painted'
+}
 
 export class AssetRefineParamError extends Error {
   status: number
@@ -54,6 +75,9 @@ export interface ValidatedAssetRefineInput {
   annotations: AssetRefineAnnotation[]
   preset: AssetRefinePresetEntry | null
   strength: number
+  structureStrength: StructureStrength | ''
+  sceneTuning: SceneTuningInput | null
+  propTuning: PropTuningInput | null
   customPrompt: string
   maskDataUrl: string
   ratio: string

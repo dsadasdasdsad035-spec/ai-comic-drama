@@ -89,6 +89,9 @@ type AssetRefineStageProps = {
   onChangeCompareView: (view: CompareViewMode) => void
   splitPct: number
   onChangeSplitPct: (pct: number) => void
+  // v2.0 悬浮微条与白话摘要
+  plainSummary: string
+  onActivateMode: (nextMode: AssetRefineMode) => void
 }
 
 function clamp01(v: number): number {
@@ -126,6 +129,8 @@ export function AssetRefineStage({
   onChangeCompareView,
   splitPct,
   onChangeSplitPct,
+  plainSummary,
+  onActivateMode,
 }: AssetRefineStageProps) {
   const displayCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const annotLayerRef = useRef<HTMLDivElement | null>(null)
@@ -363,150 +368,122 @@ export function AssetRefineStage({
 
   return (
     <section className="ar-stage-col" aria-label="素材精修画布与对比">
-      <div className="ar-stage-toolbar">
-        {result ? (
-          <>
-            <div className="ar-stage-toolbar-group">
-              <span className="ar-stage-label">对比视图</span>
+      <div className="ar-stage-viewport">
+        {/* 顶部居中悬浮 36px 磨砂标注微条 */}
+        <div className="ar-float-toolbar" role="toolbar" aria-label="画布快捷工具条">
+          {result ? (
+            <>
               <button
                 type="button"
-                className={`ar-tool-btn${compareView === 'curtain' ? ' is-active' : ''}`}
+                className={`ar-float-btn${compareView === 'curtain' ? ' is-active' : ''}`}
                 onClick={() => onChangeCompareView('curtain')}
               >
-                卷帘对比
+                ⇄ 卷帘对比
               </button>
               <button
                 type="button"
-                className={`ar-tool-btn${compareView === 'before' ? ' is-active' : ''}`}
+                className={`ar-float-btn${compareView === 'before' ? ' is-active' : ''}`}
                 onClick={() => onChangeCompareView('before')}
               >
-                查看原图
+                原图
               </button>
               <button
                 type="button"
-                className={`ar-tool-btn${compareView === 'after' ? ' is-active' : ''}`}
+                className={`ar-float-btn${compareView === 'after' ? ' is-active' : ''}`}
                 onClick={() => onChangeCompareView('after')}
               >
-                查看新图
+                精修后
               </button>
-            </div>
-            <span className="ar-stage-meta">
-              {compareView === 'curtain'
-                ? '左右拖动分隔线对比细节'
-                : compareView === 'before'
-                  ? '当前显示：精修前原图'
-                  : '当前显示：精修后新图'}
-            </span>
-          </>
-        ) : mode === 'annotate' ? (
-          <>
-            <div className="ar-stage-toolbar-group">
+            </>
+          ) : (
+            <>
               <button
                 type="button"
-                className={`ar-tool-btn${annotationTool === 'pin' ? ' is-active' : ''}`}
+                className={`ar-float-btn${mode === 'annotate' && annotationTool === 'pin' ? ' is-active' : ''}`}
                 disabled={submitting}
-                onClick={() => onChangeAnnotationTool('pin')}
-                title="点击画面打 ① ② ③ 数字图钉"
+                title="图钉标注：点击画面打 ① ② ③ 图钉"
+                onClick={() => {
+                  onActivateMode('annotate')
+                  onChangeAnnotationTool('pin')
+                }}
               >
-                图钉标注
+                图钉{annotations.length > 0 ? ` (${annotations.length})` : ''}
               </button>
               <button
                 type="button"
-                className={`ar-tool-btn${annotationTool === 'box' ? ' is-active' : ''}`}
+                className={`ar-float-btn${mode === 'annotate' && annotationTool === 'box' ? ' is-active' : ''}`}
                 disabled={submitting}
-                onClick={() => onChangeAnnotationTool('box')}
-                title="在画面按住拖出修改框选区域"
+                title="框选区域：按住拖出修改范围"
+                onClick={() => {
+                  onActivateMode('annotate')
+                  onChangeAnnotationTool('box')
+                }}
               >
-                框选区域
-              </button>
-            </div>
-            <div className="ar-stage-toolbar-group">
-              <span className="ar-stage-meta">
-                已标 {annotations.length}/{MAX_ANNOTATIONS}
-              </span>
-              <button
-                type="button"
-                className="ar-tool-btn"
-                disabled={submitting || annotations.length === 0}
-                onClick={onUndoAnnotation}
-                title="撤回最后一条标注"
-              >
-                撤回标注
+                框选
               </button>
               <button
                 type="button"
-                className="ar-tool-btn"
-                disabled={submitting || annotations.length === 0}
-                onClick={onClearAnnotations}
-              >
-                清空
-              </button>
-            </div>
-          </>
-        ) : mode === 'inpaint' ? (
-          <>
-            <div className="ar-stage-toolbar-group">
-              <button
-                type="button"
-                className={`ar-tool-btn${brushTool === 'brush' ? ' is-active' : ''}`}
+                className={`ar-float-btn${mode === 'inpaint' ? ' is-active' : ''}`}
                 disabled={submitting}
-                onClick={() => onChangeBrushTool('brush')}
+                title="画笔涂抹局部重绘（未涂区 100% 保留原像素）"
+                onClick={() => {
+                  onActivateMode('inpaint')
+                  onChangeBrushTool('brush')
+                }}
               >
-                画笔
+                画笔{strokes.length > 0 ? ` (${strokes.length})` : ''}
               </button>
+              {mode === 'inpaint' ? (
+                <>
+                  <span className="ar-float-sep" aria-hidden="true" />
+                  <button
+                    type="button"
+                    className={`ar-float-btn${brushTool === 'eraser' ? ' is-active' : ''}`}
+                    disabled={submitting}
+                    onClick={() => onChangeBrushTool(brushTool === 'eraser' ? 'brush' : 'eraser')}
+                  >
+                    橡皮
+                  </button>
+                  <label className="ar-float-brush-size" title="调整画笔大小">
+                    <input
+                      type="range"
+                      min={10}
+                      max={140}
+                      step={2}
+                      value={brushSize}
+                      disabled={submitting}
+                      onChange={(e) => onChangeBrushSize(Number(e.target.value))}
+                    />
+                  </label>
+                </>
+              ) : null}
+              <span className="ar-float-sep" aria-hidden="true" />
               <button
                 type="button"
-                className={`ar-tool-btn${brushTool === 'eraser' ? ' is-active' : ''}`}
-                disabled={submitting}
-                onClick={() => onChangeBrushTool('eraser')}
-              >
-                橡皮擦
-              </button>
-              <label className="ar-brush-size">
-                <span>大小</span>
-                <input
-                  type="range"
-                  min={10}
-                  max={140}
-                  step={2}
-                  value={brushSize}
-                  disabled={submitting}
-                  onChange={(e) => onChangeBrushSize(Number(e.target.value))}
-                />
-                <span>{brushSize}</span>
-              </label>
-            </div>
-            <div className="ar-stage-toolbar-group">
-              <button
-                type="button"
-                className="ar-tool-btn"
-                disabled={submitting || strokes.length === 0}
-                onClick={onUndoStroke}
-                title="撤销上一笔 (Ctrl/Cmd+Z)"
+                className="ar-float-btn"
+                disabled={
+                  submitting ||
+                  (mode === 'inpaint' ? strokes.length === 0 : annotations.length === 0)
+                }
+                title="撤销上一步 (Ctrl/Cmd+Z)"
+                onClick={mode === 'inpaint' ? onUndoStroke : onUndoAnnotation}
               >
                 撤销
               </button>
-              <button
-                type="button"
-                className="ar-tool-btn"
-                disabled={submitting || strokes.length === 0}
-                onClick={onClearStrokes}
-              >
-                清空蒙版
-              </button>
-            </div>
-          </>
-        ) : (
-          <>
-            <span className="ar-stage-label">当前底图预览</span>
-            <span className="ar-stage-meta">
-              {imgDim.w} × {imgDim.h} · 选择右侧光影/材质预设后点击生成对比
-            </span>
-          </>
-        )}
-      </div>
-
-      <div className="ar-stage-viewport">
+              {(mode === 'inpaint' ? strokes.length > 0 : annotations.length > 0) ? (
+                <button
+                  type="button"
+                  className="ar-float-btn"
+                  disabled={submitting}
+                  title="清空当前标注或蒙版"
+                  onClick={mode === 'inpaint' ? onClearStrokes : onClearAnnotations}
+                >
+                  清空
+                </button>
+              ) : null}
+            </>
+          )}
+        </div>
         {result ? (
           <div
             ref={compareWrapRef}
@@ -706,6 +683,16 @@ export function AssetRefineStage({
             )}
           </div>
         )}
+
+        {/* 底部悬浮 1 行实时白话效果摘要胶囊 */}
+        {!result && plainSummary ? (
+          <div className="ar-float-summary" title={plainSummary}>
+            <span className="ar-float-summary-star" aria-hidden="true">
+              ✦
+            </span>
+            <span className="ar-float-summary-text">{plainSummary}</span>
+          </div>
+        ) : null}
 
         {submitting ? (
           <div className="ar-loading-overlay" role="status" aria-live="polite">

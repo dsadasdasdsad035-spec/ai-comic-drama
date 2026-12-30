@@ -637,6 +637,131 @@ try {
 }
 
 // =========================================================================
+// 4.5 v2.0 结构化 sceneTuning / propTuning / structureStrength 编译与 1K/2K/4K 对齐
+// =========================================================================
+console.log('\n--- [4.5/5] v2.0 结构化微调编译与 1K/2K/4K 规格对齐 ---')
+
+{
+  const sceneRes = buildAssetRefinePrompt({
+    assetKind: 'scene',
+    assetName: '雨夜霓虹巷口',
+    sourceImageUrl: '/project-assets/demo/alley.png',
+    mode: 'preset',
+    structureStrength: 'strong',
+    sceneTuning: {
+      view: 'pano_360',
+      timeWeather: ['rain_neon', 'tyndall_rays'],
+      colorTempK: 7200,
+      lightQuality: 'rim_backlight',
+      surfaceMaterial: 'wet_reflection',
+      artStyle: 'cinematic_real',
+      dofLens: 'deep_focus',
+    },
+  })
+  check(
+    'sceneTuning 编译包含 360° 环景 + 雨夜霓虹 + 7200K 色温 + 强锁定',
+    sceneRes.appliedPrompt.includes('360°') &&
+      sceneRes.appliedPrompt.includes('雨夜霓虹') &&
+      sceneRes.appliedPrompt.includes('7200K') &&
+      sceneRes.appliedPrompt.includes('强锁定') &&
+      sceneRes.summaryNotes.includes('360° 环景') &&
+      sceneRes.summaryNotes.includes('7200K'),
+    sceneRes.summaryNotes,
+  )
+
+  const propRes = buildAssetRefinePrompt({
+    assetKind: 'prop',
+    assetName: '青铜罗盘',
+    sourceImageUrl: '/project-assets/demo/compass.png',
+    mode: 'annotate',
+    structureStrength: 'creative',
+    annotations: [{ kind: 'pin', x: 0.5, y: 0.5, instruction: '中心刻纹发出微弱青光' }],
+    propTuning: {
+      materials: ['aged_brass', 'emissive_energy'],
+      wearLevel: 'battle_worn',
+      lightingBg: 'dark_rim',
+      craftDetail: 'antique_patina',
+      viewStyle: 'three_view',
+    },
+  })
+  check(
+    'propTuning + 局部标注叠加编译包含做旧黄铜 + 战损划痕 + 暗黑轮廓光 + 三视图 + 标注①',
+    propRes.appliedPrompt.includes('做旧古铜/黄铜') &&
+      propRes.appliedPrompt.includes('战损划痕') &&
+      propRes.appliedPrompt.includes('暗黑') &&
+      propRes.appliedPrompt.includes('三视图') &&
+      propRes.appliedPrompt.includes('①') &&
+      propRes.appliedPrompt.includes('大幅重塑'),
+    propRes.summaryNotes,
+  )
+
+  // 验证 1K / 2K / 4K 规格透传与 billing guard specKey 对齐
+  const tmpResRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'asset-refine-v2-res-'))
+  try {
+    const projectId = 'v2-res-proj'
+    const assetsDir = path.join(tmpResRoot, 'projects', projectId, 'assets')
+    fs.mkdirSync(assetsDir, { recursive: true })
+    const pngBuf = encodePngRgba(makeGradientRgba(16, 16, 'orig'), 16, 16)
+    fs.writeFileSync(path.join(assetsDir, 'scene.png'), pngBuf)
+
+    const recordedSpecs = []
+    const resHandler = registerAssetRefineRoutes(null, {
+      root: tmpResRoot,
+      pickModel: () => ({
+        entry: { key: 'apimart-img', model: 'gemini-2.5-flash-image-preview', label: 'Gemini Image' },
+        provider: { id: 'apimart', kind: 'apimart', label: 'APIMart' },
+      }),
+      guardImage: ({ specKey }) => {
+        recordedSpecs.push({ stage: 'guard', specKey })
+        return { holdId: 'hold-v2', skipBilling: false }
+      },
+      finalizeImage: () => {},
+      generateEditedImage: async ({ resolution, specKey }) => {
+        recordedSpecs.push({ stage: 'upstream', resolution, specKey })
+        return { bytes: pngBuf, ext: 'png' }
+      },
+    })
+    const resApi = await startServer(async (req, res) => {
+      await resHandler(req, res)
+    })
+    try {
+      for (const targetRes of ['1K', '2K', '4K']) {
+        const r = await fetch(`${resApi.baseUrl}/api/asset/refine`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            projectId,
+            assetId: 'scene-v2',
+            assetKind: 'scene',
+            sourceImageUrl: `/project-assets/${projectId}/scene.png`,
+            mode: 'preset',
+            resolution: targetRes,
+            structureStrength: 'balanced',
+            sceneTuning: { colorTempK: 3200, timeWeather: ['golden_hour'] },
+          }),
+        })
+        const j = await r.json()
+        check(
+          `v2.0 ${targetRes} 规格透传与 billing specKey 对齐`,
+          r.status === 200 && j.ok === true && j.resolution === targetRes && j.specKey === targetRes,
+          `res=${j.resolution}, specKey=${j.specKey}`,
+        )
+      }
+      const guardSpecs = recordedSpecs.filter((x) => x.stage === 'guard').map((x) => x.specKey)
+      check(
+        'guardImage 收到完整的 1K/2K/4K specKey',
+        guardSpecs.join(',') === '1K,2K,4K',
+        guardSpecs.join(','),
+      )
+    } finally {
+      await resApi.close()
+    }
+  } finally {
+    fs.rmSync(tmpResRoot, { recursive: true, force: true })
+  }
+}
+
+// =========================================================================
 // 5. CSS 语义 Token 静态合规审计（零硬编码色值）
 // =========================================================================
 console.log('\n--- [5/5] 语义 Token 零硬编码色值静态审计 ---')
