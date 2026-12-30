@@ -197,22 +197,96 @@ try {
           video_prompt: '无缝遮挡转场，大远景快速推镜至特写景别',
           source_url: 'https://higgsfield.ai/example/transition-1',
         },
+        {
+          title: '赛博朋克流体霓虹静帧',
+          category: '场景视觉',
+          media_type: 'image',
+          media_url: '/case-media/cyber-fluid.png',
+          tags: ['流体', '赛博朋克'],
+          image_prompt: '霓虹流体光影反射在潮湿的赛博街道',
+        },
+        {
+          title: '史诗管弦乐转场配乐',
+          category: '配乐与音效',
+          media_type: 'music',
+          media_url: '/case-media/epic-music.mp3',
+          tags: ['配乐', '转场'],
+          video_prompt: '宏大交响乐推高情绪',
+        },
+        {
+          title: '液态金属流体碰撞音效',
+          category: '配乐与音效',
+          media_type: 'audio',
+          media_url: '/case-media/fluid-sfx.wav',
+          tags: ['流体', '音效'],
+          video_prompt: '清脆的金属流体碰撞与粒子消散声',
+        },
       ],
     }),
   })
   assert.equal(importRes.status, 200)
-  assert.equal(importRes.json.inserted, 1)
+  assert.equal(importRes.json.inserted, 4)
 
-  // 6. 公开全文搜索 + 筛选 + 详情
+  // 6. 公开全文搜索 + 多维筛选（q / mediaType / type / categoryId 组合）+ 详情
   const searchFluid = await api('/api/prompt-cases?q=' + encodeURIComponent('流体'))
   assert.equal(searchFluid.status, 200)
-  assert.equal(searchFluid.json.total, 1)
-  assert.equal(searchFluid.json.items[0].id, caseId)
+  assert.equal(searchFluid.json.total, 3, '搜索「流体」应命中 video/image/audio 共 3 条')
 
-  const searchTransition = await api('/api/prompt-cases?q=' + encodeURIComponent('景别'))
+  const searchTransition = await api('/api/prompt-cases?q=' + encodeURIComponent('转场'))
   assert.equal(searchTransition.status, 200)
-  assert.equal(searchTransition.json.total, 1)
-  assert.equal(searchTransition.json.items[0].title, '一镜到底导演转场穿梭')
+  assert.equal(searchTransition.json.total, 2, '搜索「转场」应命中 2 条')
+
+  const searchShot = await api('/api/prompt-cases?q=' + encodeURIComponent('景别'))
+  assert.equal(searchShot.status, 200)
+  assert.equal(searchShot.json.total, 1)
+  assert.equal(searchShot.json.items[0].title, '一镜到底导演转场穿梭')
+
+  // mediaType 筛选（video / image / music / audio）
+  for (const [mt, expectedCount] of [
+    ['video', 2],
+    ['image', 1],
+    ['music', 1],
+    ['audio', 1],
+  ]) {
+    const byMediaType = await api(`/api/prompt-cases?mediaType=${mt}`)
+    assert.equal(byMediaType.status, 200)
+    assert.equal(byMediaType.json.total, expectedCount, `mediaType=${mt} 应返回 ${expectedCount} 条`)
+    assert.ok(byMediaType.json.items.every((it) => it.media_type === mt), `mediaType=${mt} 返回项类型必须一致`)
+  }
+
+  // 兼容旧参数 type=image
+  const byLegacyType = await api('/api/prompt-cases?type=image')
+  assert.equal(byLegacyType.status, 200)
+  assert.equal(byLegacyType.json.total, 1)
+  assert.equal(byLegacyType.json.items[0].media_type, 'image')
+
+  // categoryId 筛选
+  const byCat = await api(`/api/prompt-cases?categoryId=${encodeURIComponent(fluidCat.id)}`)
+  assert.equal(byCat.status, 200)
+  assert.equal(byCat.json.total, 1)
+  assert.equal(byCat.json.items[0].id, caseId)
+
+  // 组合筛选：q + mediaType + categoryId
+  const combined = await api(
+    `/api/prompt-cases?q=${encodeURIComponent('流体')}&mediaType=video&categoryId=${encodeURIComponent(fluidCat.id)}`,
+  )
+  assert.equal(combined.status, 200)
+  assert.equal(combined.json.total, 1)
+  assert.equal(combined.json.items[0].id, caseId)
+
+  const combinedMismatch = await api(
+    `/api/prompt-cases?q=${encodeURIComponent('流体')}&mediaType=image&categoryId=${encodeURIComponent(fluidCat.id)}`,
+  )
+  assert.equal(combinedMismatch.status, 200)
+  assert.equal(combinedMismatch.json.total, 0, '组合条件不匹配时应返回 0 条')
+
+  // 回归断言：server/app.ts 调用 handlePromptCasesHttp 必须传入保留 query 的 req.url
+  const appSource = fs.readFileSync(path.join(process.cwd(), 'server', 'app.ts'), 'utf8')
+  assert.match(
+    appSource,
+    /handlePromptCasesHttp\(\s*req\s*,\s*res\s*,\s*req\.url\b/,
+    'server/app.ts 调用 handlePromptCasesHttp 必须传入包含 query string 的 req.url',
+  )
 
   const detailRes = await api(`/api/prompt-cases/${caseId}`)
   assert.equal(detailRes.status, 200)

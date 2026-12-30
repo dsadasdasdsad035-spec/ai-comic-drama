@@ -4302,7 +4302,7 @@ export function createAppHandler({ root }: { root: string }) {
           url === '/api/admin/prompt-cases' ||
           url.startsWith('/api/admin/prompt-cases/')
         ) {
-          if (await handlePromptCasesHttp(req, res, url, readJson, root)) return
+          if (await handlePromptCasesHttp(req, res, req.url || url, readJson, root)) return
         }
 
         if (

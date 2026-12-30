@@ -432,8 +432,12 @@ export async function handlePromptCasesHttp(req, res, url, readJson, root) {
       // GET /api/prompt-cases
       if (method === 'GET' && pathname === '/api/prompt-cases') {
         const q = String(parsed.searchParams.get('q') || '').trim()
-        const type = String(parsed.searchParams.get('type') || '').trim().toLowerCase()
-        const categoryId = String(parsed.searchParams.get('categoryId') || '').trim()
+        const type = String(
+          parsed.searchParams.get('mediaType') || parsed.searchParams.get('type') || '',
+        ).trim().toLowerCase()
+        const categoryId = String(
+          parsed.searchParams.get('categoryId') || parsed.searchParams.get('category_id') || '',
+        ).trim()
         const page = Math.max(1, parseInt(parsed.searchParams.get('page') || '1', 10) || 1)
         const pageSize = Math.min(100, Math.max(1, parseInt(parsed.searchParams.get('pageSize') || '24', 10) || 24))
 
