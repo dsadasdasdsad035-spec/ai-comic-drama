@@ -260,11 +260,41 @@ try {
   assert.equal(byLegacyType.json.total, 1)
   assert.equal(byLegacyType.json.items[0].media_type, 'image')
 
-  // categoryId 筛选
+  // categoryId 筛选（含 category 别名兼容）
   const byCat = await api(`/api/prompt-cases?categoryId=${encodeURIComponent(fluidCat.id)}`)
   assert.equal(byCat.status, 200)
   assert.equal(byCat.json.total, 1)
   assert.equal(byCat.json.items[0].id, caseId)
+
+  const byCatAlias = await api(`/api/prompt-cases?category=${encodeURIComponent(fluidCat.id)}`)
+  assert.equal(byCatAlias.status, 200)
+  assert.equal(byCatAlias.json.total, 1)
+  assert.equal(byCatAlias.json.items[0].id, caseId)
+
+  // 按 mediaType / type 动态统计分类 case_count，且每个 count > 0 的分类筛选结果与计数一致
+  const catsAll = await api('/api/prompt-cases/categories')
+  assert.equal(catsAll.status, 200)
+  assert.equal(catsAll.json.totalCount, 5)
+
+  const catsVideo = await api('/api/prompt-cases/categories?mediaType=video')
+  assert.equal(catsVideo.status, 200)
+  assert.equal(catsVideo.json.totalCount, 2, 'video 类型总计数应为 2')
+  const videoNonEmpty = catsVideo.json.categories.filter((c) => c.case_count > 0)
+  assert.equal(videoNonEmpty.length, 2, 'video 类型下应有 2 个非空分类（流体粒子、导演转场）')
+  for (const cat of videoNonEmpty) {
+    const checkList = await api(`/api/prompt-cases?mediaType=video&categoryId=${encodeURIComponent(cat.id)}`)
+    assert.equal(checkList.status, 200)
+    assert.equal(checkList.json.total, cat.case_count, `video 分类 ${cat.name} 列表数应与 case_count 一致`)
+  }
+
+  const catsImage = await api('/api/prompt-cases/categories?type=image')
+  assert.equal(catsImage.status, 200)
+  assert.equal(catsImage.json.totalCount, 1, 'image 类型总计数应为 1')
+  const imageNonEmpty = catsImage.json.categories.filter((c) => c.case_count > 0)
+  assert.equal(imageNonEmpty.length, 1, 'image 类型下应仅有 1 个非空分类（场景视觉）')
+  assert.equal(imageNonEmpty[0].name, '场景视觉')
+  const fluidInImage = catsImage.json.categories.find((c) => c.id === fluidCat.id)
+  assert.equal(fluidInImage?.case_count, 0, 'image 类型下「流体粒子」计数应为 0')
 
   // 组合筛选：q + mediaType + categoryId
   const combined = await api(

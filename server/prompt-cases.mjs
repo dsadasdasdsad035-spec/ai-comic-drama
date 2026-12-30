@@ -407,17 +407,35 @@ export async function handlePromptCasesHttp(req, res, url, readJson, root) {
 
     // ==================== 公开接口 ====================
     if (isPublic) {
-      // GET /api/prompt-cases/categories
+      // GET /api/prompt-cases/categories（支持按 mediaType / type 动态统计各分类 case_count）
       if (method === 'GET' && pathname === '/api/prompt-cases/categories') {
-        const categories = db.prepare(`
-          SELECT c.id, c.slug, c.name, c.sort_order, c.created_at, c.updated_at,
-                 COUNT(p.id) AS case_count
-          FROM prompt_case_categories c
-          LEFT JOIN prompt_cases p ON p.category_id = c.id
-          GROUP BY c.id
-          ORDER BY c.sort_order ASC, c.created_at ASC
-        `).all()
-        const totalRow = db.prepare('SELECT COUNT(*) AS cnt FROM prompt_cases').get()
+        const type = String(
+          parsed.searchParams.get('mediaType') || parsed.searchParams.get('type') || '',
+        ).trim().toLowerCase()
+        const hasType = Boolean(type && VALID_MEDIA_TYPES.has(type))
+
+        const categories = hasType
+          ? db.prepare(`
+              SELECT c.id, c.slug, c.name, c.sort_order, c.created_at, c.updated_at,
+                     COUNT(p.id) AS case_count
+              FROM prompt_case_categories c
+              LEFT JOIN prompt_cases p ON p.category_id = c.id AND p.media_type = ?
+              GROUP BY c.id
+              ORDER BY c.sort_order ASC, c.created_at ASC
+            `).all(type)
+          : db.prepare(`
+              SELECT c.id, c.slug, c.name, c.sort_order, c.created_at, c.updated_at,
+                     COUNT(p.id) AS case_count
+              FROM prompt_case_categories c
+              LEFT JOIN prompt_cases p ON p.category_id = c.id
+              GROUP BY c.id
+              ORDER BY c.sort_order ASC, c.created_at ASC
+            `).all()
+
+        const totalRow = hasType
+          ? db.prepare('SELECT COUNT(*) AS cnt FROM prompt_cases WHERE media_type = ?').get(type)
+          : db.prepare('SELECT COUNT(*) AS cnt FROM prompt_cases').get()
+
         sendJson(res, 200, {
           ok: true,
           categories: categories.map((c) => ({
@@ -436,7 +454,10 @@ export async function handlePromptCasesHttp(req, res, url, readJson, root) {
           parsed.searchParams.get('mediaType') || parsed.searchParams.get('type') || '',
         ).trim().toLowerCase()
         const categoryId = String(
-          parsed.searchParams.get('categoryId') || parsed.searchParams.get('category_id') || '',
+          parsed.searchParams.get('categoryId')
+            || parsed.searchParams.get('category_id')
+            || parsed.searchParams.get('category')
+            || '',
         ).trim()
         const page = Math.max(1, parseInt(parsed.searchParams.get('page') || '1', 10) || 1)
         const pageSize = Math.min(100, Math.max(1, parseInt(parsed.searchParams.get('pageSize') || '24', 10) || 24))

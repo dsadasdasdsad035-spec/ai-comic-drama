@@ -85,15 +85,16 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T
 }
 
-export async function fetchPromptCaseCategories(): Promise<{
+export async function fetchPromptCaseCategories(type?: PromptCaseMediaType | ''): Promise<{
   categories: PromptCaseCategory[]
   totalCount: number
 }> {
+  const qs = type ? `?mediaType=${encodeURIComponent(type)}` : ''
   const data = await requestJson<{
     ok: boolean
     categories: PromptCaseCategory[]
     totalCount: number
-  }>('/api/prompt-cases/categories')
+  }>(`/api/prompt-cases/categories${qs}`)
   return {
     categories: data.categories || [],
     totalCount: Number(data.totalCount || 0),

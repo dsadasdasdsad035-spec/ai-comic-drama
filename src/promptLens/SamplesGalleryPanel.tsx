@@ -126,13 +126,18 @@ export default function SamplesGalleryPanel({ toast, isAdmin: isAdminProp }: Pro
 
   const loadCategories = useCallback(async () => {
     try {
-      const data = await fetchPromptCaseCategories()
+      const data = await fetchPromptCaseCategories(mediaType)
       setCategories(data.categories)
       setTotalCount(data.totalCount)
+      setCategoryId((prev) => {
+        if (!prev) return ''
+        const matched = data.categories.find((c) => c.id === prev)
+        return matched && matched.case_count > 0 ? prev : ''
+      })
     } catch (e) {
       toast(e instanceof Error ? e.message : '加载分类失败')
     }
-  }, [toast])
+  }, [mediaType, toast])
 
   const loadCases = useCallback(async () => {
     setLoading(true)
@@ -247,7 +252,10 @@ export default function SamplesGalleryPanel({ toast, isAdmin: isAdminProp }: Pro
                   key={t.id || 'all'}
                   type="button"
                   className={`pcl-type-tab ${mediaType === t.id ? 'is-active' : ''}`}
-                  onClick={() => setMediaType(t.id)}
+                  onClick={() => {
+                  setMediaType(t.id)
+                  setCategoryId('')
+                }}
                 >
                   {t.label}
                 </button>
@@ -318,7 +326,7 @@ export default function SamplesGalleryPanel({ toast, isAdmin: isAdminProp }: Pro
             <span className="pcl-cat-count">{totalCount}</span>
           </button>
           {categories
-            .filter((cat) => cat.case_count > 0 || categoryId === cat.id)
+            .filter((cat) => cat.case_count > 0)
             .map((cat) => (
               <button
                 key={cat.id}
