@@ -1,41 +1,54 @@
 /* ==========================================================================
-   音乐与音效工坊（极简减负版）
-   100% 复用语义 CSS Token，零硬编码色值。
+   音乐与音效工坊 v2.0（暗黑母带录音棚 Dark Mastering Studio）
+   100% 沿用 ChatGPT Dark / Light 语义 CSS Token，零硬编码色值。
    ========================================================================== */
 
 .ms-shell {
   width: 100%;
-  max-width: 1180px;
+  max-width: 1280px;
   margin: 0 auto;
-  padding: 0 16px 20px;
   color: var(--text);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  min-height: 580px;
   box-sizing: border-box;
 }
 
-/* ---- 40px 极简单行顶栏 ---- */
+/* ---- 顶部 44px 极简毛玻璃去框控台栏 ---- */
 .ms-topbar {
-  height: 40px;
+  height: 44px;
+  padding: 0 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 16px;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(16px);
   border-bottom: 1px solid var(--line);
+  position: sticky;
+  top: 0;
+  z-index: 5;
+}
+
+.ms-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 100%;
+  min-width: 0;
 }
 
 .ms-tabs {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 18px;
   height: 100%;
 }
 
 .ms-tab {
   position: relative;
   height: 100%;
-  padding: 0 10px;
+  padding: 0 2px;
   border: none;
   background: transparent;
   color: var(--muted);
@@ -43,14 +56,14 @@
   font-weight: 500;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   cursor: pointer;
   white-space: nowrap;
   transition: color var(--dur-fast) var(--ease);
 }
 
 .ms-tab:hover {
-  color: var(--text);
+  color: var(--text-2);
 }
 
 .ms-tab.active {
@@ -61,12 +74,12 @@
 .ms-tab.active::after {
   content: '';
   position: absolute;
-  left: 8px;
-  right: 8px;
+  left: 0;
+  right: 0;
   bottom: -1px;
-  height: 2px;
+  height: 1.5px;
   border-radius: 2px;
-  background: var(--accent);
+  background: var(--text);
 }
 
 .ms-count {
@@ -76,40 +89,82 @@
 }
 
 .ms-tab.active .ms-count {
-  color: var(--accent);
+  color: var(--text-2);
 }
 
 .ms-topbar-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 }
 
+.ms-mastering-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.ms-dot-live {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  display: inline-block;
+}
+
+.ms-model-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
 .ms-top-select {
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 6px;
-  border: 1px solid var(--line);
-  background: var(--bg-2);
+  height: 24px;
+  padding: 0 2px;
+  border: none;
+  background: transparent;
   color: var(--text);
-  font-size: 12px;
-  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-family: var(--font-mono);
   cursor: pointer;
 }
 
 .ms-top-select:focus {
   outline: none;
-  border-color: var(--accent);
+}
+
+.ms-ep-select {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--panel);
+}
+
+.ms-model-sep,
+.ms-model-rate {
+  color: var(--muted);
+  font-size: 11px;
 }
 
 .ms-credit {
   font-family: var(--font-mono);
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--accent);
-  background: var(--accent-dim);
-  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-2);
+  background: var(--panel);
+  padding: 3px 9px;
   border-radius: 999px;
   white-space: nowrap;
 }
@@ -118,102 +173,136 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11.5px;
-  color: var(--ok);
-  max-width: 140px;
+  font-size: 11px;
+  color: var(--accent);
+  max-width: 136px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* ---- 极简双栏工作区 ---- */
+/* ---- 暗黑母带双栏工作区 ---- */
 .ms-workspace {
   display: grid;
-  grid-template-columns: 360px minmax(0, 1fr);
-  gap: 20px;
-  align-items: start;
+  grid-template-columns: 380px minmax(0, 1fr);
+  flex: 1;
+  min-height: 540px;
 }
 
-@media (max-width: 880px) {
+@media (max-width: 920px) {
   .ms-workspace {
     grid-template-columns: 1fr;
   }
 }
 
+/* ---- 左侧 380px 精简母带创作控台 ---- */
 .ms-left {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 22px;
+  border-right: 1px solid var(--line);
+  box-sizing: border-box;
 }
 
-.ms-right {
-  min-width: 0;
-  min-height: 360px;
+@media (max-width: 920px) {
+  .ms-left {
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+  }
 }
 
-/* ---- 极简输入与胶囊 ---- */
+.ms-console-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ms-console-foot {
+  padding-top: 4px;
+}
+
+.ms-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ms-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ms-field-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+
 .ms-prompt {
   width: 100%;
   box-sizing: border-box;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--line-2);
-  background: var(--bg-2);
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: var(--panel);
   color: var(--text);
   font-family: var(--font-sans);
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.6;
   resize: vertical;
-  min-height: 88px;
-  transition: border-color var(--dur-fast) var(--ease);
+  min-height: 112px;
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+
+.ms-prompt::placeholder {
+  color: var(--muted);
 }
 
 .ms-prompt:focus {
   outline: none;
-  border-color: var(--accent);
+  border-color: var(--line-2);
+  background: var(--bg-2);
 }
 
 .ms-lyrics-area {
-  min-height: 76px;
+  min-height: 84px;
+  padding: 10px 12px;
+  font-size: 12.5px;
 }
 
-.ms-chip-row {
+.ms-chip-wrap {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding-bottom: 2px;
-}
-
-.ms-chip-row::-webkit-scrollbar {
-  display: none;
+  flex-wrap: wrap;
+  gap: 7px;
 }
 
 .ms-chip {
-  height: 24px;
-  padding: 0 9px;
+  height: 28px;
+  padding: 0 11px;
   border-radius: 999px;
-  border: 1px solid var(--line);
-  background: transparent;
+  border: 1px solid transparent;
+  background: var(--panel);
   color: var(--text-2);
-  font-size: 11.5px;
+  font-size: 12px;
   cursor: pointer;
   white-space: nowrap;
-  flex-shrink: 0;
-  transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease),
-    background var(--dur-fast) var(--ease);
+  transition: color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
 }
 
 .ms-chip:hover {
   color: var(--text);
-  border-color: var(--line-2);
+  background: var(--panel-2);
 }
 
 .ms-chip.active {
-  background: var(--accent-dim);
-  border-color: var(--accent);
-  color: var(--accent);
+  background: var(--panel-2);
+  border-color: var(--line-2);
+  color: var(--text);
   font-weight: 600;
 }
 
@@ -222,21 +311,21 @@
   display: inline-flex;
   align-self: flex-start;
   gap: 2px;
-  padding: 2px;
-  border-radius: 7px;
-  background: var(--bg-2);
-  border: 1px solid var(--line);
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--panel);
 }
 
 .ms-sfx-opt {
-  height: 24px;
-  padding: 0 10px;
+  height: 26px;
+  padding: 0 12px;
   border: none;
-  border-radius: 5px;
+  border-radius: 999px;
   background: transparent;
   color: var(--muted);
   font-size: 12px;
   cursor: pointer;
+  transition: color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
 }
 
 .ms-sfx-opt.active {
@@ -245,36 +334,68 @@
   font-weight: 600;
 }
 
-/* ---- 紧凑折叠区 ---- */
+/* ---- 紧凑折叠参数摘要条 ---- */
 .ms-fold {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.ms-fold-btn {
-  height: 28px;
-  padding: 0 4px;
-  border: none;
-  background: transparent;
-  color: var(--muted);
-  font-size: 12px;
+.ms-fold-summary {
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text-2);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+
+.ms-fold-summary:hover,
+.ms-fold-summary.is-open {
+  border-color: var(--line-2);
+  background: var(--bg-2);
+}
+
+.ms-fold-summary-top {
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-2);
 }
 
-.ms-fold-btn:hover {
-  color: var(--text);
+.ms-fold-title {
+  font-weight: 500;
+}
+
+.ms-fold-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ms-summary-pill {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--bg);
+  padding: 2px 8px;
+  border-radius: 6px;
 }
 
 .ms-fold-body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px;
-  border-radius: 8px;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
   background: var(--bg-2);
   border: 1px solid var(--line);
 }
@@ -328,10 +449,10 @@
 
 .ms-input,
 .ms-select {
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 6px;
-  border: 1px solid var(--line-2);
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
   background: var(--bg);
   color: var(--text);
   font-size: 12px;
@@ -342,23 +463,28 @@
 .ms-input:focus,
 .ms-select:focus {
   outline: none;
-  border-color: var(--accent);
+  border-color: var(--line-2);
 }
 
 .ms-mini-btn {
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 6px;
-  border: 1px solid var(--accent);
-  background: var(--accent-dim);
-  color: var(--accent);
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line-2);
+  background: var(--panel-2);
+  color: var(--text);
   font-size: 11.5px;
-  font-weight: 600;
+  font-weight: 500;
   display: inline-flex;
   align-items: center;
   gap: 4px;
   cursor: pointer;
   white-space: nowrap;
+}
+
+.ms-mini-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .ms-mini-btn:disabled {
@@ -369,19 +495,19 @@
 .ms-lyrics-wrap {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .ms-param-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
+  gap: 8px;
 }
 
 .ms-param-item {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   font-size: 11px;
   color: var(--muted);
 }
@@ -389,11 +515,11 @@
 .ms-param-item input,
 .ms-param-item select {
   width: 100%;
-  height: 26px;
-  padding: 0 6px;
+  height: 28px;
+  padding: 0 7px;
   box-sizing: border-box;
-  border-radius: 5px;
-  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  border: 1px solid var(--line);
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-mono);
@@ -401,66 +527,261 @@
 }
 
 .ms-error {
-  padding: 7px 10px;
-  border-radius: 6px;
+  padding: 8px 12px;
+  border-radius: 8px;
   background: var(--danger-dim);
   color: var(--danger);
   font-size: 12px;
 }
 
+/* ---- 纯白主生成胶囊按钮 ---- */
 .ms-primary-btn {
   width: 100%;
-  height: 36px;
+  height: 40px;
   border: none;
-  border-radius: 8px;
-  background: var(--accent);
-  color: var(--accent-ink);
+  border-radius: 999px;
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
   font-size: 13px;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 7px;
   cursor: pointer;
-  transition: background var(--dur-fast) var(--ease), opacity var(--dur-fast) var(--ease);
+  transition: opacity var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
 }
 
 .ms-primary-btn:hover:not(:disabled) {
-  background: var(--accent-hover);
+  opacity: 0.92;
+}
+
+.ms-primary-btn:active:not(:disabled) {
+  transform: scale(0.99);
 }
 
 .ms-primary-btn:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 
-/* ---- 52px 超紧凑单行音轨条 ---- */
-.ms-row-list {
+/* ---- 右侧主体：暗黑录音棚监听台 + 无框音轨库 ---- */
+.ms-right {
+  min-width: 0;
+  padding: 20px 22px 24px;
   display: flex;
   flex-direction: column;
+  gap: 16px;
 }
 
-.ms-row {
-  height: 52px;
+.ms-monitor {
+  border-radius: 14px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ms-monitor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ms-monitor-title-wrap {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 8px;
-  border-bottom: 1px solid var(--line);
-  transition: background var(--dur-fast) var(--ease);
+  min-width: 0;
 }
 
-.ms-row:hover {
-  background: var(--bg-2);
+.ms-monitor-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 360px;
 }
 
-.ms-row.is-playing {
+.ms-monitor-badge {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.ms-monitor-badge.is-live {
   background: var(--accent-dim);
+  color: var(--accent);
 }
 
-.ms-row-play {
-  width: 30px;
-  height: 30px;
+.ms-monitor-specs {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.ms-spec-mono {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* L/R 双声道 VU 电平微条 */
+.ms-vu-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ms-vu-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ms-vu-ch {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--muted);
+  width: 8px;
+}
+
+.ms-vu-segs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ms-vu-seg {
+  width: 7px;
+  height: 3.5px;
+  border-radius: 1px;
+  background: var(--panel-2);
+  opacity: 0.45;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+
+.ms-vu-seg.is-idle {
+  background: var(--accent);
+  opacity: 0.35;
+}
+
+.ms-vu-seg.is-active {
+  background: var(--accent);
+  opacity: 0.85;
+  animation: ms-vu-pulse 1.1s var(--ease) infinite alternate;
+}
+
+.ms-vu-seg.is-active.is-peak {
+  background: var(--warn);
+}
+
+.ms-vu-seg.vu-l-6,
+.ms-vu-seg.vu-r-5 {
+  animation-delay: 0.14s;
+}
+
+.ms-vu-seg.vu-l-7,
+.ms-vu-seg.vu-r-6 {
+  animation-delay: 0.28s;
+}
+
+.ms-vu-seg.vu-l-8,
+.ms-vu-seg.vu-r-7 {
+  animation-delay: 0.42s;
+}
+
+.ms-vu-seg.vu-l-9,
+.ms-vu-seg.vu-r-8,
+.ms-vu-seg.vu-r-9 {
+  animation-delay: 0.56s;
+}
+
+@keyframes ms-vu-pulse {
+  0% {
+    opacity: 0.25;
+  }
+  100% {
+    opacity: 0.92;
+  }
+}
+
+/* 高密度细腻声波纹 */
+.ms-waveform {
+  position: relative;
+  height: 68px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 2px;
+  box-sizing: border-box;
+  user-select: none;
+}
+
+.ms-waveform.is-interactive {
+  cursor: pointer;
+}
+
+.ms-wave-bar {
+  flex: 1;
+  min-width: 2px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  transition: background var(--dur-fast) var(--ease), opacity var(--dur-fast) var(--ease);
+}
+
+.ms-waveform.is-interactive:hover .ms-wave-bar {
+  opacity: 0.88;
+}
+
+.ms-wave-bar.is-played {
+  background: var(--accent);
+}
+
+.ms-wave-bar.is-head {
+  background: var(--text);
+}
+
+.ms-wave-playhead {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 1.5px;
+  border-radius: 2px;
+  background: var(--text);
+  pointer-events: none;
+}
+
+/* 监听台底行 */
+.ms-monitor-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ms-monitor-transport {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ms-monitor-play {
+  width: 32px;
+  height: 32px;
   border-radius: 999px;
   border: none;
   background: var(--btn-primary-bg);
@@ -470,22 +791,226 @@
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+
+.ms-monitor-play:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.ms-monitor-play:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.ms-monitor-time {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ms-monitor-time strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.ms-time-sep {
+  opacity: 0.5;
+}
+
+.ms-icon-ctrl {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+
+.ms-icon-ctrl:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--panel);
+}
+
+.ms-icon-ctrl.active {
+  color: var(--accent);
+  background: var(--accent-dim);
+}
+
+.ms-icon-ctrl:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.ms-monitor-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ms-ghost-pill {
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+
+.ms-ghost-pill:hover {
+  color: var(--text);
+  border-color: var(--line-2);
+}
+
+.ms-ghost-pill.is-disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.ms-bgm-pill {
+  height: 32px;
+  padding: 0 15px;
+  border-radius: 999px;
+  border: none;
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+
+.ms-bgm-pill:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.ms-bgm-pill.is-ok {
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+.ms-bgm-pill:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* ---- 音轨库列表标题行 ---- */
+.ms-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 2px 4px 0;
+}
+
+.ms-list-sort {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* ---- 52px 无厚框极简音轨行 ---- */
+.ms-row-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ms-row {
+  position: relative;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: transparent;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.ms-row:hover {
+  background: var(--panel);
+}
+
+.ms-row.is-monitored,
+.ms-row.is-playing {
+  background: var(--panel);
+}
+
+.ms-row.is-monitored::before,
+.ms-row.is-playing::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 2.5px;
+  border-radius: 2px;
+  background: var(--text);
+}
+
+.ms-row-play {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+
+.ms-row:hover .ms-row-play {
+  color: var(--text);
+  background: var(--panel-2);
 }
 
 .ms-row-play.active {
-  background: var(--accent);
-  color: var(--accent-ink);
+  color: var(--accent);
+  background: var(--accent-dim);
+}
+
+.ms-row-index {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--muted);
 }
 
 .ms-row-info {
   min-width: 0;
-  flex: 1 1 160px;
+  flex: 1 1 180px;
 }
 
 .ms-row-title-line {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -499,11 +1024,13 @@
 }
 
 .ms-cat-tag {
-  font-size: 10px;
-  font-weight: 600;
-  padding: 1px 6px;
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 1px 7px;
   border-radius: 999px;
   flex-shrink: 0;
+  background: var(--panel-2);
+  color: var(--muted);
 }
 
 .ms-cat-tag.cat-bgm {
@@ -521,45 +1048,40 @@
   color: var(--ok);
 }
 
-.ms-cat-tag.cat-sfx {
-  background: var(--panel-2);
-  color: var(--text-2);
-}
-
 .ms-bound-dot {
-  font-size: 10px;
+  font-size: 10.5px;
   color: var(--muted);
   flex-shrink: 0;
 }
 
-.ms-row-progress-wrap {
+.ms-row-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
-  width: 148px;
+  gap: 12px;
   flex-shrink: 0;
 }
 
-.ms-mini-bar {
-  flex: 1;
-  height: 4px;
+.ms-row-bgm-badge {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
   border-radius: 999px;
-  background: var(--line-2);
-  cursor: pointer;
-  overflow: hidden;
+  background: var(--accent-dim);
+  color: var(--accent);
+  white-space: nowrap;
 }
 
-.ms-mini-bar-fill {
-  height: 100%;
-  background: var(--accent);
-  border-radius: 999px;
+.ms-row-spec {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
 }
 
 .ms-row-time {
   font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--muted);
-  width: 36px;
+  font-size: 11.5px;
+  color: var(--text-2);
+  width: 38px;
   text-align: right;
   flex-shrink: 0;
 }
@@ -575,35 +1097,44 @@
 .ms-row-primary-op {
   height: 26px;
   padding: 0 9px;
-  border-radius: 6px;
-  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  border: 1px solid var(--line);
   background: transparent;
   color: var(--text-2);
-  font-size: 11.5px;
+  font-size: 11px;
   display: inline-flex;
   align-items: center;
   gap: 4px;
   cursor: pointer;
   white-space: nowrap;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
+}
+
+.ms-row:hover .ms-row-primary-op,
+.ms-row.is-monitored .ms-row-primary-op,
+.ms-row-primary-op.is-ok {
+  opacity: 1;
 }
 
 .ms-row-primary-op:hover:not(:disabled) {
   color: var(--text);
-  border-color: var(--accent);
+  border-color: var(--line-2);
 }
 
 .ms-row-primary-op.is-ok {
-  background: var(--ok-dim);
-  border-color: var(--ok);
-  color: var(--ok);
+  background: var(--accent-dim);
+  border-color: transparent;
+  color: var(--accent);
   font-weight: 600;
 }
 
 .ms-row-more-btn {
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  border: 1px solid transparent;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: none;
   background: transparent;
   color: var(--muted);
   display: inline-flex;
@@ -622,10 +1153,10 @@
   right: 0;
   top: calc(100% + 4px);
   z-index: var(--z-dropdown);
-  min-width: 148px;
-  max-width: 220px;
-  padding: 4px;
-  border-radius: 8px;
+  min-width: 152px;
+  max-width: 224px;
+  padding: 5px;
+  border-radius: 10px;
   background: var(--panel-2);
   border: 1px solid var(--line-2);
   box-shadow: var(--shadow-pop);
@@ -636,9 +1167,9 @@
 
 .ms-more-item {
   width: 100%;
-  padding: 6px 8px;
+  padding: 6px 9px;
   border: none;
-  border-radius: 5px;
+  border-radius: 6px;
   background: transparent;
   color: var(--text-2);
   font-size: 12px;
@@ -689,42 +1220,43 @@
 
 /* ---- 我的音轨库 ---- */
 .ms-library {
+  padding: 20px 22px 24px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 16px;
 }
 
 .ms-library-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
 .ms-search {
-  width: 200px;
-  height: 28px;
-  padding: 0 9px;
-  border-radius: 6px;
-  border: 1px solid var(--line-2);
-  background: var(--bg-2);
+  width: 220px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel);
   color: var(--text);
   font-size: 12px;
 }
 
 .ms-search:focus {
   outline: none;
-  border-color: var(--accent);
+  border-color: var(--line-2);
 }
 
 .ms-empty {
-  padding: 40px 16px;
+  padding: 44px 16px;
   text-align: center;
   color: var(--muted);
   font-size: 12.5px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
