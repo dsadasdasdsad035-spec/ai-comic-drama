@@ -1154,7 +1154,7 @@ function Shell() {
         boardPhase?: 'episodes' | 'canvas'
       },
     ) => {
-      if (next === view && !opts?.settingsSection && !opts?.boardPhase) {
+      if (route.kind === 'project' && next === view && !opts?.settingsSection && !opts?.boardPhase) {
         if (next === 'board') setBoardPhase('episodes')
         return
       }
