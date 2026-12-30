@@ -8,18 +8,30 @@
   color: var(--text);
 }
 
-/* ==================== 2.1 悬浮无分割线毛玻璃顶栏 ==================== */
-.pcl-topbar {
+/* ==================== 2.1 悬浮无分割线毛玻璃顶栏 + 分类流统一吸顶 ==================== */
+.pcl-sticky-header {
   position: sticky;
   top: 0;
   z-index: 20;
-  min-height: 60px;
-  padding: 10px 28px 12px;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  background: linear-gradient(
+    to bottom,
+    var(--bg-2) 0%,
+    var(--bg-2) 82%,
+    color-mix(in srgb, var(--bg-2) 88%, transparent) 92%,
+    transparent 100%
+  );
+  padding-bottom: 6px;
+}
+
+.pcl-topbar {
+  padding: 14px 28px 8px;
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 16px;
-  background: linear-gradient(to bottom, var(--bg-2) 60%, transparent);
 }
 
 .pcl-topbar-left {
@@ -189,8 +201,9 @@
 .pcl-cat-bar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 28px 10px;
+  gap: 8px;
+  padding: 6px 28px 10px;
+  min-height: 44px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -252,7 +265,7 @@
 @media (max-width: 900px) {
   .pcl-topbar {
     grid-template-columns: 1fr auto;
-    padding: 10px 16px;
+    padding: 12px 16px 8px;
   }
   .pcl-topbar-center {
     grid-column: 1 / -1;
@@ -262,7 +275,7 @@
     width: 100%;
   }
   .pcl-cat-bar {
-    padding: 2px 16px 8px;
+    padding: 6px 16px 10px;
   }
 }
 

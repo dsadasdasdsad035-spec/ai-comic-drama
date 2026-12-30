@@ -237,96 +237,100 @@ export default function SamplesGalleryPanel({ toast, isAdmin: isAdminProp }: Pro
 
   return (
     <div className="pcl-root">
-      {/* 2.1 悬浮无分割线毛玻璃顶栏 */}
-      <header className="pcl-topbar">
-        <div className="pcl-topbar-left">
-          <nav className="pcl-type-tabs" aria-label="成品类型筛选">
-            {MEDIA_TABS.map((t) => (
-              <button
-                key={t.id || 'all'}
-                type="button"
-                className={`pcl-type-tab ${mediaType === t.id ? 'is-active' : ''}`}
-                onClick={() => setMediaType(t.id)}
-              >
-                {t.label}
-              </button>
-            ))}
-          </nav>
-        </div>
+      {/* 2.1 悬浮无分割线毛玻璃顶栏 + 轻盈无框分类流（统一 sticky 容器防重叠裁切） */}
+      <div className="pcl-sticky-header">
+        <header className="pcl-topbar">
+          <div className="pcl-topbar-left">
+            <nav className="pcl-type-tabs" aria-label="成品类型筛选">
+              {MEDIA_TABS.map((t) => (
+                <button
+                  key={t.id || 'all'}
+                  type="button"
+                  className={`pcl-type-tab ${mediaType === t.id ? 'is-active' : ''}`}
+                  onClick={() => setMediaType(t.id)}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </nav>
+          </div>
 
-        <div className="pcl-topbar-center">
-          <div className="pcl-search-wrap">
-            <Search size={14} className="pcl-search-icon" />
-            <input
-              ref={searchInputRef}
-              type="text"
-              className="pcl-search-input"
-              placeholder="搜索 电影运镜、流体、胶片、景别…"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-            />
-            {searchInput ? (
-              <button
-                type="button"
-                className="pcl-search-clear"
-                aria-label="清空搜索"
-                onClick={() => setSearchInput('')}
-              >
-                <X size={13} />
-              </button>
-            ) : (
-              <kbd className="pcl-search-kbd">⌘K</kbd>
+          <div className="pcl-topbar-center">
+            <div className="pcl-search-wrap">
+              <Search size={14} className="pcl-search-icon" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                className="pcl-search-input"
+                placeholder="搜索 电影运镜、流体、胶片、景别…"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+              />
+              {searchInput ? (
+                <button
+                  type="button"
+                  className="pcl-search-clear"
+                  aria-label="清空搜索"
+                  onClick={() => setSearchInput('')}
+                >
+                  <X size={13} />
+                </button>
+              ) : (
+                <kbd className="pcl-search-kbd">⌘K</kbd>
+              )}
+            </div>
+          </div>
+
+          <div className="pcl-topbar-right">
+            {isAdmin && (
+              <>
+                <button
+                  type="button"
+                  className="pcl-admin-link"
+                  onClick={() => setCatModalOpen(true)}
+                >
+                  分类
+                </button>
+                <button
+                  type="button"
+                  className="pcl-admin-add"
+                  onClick={() => {
+                    setEditingCase(null)
+                    setCaseModalOpen(true)
+                  }}
+                >
+                  <Plus size={14} />
+                  <span>新增</span>
+                </button>
+              </>
             )}
           </div>
-        </div>
+        </header>
 
-        <div className="pcl-topbar-right">
-          {isAdmin && (
-            <>
-              <button
-                type="button"
-                className="pcl-admin-link"
-                onClick={() => setCatModalOpen(true)}
-              >
-                分类
-              </button>
-              <button
-                type="button"
-                className="pcl-admin-add"
-                onClick={() => {
-                  setEditingCase(null)
-                  setCaseModalOpen(true)
-                }}
-              >
-                <Plus size={14} />
-                <span>新增</span>
-              </button>
-            </>
-          )}
-        </div>
-      </header>
-
-      {/* 2.1 轻盈无框分类流 */}
-      <div className="pcl-cat-bar" role="tablist" aria-label="案例分类">
-        <button
-          type="button"
-          className={`pcl-cat-pill ${categoryId === '' ? 'is-active' : ''}`}
-          onClick={() => setCategoryId('')}
-        >
-          <span>全部</span>
-          <span className="pcl-cat-count">{totalCount}</span>
-        </button>
-        {categories.map((cat) => (
+        {/* 2.1 轻盈无框分类流（浏览态默认隐藏 case_count === 0 的空分类） */}
+        <div className="pcl-cat-bar" role="tablist" aria-label="案例分类">
           <button
-            key={cat.id}
             type="button"
-            className={`pcl-cat-pill ${categoryId === cat.id ? 'is-active' : ''}`}
-            onClick={() => setCategoryId(cat.id)}
+            className={`pcl-cat-pill ${categoryId === '' ? 'is-active' : ''}`}
+            onClick={() => setCategoryId('')}
           >
-            <span>{cat.name}</span>
-            <span className="pcl-cat-count">{cat.case_count}</span>
+            <span>全部</span>
+            <span className="pcl-cat-count">{totalCount}</span>
           </button>
-        ))}
+          {categories
+            .filter((cat) => cat.case_count > 0 || categoryId === cat.id)
+            .map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                className={`pcl-cat-pill ${categoryId === cat.id ? 'is-active' : ''}`}
+                onClick={() => setCategoryId(cat.id)}
+              >
+                <span>{cat.name}</span>
+                <span className="pcl-cat-count">{cat.case_count}</span>
+              </button>
+            ))}
+        </div>
       </div>
 
       {/* 2.2 真瀑布流电影画廊 */}
