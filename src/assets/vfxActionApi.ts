@@ -1,5 +1,5 @@
 export type VfxActionKind = 'vfx' | 'action'
-export type VfxActionSourceType = 'case_library' | 'upload' | 'depth_capture' | 'whitebox_previs'
+export type VfxActionSourceType = 'case_library' | 'upload' | 'depth_capture' | 'whitebox_previs' | 'public_pack'
 export type VfxIntensity = 'subtle' | 'normal' | 'explosive'
 
 export interface ChoreoPhases {
@@ -30,6 +30,7 @@ export interface VfxActionAsset {
   meta: Record<string, unknown>
   createdAt: string
   updatedAt: string
+  isPublic?: boolean
 }
 
 export interface ImportableActionSource {
@@ -76,6 +77,7 @@ export const SOURCE_TYPE_LABELS: Record<VfxActionSourceType, string> = {
   upload: '实拍参考',
   depth_capture: '深度捕捉',
   whitebox_previs: '白模预演',
+  public_pack: '公共参考',
 }
 
 async function reqJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -271,4 +273,34 @@ export async function importPackItemToVfxActionApi(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   })
+}
+
+export function publicPackToVfxActionAsset(item: PublicVfxActionPackItem): VfxActionAsset {
+  return {
+    id: `public:${item.id}`,
+    projectId: '__public__',
+    kind: item.kind,
+    name: item.name,
+    category: item.category || '',
+    mediaType: 'video',
+    mediaUrl: item.mediaUrl || '',
+    posterUrl: item.posterUrl || '',
+    prompt: item.prompt || item.description || '',
+    sourceType: 'public_pack',
+    sourceCaseId: item.id,
+    colorHex: '',
+    intensity: 'normal',
+    martialStyle: item.martialStyle || '',
+    tempo: '',
+    choreoPhases: { setup: '', action: '', follow: '' },
+    tags: Array.isArray(item.tags) ? item.tags : [],
+    durationSec: typeof item.duration === 'number' ? item.duration : 0,
+    meta: {
+      license: item.license || '',
+      description: item.description || '',
+    },
+    createdAt: '',
+    updatedAt: '',
+    isPublic: true,
+  }
 }

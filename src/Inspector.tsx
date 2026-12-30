@@ -1,5 +1,10 @@
 import type { ShotData, VideoTake } from './types'
-import { listVfxActionAssetsApi, type VfxActionAsset } from './assets/vfxActionApi'
+import {
+  listPublicVfxActionPacksApi,
+  listVfxActionAssetsApi,
+  publicPackToVfxActionAsset,
+  type VfxActionAsset,
+} from './assets/vfxActionApi'
 import { normalizeVideoTakes } from './shotSync'
 import './inspectorPreviewPolish.css'
 import { CANDIDATE_COUNTS, effectiveSeconds, MOVES, RATIOS, SHOT_SIZES } from './types'
@@ -695,16 +700,22 @@ function VideoSlot({
   const [vfxActionOpen, setVfxActionOpen] = useState(false)
   const [vfxActionList, setVfxActionList] = useState<VfxActionAsset[]>([])
   const [vfxActionLoading, setVfxActionLoading] = useState(false)
+  const [vfxActionKind, setVfxActionKind] = useState<'all' | 'vfx' | 'action'>('all')
+  const [vfxActionQuery, setVfxActionQuery] = useState('')
   const [appendPrompt, setAppendPrompt] = useState(true)
 
   const openVfxActionPicker = async () => {
     const next = !vfxActionOpen
     setVfxActionOpen(next)
-    if (next && projectName) {
+    if (next) {
       setVfxActionLoading(true)
       try {
-        const res = await listVfxActionAssetsApi(projectName)
-        setVfxActionList(res.assets || [])
+        const [projectRes, publicRes] = await Promise.all([
+          projectName ? listVfxActionAssetsApi(projectName).catch(() => ({ assets: [] as VfxActionAsset[] })) : Promise.resolve({ assets: [] as VfxActionAsset[] }),
+          listPublicVfxActionPacksApi().catch(() => ({ items: [] })),
+        ])
+        const publicAssets = (publicRes.items || []).map(publicPackToVfxActionAsset)
+        setVfxActionList([...(projectRes.assets || []), ...publicAssets])
       } catch {
         setVfxActionList([])
       } finally {
@@ -712,6 +723,16 @@ function VideoSlot({
       }
     }
   }
+
+  const filteredVfxActionList = vfxActionList.filter((item) => {
+    if (vfxActionKind !== 'all' && item.kind !== vfxActionKind) return false
+    const q = vfxActionQuery.trim().toLowerCase()
+    if (!q) return true
+    const hay = [item.name, item.category, item.martialStyle, item.prompt, ...(item.tags || [])]
+      .join(' ')
+      .toLowerCase()
+    return hay.includes(q)
+  })
 
   const applyVfxActionAsset = (item: VfxActionAsset) => {
     if (item.mediaUrl) {
@@ -783,15 +804,46 @@ function VideoSlot({
             />
             同时追加该资产提示词到生视频 Prompt
           </label>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <input
+              value={vfxActionQuery}
+              onChange={(e) => setVfxActionQuery(e.target.value)}
+              placeholder="搜索 64+ 特效与动作参考视频…"
+              style={{
+                flex: 1,
+                height: 28,
+                padding: '0 8px',
+                borderRadius: 6,
+                border: '1px solid var(--line)',
+                background: 'var(--bg)',
+                color: 'var(--ink)',
+                fontSize: 12,
+              }}
+            />
+            {(['all', 'vfx', 'action'] as const).map((k) => (
+              <button
+                key={k}
+                type="button"
+                className="btn-mini"
+                style={{
+                  opacity: vfxActionKind === k ? 1 : 0.65,
+                  borderColor: vfxActionKind === k ? 'var(--ink)' : undefined,
+                }}
+                onClick={() => setVfxActionKind(k)}
+              >
+                {k === 'all' ? '全部' : k === 'vfx' ? '特效' : '动作'}
+              </button>
+            ))}
+          </div>
           {vfxActionLoading ? (
-            <p className="refx-empty" style={{ margin: 0 }}>正在读取项目特效/动作库…</p>
-          ) : vfxActionList.length === 0 ? (
+            <p className="refx-empty" style={{ margin: 0 }}>正在读取特效/动作参考库…</p>
+          ) : filteredVfxActionList.length === 0 ? (
             <p className="refx-empty" style={{ margin: 0 }}>
-              当前项目暂无特效或动作资产，请先在素材库收编或上传。
+              未找到匹配的特效或动作参考视频。
             </p>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 180, overflowY: 'auto' }}>
-              {vfxActionList.map((item) => (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 220, overflowY: 'auto' }}>
+              {filteredVfxActionList.map((item) => (
                 <button
                   key={item.id}
                   type="button"
@@ -802,7 +854,9 @@ function VideoSlot({
                   <span>
                     [{item.kind === 'vfx' ? '特效' : '动作'}] {item.name}
                   </span>
-                  <span style={{ opacity: 0.7 }}>{item.category || item.martialStyle || ''}</span>
+                  <span style={{ opacity: 0.7 }}>
+                    {[item.category || item.martialStyle, item.isPublic ? '公共' : '项目'].filter(Boolean).join(' · ')}
+                  </span>
                 </button>
               ))}
             </div>

@@ -1,21 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Check, Copy, Film, Layers, Plus, Search, Sparkles, Trash2, Upload, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Check, Copy, Film, Layers, Plus, Search, Trash2, Upload, X } from 'lucide-react'
 import {
   createVfxActionAssetApi,
   deleteVfxActionAssetApi,
   importDepthCaptureToActionApi,
   importWhiteboxToActionApi,
   listImportableActionSourcesApi,
+  listPublicVfxActionPacksApi,
   listVfxActionAssetsApi,
-  MARTIAL_STYLE_OPTIONS,
-  setProjectMartialStylesApi,
+  publicPackToVfxActionAsset,
   SOURCE_TYPE_LABELS,
   updateVfxActionAssetApi,
   uploadVfxActionMediaApi,
   type ImportableActionSource,
   type VfxActionAsset,
 } from './vfxActionApi'
-import VfxActionPickerModal from './VfxActionPickerModal'
 import './vfxAction.css'
 
 type Props = {
@@ -26,17 +25,37 @@ type Props = {
   onAddAssetCard?: (input: { title: string; kind: string; url: string }) => void
 }
 
+function matchesActionQuery(item: VfxActionAsset, q: string): boolean {
+  if (!q) return true
+  const needle = q.toLowerCase()
+  const hay = [
+    item.name,
+    item.category,
+    item.martialStyle,
+    item.tempo,
+    item.prompt,
+    item.choreoPhases?.setup || '',
+    item.choreoPhases?.action || '',
+    item.choreoPhases?.follow || '',
+    ...(item.tags || []),
+  ]
+    .join(' ')
+    .toLowerCase()
+  return hay.includes(needle)
+}
+
 export default function ActionMartialPanel({
   projectName,
   toast,
   onCountChange,
-  onOpenCaseLibrary,
   onAddAssetCard,
 }: Props) {
-  const [assets, setAssets] = useState<VfxActionAsset[]>([])
-  const [martialStyles, setMartialStyles] = useState<string[]>([])
-  const [stylePickerOpen, setStylePickerOpen] = useState(false)
+  const [projectAssets, setProjectAssets] = useState<VfxActionAsset[]>([])
+  const [projectTotal, setProjectTotal] = useState(0)
+  const [publicAssets, setPublicAssets] = useState<VfxActionAsset[]>([])
+  const [publicCategories, setPublicCategories] = useState<string[]>([])
   const [loading, setLoading] = useState(false)
+  const [category, setCategory] = useState<string>('全部')
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState<string>('')
   const [copiedId, setCopiedId] = useState('')
@@ -60,14 +79,25 @@ export default function ActionMartialPanel({
 
   // 从深度捕捉 / 白模预演一键导入弹窗
   const [importOpen, setImportOpen] = useState(false)
-  const [pickerOpen, setPickerOpen] = useState(false)
   const [importLoading, setImportLoading] = useState(false)
   const [depthSources, setDepthSources] = useState<ImportableActionSource[]>([])
   const [whiteboxSources, setWhiteboxSources] = useState<ImportableActionSource[]>([])
 
-  const selected = assets.find((a) => a.id === selectedId) || null
+  const loadPublicPacks = useCallback(async () => {
+    try {
+      const res = await listPublicVfxActionPacksApi({ kind: 'action' })
+      setPublicAssets((res.items || []).map(publicPackToVfxActionAsset))
+      setPublicCategories(res.categories || [])
+    } catch (e) {
+      toast(e instanceof Error ? e.message : '加载公共动作参考库失败')
+    }
+  }, [toast])
 
-  const loadAssets = useCallback(async () => {
+  useEffect(() => {
+    void loadPublicPacks()
+  }, [loadPublicPacks])
+
+  const loadProjectAssets = useCallback(async () => {
     if (!projectName) return
     setLoading(true)
     try {
@@ -75,22 +105,50 @@ export default function ActionMartialPanel({
         kind: 'action',
         q: query.trim(),
       })
-      setAssets(res.assets)
-      setMartialStyles(res.martialStyles || [])
-      onCountChange?.(res.counts.action)
+      setProjectAssets(res.assets || [])
+      setProjectTotal(res.counts?.action ?? (res.assets || []).length)
     } catch (e) {
-      toast(e instanceof Error ? e.message : '加载动作库失败')
+      toast(e instanceof Error ? e.message : '加载项目动作库失败')
     } finally {
       setLoading(false)
     }
-  }, [projectName, query, onCountChange, toast])
+  }, [projectName, query, toast])
 
   useEffect(() => {
     const t = window.setTimeout(() => {
-      void loadAssets()
+      void loadProjectAssets()
     }, 120)
     return () => window.clearTimeout(t)
-  }, [loadAssets])
+  }, [loadProjectAssets])
+
+  useEffect(() => {
+    onCountChange?.(projectTotal + publicAssets.length)
+  }, [projectTotal, publicAssets.length, onCountChange])
+
+  const allCategories = useMemo(() => {
+    const merged = new Set<string>(publicCategories)
+    for (const item of projectAssets) {
+      if (item.category) merged.add(item.category)
+    }
+    return ['全部', ...Array.from(merged)]
+  }, [publicCategories, projectAssets])
+
+  const visibleAssets = useMemo(() => {
+    const trimmed = query.trim()
+    const filteredProject =
+      category === '全部'
+        ? projectAssets
+        : projectAssets.filter((item) => item.category === category || item.martialStyle === category)
+    const filteredPublic = publicAssets.filter((item) => {
+      if (category !== '全部' && item.category !== category && item.martialStyle !== category) {
+        return false
+      }
+      return matchesActionQuery(item, trimmed)
+    })
+    return [...filteredProject, ...filteredPublic]
+  }, [projectAssets, publicAssets, category, query])
+
+  const selected = visibleAssets.find((a) => a.id === selectedId) || null
 
   useEffect(() => {
     if (!selected) return
@@ -100,21 +158,8 @@ export default function ActionMartialPanel({
     setPromptDraft(selected.prompt || '')
   }, [selected?.id, selected?.updatedAt])
 
-  const toggleMartialStyle = async (style: string) => {
-    if (!projectName) return
-    const next = martialStyles.includes(style)
-      ? martialStyles.filter((s) => s !== style)
-      : [...martialStyles, style]
-    setMartialStyles(next)
-    try {
-      await setProjectMartialStylesApi(projectName, next)
-    } catch (e) {
-      toast(e instanceof Error ? e.message : '保存武术体系失败')
-    }
-  }
-
   const handleSaveDrawer = async () => {
-    if (!projectName || !selected) return
+    if (!projectName || !selected || selected.isPublic) return
     setSavingDrawer(true)
     try {
       await updateVfxActionAssetApi(projectName, selected.id, {
@@ -126,7 +171,7 @@ export default function ActionMartialPanel({
         prompt: promptDraft.trim(),
       })
       toast('招式拆解已保存')
-      await loadAssets()
+      await loadProjectAssets()
     } catch (e) {
       toast(e instanceof Error ? e.message : '保存失败')
     } finally {
@@ -135,14 +180,28 @@ export default function ActionMartialPanel({
   }
 
   const handleDelete = async (item: VfxActionAsset) => {
-    if (!projectName) return
+    if (!projectName || item.isPublic) return
     try {
       await deleteVfxActionAssetApi(projectName, item.id)
       if (selectedId === item.id) setSelectedId('')
       toast('已删除招式资产')
-      await loadAssets()
+      await loadProjectAssets()
     } catch (e) {
       toast(e instanceof Error ? e.message : '删除失败')
+    }
+  }
+
+  const handleCopyPrompt = async (item: VfxActionAsset) => {
+    if (!item.prompt) {
+      toast('该动作暂无提示词')
+      return
+    }
+    try {
+      await navigator.clipboard.writeText(item.prompt)
+      setCopiedId(item.id)
+      window.setTimeout(() => setCopiedId((prev) => (prev === item.id ? '' : prev)), 1500)
+    } catch {
+      toast('复制失败')
     }
   }
 
@@ -171,7 +230,7 @@ export default function ActionMartialPanel({
       const res = await createVfxActionAssetApi(projectName, {
         kind: 'action',
         name: formName.trim(),
-        martialStyle: formStyle || martialStyles[0] || '',
+        martialStyle: formStyle.trim(),
         tempo: formTempo,
         mediaType: 'video',
         mediaUrl: formMediaUrl.trim(),
@@ -181,7 +240,7 @@ export default function ActionMartialPanel({
       setCreateOpen(false)
       setSelectedId(res.asset.id)
       toast('已新增动作招式')
-      await loadAssets()
+      await loadProjectAssets()
     } catch (e) {
       toast(e instanceof Error ? e.message : '新建失败')
     }
@@ -211,7 +270,7 @@ export default function ActionMartialPanel({
               jobId: src.id,
               mediaUrl: src.mediaUrl,
               name: src.name,
-              martialStyle: martialStyles[0] || '',
+              martialStyle: '',
             })
           : await importWhiteboxToActionApi(projectName, {
               shotId: src.shotId || src.id,
@@ -219,71 +278,19 @@ export default function ActionMartialPanel({
               mediaUrl: src.mediaUrl,
               posterUrl: src.posterUrl || '',
               name: src.name,
-              martialStyle: martialStyles[0] || '',
+              martialStyle: '',
             })
       toast(`已收入动作库：${res.asset.name}`)
       setSelectedId(res.asset.id)
       setImportOpen(false)
-      await loadAssets()
+      await loadProjectAssets()
     } catch (e) {
       toast(e instanceof Error ? e.message : '导入失败')
     }
   }
 
-  const goCaseLibrary = () => {
-    if (onOpenCaseLibrary) {
-      onOpenCaseLibrary()
-    } else {
-      window.location.hash = '#/cases'
-    }
-  }
-
   return (
     <div className="va-shell" data-action-martial-panel>
-      {/* 全剧武术体系定调条 */}
-      <div className="va-martial-bar">
-        <div className="va-martial-left">
-          <span className="va-martial-dot" />
-          <span className="va-martial-title">全剧武术体系</span>
-          <div className="va-martial-pills">
-            {martialStyles.length > 0 ? (
-              martialStyles.map((s) => (
-                <span key={s} className="va-martial-pill">
-                  {s}
-                </span>
-              ))
-            ) : (
-              <span className="va-martial-empty">尚未定调，点击右侧选择本项目武术流派</span>
-            )}
-          </div>
-        </div>
-        <button
-          type="button"
-          className="va-btn-ghost"
-          onClick={() => setStylePickerOpen((v) => !v)}
-        >
-          {stylePickerOpen ? '收起体系' : '切换体系'}
-        </button>
-      </div>
-
-      {stylePickerOpen ? (
-        <div className="va-martial-picker">
-          {MARTIAL_STYLE_OPTIONS.map((style) => {
-            const on = martialStyles.includes(style)
-            return (
-              <button
-                key={style}
-                type="button"
-                className={`va-style-opt ${on ? 'is-selected' : ''}`}
-                onClick={() => void toggleMartialStyle(style)}
-              >
-                {style}
-              </button>
-            )
-          })}
-        </div>
-      ) : null}
-
       <div className="va-topbar">
         <div className="va-search-pill">
           <Search size={14} aria-hidden="true" />
@@ -299,10 +306,6 @@ export default function ActionMartialPanel({
           ) : null}
         </div>
         <div className="va-topbar-actions">
-          <button type="button" className="va-btn-ghost" onClick={() => setPickerOpen(true)}>
-            <Sparkles size={14} />
-            挑选参考视频
-          </button>
           <button type="button" className="va-btn-ghost" onClick={() => void openImportModal()}>
             <Layers size={14} />
             从深度/白模导入
@@ -312,7 +315,7 @@ export default function ActionMartialPanel({
             className="va-btn-primary"
             onClick={() => {
               setFormName('')
-              setFormStyle(martialStyles[0] || '')
+              setFormStyle('')
               setFormTempo('标准节奏')
               setFormMediaUrl('')
               setFormPrompt('')
@@ -320,40 +323,64 @@ export default function ActionMartialPanel({
             }}
           >
             <Plus size={14} />
-            新建招式
+            本地上传 / 新建
           </button>
         </div>
       </div>
 
-      {loading && assets.length === 0 ? (
-        <div className="va-empty">
-          <p>正在加载项目动作资产…</p>
+      {allCategories.length > 1 ? (
+        <div className="va-cat-flow" role="tablist" aria-label="动作分类">
+          {allCategories.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              role="tab"
+              aria-selected={category === cat}
+              className={`va-cat-chip ${category === cat ? 'is-active' : ''}`}
+              onClick={() => setCategory(cat)}
+            >
+              {cat}
+            </button>
+          ))}
         </div>
-      ) : assets.length === 0 ? (
+      ) : null}
+
+      {loading && visibleAssets.length === 0 ? (
+        <div className="va-empty">
+          <p>正在加载动作与武术参考库…</p>
+        </div>
+      ) : visibleAssets.length === 0 ? (
         <div className="va-empty">
           <Film size={28} />
-          <h3>本项目还没有动作与武术资产</h3>
-          <p>
-            项目默认保持空库。你可以直接挑选公共参考视频包与案例库视频收进当前项目，或从深度捕捉、白模预演及本地视频导入。
-          </p>
+          <h3>没有匹配的动作与武术视频</h3>
+          <p>可以切换分类或清空搜索词，也可以从深度捕捉、白模预演或本地视频导入。</p>
           <div className="va-empty-actions">
-            <button type="button" className="va-btn-primary" onClick={() => setPickerOpen(true)}>
-              挑选参考视频
-            </button>
+            {category !== '全部' || query.trim() ? (
+              <button
+                type="button"
+                className="va-btn-ghost"
+                onClick={() => {
+                  setCategory('全部')
+                  setQuery('')
+                }}
+              >
+                重置筛选
+              </button>
+            ) : null}
             <button type="button" className="va-btn-ghost" onClick={() => void openImportModal()}>
               <Layers size={14} />
               从深度/白模导入
             </button>
-            <button type="button" className="va-btn-ghost" onClick={() => setCreateOpen(true)}>
+            <button type="button" className="va-btn-primary" onClick={() => setCreateOpen(true)}>
               <Upload size={14} />
-              本地上传
+              本地上传 / 新建
             </button>
           </div>
         </div>
       ) : (
         <div className={`va-action-layout ${selected ? 'has-drawer' : ''}`}>
           <div className="va-action-grid">
-            {assets.map((item) => (
+            {visibleAssets.map((item) => (
               <article
                 key={item.id}
                 className={`va-card is-action ${selectedId === item.id ? 'is-selected' : ''}`}
@@ -392,14 +419,41 @@ export default function ActionMartialPanel({
                 )}
 
                 <span className="va-card-badge">
-                  {SOURCE_TYPE_LABELS[item.sourceType] || '实拍参考'}
+                  {item.isPublic ? '公共参考' : SOURCE_TYPE_LABELS[item.sourceType] || '实拍参考'}
                 </span>
 
+                <div className="va-card-hover-actions" onClick={(e) => e.stopPropagation()}>
+                  <button
+                    type="button"
+                    className="va-micro-btn"
+                    onClick={() => void handleCopyPrompt(item)}
+                  >
+                    {copiedId === item.id ? <Check size={11} /> : <Copy size={11} />}
+                    {copiedId === item.id ? '已复制' : '复制 Prompt'}
+                  </button>
+                  {onAddAssetCard && item.mediaUrl ? (
+                    <button
+                      type="button"
+                      className="va-micro-btn"
+                      onClick={() => {
+                        onAddAssetCard({
+                          title: item.name,
+                          kind: item.mediaType === 'video' ? 'video' : 'image',
+                          url: item.mediaUrl,
+                        })
+                        toast(`已将「${item.name}」发送到画布`)
+                      }}
+                    >
+                      一键引用
+                    </button>
+                  ) : null}
+                </div>
+
                 <div className="va-card-footer">
-                  <div style={{ minWidth: 0 }}>
+                  <div className="va-card-meta">
                     <div className="va-card-title">{item.name}</div>
                     <div className="va-card-sub">
-                      {[item.martialStyle, item.tempo].filter(Boolean).join(' · ') || '动作参考'}
+                      {[item.category, item.martialStyle, item.tempo].filter(Boolean).join(' · ') || '动作参考'}
                     </div>
                   </div>
                 </div>
@@ -414,7 +468,8 @@ export default function ActionMartialPanel({
                   <h4 className="va-drawer-title">{selected.name}</h4>
                   <div className="va-drawer-meta">
                     {[
-                      SOURCE_TYPE_LABELS[selected.sourceType],
+                      selected.isPublic ? '公共参考 · 只读' : SOURCE_TYPE_LABELS[selected.sourceType],
+                      selected.category,
                       selected.martialStyle,
                       selected.tempo,
                     ]
@@ -451,32 +506,34 @@ export default function ActionMartialPanel({
                 </div>
               </div>
 
-              <div className="va-timeline">
-                <div className="va-phase-box">
-                  <span className="va-phase-label">01 起手（Setup）</span>
-                  <textarea
-                    value={setupDraft}
-                    onChange={(e) => setSetupDraft(e.target.value)}
-                    placeholder="重心下沉、视线锁定、准备姿态…"
-                  />
+              {!selected.isPublic ? (
+                <div className="va-timeline">
+                  <div className="va-phase-box">
+                    <span className="va-phase-label">01 起手（Setup）</span>
+                    <textarea
+                      value={setupDraft}
+                      onChange={(e) => setSetupDraft(e.target.value)}
+                      placeholder="重心下沉、视线锁定、准备姿态…"
+                    />
+                  </div>
+                  <div className="va-phase-box">
+                    <span className="va-phase-label">02 发力（Action）</span>
+                    <textarea
+                      value={actionDraft}
+                      onChange={(e) => setActionDraft(e.target.value)}
+                      placeholder="核心躯干扭转、出招轨迹与冲击瞬间…"
+                    />
+                  </div>
+                  <div className="va-phase-box">
+                    <span className="va-phase-label">03 收势（Follow-through）</span>
+                    <textarea
+                      value={followDraft}
+                      onChange={(e) => setFollowDraft(e.target.value)}
+                      placeholder="卸力稳步、衣袂惯性飘动与定格眼神…"
+                    />
+                  </div>
                 </div>
-                <div className="va-phase-box">
-                  <span className="va-phase-label">02 发力（Action）</span>
-                  <textarea
-                    value={actionDraft}
-                    onChange={(e) => setActionDraft(e.target.value)}
-                    placeholder="核心躯干扭转、出招轨迹与冲击瞬间…"
-                  />
-                </div>
-                <div className="va-phase-box">
-                  <span className="va-phase-label">03 收势（Follow-through）</span>
-                  <textarea
-                    value={followDraft}
-                    onChange={(e) => setFollowDraft(e.target.value)}
-                    placeholder="卸力稳步、衣袂惯性飘动与定格眼神…"
-                  />
-                </div>
-              </div>
+              ) : null}
 
               <div className="va-prompt-block">
                 <div className="va-prompt-head">
@@ -497,47 +554,39 @@ export default function ActionMartialPanel({
                 </div>
                 <div className="va-field">
                   <textarea
-                    rows={3}
+                    rows={selected.isPublic ? 5 : 3}
                     value={promptDraft}
+                    readOnly={Boolean(selected.isPublic)}
                     onChange={(e) => setPromptDraft(e.target.value)}
                     placeholder="连续物理动作提示词…"
                   />
                 </div>
               </div>
 
-              <div className="va-modal-foot" style={{ justifyContent: 'space-between' }}>
-                <button
-                  type="button"
-                  className="va-btn-ghost"
-                  onClick={() => void handleDelete(selected)}
-                >
-                  <Trash2 size={13} />
-                  删除
-                </button>
-                <button
-                  type="button"
-                  className="va-btn-primary"
-                  disabled={savingDrawer}
-                  onClick={() => void handleSaveDrawer()}
-                >
-                  {savingDrawer ? '保存中…' : '保存拆解'}
-                </button>
-              </div>
+              {!selected.isPublic ? (
+                <div className="va-modal-foot" style={{ justifyContent: 'space-between' }}>
+                  <button
+                    type="button"
+                    className="va-btn-ghost"
+                    onClick={() => void handleDelete(selected)}
+                  >
+                    <Trash2 size={13} />
+                    删除
+                  </button>
+                  <button
+                    type="button"
+                    className="va-btn-primary"
+                    disabled={savingDrawer}
+                    onClick={() => void handleSaveDrawer()}
+                  >
+                    {savingDrawer ? '保存中…' : '保存拆解'}
+                  </button>
+                </div>
+              ) : null}
             </aside>
           ) : null}
         </div>
       )}
-
-      {pickerOpen ? (
-        <VfxActionPickerModal
-          projectName={projectName}
-          kind="action"
-          toast={toast}
-          onClose={() => setPickerOpen(false)}
-          onImported={() => void loadAssets()}
-          onOpenFullCaseLibrary={goCaseLibrary}
-        />
-      ) : null}
 
       {/* 新建招式弹窗 */}
       {createOpen ? (
