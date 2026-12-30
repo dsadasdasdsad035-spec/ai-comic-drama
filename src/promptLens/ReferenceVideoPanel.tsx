@@ -10,6 +10,7 @@ import {
 } from '../api'
 import { CapModelSelect, readStoredModelKey } from '../ModelSelect'
 import { modelHasCap } from '../modelCaps'
+import ProjectVideoPicker, { filterProjectVideos } from './ProjectVideoPicker'
 
 type Props = {
   projectName: string
@@ -95,8 +96,9 @@ export default function ReferenceVideoPanel({ projectName, settings = null, toas
     if (!projectName) return
     listMedia(projectName)
       .then((b) => {
-        setVideos(b.videos || [])
-        if (b.videos?.length && !selectedUrl) setSelectedUrl(b.videos[0].url)
+        const clean = filterProjectVideos(b.videos || [])
+        setVideos(clean)
+        if (clean.length && !selectedUrl) setSelectedUrl(clean[0].url)
       })
       .catch(() => {})
   }, [projectName])
@@ -172,19 +174,13 @@ export default function ReferenceVideoPanel({ projectName, settings = null, toas
             <Film size={14} aria-hidden="true" />
             参考视频拆解
           </span>
-          <select
-            className="pl-select"
-            aria-label="从项目视频库选择"
+          <ProjectVideoPicker
+            videos={videos}
             value={selectedUrl}
-            onChange={(e) => setSelectedUrl(e.target.value)}
-          >
-            <option value="">-- 选择项目视频 --</option>
-            {videos.map((v) => (
-              <option key={v.url} value={v.url}>
-                {v.name}
-              </option>
-            ))}
-          </select>
+            onChange={setSelectedUrl}
+            ariaLabel="从项目视频库选择"
+            placeholder="选择项目视频"
+          />
           <span className="pl-meta-pill">
             {shots.length} 镜{usedModelLabel ? ` · ${usedModelLabel}` : ''}
           </span>

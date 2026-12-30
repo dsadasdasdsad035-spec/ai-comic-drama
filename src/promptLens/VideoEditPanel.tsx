@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Scissors, Play, Pause } from 'lucide-react'
 import { listMedia, type MediaItem } from '../api'
+import ProjectVideoPicker, { filterProjectVideos } from './ProjectVideoPicker'
 
 type Props = {
   projectName: string
@@ -20,8 +21,9 @@ export default function VideoEditPanel({ projectName, toast }: Props) {
     if (!projectName) return
     listMedia(projectName)
       .then((b) => {
-        setVideos(b.videos || [])
-        if (b.videos?.length && !selectedUrl) setSelectedUrl(b.videos[0].url)
+        const clean = filterProjectVideos(b.videos || [])
+        setVideos(clean)
+        if (clean.length && !selectedUrl) setSelectedUrl(clean[0].url)
       })
       .catch(() => {})
   }, [projectName])
@@ -51,18 +53,13 @@ export default function VideoEditPanel({ projectName, toast }: Props) {
             <Scissors size={16} />
             <span>片段预览</span>
           </div>
-          <select
+          <ProjectVideoPicker
+            videos={videos}
             value={selectedUrl}
-            onChange={(e) => setSelectedUrl(e.target.value)}
-            style={{ maxWidth: 260 }}
-          >
-            <option value="">-- 选择项目视频 --</option>
-            {videos.map((v) => (
-              <option key={v.url} value={v.url}>
-                {v.name}
-              </option>
-            ))}
-          </select>
+            onChange={setSelectedUrl}
+            ariaLabel="选择项目视频"
+            placeholder="选择项目视频"
+          />
         </div>
 
         {selectedUrl ? (
