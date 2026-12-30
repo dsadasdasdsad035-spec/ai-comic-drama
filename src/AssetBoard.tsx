@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronUp, Eye, Layers, MoreHorizontal, Music2, Sparkles, Swords, Wand2 } from 'lucide-react'
+import { Box, ChevronDown, ChevronUp, Eye, Film, Flame, Layers, Mic, MoreHorizontal, Mountain, Music2, Package, ScanEye, Sparkles, Swords, Users, Wand2 } from 'lucide-react'
 import './assetsBoardPolish.css'
 import {
   generateImage,
@@ -1206,18 +1206,22 @@ export default function AssetBoard({
             setTab('character')
           }}
         >
+          <Users size={14} aria-hidden="true" />
           角色 <span>{characters.length}</span>
         </button>
         <button
+          type="button"
           className={!lexiconOpen && tab === 'scene' ? 'on' : ''}
           onClick={() => {
             setLexiconOpen(false)
             setTab('scene')
           }}
         >
+          <Mountain size={14} aria-hidden="true" />
           场景 <span>{sceneCount}</span>
         </button>
-        <button className={tab === 'prop' && !lexiconOpen ? 'on' : ''} onClick={() => { setLexiconOpen(false); setTab('prop') }}>
+        <button type="button" className={tab === 'prop' && !lexiconOpen ? 'on' : ''} onClick={() => { setLexiconOpen(false); setTab('prop') }}>
+          <Package size={14} aria-hidden="true" />
           道具 <span>{propCount}</span>
         </button>
         <button
@@ -1255,6 +1259,7 @@ export default function AssetBoard({
             setTab('video')
           }}
         >
+          <Film size={14} aria-hidden="true" />
           视频 <span>{videoCount}</span>
         </button>
         <button
@@ -1266,6 +1271,7 @@ export default function AssetBoard({
             setTab('studio3d')
           }}
         >
+          <Box size={14} aria-hidden="true" />
           场景三维 <span>{studio3dCount}</span>
         </button>
         <button
@@ -1278,6 +1284,7 @@ export default function AssetBoard({
           }}
           title="提示词透视：参考视频拆解、视频剪辑、音频分析、样例画廊"
         >
+          <ScanEye size={14} aria-hidden="true" />
           提示词透视
         </button>
         <button
@@ -1290,6 +1297,7 @@ export default function AssetBoard({
           }}
           title="热点发现：按平台与关键词抓取热门视频与文案"
         >
+          <Flame size={14} aria-hidden="true" />
           热点发现
         </button>
         <button
@@ -1302,6 +1310,7 @@ export default function AssetBoard({
           }}
           title="音色库：管理项目固定音色样本，供角色卡与音频生成参考"
         >
+          <Mic size={14} aria-hidden="true" />
           音色库
         </button>
         <button
