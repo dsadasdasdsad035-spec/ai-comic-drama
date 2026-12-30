@@ -1,17 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Copy, Film, Plus, Search, Sparkles, Trash2, Upload, X } from 'lucide-react'
 import {
   createVfxActionAssetApi,
   deleteVfxActionAssetApi,
   INTENSITY_LABELS,
+  listPublicVfxActionPacksApi,
   listVfxActionAssetsApi,
+  publicPackToVfxActionAsset,
   updateVfxActionAssetApi,
   uploadVfxActionMediaApi,
   VFX_CATEGORIES,
   type VfxActionAsset,
   type VfxIntensity,
 } from './vfxActionApi'
-import VfxActionPickerModal from './VfxActionPickerModal'
 import './vfxAction.css'
 
 type Props = {
@@ -30,22 +31,31 @@ function formatSec(sec: number): string {
   return `${m}:${String(r).padStart(2, '0')}`
 }
 
+function matchesQuery(item: VfxActionAsset, q: string): boolean {
+  if (!q) return true
+  const needle = q.toLowerCase()
+  const hay = [item.name, item.category, item.prompt, ...(item.tags || [])].join(' ').toLowerCase()
+  return hay.includes(needle)
+}
+
 export default function VfxStuntsPanel({
   projectName,
   toast,
   onCountChange,
-  onOpenCaseLibrary,
   onAddAssetCard,
 }: Props) {
-  const [assets, setAssets] = useState<VfxActionAsset[]>([])
+  const [projectAssets, setProjectAssets] = useState<VfxActionAsset[]>([])
+  const [projectTotal, setProjectTotal] = useState(0)
+  const [publicAssets, setPublicAssets] = useState<VfxActionAsset[]>([])
+  const [publicCategories, setPublicCategories] = useState<string[]>([])
   const [loading, setLoading] = useState(false)
   const [category, setCategory] = useState<string>('全部')
   const [query, setQuery] = useState('')
   const [copiedId, setCopiedId] = useState('')
 
   const [modalOpen, setModalOpen] = useState(false)
-  const [pickerOpen, setPickerOpen] = useState(false)
   const [editing, setEditing] = useState<VfxActionAsset | null>(null)
+  const [viewingPublic, setViewingPublic] = useState<VfxActionAsset | null>(null)
   const [formName, setFormName] = useState('')
   const [formCategory, setFormCategory] = useState<string>(VFX_CATEGORIES[0])
   const [formIntensity, setFormIntensity] = useState<VfxIntensity>('normal')
@@ -56,7 +66,21 @@ export default function VfxStuntsPanel({
   const [uploading, setUploading] = useState(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
-  const loadAssets = useCallback(async () => {
+  const loadPublicPacks = useCallback(async () => {
+    try {
+      const res = await listPublicVfxActionPacksApi({ kind: 'vfx' })
+      setPublicAssets((res.items || []).map(publicPackToVfxActionAsset))
+      setPublicCategories(res.categories || [])
+    } catch (e) {
+      toast(e instanceof Error ? e.message : '加载公共特效参考库失败')
+    }
+  }, [toast])
+
+  useEffect(() => {
+    void loadPublicPacks()
+  }, [loadPublicPacks])
+
+  const loadProjectAssets = useCallback(async () => {
     if (!projectName) return
     setLoading(true)
     try {
@@ -65,21 +89,39 @@ export default function VfxStuntsPanel({
         category: category === '全部' ? '' : category,
         q: query.trim(),
       })
-      setAssets(res.assets)
-      onCountChange?.(res.counts.vfx)
+      setProjectAssets(res.assets || [])
+      setProjectTotal(res.counts?.vfx ?? (res.assets || []).length)
     } catch (e) {
-      toast(e instanceof Error ? e.message : '加载特效库失败')
+      toast(e instanceof Error ? e.message : '加载项目特效库失败')
     } finally {
       setLoading(false)
     }
-  }, [projectName, category, query, onCountChange, toast])
+  }, [projectName, category, query, toast])
 
   useEffect(() => {
     const t = window.setTimeout(() => {
-      void loadAssets()
+      void loadProjectAssets()
     }, 120)
     return () => window.clearTimeout(t)
-  }, [loadAssets])
+  }, [loadProjectAssets])
+
+  useEffect(() => {
+    onCountChange?.(projectTotal + publicAssets.length)
+  }, [projectTotal, publicAssets.length, onCountChange])
+
+  const allCategories = useMemo(() => {
+    const merged = new Set<string>([...VFX_CATEGORIES, ...publicCategories])
+    return ['全部', ...Array.from(merged)]
+  }, [publicCategories])
+
+  const visibleAssets = useMemo(() => {
+    const trimmed = query.trim()
+    const filteredPublic = publicAssets.filter((item) => {
+      if (category !== '全部' && item.category !== category) return false
+      return matchesQuery(item, trimmed)
+    })
+    return [...projectAssets, ...filteredPublic]
+  }, [projectAssets, publicAssets, category, query])
 
   const openCreate = () => {
     setEditing(null)
@@ -92,7 +134,11 @@ export default function VfxStuntsPanel({
     setModalOpen(true)
   }
 
-  const openEdit = (item: VfxActionAsset) => {
+  const openCard = (item: VfxActionAsset) => {
+    if (item.isPublic) {
+      setViewingPublic(item)
+      return
+    }
     setEditing(item)
     setFormName(item.name)
     setFormCategory(item.category || VFX_CATEGORIES[0])
@@ -153,7 +199,7 @@ export default function VfxStuntsPanel({
         toast('已新增特效资产')
       }
       setModalOpen(false)
-      await loadAssets()
+      await loadProjectAssets()
     } catch (e) {
       toast(e instanceof Error ? e.message : '保存失败')
     } finally {
@@ -162,12 +208,12 @@ export default function VfxStuntsPanel({
   }
 
   const handleDelete = async (item: VfxActionAsset) => {
-    if (!projectName) return
+    if (!projectName || item.isPublic) return
     try {
       await deleteVfxActionAssetApi(projectName, item.id)
       toast('已删除特效资产')
       setModalOpen(false)
-      await loadAssets()
+      await loadProjectAssets()
     } catch (e) {
       toast(e instanceof Error ? e.message : '删除失败')
     }
@@ -184,14 +230,6 @@ export default function VfxStuntsPanel({
       window.setTimeout(() => setCopiedId((prev) => (prev === item.id ? '' : prev)), 1500)
     } catch {
       toast('复制失败')
-    }
-  }
-
-  const goCaseLibrary = () => {
-    if (onOpenCaseLibrary) {
-      onOpenCaseLibrary()
-    } else {
-      window.location.hash = '#/cases'
     }
   }
 
@@ -212,19 +250,15 @@ export default function VfxStuntsPanel({
           ) : null}
         </div>
         <div className="va-topbar-actions">
-          <button type="button" className="va-btn-ghost" onClick={() => setPickerOpen(true)}>
-            <Sparkles size={14} />
-            挑选参考视频
-          </button>
           <button type="button" className="va-btn-primary" onClick={openCreate}>
             <Plus size={14} />
-            新建特效
+            本地上传 / 新建
           </button>
         </div>
       </div>
 
       <div className="va-cat-flow" role="tablist" aria-label="特效分类">
-        {['全部', ...VFX_CATEGORIES].map((cat) => (
+        {allCategories.map((cat) => (
           <button
             key={cat}
             type="button"
@@ -238,22 +272,29 @@ export default function VfxStuntsPanel({
         ))}
       </div>
 
-      {loading && assets.length === 0 ? (
+      {loading && visibleAssets.length === 0 ? (
         <div className="va-empty">
-          <p>正在加载项目特效资产…</p>
+          <p>正在加载特效与特技参考库…</p>
         </div>
-      ) : assets.length === 0 ? (
+      ) : visibleAssets.length === 0 ? (
         <div className="va-empty">
           <Sparkles size={28} />
-          <h3>本项目还没有特效与特技资产</h3>
-          <p>
-            项目默认保持空库。你可以直接挑选公共参考视频包与案例库视频收进当前项目，或上传本地参考素材。
-          </p>
+          <h3>没有匹配的特效参考视频</h3>
+          <p>可以切换分类或清空搜索词，也可以上传本地特效参考素材。</p>
           <div className="va-empty-actions">
-            <button type="button" className="va-btn-primary" onClick={() => setPickerOpen(true)}>
-              挑选参考视频
-            </button>
-            <button type="button" className="va-btn-ghost" onClick={openCreate}>
+            {category !== '全部' || query.trim() ? (
+              <button
+                type="button"
+                className="va-btn-ghost"
+                onClick={() => {
+                  setCategory('全部')
+                  setQuery('')
+                }}
+              >
+                重置筛选
+              </button>
+            ) : null}
+            <button type="button" className="va-btn-primary" onClick={openCreate}>
               <Upload size={14} />
               本地上传 / 新建
             </button>
@@ -261,11 +302,11 @@ export default function VfxStuntsPanel({
         </div>
       ) : (
         <div className="va-vfx-grid">
-          {assets.map((item) => (
+          {visibleAssets.map((item) => (
             <article
               key={item.id}
               className="va-card"
-              onClick={() => openEdit(item)}
+              onClick={() => openCard(item)}
               onMouseEnter={(e) => {
                 const v = e.currentTarget.querySelector('video')
                 if (v) void v.play().catch(() => {})
@@ -299,9 +340,13 @@ export default function VfxStuntsPanel({
                 </div>
               )}
 
-              {item.durationSec > 0 ? (
-                <span className="va-card-badge">{formatSec(item.durationSec)}</span>
-              ) : null}
+              <span className="va-card-badge">
+                {item.isPublic
+                  ? formatSec(item.durationSec)
+                    ? `公共参考 · ${formatSec(item.durationSec)}`
+                    : '公共参考'
+                  : formatSec(item.durationSec) || '项目自定义'}
+              </span>
 
               <div className="va-card-hover-actions" onClick={(e) => e.stopPropagation()}>
                 <button
@@ -325,16 +370,17 @@ export default function VfxStuntsPanel({
                       toast(`已将「${item.name}」发送到画布`)
                     }}
                   >
-                    引用到画布
+                    一键引用
                   </button>
                 ) : null}
               </div>
 
               <div className="va-card-footer">
-                <div style={{ minWidth: 0 }}>
+                <div className="va-card-meta">
                   <div className="va-card-title">{item.name}</div>
                   <div className="va-card-sub">
-                    {item.category || '未分类'} · {INTENSITY_LABELS[item.intensity] || '标准'}
+                    {item.category || '未分类'}
+                    {!item.isPublic ? ` · ${INTENSITY_LABELS[item.intensity] || '标准'}` : ''}
                   </div>
                 </div>
               </div>
@@ -343,15 +389,62 @@ export default function VfxStuntsPanel({
         </div>
       )}
 
-      {pickerOpen ? (
-        <VfxActionPickerModal
-          projectName={projectName}
-          kind="vfx"
-          toast={toast}
-          onClose={() => setPickerOpen(false)}
-          onImported={() => void loadAssets()}
-          onOpenFullCaseLibrary={goCaseLibrary}
-        />
+      {viewingPublic ? (
+        <div className="va-modal-mask" onClick={() => setViewingPublic(null)}>
+          <div className="va-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="va-modal-head">
+              <div className="va-picker-title">
+                <h3>{viewingPublic.name}</h3>
+                <span className="va-readonly-pill">公共参考 · 只读</span>
+              </div>
+              <button type="button" className="va-micro-btn" onClick={() => setViewingPublic(null)}>
+                <X size={14} />
+              </button>
+            </div>
+            {viewingPublic.mediaUrl ? (
+              <video
+                className="va-preview-video"
+                src={viewingPublic.mediaUrl}
+                poster={viewingPublic.posterUrl || undefined}
+                controls
+                muted
+                loop
+                playsInline
+              />
+            ) : null}
+            <div className="va-field">
+              <label>核心物理与光影 Prompt</label>
+              <textarea rows={4} value={viewingPublic.prompt || '暂无提示词'} readOnly />
+            </div>
+            <div className="va-modal-foot">
+              <button
+                type="button"
+                className="va-btn-ghost"
+                onClick={() => void handleCopyPrompt(viewingPublic)}
+              >
+                {copiedId === viewingPublic.id ? <Check size={13} /> : <Copy size={13} />}
+                {copiedId === viewingPublic.id ? '已复制' : '复制 Prompt'}
+              </button>
+              {onAddAssetCard && viewingPublic.mediaUrl ? (
+                <button
+                  type="button"
+                  className="va-btn-primary"
+                  onClick={() => {
+                    onAddAssetCard({
+                      title: viewingPublic.name,
+                      kind: 'video',
+                      url: viewingPublic.mediaUrl,
+                    })
+                    toast(`已将「${viewingPublic.name}」发送到画布`)
+                    setViewingPublic(null)
+                  }}
+                >
+                  一键引用到画布
+                </button>
+              ) : null}
+            </div>
+          </div>
+        </div>
       ) : null}
 
       {modalOpen ? (
