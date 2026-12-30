@@ -3,10 +3,9 @@ import type { AppSettings } from '../api'
 import ReferenceVideoPanel from './ReferenceVideoPanel'
 import VideoEditPanel from './VideoEditPanel'
 import AudioAnalyzePanel from './AudioAnalyzePanel'
-import SamplesGalleryPanel from './SamplesGalleryPanel'
 import './promptLens.css'
 
-type SubTab = 'reference' | 'edit' | 'audio' | 'samples'
+type SubTab = 'reference' | 'edit' | 'audio'
 
 type Props = {
   projectName: string
@@ -18,7 +17,6 @@ const SUB_TABS: { id: SubTab; label: string }[] = [
   { id: 'reference', label: '参考视频拆解' },
   { id: 'edit', label: '视频剪辑' },
   { id: 'audio', label: '音频分析' },
-  { id: 'samples', label: '提示词案例库' },
 ]
 
 export default function PromptLensTab({ projectName, settings = null, toast }: Props) {
@@ -46,7 +44,6 @@ export default function PromptLensTab({ projectName, settings = null, toast }: P
       )}
       {subTab === 'edit' && <VideoEditPanel projectName={projectName} toast={toast} />}
       {subTab === 'audio' && <AudioAnalyzePanel toast={toast} />}
-      {subTab === 'samples' && <SamplesGalleryPanel toast={toast} projectName={projectName} />}
     </div>
   )
 }
