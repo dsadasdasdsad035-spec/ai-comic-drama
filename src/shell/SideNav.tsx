@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
 import { ChevronLeft, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import {
-  getVisibleGlobalNavItems,
+  BILLING_ADMIN_NAV_ITEM,
+  GLOBAL_NAV_ITEMS,
   getVisibleNavItems,
   NAV_GROUPS,
   type ViewId,
@@ -63,7 +64,10 @@ export default function SideNav({
   isAdmin = false,
 }: SideNavProps) {
   const visibleNavItems = getVisibleNavItems({ isAdmin, hiddenViews })
-  const visibleGlobalItems = getVisibleGlobalNavItems({ isAdmin })
+  const mainGroups = NAV_GROUPS.filter((g) => g.id !== 'system')
+  const systemGroup = NAV_GROUPS.find((g) => g.id === 'system')
+  const systemNavItems = visibleNavItems.filter((i) => i.group === 'system')
+  const showBillingAdmin = Boolean(onOpenGlobal && isAdmin)
 
   return (
     <aside className="rail" data-collapsed={collapsed ? 'true' : 'false'} aria-label="项目导航">
@@ -82,7 +86,7 @@ export default function SideNav({
       </div>
 
       <nav className="rail-nav viewtabs" aria-label="项目视图">
-        {NAV_GROUPS.map((group) => {
+        {mainGroups.map((group) => {
           const items = visibleNavItems.filter((i) => i.group === group.id)
           if (!items.length) return null
           return (
@@ -92,13 +96,13 @@ export default function SideNav({
               </div>
               {items.map((item) => {
                 const count = item.countKey ? counts[item.countKey] : undefined
-                const active = item.id === view
+                const active = !activeGlobal && item.id === view
                 const Icon = item.icon
                 return (
                   <button
                     key={item.id}
                     type="button"
-                    className={active ? 'on' : ''}
+                    className={active ? 'rail-item on' : 'rail-item'}
                     aria-current={active ? 'page' : undefined}
                     aria-label={item.label}
                     title={item.label}
@@ -118,19 +122,19 @@ export default function SideNav({
             </div>
           )
         })}
-        {onOpenGlobal && visibleGlobalItems.length ? (
-          <div className="rail-group" role="group" aria-label="全局" key="global">
+        {onOpenGlobal && GLOBAL_NAV_ITEMS.length ? (
+          <div className="rail-group" role="group" aria-label="创作辅助" key="global">
             <div className="rail-group-title" aria-hidden>
-              全局
+              创作辅助
             </div>
-            {visibleGlobalItems.map((item) => {
+            {GLOBAL_NAV_ITEMS.map((item) => {
               const Icon = item.icon
-              const active = item.hash === activeGlobal
+              const active = Boolean(activeGlobal) && item.hash === activeGlobal
               return (
                 <button
                   key={item.id}
                   type="button"
-                  className={active ? 'on' : ''}
+                  className={active ? 'rail-item on' : 'rail-item'}
                   data-global-nav={item.id}
                   aria-current={active ? 'page' : undefined}
                   aria-label={item.label}
@@ -142,6 +146,54 @@ export default function SideNav({
                 </button>
               )
             })}
+          </div>
+        ) : null}
+        {systemGroup && (systemNavItems.length > 0 || showBillingAdmin) ? (
+          <div className="rail-group" role="group" aria-label={systemGroup.label} key={systemGroup.id}>
+            <div className="rail-group-title" aria-hidden>
+              {systemGroup.label}
+            </div>
+            {systemNavItems.map((item) => {
+              const active = !activeGlobal && item.id === view
+              const Icon = item.icon
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={active ? 'rail-item on' : 'rail-item'}
+                  aria-current={active ? 'page' : undefined}
+                  aria-label={item.label}
+                  title={item.label}
+                  onClick={() => onNavigate(item.id)}
+                >
+                  <Icon size={16} aria-hidden className="rail-icon" />
+                  <span className="rail-label">{item.label}</span>
+                </button>
+              )
+            })}
+            {showBillingAdmin && onOpenGlobal ? (
+              <button
+                key={BILLING_ADMIN_NAV_ITEM.id}
+                type="button"
+                className={
+                  Boolean(activeGlobal) && BILLING_ADMIN_NAV_ITEM.hash === activeGlobal
+                    ? 'rail-item on'
+                    : 'rail-item'
+                }
+                data-global-nav={BILLING_ADMIN_NAV_ITEM.id}
+                aria-current={
+                  Boolean(activeGlobal) && BILLING_ADMIN_NAV_ITEM.hash === activeGlobal
+                    ? 'page'
+                    : undefined
+                }
+                aria-label={BILLING_ADMIN_NAV_ITEM.label}
+                title={BILLING_ADMIN_NAV_ITEM.label}
+                onClick={() => onOpenGlobal(BILLING_ADMIN_NAV_ITEM.hash)}
+              >
+                <BILLING_ADMIN_NAV_ITEM.icon size={16} aria-hidden className="rail-icon" />
+                <span className="rail-label">{BILLING_ADMIN_NAV_ITEM.label}</span>
+              </button>
+            ) : null}
           </div>
         ) : null}
       </nav>

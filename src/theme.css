@@ -18488,7 +18488,7 @@ body,
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   padding: 8px 8px;
   background: transparent;
   border: 0;
@@ -18504,9 +18504,10 @@ body,
 }
 
 .rail-group-title {
-  padding: 4px 8px 2px;
+  padding: 4px 10px 2px;
   color: var(--muted);
   font-size: var(--fs-2xs);
+  font-weight: 500;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   white-space: nowrap;
@@ -18518,13 +18519,16 @@ body,
   align-items: center;
   gap: 9px;
   width: 100%;
-  padding: 7px 9px;
+  min-height: 34px;
+  padding: 7px 10px;
   border: 0;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   background: transparent;
   color: var(--text-2);
   font-family: inherit;
   font-size: var(--fs-sm);
+  font-weight: 400;
+  line-height: 1.3;
   text-align: left;
   cursor: pointer;
   transition:
@@ -18537,10 +18541,11 @@ body,
   color: var(--text);
 }
 
-/* 激活：背景 + 左侧 2px 边条，与 aria-current 双通道 */
+/* 激活：高亮胶囊背景 + 左侧 2px 边条，与 aria-current 双通道，项目视图与全局页完全一致 */
 .rail .rail-nav button.on {
   background: var(--accent-dim);
   color: var(--accent);
+  font-weight: 500;
   box-shadow: inset 0 0 0 1px transparent;
 }
 
@@ -18548,10 +18553,10 @@ body,
   content: '';
   position: absolute;
   left: 0;
-  top: 5px;
-  bottom: 5px;
+  top: 6px;
+  bottom: 6px;
   width: 2px;
-  border-radius: 2px;
+  border-radius: var(--r-full);
   background: var(--accent);
 }
 

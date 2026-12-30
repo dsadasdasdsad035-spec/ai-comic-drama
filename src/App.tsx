@@ -43,6 +43,7 @@ import {
   academyHash,
   accountHash,
   billingAdminHash,
+  casesHash,
   clearLastView,
   consumePendingStoryboardGridOpen,
   hubHash,
@@ -1170,10 +1171,18 @@ function Shell() {
       if (next === 'board') {
         setBoardPhase(opts?.boardPhase ?? 'episodes')
       }
-      if (route.kind !== 'project') return
+      if (route.kind !== 'project') {
+        const targetProject = projectName || projects[0]?.name
+        if (targetProject) {
+          navigate(projectHash(targetProject, next))
+        } else {
+          replaceWithHub()
+        }
+        return
+      }
       navigate(projectHash(route.project, next))
     },
-    [view, route, isAdmin],
+    [view, route, isAdmin, projectName, projects],
   )
 
   /**
@@ -4926,21 +4935,42 @@ function Shell() {
           />
         </div>
       ) : gated.kind === 'cases' ? (
-        <div className="app cases-global" data-cases-global>
-          <header className="topbar">
-            <nav className="crumbs" aria-label="位置">
-              <button type="button" className="crumb crumb-hub" onClick={replaceWithHub} title="返回项目大厅">
-                项目
-              </button>
-              <span className="crumb-sep" aria-hidden>
-                /
-              </span>
-              <span className="crumb crumb-view" aria-current="page">
-                提示词案例库
-              </span>
-            </nav>
-            <div className="spacer" />
-            <div className="topbar-tools">
+        <AppShell
+          view={view}
+          projectTitle={currentSummary.title || projectName}
+          onNavigate={changeView}
+          onReturnHub={replaceWithHub}
+          onOpenGlobal={(hash) => navigate(hash)}
+          activeGlobal={casesHash()}
+          globalCrumb="提示词案例库"
+          shellClassName="cases-global"
+          shellDataAttrs={{ 'data-cases-global': '' }}
+          mainStyle={{ overflowY: 'auto' }}
+          isAdmin={isAdmin}
+          projectSlot={
+            <ProjectMenu
+              currentProjectName={projectName}
+              projects={projects}
+              variant="rail"
+              onOpenProject={changeProject}
+              onReturnHub={replaceWithHub}
+              onCreated={applyProjectCreated}
+              onDeleted={applyProjectDeletion}
+            />
+          }
+          episodeSlot={null}
+          globalTools={
+            <>
+              {isAdmin && (
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => navigate(billingAdminHash())}
+                  title="打开计费与账单管理后台"
+                >
+                  计费与账单
+                </button>
+              )}
               <BalanceBadge
                 isLoggedIn={session.status === 'authenticated'}
                 userEmail={session.user?.email}
@@ -4949,38 +4979,60 @@ function Shell() {
                 onOpenLedger={() => setBillingDrawerOpen(true)}
               />
               <DownloadClientButton onClick={() => setDownloadModalOpen(true)} />
-              <ThemeToggle />
-            </div>
-          </header>
-          <div className="app-main" style={{ overflowY: 'auto' }}>
-            <Suspense fallback={VIEW_FALLBACK}>
-              <LazyPromptCasesPage
-                isAdmin={isAdmin}
-                projectName={projectName}
-                toast={(m) => {
-                  setToast(m)
-                  window.setTimeout(() => setToast(''), 3000)
-                }}
-              />
-            </Suspense>
-          </div>
-        </div>
+              <Suspense fallback={null}>
+                <LazyTaskCenter />
+              </Suspense>
+            </>
+          }
+          railFooter={<ThemeToggle />}
+          counts={{ assets: designSheetCount + characters.length }}
+          collapsed={railCollapsed}
+          onToggleCollapsed={toggleRail}
+          hiddenViews={[
+            ...(studioEnabled ? [] : (['creative'] as ViewId[])),
+            ...(!isAdmin ? (['settings'] as ViewId[]) : []),
+          ]}
+          onIntent={(target) => {
+            if (target === 'creative') setStudioIntent(true)
+          }}
+        >
+          <Suspense fallback={VIEW_FALLBACK}>
+            <LazyPromptCasesPage
+              isAdmin={isAdmin}
+              projectName={projectName}
+              toast={(m) => {
+                setToast(m)
+                window.setTimeout(() => setToast(''), 3000)
+              }}
+            />
+          </Suspense>
+        </AppShell>
       ) : gated.kind === 'academy' ? (
-        <div className="app academy-global" data-academy-global>
-          <header className="topbar">
-            <nav className="crumbs" aria-label="位置">
-              <button type="button" className="crumb crumb-hub" onClick={replaceWithHub} title="返回项目大厅">
-                项目
-              </button>
-              <span className="crumb-sep" aria-hidden>
-                /
-              </span>
-              <span className="crumb crumb-view" aria-current="page">
-                学院
-              </span>
-            </nav>
-            <div className="spacer" />
-            <div className="topbar-tools">
+        <AppShell
+          view={view}
+          projectTitle={currentSummary.title || projectName}
+          onNavigate={changeView}
+          onReturnHub={replaceWithHub}
+          onOpenGlobal={(hash) => navigate(hash)}
+          activeGlobal={academyHash()}
+          globalCrumb="学院"
+          shellClassName="academy-global"
+          shellDataAttrs={{ 'data-academy-global': '' }}
+          isAdmin={isAdmin}
+          projectSlot={
+            <ProjectMenu
+              currentProjectName={projectName}
+              projects={projects}
+              variant="rail"
+              onOpenProject={changeProject}
+              onReturnHub={replaceWithHub}
+              onCreated={applyProjectCreated}
+              onDeleted={applyProjectDeletion}
+            />
+          }
+          episodeSlot={null}
+          globalTools={
+            <>
               {isAdmin && (
                 <button
                   type="button"
@@ -5000,101 +5052,72 @@ function Shell() {
                 onOpenLedger={() => setBillingDrawerOpen(true)}
               />
               <DownloadClientButton onClick={() => setDownloadModalOpen(true)} />
-              <ThemeToggle />
-            </div>
-          </header>
-          <div className="app-main">
-            <Suspense fallback={VIEW_FALLBACK}>
-              <LazyAcademyPage
-                isAdmin={isAdmin}
-                isLoggedIn={session.status === 'authenticated'}
-                accountReady={session.status !== 'loading'}
-                onLogin={() => navigate(accountHash())}
-                onGoCreate={() => {
-                  const target = projectName || projects[0]?.name
-                  if (target) openProject(target, 'board')
-                  else replaceWithHub()
-                }}
-                onGoAssets={() => {
-                  const target = projectName || projects[0]?.name
-                  if (target) openProject(target, 'assets')
-                  else replaceWithHub()
-                }}
-                onRewardGranted={() => {
-                  void session.refresh()
-                  setAcademyRewardTick((n) => n + 1)
-                }}
-              />
-            </Suspense>
-          </div>
-        </div>
-      ) : gated.kind === 'bots' ? (
-        <div className="app bot-global" data-bots-global>
-          <header className="topbar">
-            <nav className="crumbs" aria-label="位置">
-              <button type="button" className="crumb crumb-hub" onClick={replaceWithHub} title="返回项目大厅">
-                项目
-              </button>
-              <span className="crumb-sep" aria-hidden>
-                /
-              </span>
-              <span className="crumb crumb-view" aria-current="page">
-                Bot 协作
-              </span>
-            </nav>
-            <div className="spacer" />
-            <div className="topbar-tools">
-              {isAdmin && (
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick={() => navigate(billingAdminHash())}
-                  title="打开计费与账单管理后台"
-                >
-                  计费与账单
-                </button>
-              )}
-              <BalanceBadge
-                isLoggedIn={session.status === 'authenticated'}
-                userEmail={session.user?.email}
-                onLogin={() => navigate(accountHash())}
-                onRecharge={() => navigate(accountHash())}
-                onOpenLedger={() => setBillingDrawerOpen(true)}
-              />
               <Suspense fallback={null}>
                 <LazyTaskCenter />
               </Suspense>
-              <DownloadClientButton onClick={() => setDownloadModalOpen(true)} />
-              <ThemeToggle />
-            </div>
-          </header>
-          <div className="app-main">
-            <Suspense fallback={VIEW_FALLBACK}>
-              <LazyBotWorkspaceView />
-            </Suspense>
-          </div>
-        </div>
-      ) : gated.kind === 'knowledge' ? (
-        /*
-         * 全局知识库页：库是独立命名的资源，与项目无关。
-         * 所以它不套 AppShell（外壳需要项目身份块与集选择器），
-         * 而是自己一整屏，带回大厅的入口 —— 与账号页同一形态。
-         */
-        <div className="app kb-global" data-knowledge-global>
-          <header className="topbar">
-            <nav className="crumbs" aria-label="位置">
-              <button type="button" className="crumb crumb-hub" onClick={replaceWithHub} title="返回项目大厅">
-                项目
-              </button>
-              <span className="crumb-sep" aria-hidden>
-                /
-              </span>
-              <span className="crumb crumb-view" aria-current="page">
-                知识库
-              </span>
-            </nav>
-            <div className="spacer" />
-            <div className="topbar-tools">
+            </>
+          }
+          railFooter={<ThemeToggle />}
+          counts={{ assets: designSheetCount + characters.length }}
+          collapsed={railCollapsed}
+          onToggleCollapsed={toggleRail}
+          hiddenViews={[
+            ...(studioEnabled ? [] : (['creative'] as ViewId[])),
+            ...(!isAdmin ? (['settings'] as ViewId[]) : []),
+          ]}
+          onIntent={(target) => {
+            if (target === 'creative') setStudioIntent(true)
+          }}
+        >
+          <Suspense fallback={VIEW_FALLBACK}>
+            <LazyAcademyPage
+              isAdmin={isAdmin}
+              isLoggedIn={session.status === 'authenticated'}
+              accountReady={session.status !== 'loading'}
+              onLogin={() => navigate(accountHash())}
+              onGoCreate={() => {
+                const target = projectName || projects[0]?.name
+                if (target) openProject(target, 'board')
+                else replaceWithHub()
+              }}
+              onGoAssets={() => {
+                const target = projectName || projects[0]?.name
+                if (target) openProject(target, 'assets')
+                else replaceWithHub()
+              }}
+              onRewardGranted={() => {
+                void session.refresh()
+                setAcademyRewardTick((n) => n + 1)
+              }}
+            />
+          </Suspense>
+        </AppShell>
+      ) : gated.kind === 'bots' ? (
+        <AppShell
+          view={view}
+          projectTitle={currentSummary.title || projectName}
+          onNavigate={changeView}
+          onReturnHub={replaceWithHub}
+          onOpenGlobal={(hash) => navigate(hash)}
+          activeGlobal={botsHash()}
+          globalCrumb="Bot 协作"
+          shellClassName="bot-global"
+          shellDataAttrs={{ 'data-bots-global': '' }}
+          isAdmin={isAdmin}
+          projectSlot={
+            <ProjectMenu
+              currentProjectName={projectName}
+              projects={projects}
+              variant="rail"
+              onOpenProject={changeProject}
+              onReturnHub={replaceWithHub}
+              onCreated={applyProjectCreated}
+              onDeleted={applyProjectDeletion}
+            />
+          }
+          episodeSlot={null}
+          globalTools={
+            <>
               {isAdmin && (
                 <button
                   type="button"
@@ -5113,21 +5136,98 @@ function Shell() {
                 onOpenLedger={() => setBillingDrawerOpen(true)}
               />
               <DownloadClientButton onClick={() => setDownloadModalOpen(true)} />
-              <ThemeToggle />
-            </div>
-          </header>
-          <div className="app-main">
-            <Suspense fallback={VIEW_FALLBACK}>
-              <LazyKnowledgeView
-                toast={(m) => {
-                  setToast(m)
-                  window.setTimeout(() => setToast(''), 3000)
-                }}
-                onOpenSettings={isAdmin ? () => changeView('settings', { settingsSection: 'knowledge' }) : undefined}
+              <Suspense fallback={null}>
+                <LazyTaskCenter />
+              </Suspense>
+            </>
+          }
+          railFooter={<ThemeToggle />}
+          counts={{ assets: designSheetCount + characters.length }}
+          collapsed={railCollapsed}
+          onToggleCollapsed={toggleRail}
+          hiddenViews={[
+            ...(studioEnabled ? [] : (['creative'] as ViewId[])),
+            ...(!isAdmin ? (['settings'] as ViewId[]) : []),
+          ]}
+          onIntent={(target) => {
+            if (target === 'creative') setStudioIntent(true)
+          }}
+        >
+          <Suspense fallback={VIEW_FALLBACK}>
+            <LazyBotWorkspaceView />
+          </Suspense>
+        </AppShell>
+      ) : gated.kind === 'knowledge' ? (
+        <AppShell
+          view={view}
+          projectTitle={currentSummary.title || projectName}
+          onNavigate={changeView}
+          onReturnHub={replaceWithHub}
+          onOpenGlobal={(hash) => navigate(hash)}
+          activeGlobal={knowledgeHash()}
+          globalCrumb="知识库"
+          shellClassName="kb-global"
+          shellDataAttrs={{ 'data-knowledge-global': '' }}
+          isAdmin={isAdmin}
+          projectSlot={
+            <ProjectMenu
+              currentProjectName={projectName}
+              projects={projects}
+              variant="rail"
+              onOpenProject={changeProject}
+              onReturnHub={replaceWithHub}
+              onCreated={applyProjectCreated}
+              onDeleted={applyProjectDeletion}
+            />
+          }
+          episodeSlot={null}
+          globalTools={
+            <>
+              {isAdmin && (
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => navigate(billingAdminHash())}
+                  title="打开计费与账单管理后台"
+                >
+                  计费与账单
+                </button>
+              )}
+              <BalanceBadge
+                isLoggedIn={session.status === 'authenticated'}
+                userEmail={session.user?.email}
+                onLogin={() => navigate(accountHash())}
+                onRecharge={() => navigate(accountHash())}
+                onOpenLedger={() => setBillingDrawerOpen(true)}
               />
-            </Suspense>
-          </div>
-        </div>
+              <DownloadClientButton onClick={() => setDownloadModalOpen(true)} />
+              <Suspense fallback={null}>
+                <LazyTaskCenter />
+              </Suspense>
+            </>
+          }
+          railFooter={<ThemeToggle />}
+          counts={{ assets: designSheetCount + characters.length }}
+          collapsed={railCollapsed}
+          onToggleCollapsed={toggleRail}
+          hiddenViews={[
+            ...(studioEnabled ? [] : (['creative'] as ViewId[])),
+            ...(!isAdmin ? (['settings'] as ViewId[]) : []),
+          ]}
+          onIntent={(target) => {
+            if (target === 'creative') setStudioIntent(true)
+          }}
+        >
+          <Suspense fallback={VIEW_FALLBACK}>
+            <LazyKnowledgeView
+              toast={(m) => {
+                setToast(m)
+                window.setTimeout(() => setToast(''), 3000)
+              }}
+              onOpenSettings={isAdmin ? () => changeView('settings', { settingsSection: 'knowledge' }) : undefined}
+            />
+          </Suspense>
+        </AppShell>
       ) : gated.kind === 'billing-admin' ? (
         <div className="app billing-admin-global" data-billing-admin>
           <header className="topbar">
@@ -5215,15 +5315,17 @@ function Shell() {
         onReturnHub={replaceWithHub}
         onOpenGlobal={(hash) => navigate(hash)}
         activeGlobal={
-          route.kind === 'academy'
-            ? academyHash()
-            : route.kind === 'knowledge'
-              ? knowledgeHash()
-              : route.kind === 'bots'
-                ? botsHash()
-                : route.kind === 'billing-admin'
-                  ? billingAdminHash()
-                  : ''
+          route.kind === 'cases'
+            ? casesHash()
+            : route.kind === 'academy'
+              ? academyHash()
+              : route.kind === 'knowledge'
+                ? knowledgeHash()
+                : route.kind === 'bots'
+                  ? botsHash()
+                  : route.kind === 'billing-admin'
+                    ? billingAdminHash()
+                    : ''
         }
         isAdmin={isAdmin}
         projectSlot={

@@ -89,9 +89,9 @@ export type GlobalNavItem = {
 
 export const GLOBAL_NAV_ITEMS: GlobalNavItem[] = [
   { id: 'cases', label: '案例库', icon: Film, hash: '#/cases' },
-  { id: 'academy', label: '学院', icon: GraduationCap, hash: '#/academy' },
-  { id: 'bots', label: 'Bot 协作', icon: Bot, hash: '#/bots' },
   { id: 'knowledge', label: '知识库', icon: Library, hash: '#/knowledge' },
+  { id: 'bots', label: 'Bot 协作', icon: Bot, hash: '#/bots' },
+  { id: 'academy', label: '学院', icon: GraduationCap, hash: '#/academy' },
 ]
 
 export const BILLING_ADMIN_NAV_ITEM: GlobalNavItem = {
@@ -100,6 +100,12 @@ export const BILLING_ADMIN_NAV_ITEM: GlobalNavItem = {
   icon: Receipt,
   hash: '#/billing-admin',
   adminOnly: true,
+}
+
+export function globalNavItemOf(hash: string): GlobalNavItem | undefined {
+  if (!hash) return undefined
+  if (BILLING_ADMIN_NAV_ITEM.hash === hash) return BILLING_ADMIN_NAV_ITEM
+  return GLOBAL_NAV_ITEMS.find((item) => item.hash === hash)
 }
 
 /** 检测当前是否运行在 Electron 桌面端 */
