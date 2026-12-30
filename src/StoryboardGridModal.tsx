@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Download,
   Eye,
   EyeOff,
   GripVertical,
@@ -13,6 +14,7 @@ import {
   Loader2,
   Pencil,
   Plus,
+  RefreshCw,
   Save,
   Scissors,
   Search,
@@ -186,7 +188,8 @@ export function StoryboardGridModal({
   )
   const [updatePromptOnFill, setUpdatePromptOnFill] = useState(true)
 
-  // 拖拽排序 & 分割线拖动
+  // 拖拽排序、当前高亮格联动 & 分割线拖动
+  const [activeCellIdx, setActiveCellIdx] = useState<number>(1)
   const [dragCellIdx, setDragCellIdx] = useState<number | null>(null)
   const [dropCellIdx, setDropCellIdx] = useState<number | null>(null)
   const [draggingGuide, setDraggingGuide] = useState<{ axis: 'x' | 'y'; idx: number } | null>(null)
@@ -753,165 +756,348 @@ export function StoryboardGridModal({
       }}
     >
       <div className="sg-modal">
-        {/* ---------- 左栏：248px 多宫格提示词方案库 ---------- */}
-        <aside className="sg-sidebar">
-          <div className="sg-sidebar-head">
-            <span className="sg-sidebar-title">
-              <LayoutGrid size={15} />
-              <span>多宫格方案库</span>
+        {/* ---------- 顶部 52px 极简毛玻璃控制条 ---------- */}
+        <header className="sg-topbar">
+          <div className="sg-topbar-left">
+            <span className="sg-brand-title">
+              <LayoutGrid size={15} aria-hidden="true" />
+              <span>分镜多宫格</span>
             </span>
+
+            <div className="sg-layout-tabs" role="group" aria-label="版式切换">
+              {(['2x2', '2x3', '3x3'] as GridLayout[]).map((l) => (
+                <button
+                  key={l}
+                  type="button"
+                  className={`sg-layout-tab ${layout === l ? 'is-active' : ''}`}
+                  onClick={() => handleChangeLayout(l)}
+                  aria-pressed={layout === l}
+                >
+                  {l === '2x2' ? '2×2 四宫格' : l === '3x3' ? '3×3 九宫格' : '2×3 六宫格'}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="sg-topbar-center">
+            <div className="sg-topbar-model">
+              <CapModelSelect
+                cap="image"
+                label=""
+                settings={settings}
+                value={modelKey}
+                activeSpec={resolution}
+                onChange={setModelKey}
+                storageKey={STORAGE_MODEL_KEY}
+                compact
+              />
+            </div>
+
+            <div className="sg-pill-seg" role="group" aria-label="画幅切换">
+              {(['16:9', '9:16'] as GridAspect[]).map((a) => (
+                <button
+                  key={a}
+                  type="button"
+                  className={`sg-pill-seg-btn ${aspect === a ? 'is-active' : ''}`}
+                  onClick={() => handleChangeAspect(a)}
+                  aria-pressed={aspect === a}
+                >
+                  {a}
+                </button>
+              ))}
+            </div>
+
+            <ImageResolutionSelect
+              compact
+              cap="image"
+              settings={settings}
+              modelKey={modelKey || undefined}
+              value={resolution}
+              onChange={setResolution}
+              disabled={generating}
+              storageKey={STORAGE_RES_KEY}
+            />
+
+            <button
+              type="button"
+              className={`sg-ref-capsule ${configOpen || refAssets.length > 0 || globalStyle.trim() ? 'is-active' : ''}`}
+              onClick={() => setConfigOpen((v) => !v)}
+              aria-expanded={configOpen}
+              data-sg-config-toggle
+              title="展开设置全局画风与角色/场景/风格参考图"
+            >
+              <ImagePlus size={13} aria-hidden="true" />
+              <span>参考素材 ({refAssets.length})</span>
+              {configOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+            </button>
+          </div>
+
+          <div className="sg-topbar-right">
             <button
               type="button"
               className="sg-icon-btn"
-              onClick={() => void handleCreateBlank()}
-              title="新建空白方案"
-              aria-label="新建空白方案"
+              disabled={saving}
+              onClick={() => void handleSavePlan()}
+              title={dirty ? '保存方案（有未保存改动）' : '保存方案'}
+              aria-label="保存方案"
             >
-              <Plus size={16} />
+              {saving ? <Loader2 size={14} className="sg-spin" /> : <Save size={14} />}
+              {dirty && <span className="sg-dirty-dot" title="有未保存改动" />}
             </button>
-          </div>
 
-          <div className="sg-sidebar-tools">
-            <div className="sg-search-wrap">
-              <Search size={13} className="sg-search-ico" />
-              <input
-                type="text"
-                className="sg-search-input"
-                placeholder="搜索方案…"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </div>
             <button
               type="button"
-              className="sg-import-btn"
-              onClick={() => void handleImportFromShots()}
-              disabled={episodeShots.length === 0}
-              title="将画布选中分镜（未选则取当前集前 N 镜）导入为新方案"
+              className="sg-primary-capsule"
+              disabled={generating}
+              onClick={() => void handleGenerate()}
             >
-              <Import size={13} />
-              <span>
-                {selectedShotIds.length > 0
-                  ? `从画布已选 ${selectedShotIds.length} 镜导入`
-                  : '从画布分镜导入'}
-              </span>
+              {generating ? <Loader2 size={13} className="sg-spin" /> : <Sparkles size={13} />}
+              <span>{generating ? '生成切格中…' : '生成多宫格图'}</span>
+              {activePriceLabel && !generating && (
+                <span className="sg-price-tag">{activePriceLabel}</span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              className="sg-icon-btn"
+              onClick={onClose}
+              title="关闭 (Esc)"
+              aria-label="关闭弹窗"
+            >
+              <X size={16} />
             </button>
           </div>
+        </header>
 
-          <div className="sg-plan-list" role="listbox" aria-label="多宫格方案列表">
-            {loadingPlans ? (
-              <div className="sg-plan-empty">正在读取方案库…</div>
-            ) : filteredPlans.length === 0 ? (
-              <div className="sg-plan-empty">
-                {plans.length === 0
-                  ? '暂无方案。可点击上方「+」新建，或在创意会话 / Bots 中让专家生成并保存方案。'
-                  : '未找到匹配的方案'}
+        {/* 折叠参考素材与全局风格抽屉（默认收起，零占地） */}
+        {configOpen && (
+          <div className="sg-config-bar">
+            <div className="sg-config-row">
+              <div className="sg-style-field">
+                <span className="sg-field-label">方案名称</span>
+                <input
+                  type="text"
+                  className="sg-style-input sg-style-input--title"
+                  value={title}
+                  onChange={(e) => {
+                    setTitle(e.target.value)
+                    setDirty(true)
+                  }}
+                  placeholder="输入多宫格方案名称…"
+                  aria-label="方案名称"
+                />
               </div>
-            ) : (
-              filteredPlans.map((p) => {
-                const isActive = p.id === activePlanId
-                const isConfirming = confirmDeleteId === p.id
-                return (
-                  <div
-                    key={p.id}
-                    role="option"
-                    aria-selected={isActive}
-                    className={`sg-plan-row ${isActive ? 'is-active' : ''} ${isConfirming ? 'is-confirming' : ''}`}
+              <div className="sg-style-field sg-style-field--grow">
+                <span className="sg-field-label">全局一致性</span>
+                <input
+                  type="text"
+                  className="sg-style-input"
+                  value={globalStyle}
+                  onChange={(e) => {
+                    setGlobalStyle(e.target.value)
+                    setDirty(true)
+                  }}
+                  placeholder="锁死全格画风、光影、服装与色调（如：赛博雨夜霓虹冷暖对比、电影感暗调）"
+                />
+              </div>
+            </div>
+
+            <div className="sg-refs-row">
+              <span className="sg-field-label">参考素材</span>
+              {refAssets.map((a) => (
+                <span key={a.url} className="sg-ref-chip" title={`${a.kind}：${a.label}`}>
+                  <img src={a.url} alt={a.label} className="sg-ref-thumb" />
+                  <span className="sg-ref-chip-label">
+                    {a.kind}:{a.label}
+                  </span>
+                  <button
+                    type="button"
+                    className="sg-ref-chip-rm"
+                    aria-label={`移除参考 ${a.label}`}
                     onClick={() => {
-                      if (renamingId === p.id) return
-                      loadPlanIntoEditor(p)
+                      setRefAssets((prev) => prev.filter((x) => x.url !== a.url))
+                      setDirty(true)
                     }}
                   >
-                    <div className="sg-plan-row-top">
-                      {renamingId === p.id ? (
-                        <input
-                          type="text"
-                          className="sg-plan-rename-input"
-                          value={renameText}
-                          autoFocus
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={(e) => setRenameText(e.target.value)}
-                          onBlur={() => void handleCommitRename(p.id)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') void handleCommitRename(p.id)
-                            if (e.key === 'Escape') setRenamingId('')
-                          }}
-                        />
-                      ) : (
-                        <span className="sg-plan-name" title={p.title}>
-                          {p.title}
-                        </span>
-                      )}
-                      {renamingId !== p.id && (
-                        <div className="sg-plan-actions" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            type="button"
-                            className="sg-mini-ico"
-                            title="重命名"
-                            onClick={() => {
-                              setRenamingId(p.id)
-                              setRenameText(p.title)
-                            }}
-                          >
-                            <Pencil size={12} />
-                          </button>
-                          <button
-                            type="button"
-                            className="sg-mini-ico"
-                            title="复制方案"
-                            onClick={() => void handleDuplicatePlan(p)}
-                          >
-                            <Copy size={12} />
-                          </button>
-                          <button
-                            type="button"
-                            className="sg-mini-ico is-danger"
-                            title="删除方案"
-                            onClick={() => setConfirmDeleteId(p.id)}
-                          >
-                            <Trash2 size={12} />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                    <div className="sg-plan-row-meta">
-                      <span className="sg-layout-badge">{p.layout.replace('x', '×')}</span>
-                      <span className={`sg-source-pill is-${p.source}`}>{sourceLabel(p.source)}</span>
-                      <span>{formatRelativeTime(p.updatedAt)}</span>
-                    </div>
-                    {isConfirming && (
-                      <div className="sg-delete-confirm" onClick={(e) => e.stopPropagation()}>
-                        <span>确认删除？</span>
-                        <div className="sg-delete-confirm-btns">
-                          <button
-                            type="button"
-                            className="sg-tiny-btn"
-                            onClick={() => setConfirmDeleteId('')}
-                          >
-                            取消
-                          </button>
-                          <button
-                            type="button"
-                            className="sg-tiny-btn is-danger"
-                            onClick={() => void handleDeletePlan(p.id)}
-                          >
-                            删除
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )
-              })
-            )}
+                    <X size={11} />
+                  </button>
+                </span>
+              ))}
+              <button
+                type="button"
+                className="sg-add-ref-btn"
+                onClick={() => setPickerOpen(true)}
+              >
+                <ImagePlus size={13} />
+                <span>+ 添加角色/场景/道具</span>
+              </button>
+            </div>
           </div>
-        </aside>
+        )}
 
-        {/* ---------- 右栏：编排 + 挂素材 + 出图与智能切格 ---------- */}
-        <section className="sg-main">
-          {/* 顶栏：44px 单行紧凑条（标题 + 版式 + 画幅 + 模型 + 规格 + 关闭） */}
-          <header className="sg-topbar">
-            <div className="sg-title-group">
+        {errorMsg && (
+          <div className="sg-banner-err" role="alert">
+            <span>{errorMsg}</span>
+            <button type="button" className="sg-mini-ico" onClick={() => setErrorMsg('')}>
+              <X size={12} />
+            </button>
+          </div>
+        )}
+        {warnMsg && <div className="sg-banner-warn">{warnMsg}</div>}
+
+        {/* ---------- 三栏暗房工作区 ---------- */}
+        <div className="sg-workspace">
+          {/* 左栏：188px 极简去框方案列表 */}
+          <aside className="sg-sidebar">
+            <div className="sg-sidebar-tools">
+              <button
+                type="button"
+                className="sg-new-plan-btn"
+                onClick={() => void handleCreateBlank()}
+                title="新建空白方案"
+              >
+                <Plus size={13} />
+                <span>新建方案</span>
+              </button>
+              <div className="sg-search-wrap">
+                <Search size={12} className="sg-search-ico" />
+                <input
+                  type="text"
+                  className="sg-search-input"
+                  placeholder="搜索方案…"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </div>
+              <button
+                type="button"
+                className="sg-import-btn"
+                onClick={() => void handleImportFromShots()}
+                disabled={episodeShots.length === 0}
+                title="将画布选中分镜（未选则取当前集前 N 镜）导入为新方案"
+              >
+                <Import size={12} />
+                <span>
+                  {selectedShotIds.length > 0
+                    ? `导入已选 ${selectedShotIds.length} 镜`
+                    : '从画布导入'}
+                </span>
+              </button>
+            </div>
+
+            <div className="sg-plan-list" role="listbox" aria-label="多宫格方案列表">
+              {loadingPlans ? (
+                <div className="sg-plan-empty">正在读取方案库…</div>
+              ) : filteredPlans.length === 0 ? (
+                <div className="sg-plan-empty">
+                  {plans.length === 0
+                    ? '暂无方案，点击上方新建或从画布导入。'
+                    : '未找到匹配的方案'}
+                </div>
+              ) : (
+                filteredPlans.map((p) => {
+                  const isActive = p.id === activePlanId
+                  const isConfirming = confirmDeleteId === p.id
+                  return (
+                    <div
+                      key={p.id}
+                      role="option"
+                      aria-selected={isActive}
+                      className={`sg-plan-row ${isActive ? 'is-active' : ''} ${isConfirming ? 'is-confirming' : ''}`}
+                      onClick={() => {
+                        if (renamingId === p.id) return
+                        loadPlanIntoEditor(p)
+                      }}
+                    >
+                      <div className="sg-plan-row-top">
+                        {renamingId === p.id ? (
+                          <input
+                            type="text"
+                            className="sg-plan-rename-input"
+                            value={renameText}
+                            autoFocus
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => setRenameText(e.target.value)}
+                            onBlur={() => void handleCommitRename(p.id)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') void handleCommitRename(p.id)
+                              if (e.key === 'Escape') setRenamingId('')
+                            }}
+                          />
+                        ) : (
+                          <span className="sg-plan-name" title={p.title}>
+                            {p.title}
+                          </span>
+                        )}
+                        {renamingId !== p.id && (
+                          <div className="sg-plan-actions" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              className="sg-mini-ico"
+                              title="重命名"
+                              onClick={() => {
+                                setRenamingId(p.id)
+                                setRenameText(p.title)
+                              }}
+                            >
+                              <Pencil size={11} />
+                            </button>
+                            <button
+                              type="button"
+                              className="sg-mini-ico"
+                              title="复制方案"
+                              onClick={() => void handleDuplicatePlan(p)}
+                            >
+                              <Copy size={11} />
+                            </button>
+                            <button
+                              type="button"
+                              className="sg-mini-ico is-danger"
+                              title="删除方案"
+                              onClick={() => setConfirmDeleteId(p.id)}
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                      <div className="sg-plan-row-meta">
+                        <span className="sg-layout-badge">{p.layout.replace('x', '×')}</span>
+                        <span className={`sg-source-pill is-${p.source}`}>{sourceLabel(p.source)}</span>
+                        <span>{formatRelativeTime(p.updatedAt)}</span>
+                      </div>
+                      {isConfirming && (
+                        <div className="sg-delete-confirm" onClick={(e) => e.stopPropagation()}>
+                          <span>删除？</span>
+                          <div className="sg-delete-confirm-btns">
+                            <button
+                              type="button"
+                              className="sg-tiny-btn"
+                              onClick={() => setConfirmDeleteId('')}
+                            >
+                              取消
+                            </button>
+                            <button
+                              type="button"
+                              className="sg-tiny-btn is-danger"
+                              onClick={() => void handleDeletePlan(p.id)}
+                            >
+                              删除
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          </aside>
+
+          {/* 中栏：310px 干净逐格编排 */}
+          <section className="sg-cells-col" aria-label="逐格编排">
+            <div className="sg-pane-head">
               <input
                 type="text"
                 className="sg-title-input"
@@ -920,182 +1106,26 @@ export function StoryboardGridModal({
                   setTitle(e.target.value)
                   setDirty(true)
                 }}
-                placeholder="输入多宫格方案名称…"
-                aria-label="方案名称"
+                placeholder="输入方案名称…"
+                aria-label="当前方案名称"
               />
-              {dirty && <span className="sg-dirty-dot" title="有未保存改动" />}
+              <span className="sg-pane-sub">{cells.length} 格</span>
             </div>
 
-            <div className="sg-topbar-right">
-              <div className="sg-seg" role="group" aria-label="版式切换">
-                {(['2x2', '2x3', '3x3'] as GridLayout[]).map((l) => (
-                  <button
-                    key={l}
-                    type="button"
-                    className={`sg-seg-btn ${layout === l ? 'is-active' : ''}`}
-                    onClick={() => handleChangeLayout(l)}
-                    aria-pressed={layout === l}
-                  >
-                    {l.replace('x', '×')}
-                  </button>
-                ))}
-              </div>
-
-              <div className="sg-seg" role="group" aria-label="画幅切换">
-                {(['16:9', '9:16'] as GridAspect[]).map((a) => (
-                  <button
-                    key={a}
-                    type="button"
-                    className={`sg-seg-btn ${aspect === a ? 'is-active' : ''}`}
-                    onClick={() => handleChangeAspect(a)}
-                    aria-pressed={aspect === a}
-                  >
-                    {a}
-                  </button>
-                ))}
-              </div>
-
-              <div className="sg-topbar-model">
-                <CapModelSelect
-                  cap="image"
-                  label=""
-                  settings={settings}
-                  value={modelKey}
-                  activeSpec={resolution}
-                  onChange={setModelKey}
-                  storageKey={STORAGE_MODEL_KEY}
-                  compact
-                />
-              </div>
-
-              <ImageResolutionSelect
-                compact
-                cap="image"
-                settings={settings}
-                modelKey={modelKey || undefined}
-                value={resolution}
-                onChange={setResolution}
-                disabled={generating}
-                storageKey={STORAGE_RES_KEY}
-              />
-
-              <button
-                type="button"
-                className="sg-icon-btn"
-                onClick={onClose}
-                title="关闭 (Esc)"
-                aria-label="关闭弹窗"
-              >
-                <X size={16} />
-              </button>
-            </div>
-          </header>
-
-          {/* 36px 折叠条：全局风格与参考素材（默认折叠，释放 78%+ 高度给双栏视口） */}
-          <div className={`sg-config-collapsible ${configOpen ? 'is-open' : ''}`}>
-            <button
-              type="button"
-              className="sg-config-toggle"
-              onClick={() => setConfigOpen((v) => !v)}
-              aria-expanded={configOpen}
-              data-sg-config-toggle
-            >
-              <span className="sg-config-summary">
-                <span className="sg-config-summary-title">
-                  全局风格 · {refAssets.length} 素材
-                </span>
-                {globalStyle.trim() ? (
-                  <span className="sg-config-summary-preview">{globalStyle.trim()}</span>
-                ) : (
-                  <span className="sg-config-summary-hint">点击展开设置全格画风与角色/场景参考图</span>
-                )}
-              </span>
-              <span className="sg-config-caret">
-                {configOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-              </span>
-            </button>
-
-            {configOpen && (
-              <div className="sg-config-bar">
-                <div className="sg-config-row">
-                  <div className="sg-style-field">
-                    <span className="sg-field-label">全局一致性</span>
-                    <input
-                      type="text"
-                      className="sg-style-input"
-                      value={globalStyle}
-                      onChange={(e) => {
-                        setGlobalStyle(e.target.value)
-                        setDirty(true)
-                      }}
-                      placeholder="锁死全格画风、光影、服装与色调（如：赛博雨夜霓虹冷暖对比、电影感暗调）"
-                    />
-                  </div>
-                </div>
-
-                <div className="sg-refs-row">
-                  <span className="sg-field-label">参考素材</span>
-                  {refAssets.map((a) => (
-                    <span key={a.url} className="sg-ref-chip" title={`${a.kind}：${a.label}`}>
-                      <img src={a.url} alt={a.label} className="sg-ref-thumb" />
-                      <span className="sg-ref-chip-label">
-                        {a.kind}:{a.label}
-                      </span>
-                      <button
-                        type="button"
-                        className="sg-ref-chip-rm"
-                        aria-label={`移除参考 ${a.label}`}
-                        onClick={() => {
-                          setRefAssets((prev) => prev.filter((x) => x.url !== a.url))
-                          setDirty(true)
-                        }}
-                      >
-                        <X size={11} />
-                      </button>
-                    </span>
-                  ))}
-                  <button
-                    type="button"
-                    className="sg-add-ref-btn"
-                    onClick={() => setPickerOpen(true)}
-                  >
-                    <ImagePlus size={13} />
-                    <span>+ 添加角色/场景/道具</span>
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {errorMsg && (
-            <div className="sg-banner-err" role="alert">
-              <span>{errorMsg}</span>
-              <button type="button" className="sg-mini-ico" onClick={() => setErrorMsg('')}>
-                <X size={12} />
-              </button>
-            </div>
-          )}
-          {warnMsg && <div className="sg-banner-warn">{warnMsg}</div>}
-
-          {/* 中部双栏：左 1–N 格提示词编排 + 右 大图与智能切格 */}
-          <div className="sg-body">
-            {/* 左半区：逐格提示词 */}
-            <div className="sg-pane sg-pane-left">
-              <div className="sg-pane-head">
-                <span className="sg-pane-title">
-                  逐格提示词编排（1–{cells.length} 格）
-                </span>
-                <span className="sg-pane-sub">拖拽卡片手柄可调整顺序</span>
-              </div>
-              <div className="sg-cells-scroll">
-                <div className="sg-cells-grid">
-                  {cells.map((cell) => (
+            <div className="sg-cells-scroll">
+              <div className="sg-cells-list">
+                {cells.map((cell) => {
+                  const isFocused = activeCellIdx === cell.index
+                  return (
                     <div
                       key={cell.index}
-                      className={`sg-cell-card ${dragCellIdx === cell.index ? 'is-dragging' : ''} ${
+                      className={`sg-cell-card ${isFocused ? 'is-focused' : ''} ${
+                        dragCellIdx === cell.index ? 'is-dragging' : ''
+                      } ${
                         dropCellIdx === cell.index && dragCellIdx !== cell.index ? 'is-drop-target' : ''
                       }`}
                       draggable
+                      onClick={() => setActiveCellIdx(cell.index)}
                       onDragStart={() => setDragCellIdx(cell.index)}
                       onDragOver={(e) => {
                         e.preventDefault()
@@ -1137,8 +1167,9 @@ export function StoryboardGridModal({
                       </div>
                       <textarea
                         className="sg-cell-textarea"
-                        rows={3}
+                        rows={2}
                         value={cell.prompt}
+                        onFocus={() => setActiveCellIdx(cell.index)}
                         onChange={(e) => handleCellPatch(cell.index, { prompt: e.target.value })}
                         placeholder={`第 ${cell.index} 格画面描述（主体动作、构图、光线…）`}
                       />
@@ -1146,22 +1177,49 @@ export function StoryboardGridModal({
                         type="text"
                         className="sg-cell-dialogue"
                         value={cell.dialogue}
+                        onFocus={() => setActiveCellIdx(cell.index)}
                         onChange={(e) => handleCellPatch(cell.index, { dialogue: e.target.value })}
                         placeholder="台词备注（可选，不会绘制文字）"
                       />
                     </div>
-                  ))}
-                </div>
+                  )
+                })}
               </div>
             </div>
+          </section>
 
-            {/* 右半区：大图预览与可拖动切格参考线 */}
-            <div className="sg-pane">
-              <div className="sg-pane-head">
-                <span className="sg-pane-title">
-                  多宫格预览 & 智能切格（{dims.rows}×{dims.cols}）
+          {/* 右栏：纯黑暗房接触表大图 + 底部悬浮磨砂操作条 */}
+          <section className="sg-darkroom" aria-label="接触表暗房预览">
+            {fullImageUrl && (
+              <div className="sg-darkroom-topbar">
+                <span className="sg-darkroom-meta">
+                  {dims.rows}×{dims.cols} 接触表 · {aspect} · 已选 {checkedSlices.length}/{slices.length} 格
                 </span>
-                {fullImageUrl && (
+                <div className="sg-darkroom-tools">
+                  <label className="sg-check-inline">
+                    <span>收边</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={60}
+                      className="sg-trim-input"
+                      value={trimBorderPx}
+                      onChange={(e) => {
+                        setTrimBorderPx(Math.max(0, Math.min(60, Number(e.target.value) || 0)))
+                        setSplitsDirty(true)
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="sg-btn-ghost"
+                    disabled={!gridJobId || reslicing}
+                    onClick={() => void handleReslice()}
+                    title="按当前参考线坐标无损重新切格，不消耗积分"
+                  >
+                    {reslicing ? <Loader2 size={12} className="sg-spin" /> : <Scissors size={12} />}
+                    <span>{splitsDirty ? '重切 (0 积分)*' : '重切 (0 积分)'}</span>
+                  </button>
                   <button
                     type="button"
                     className="sg-btn-ghost"
@@ -1170,252 +1228,235 @@ export function StoryboardGridModal({
                     {showGuides ? <EyeOff size={12} /> : <Eye size={12} />}
                     <span>{showGuides ? '隐藏参考线' : '显示参考线'}</span>
                   </button>
-                )}
+                </div>
               </div>
+            )}
 
-              <div className="sg-preview-scroll">
-                {!fullImageUrl ? (
-                  <div className="sg-empty-stage">
-                    <div
-                      className={`sg-wireframe ${aspect === '9:16' ? 'is-portrait' : ''}`}
-                      style={{ gridTemplateColumns: `repeat(${dims.cols}, minmax(0, 1fr))` }}
-                    >
-                      {Array.from({ length: dims.cols * dims.rows }, (_, i) => (
-                        <div key={i} className="sg-wireframe-cell">
-                          {String(i + 1).padStart(2, '0')}
-                        </div>
-                      ))}
-                    </div>
-                    <div className="sg-empty-hint">
-                      点击下方「生成多宫格大图」，一次生成 {dims.cols * dims.rows} 张画风与角色高度一致的连贯分镜，并自动识别分割线切除黑边。
-                    </div>
+            <div className="sg-preview-scroll">
+              {!fullImageUrl ? (
+                <div className="sg-empty-stage">
+                  <div
+                    className={`sg-wireframe ${aspect === '9:16' ? 'is-portrait' : ''}`}
+                    style={{ gridTemplateColumns: `repeat(${dims.cols}, minmax(0, 1fr))` }}
+                  >
+                    {Array.from({ length: dims.cols * dims.rows }, (_, i) => (
+                      <div
+                        key={i}
+                        className={`sg-wireframe-cell ${activeCellIdx === i + 1 ? 'is-focused' : ''}`}
+                        onClick={() => setActiveCellIdx(i + 1)}
+                      >
+                        {String(i + 1).padStart(2, '0')}
+                      </div>
+                    ))}
                   </div>
-                ) : (
-                  <>
-                    <div className="sg-stage-box" ref={stageRef}>
-                      <img src={fullImageUrl} alt="多宫格生成大图" className="sg-full-img" />
-                      <div className="sg-stage-overlay">
-                        {/* 每一格勾选遮罩 */}
-                        {Array.from({ length: dims.rows }, (_, r) =>
-                          Array.from({ length: dims.cols }, (_, c) => {
-                            const idx = r * dims.cols + c + 1
-                            const x0 = xBounds[c] ?? c / dims.cols
-                            const x1 = xBounds[c + 1] ?? (c + 1) / dims.cols
-                            const y0 = yBounds[r] ?? r / dims.rows
-                            const y1 = yBounds[r + 1] ?? (r + 1) / dims.rows
-                            const checked = checkedIndices.has(idx)
-                            return (
-                              <div
-                                key={idx}
-                                className={`sg-cell-overlay ${checked ? '' : 'is-unchecked'}`}
-                                style={{
-                                  left: `${x0 * 100}%`,
-                                  top: `${y0 * 100}%`,
-                                  width: `${Math.max(0, x1 - x0) * 100}%`,
-                                  height: `${Math.max(0, y1 - y0) * 100}%`,
-                                }}
-                              >
-                                <button
-                                  type="button"
-                                  className={`sg-cell-check ${checked ? 'is-checked' : ''}`}
-                                  onClick={() => {
-                                    setCheckedIndices((prev) => {
-                                      const next = new Set(prev)
-                                      if (next.has(idx)) next.delete(idx)
-                                      else next.add(idx)
-                                      return next
-                                    })
-                                  }}
-                                  title={checked ? '点击取消选中此格' : '点击选中此格'}
-                                >
-                                  {checked && <Check size={10} />}
-                                  <span>{String(idx).padStart(2, '0')}</span>
-                                </button>
-                              </div>
-                            )
-                          }),
-                        )}
-
-                        {/* 可拖动竖向分割线 */}
-                        {showGuides &&
-                          xSplits.map((frac, idx) => (
-                            <div
-                              key={`vx-${idx}`}
-                              className={`sg-guide-v ${
-                                draggingGuide?.axis === 'x' && draggingGuide.idx === idx ? 'is-dragging' : ''
-                              }`}
-                              style={{ left: `${frac * 100}%` }}
-                              onPointerDown={(e) => {
-                                e.preventDefault()
-                                setDraggingGuide({ axis: 'x', idx })
-                              }}
-                              title="左右拖动微调竖向分割线（0 积分无损重切）"
-                            >
-                              <span className="sg-guide-tag">{Math.round(frac * 100)}%</span>
-                            </div>
-                          ))}
-
-                        {/* 可拖动横向分割线 */}
-                        {showGuides &&
-                          ySplits.map((frac, idx) => (
-                            <div
-                              key={`hy-${idx}`}
-                              className={`sg-guide-h ${
-                                draggingGuide?.axis === 'y' && draggingGuide.idx === idx ? 'is-dragging' : ''
-                              }`}
-                              style={{ top: `${frac * 100}%` }}
-                              onPointerDown={(e) => {
-                                e.preventDefault()
-                                setDraggingGuide({ axis: 'y', idx })
-                              }}
-                              title="上下拖动微调横向分割线（0 积分无损重切）"
-                            >
-                              <span className="sg-guide-tag">{Math.round(frac * 100)}%</span>
-                            </div>
-                          ))}
-                      </div>
-                    </div>
-
-                    {/* 智能切格状态与 0 积分重切工具条 */}
-                    <div className="sg-slice-bar">
-                      <span className="sg-slice-status">
-                        已自动识别分割线并去边 · 已选 {checkedSlices.length}/{slices.length} 格
-                      </span>
-                      <div className="sg-slice-controls">
-                        <label className="sg-check-inline">
-                          <span>收边(px)</span>
-                          <input
-                            type="number"
-                            min={0}
-                            max={60}
-                            className="sg-trim-input"
-                            value={trimBorderPx}
-                            onChange={(e) => {
-                              setTrimBorderPx(Math.max(0, Math.min(60, Number(e.target.value) || 0)))
-                              setSplitsDirty(true)
-                            }}
-                          />
-                        </label>
-                        <button
-                          type="button"
-                          className="sg-btn-ghost"
-                          disabled={!gridJobId || reslicing}
-                          onClick={() => void handleReslice()}
-                          title="按当前参考线坐标无损重新切格，不消耗积分"
-                        >
-                          {reslicing ? <Loader2 size={12} className="sg-spin" /> : <Scissors size={12} />}
-                          <span>{splitsDirty ? '重新切格 (0 积分)*' : '重新切格 (0 积分)'}</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* 切出的干净单镜图预览 */}
-                    {slices.length > 0 && (
-                      <div className="sg-slices-grid">
-                        {slices.map((sl) => {
-                          const checked = checkedIndices.has(sl.index)
+                  <div className="sg-empty-hint">
+                    点击右上角「生成多宫格图」，一次生成 {dims.cols * dims.rows} 张画风与角色高度一致的连贯分镜，并自动识别分割线切除黑边。
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="sg-stage-box" ref={stageRef}>
+                    <img src={fullImageUrl} alt="多宫格生成大图" className="sg-full-img" />
+                    <div className="sg-stage-overlay">
+                      {/* 每一格高光联动与勾选遮罩 */}
+                      {Array.from({ length: dims.rows }, (_, r) =>
+                        Array.from({ length: dims.cols }, (_, c) => {
+                          const idx = r * dims.cols + c + 1
+                          const x0 = xBounds[c] ?? c / dims.cols
+                          const x1 = xBounds[c + 1] ?? (c + 1) / dims.cols
+                          const y0 = yBounds[r] ?? r / dims.rows
+                          const y1 = yBounds[r + 1] ?? (r + 1) / dims.rows
+                          const checked = checkedIndices.has(idx)
+                          const isFocused = activeCellIdx === idx
                           return (
                             <div
-                              key={sl.url}
-                              className={`sg-slice-thumb-card ${checked ? 'is-checked' : ''}`}
-                              onClick={() => {
-                                setCheckedIndices((prev) => {
-                                  const next = new Set(prev)
-                                  if (next.has(sl.index)) next.delete(sl.index)
-                                  else next.add(sl.index)
-                                  return next
-                                })
+                              key={idx}
+                              className={`sg-cell-overlay ${checked ? '' : 'is-unchecked'} ${
+                                isFocused ? 'is-focused' : ''
+                              }`}
+                              style={{
+                                left: `${x0 * 100}%`,
+                                top: `${y0 * 100}%`,
+                                width: `${Math.max(0, x1 - x0) * 100}%`,
+                                height: `${Math.max(0, y1 - y0) * 100}%`,
                               }}
+                              onClick={() => setActiveCellIdx(idx)}
                             >
-                              <img
-                                src={sl.url}
-                                alt={`切格 ${sl.index}`}
-                                className={`sg-slice-thumb-img ${aspect === '9:16' ? 'is-portrait' : ''}`}
-                              />
-                              <div className="sg-slice-thumb-foot">
-                                <span>#{String(sl.index).padStart(2, '0')}</span>
-                                <span>
-                                  {sl.width}×{sl.height}
-                                </span>
-                              </div>
+                              <button
+                                type="button"
+                                className={`sg-cell-check ${checked ? 'is-checked' : ''}`}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setActiveCellIdx(idx)
+                                  setCheckedIndices((prev) => {
+                                    const next = new Set(prev)
+                                    if (next.has(idx)) next.delete(idx)
+                                    else next.add(idx)
+                                    return next
+                                  })
+                                }}
+                                title={checked ? '点击取消选中此格' : '点击选中此格'}
+                              >
+                                {checked && <Check size={10} />}
+                                <span>{String(idx).padStart(2, '0')}</span>
+                              </button>
                             </div>
                           )
-                        })}
-                      </div>
-                    )}
-                  </>
+                        }),
+                      )}
+
+                      {/* 可拖动竖向分割线 */}
+                      {showGuides &&
+                        xSplits.map((frac, idx) => (
+                          <div
+                            key={`vx-${idx}`}
+                            className={`sg-guide-v ${
+                              draggingGuide?.axis === 'x' && draggingGuide.idx === idx ? 'is-dragging' : ''
+                            }`}
+                            style={{ left: `${frac * 100}%` }}
+                            onPointerDown={(e) => {
+                              e.preventDefault()
+                              setDraggingGuide({ axis: 'x', idx })
+                            }}
+                            title="左右拖动微调竖向分割线（0 积分无损重切）"
+                          >
+                            <span className="sg-guide-tag">{Math.round(frac * 100)}%</span>
+                          </div>
+                        ))}
+
+                      {/* 可拖动横向分割线 */}
+                      {showGuides &&
+                        ySplits.map((frac, idx) => (
+                          <div
+                            key={`hy-${idx}`}
+                            className={`sg-guide-h ${
+                              draggingGuide?.axis === 'y' && draggingGuide.idx === idx ? 'is-dragging' : ''
+                            }`}
+                            style={{ top: `${frac * 100}%` }}
+                            onPointerDown={(e) => {
+                              e.preventDefault()
+                              setDraggingGuide({ axis: 'y', idx })
+                            }}
+                            title="上下拖动微调横向分割线（0 积分无损重切）"
+                          >
+                            <span className="sg-guide-tag">{Math.round(frac * 100)}%</span>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+
+                  {/* 切出的干净单镜图预览 */}
+                  {slices.length > 0 && (
+                    <div className="sg-slices-grid">
+                      {slices.map((sl) => {
+                        const checked = checkedIndices.has(sl.index)
+                        const isFocused = activeCellIdx === sl.index
+                        return (
+                          <div
+                            key={sl.url}
+                            className={`sg-slice-thumb-card ${checked ? 'is-checked' : ''} ${
+                              isFocused ? 'is-focused' : ''
+                            }`}
+                            onClick={() => {
+                              setActiveCellIdx(sl.index)
+                              setCheckedIndices((prev) => {
+                                const next = new Set(prev)
+                                if (next.has(sl.index)) next.delete(sl.index)
+                                else next.add(sl.index)
+                                return next
+                              })
+                            }}
+                          >
+                            <img
+                              src={sl.url}
+                              alt={`切格 ${sl.index}`}
+                              className={`sg-slice-thumb-img ${aspect === '9:16' ? 'is-portrait' : ''}`}
+                            />
+                            <div className="sg-slice-thumb-foot">
+                              <span>{String(sl.index).padStart(2, '0')}</span>
+                              <span>
+                                {sl.width}×{sl.height}
+                              </span>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* 底部悬浮磨砂操作条 */}
+            <footer className="sg-float-bar">
+              <div className="sg-float-left">
+                <select
+                  className="sg-apply-mode"
+                  value={applyMode}
+                  onChange={(e) => setApplyMode(e.target.value as 'create_new' | 'fill_existing')}
+                  aria-label="落盘模式"
+                >
+                  <option value="create_new">新建连续分镜卡片</option>
+                  <option value="fill_existing">
+                    回填已有分镜首帧（{selectedShotIds.length > 0 ? `已选 ${selectedShotIds.length} 镜` : `本集 ${episodeShots.length} 镜`}）
+                  </option>
+                </select>
+
+                {applyMode === 'fill_existing' && (
+                  <label className="sg-check-inline" title="勾选后同时把对应格的提示词写入分镜卡片">
+                    <input
+                      type="checkbox"
+                      checked={updatePromptOnFill}
+                      onChange={(e) => setUpdatePromptOnFill(e.target.checked)}
+                    />
+                    <span>同步提示词</span>
+                  </label>
                 )}
               </div>
-            </div>
-          </div>
 
-          {/* 吸底操作栏 */}
-          <footer className="sg-footer">
-            <div className="sg-footer-left">
-              <button
-                type="button"
-                className="sg-btn"
-                disabled={saving}
-                onClick={() => void handleSavePlan()}
-              >
-                {saving ? <Loader2 size={14} className="sg-spin" /> : <Save size={14} />}
-                <span>{saving ? '保存中…' : '保存方案'}</span>
-              </button>
-            </div>
-
-            <div className="sg-footer-right">
-              <button
-                type="button"
-                className="sg-btn sg-btn-contrast"
-                disabled={generating}
-                onClick={() => void handleGenerate()}
-              >
-                {generating ? <Loader2 size={14} className="sg-spin" /> : <Sparkles size={14} />}
-                <span>{generating ? '生成并智能切格中…' : '生成多宫格大图'}</span>
-                {activePriceLabel && !generating && (
-                  <span className="sg-price-tag">({activePriceLabel})</span>
+              <div className="sg-float-right">
+                {fullImageUrl && (
+                  <a
+                    className="sg-ghost-capsule"
+                    href={fullImageUrl}
+                    download={`${(title || 'storyboard-grid').replace(/\s+/g, '-')}.png`}
+                    title="下载多宫格原图"
+                  >
+                    <Download size={13} />
+                    <span>下载原图</span>
+                  </a>
                 )}
-              </button>
 
-              <select
-                className="sg-apply-mode"
-                value={applyMode}
-                onChange={(e) => setApplyMode(e.target.value as 'create_new' | 'fill_existing')}
-                aria-label="落盘模式"
-              >
-                <option value="create_new">新建连续分镜卡片</option>
-                <option value="fill_existing">
-                  回填已有分镜首帧（{selectedShotIds.length > 0 ? `已选 ${selectedShotIds.length} 镜` : `本集 ${episodeShots.length} 镜`}）
-                </option>
-              </select>
+                {fullImageUrl && (
+                  <button
+                    type="button"
+                    className="sg-ghost-capsule"
+                    disabled={generating}
+                    onClick={() => void handleGenerate()}
+                    title="重新生成多宫格大图"
+                  >
+                    <RefreshCw size={13} className={generating ? 'sg-spin' : ''} />
+                    <span>重新生成</span>
+                  </button>
+                )}
 
-              {applyMode === 'fill_existing' && (
-                <label className="sg-check-inline" title="勾选后同时把对应格的提示词写入分镜卡片">
-                  <input
-                    type="checkbox"
-                    checked={updatePromptOnFill}
-                    onChange={(e) => setUpdatePromptOnFill(e.target.checked)}
-                  />
-                  <span>同步提示词</span>
-                </label>
-              )}
-
-              <button
-                type="button"
-                className="sg-btn sg-btn-accent"
-                disabled={checkedSlices.length === 0 || applying}
-                onClick={() => void handleApplyToCanvas()}
-              >
-                {applying ? <Loader2 size={14} className="sg-spin" /> : <Check size={14} />}
-                <span>
-                  {applying
-                    ? '应用中…'
-                    : `一键应用到画布${checkedSlices.length > 0 ? ` (${checkedSlices.length}镜)` : ''}`}
-                </span>
-              </button>
-            </div>
-          </footer>
-        </section>
+                <button
+                  type="button"
+                  className="sg-primary-capsule"
+                  disabled={checkedSlices.length === 0 || applying}
+                  onClick={() => void handleApplyToCanvas()}
+                >
+                  {applying ? <Loader2 size={13} className="sg-spin" /> : <Check size={13} />}
+                  <span>
+                    {applying
+                      ? '切分中…'
+                      : `一键切分入分镜${checkedSlices.length > 0 ? ` (${checkedSlices.length})` : ''}`}
+                  </span>
+                </button>
+              </div>
+            </footer>
+          </section>
+        </div>
 
         {/* 参考素材选择浮层 */}
         {pickerOpen && (

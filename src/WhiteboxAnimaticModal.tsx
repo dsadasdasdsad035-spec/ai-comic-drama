@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Check,
-  ChevronDown,
-  ChevronUp,
   Clapperboard,
   Download,
   Loader2,
+  Maximize2,
+  Pause,
   Play,
   RefreshCw,
+  Repeat,
   Sparkles,
   Star,
   Volume2,
@@ -79,10 +80,11 @@ function shotNoOrder(no: string): number {
 }
 
 function formatClock(sec: number): string {
-  const s = Math.max(0, Math.floor(sec))
-  const mm = String(Math.floor(s / 60)).padStart(2, '0')
-  const ss = String(s % 60).padStart(2, '0')
-  return `${mm}:${ss}`
+  const safe = Math.max(0, Number.isFinite(sec) ? sec : 0)
+  const mm = String(Math.floor(safe / 60)).padStart(2, '0')
+  const ss = String(Math.floor(safe % 60)).padStart(2, '0')
+  const tenth = Math.floor((safe % 1) * 10)
+  return `${mm}:${ss}.${tenth}`
 }
 
 export default function WhiteboxAnimaticModal({
@@ -110,6 +112,8 @@ export default function WhiteboxAnimaticModal({
   const [busyAll, setBusyAll] = useState(false)
   const [busyShotId, setBusyShotId] = useState<string | null>(null)
   const [includeAudio, setIncludeAudio] = useState(false)
+  const [loopPlay, setLoopPlay] = useState(false)
+  const [isPlaying, setIsPlaying] = useState(false)
   const [activeIndex, setActiveIndex] = useState(0)
   const [playTime, setPlayTime] = useState(0)
   const [error, setError] = useState('')
@@ -117,10 +121,10 @@ export default function WhiteboxAnimaticModal({
   // 右侧单镜编辑状态：按 shotId 保留当前弹窗内改过的导演走位提示词草稿
   const [promptDrafts, setPromptDrafts] = useState<Record<string, string>>({})
   const [controls, setControls] = useState<PrevisTweakControls>(() => extractPrevisControls(null))
-  const [tweaksOpen, setTweaksOpen] = useState(false)
   const [boundShotIds, setBoundShotIds] = useState<Record<string, boolean>>({})
 
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const playerWrapRef = useRef<HTMLDivElement | null>(null)
   const voiceAudioRef = useRef<HTMLAudioElement | null>(null)
   const activeBlockRef = useRef<HTMLDivElement | null>(null)
 
@@ -324,10 +328,69 @@ export default function WhiteboxAnimaticModal({
   }
 
   const handleSingleEnded = () => {
-    if (usingStitched) return
+    if (usingStitched) {
+      if (loopPlay && videoRef.current) {
+        videoRef.current.currentTime = 0
+        void videoRef.current.play().catch(() => {})
+      } else {
+        setIsPlaying(false)
+      }
+      return
+    }
     const nextIdx = items.findIndex((it, idx) => idx > activeIndex && it.ready)
     if (nextIdx >= 0) {
       jumpToShot(nextIdx)
+    } else if (loopPlay) {
+      const firstReady = items.findIndex((it) => it.ready)
+      if (firstReady >= 0) jumpToShot(firstReady)
+    } else {
+      setIsPlaying(false)
+    }
+  }
+
+  const handleTogglePlay = () => {
+    const v = videoRef.current
+    if (!v) return
+    if (v.paused) {
+      void v.play().catch(() => {})
+    } else {
+      v.pause()
+      voiceAudioRef.current?.pause()
+    }
+  }
+
+  const handleSeekBarClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const v = videoRef.current
+    const dur = usingStitched ? animatic?.duration || 0 : readyDuration || totalDuration
+    if (!v || dur <= 0) return
+    const rect = e.currentTarget.getBoundingClientRect()
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
+    const targetSec = ratio * dur
+    if (usingStitched) {
+      v.currentTime = targetSec
+      setPlayTime(targetSec)
+      return
+    }
+    const hitIdx = items.findIndex((it) => it.ready && targetSec >= it.startSec && targetSec <= it.endSec)
+    if (hitIdx >= 0) {
+      const target = items[hitIdx]
+      setActiveIndex(hitIdx)
+      setPlayTime(targetSec)
+      requestAnimationFrame(() => {
+        if (videoRef.current) {
+          videoRef.current.currentTime = Math.max(0, targetSec - target.startSec)
+        }
+      })
+    }
+  }
+
+  const handleFullscreen = () => {
+    const el = playerWrapRef.current
+    if (!el) return
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {})
+    } else {
+      void el.requestFullscreen?.().catch(() => {})
     }
   }
 
@@ -462,6 +525,9 @@ export default function WhiteboxAnimaticModal({
   const currentSrc = usingStitched ? animatic!.videoUrl : activeItem?.ready ? activeItem.videoUrl : ''
   const isBusyActive = Boolean(activeItem && busyShotId === activeItem.shotId)
   const isBoundActive = Boolean(activeItem && boundShotIds[activeItem.shotId])
+  const effectiveDuration = usingStitched ? animatic!.duration : readyDuration || totalDuration
+  const progressPct = effectiveDuration > 0 ? Math.min(100, Math.max(0, (playTime / effectiveDuration) * 100)) : 0
+  const epLabel = `EP${String(epNo).padStart(2, '0')}`
 
   return (
     <div
@@ -475,17 +541,17 @@ export default function WhiteboxAnimaticModal({
       data-whitebox-animatic-modal
     >
       <div className="wba-modal">
-        {/* 顶部 44px 单行全局控制栏 */}
+        {/* ---------- 顶部 52px 极简毛玻璃全局栏 ---------- */}
         <header className="wba-header">
           <div className="wba-header-left">
             <Clapperboard size={15} aria-hidden="true" />
-            <h2 className="wba-title">第 {epNo} 集 · 整集白模预演</h2>
-            <span className={`wba-coverage ${missingCount === 0 && totalShots > 0 ? 'wba-coverage--full' : ''}`}>
-              {readyCount}/{totalShots}
+            <h2 className="wba-title">整集白模预演</h2>
+            <span className="wba-spec-mono">
+              {epLabel} · {totalShots} 镜 · {totalDuration.toFixed(1)}s
             </span>
           </div>
 
-          <div className="wba-header-right">
+          <div className="wba-header-center">
             <CapModelSelect
               cap="text"
               label=""
@@ -508,6 +574,13 @@ export default function WhiteboxAnimaticModal({
               compact
               disabled={busyAll}
             />
+          </div>
+
+          <div className="wba-header-right">
+            <span className="wba-free-dot-pill">
+              <span className="wba-free-dot" aria-hidden="true" />
+              0 积分免费彩排
+            </span>
             <button
               type="button"
               className="wba-fill-btn"
@@ -523,7 +596,7 @@ export default function WhiteboxAnimaticModal({
               ) : missingCount > 0 ? (
                 <>
                   <Sparkles size={13} aria-hidden="true" />
-                  补齐缺失 (0 积分)
+                  批量补齐缺失镜
                 </>
               ) : (
                 <>
@@ -543,51 +616,122 @@ export default function WhiteboxAnimaticModal({
           </div>
         </header>
 
-        {/* 中部左右分栏：左连播大视口 + 右 320px 单镜编辑区 */}
+        {/* ---------- 主视口 (68%) + 杂志风精修栏 (356px) ---------- */}
         <div className="wba-body">
           <div className="wba-stage-col">
             <div className="wba-stage">
-              <div className="wba-player-wrap">
+              <div className="wba-player-wrap" ref={playerWrapRef}>
+                {/* 极微弱电影安全框四角标 */}
+                <span className="wba-safe-corner is-tl" aria-hidden="true" />
+                <span className="wba-safe-corner is-tr" aria-hidden="true" />
+                <span className="wba-safe-corner is-bl" aria-hidden="true" />
+                <span className="wba-safe-corner is-br" aria-hidden="true" />
+
                 {currentSrc ? (
                   <>
                     <video
                       ref={videoRef}
                       key={currentSrc}
                       src={currentSrc}
-                      controls
                       autoPlay
                       playsInline
                       muted={!usingStitched}
+                      onClick={handleTogglePlay}
+                      onPlay={() => setIsPlaying(true)}
+                      onPause={() => setIsPlaying(false)}
                       onTimeUpdate={handleVideoTimeUpdate}
                       onEnded={handleSingleEnded}
                     />
                     {activeItem ? (
-                      <div className="wba-overlay-caption" data-wba-caption>
-                        <span className="wba-overlay-shot">{activeItem.no}</span>
-                        <span className="wba-overlay-meta">
-                          {activeItem.size} · {activeItem.move}
+                      <div className="wba-monitor-badge" data-wba-caption>
+                        <span className="wba-monitor-shot">
+                          镜 {String(activeIndex + 1).padStart(2, '0')} / {String(totalShots).padStart(2, '0')}
                         </span>
-                        {activeItem.dialogue ? (
-                          <span>“{activeItem.dialogue.slice(0, 52)}”</span>
-                        ) : null}
+                        <span className="wba-monitor-sep">·</span>
+                        <span>{activeItem.move}</span>
+                        <span className="wba-monitor-sep">·</span>
+                        <span className="wba-monitor-free">0 积分</span>
                       </div>
                     ) : null}
+
+                    {/* 底部悬浮磨砂播控条 */}
+                    <div className="wba-monitor-controls">
+                      <div
+                        className="wba-progress-track"
+                        role="slider"
+                        aria-label="播放进度"
+                        aria-valuemin={0}
+                        aria-valuemax={Math.round(effectiveDuration)}
+                        aria-valuenow={Math.round(playTime)}
+                        tabIndex={0}
+                        onClick={handleSeekBarClick}
+                      >
+                        <div className="wba-progress-fill" style={{ width: `${progressPct}%` }} />
+                      </div>
+                      <div className="wba-controls-row">
+                        <div className="wba-controls-left">
+                          <button
+                            type="button"
+                            className="wba-ctrl-ico"
+                            onClick={handleTogglePlay}
+                            aria-label={isPlaying ? '暂停' : '播放'}
+                          >
+                            {isPlaying ? <Pause size={14} /> : <Play size={14} />}
+                          </button>
+                          <span className="wba-time-readout">
+                            {formatClock(playTime)} / {formatClock(effectiveDuration)}
+                          </span>
+                        </div>
+                        <div className="wba-controls-right">
+                          <button
+                            type="button"
+                            className={`wba-ctrl-pill ${includeAudio ? 'is-on' : ''}`}
+                            onClick={() => {
+                              setIncludeAudio((v) => !v)
+                              setAnimatic(null)
+                            }}
+                            title="拼接或连播时叠加各分镜已生成的台词配音轨"
+                          >
+                            {includeAudio ? <Volume2 size={12} /> : <VolumeX size={12} />}
+                            <span>配音</span>
+                          </button>
+                          <button
+                            type="button"
+                            className={`wba-ctrl-ico ${loopPlay ? 'is-on' : ''}`}
+                            onClick={() => setLoopPlay((v) => !v)}
+                            title="循环播放"
+                            aria-label="循环播放"
+                          >
+                            <Repeat size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="wba-ctrl-ico"
+                            onClick={handleFullscreen}
+                            title="全屏"
+                            aria-label="全屏"
+                          >
+                            <Maximize2 size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
                   </>
                 ) : (
                   <div className="wbp-empty">
                     <p className="wbp-empty-hint">
                       {activeItem
-                        ? `${activeItem.no} 尚未生成白模预演，可在右侧微调提示词后点击重渲，或点击顶栏「补齐缺失」一键生成整集。`
+                        ? `${activeItem.no} 尚未生成白模预演，可在右侧微调提示词后点击重渲，或点击顶栏「批量补齐缺失镜」一键生成整集。`
                         : `当前第 ${epNo} 集暂无分镜。`}
                     </p>
                     <button
                       type="button"
-                      className="wbp-gen-btn"
+                      className="wba-fill-btn"
                       disabled={busyAll || totalShots === 0}
                       onClick={() => void handleBuildAnimatic(true)}
                     >
                       <Sparkles size={13} aria-hidden="true" />
-                      补齐缺失并连播
+                      批量补齐缺失镜
                     </button>
                   </div>
                 )}
@@ -595,42 +739,79 @@ export default function WhiteboxAnimaticModal({
               <audio ref={voiceAudioRef} hidden />
             </div>
 
+            {/* 监视器底角操作栏：左下导出整集 Animatic + 右下纯白胶囊「设为参考视频」 */}
             <div className="wba-stage-bar">
+              <div className="wba-stage-bar-left">
+                {animatic?.videoUrl ? (
+                  <a
+                    className="wba-ghost-btn"
+                    href={animatic.videoUrl}
+                    download={`whitebox-animatic-E${String(epNo).padStart(2, '0')}.mp4`}
+                    data-wba-export
+                  >
+                    <Download size={13} aria-hidden="true" />
+                    导出整集 Animatic
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    className="wba-ghost-btn"
+                    disabled={busyAll || readyCount === 0}
+                    onClick={() => void handleBuildAnimatic(false)}
+                    title="把当前已就绪的白模分镜拼接导出为连续 MP4"
+                  >
+                    <Download size={13} aria-hidden="true" />
+                    导出整集 Animatic
+                  </button>
+                )}
+                {activeItem?.dialogue ? (
+                  <span className="wba-stage-dialogue" title={activeItem.dialogue}>
+                    “{activeItem.dialogue.slice(0, 44)}”
+                  </span>
+                ) : null}
+              </div>
+
               <button
                 type="button"
-                className={`wba-toggle-btn ${includeAudio ? 'wba-toggle-btn--on' : ''}`}
-                onClick={() => {
-                  setIncludeAudio((v) => !v)
-                  setAnimatic(null)
-                }}
-                title="拼接或连播时叠加各分镜已生成的台词配音轨"
+                className={`wba-ref-capsule ${isBoundActive ? 'is-bound' : ''}`}
+                disabled={busyAll || isBusyActive || !activeItem?.ready}
+                onClick={handleBindRefActive}
+                data-wba-bind-ref
               >
-                {includeAudio ? <Volume2 size={13} /> : <VolumeX size={13} />}
-                配音叠播：{includeAudio ? '开' : '关'}
+                {isBoundActive ? (
+                  <>
+                    <Check size={13} aria-hidden="true" />
+                    已设为参考视频
+                  </>
+                ) : (
+                  <>
+                    <Star size={13} aria-hidden="true" />
+                    设为参考视频
+                  </>
+                )}
               </button>
-              <span className="wba-time-readout">
-                {formatClock(playTime)} / {formatClock(usingStitched ? animatic!.duration : readyDuration || totalDuration)}
-                {activeItem ? ` · ${activeItem.no} ${activeItem.size} ${activeItem.move}` : ''}
-              </span>
             </div>
           </div>
 
-          {/* 右侧 320px 单镜编辑区 */}
-          <aside className="wba-editor" aria-label="当前分镜编辑" data-wba-editor>
+          {/* 右侧 356px：杂志风单镜走位精修栏 */}
+          <aside className="wba-editor" aria-label="当前分镜精修" data-wba-editor>
             {activeItem ? (
               <>
                 <div className="wba-editor-head">
-                  <span className="wba-editor-shot">当前镜：{activeItem.no}</span>
-                  <span className="wba-editor-meta">
-                    {activeItem.size} · {activeItem.move}
-                  </span>
+                  <div className="wba-editor-title-wrap">
+                    <span className="wba-editor-shot">{activeItem.no}</span>
+                    <span className="wba-editor-meta">
+                      {activeItem.size} · {activeItem.move}
+                    </span>
+                  </div>
+                  <span className="wba-editor-dur">{activeItem.seconds.toFixed(1)}s</span>
                 </div>
 
                 <label className="wba-editor-field">
-                  <span className="wba-editor-label">导演走位提示词（可编辑）</span>
+                  <span className="wba-editor-label">导演走位提示词</span>
                   <textarea
                     className="wba-editor-textarea"
-                    rows={5}
+                    rows={6}
                     value={activePrompt}
                     disabled={busyAll || isBusyActive}
                     onChange={(e) =>
@@ -644,105 +825,93 @@ export default function WhiteboxAnimaticModal({
                   />
                 </label>
 
-                {/* 折叠的动作/运镜/场景/时长微调 */}
-                <div className={`wbp-tweaks-box ${tweaksOpen ? 'is-open' : ''}`}>
-                  <button
-                    type="button"
-                    className="wbp-tweaks-toggle"
-                    onClick={() => setTweaksOpen((v) => !v)}
-                    aria-expanded={tweaksOpen}
-                    data-wba-tweaks-toggle
-                  >
-                    <span className="wbp-tweaks-toggle-label">
-                      动作 / 运镜 / 景别 / 时长
-                      {controlsDirty ? <span className="wbp-dirty-dot" title="参数已修改" /> : null}
-                    </span>
-                    <span className="wbp-tweaks-toggle-meta">
-                      {tweaksOpen ? <ChevronUp size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
-                    </span>
-                  </button>
+                {/* 2×2 极简参数微调胶囊 */}
+                <div className="wba-tweaks-section">
+                  <div className="wba-tweaks-head">
+                    <span className="wba-editor-label">镜头参数微调</span>
+                    {controlsDirty ? <span className="wbp-dirty-dot" title="参数已修改" /> : null}
+                  </div>
+                  <div className="wba-tweaks-grid">
+                    <label className="wba-tweak-pill">
+                      <span className="wba-tweak-label">场景</span>
+                      <select
+                        aria-label="场景模板"
+                        value={controls.scenePreset}
+                        disabled={busyAll || isBusyActive}
+                        onChange={(e) =>
+                          setControls((c) => ({ ...c, scenePreset: e.target.value as PrevisScenePreset }))
+                        }
+                      >
+                        {PREVIS_SCENE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
 
-                  {tweaksOpen ? (
-                    <div className="wbp-tweaks">
-                      <label className="wbp-pill">
-                        <span className="wbp-pill-label">场景</span>
-                        <select
-                          aria-label="场景模板"
-                          value={controls.scenePreset}
-                          disabled={busyAll || isBusyActive}
-                          onChange={(e) =>
-                            setControls((c) => ({ ...c, scenePreset: e.target.value as PrevisScenePreset }))
-                          }
-                        >
-                          {PREVIS_SCENE_OPTIONS.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+                    <label className="wba-tweak-pill">
+                      <span className="wba-tweak-label">动作节奏</span>
+                      <select
+                        aria-label="核心动作"
+                        value={controls.actionPose}
+                        disabled={busyAll || isBusyActive}
+                        onChange={(e) =>
+                          setControls((c) => ({ ...c, actionPose: e.target.value as PrevisActionPose }))
+                        }
+                      >
+                        {PREVIS_ACTION_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
 
-                      <label className="wbp-pill">
-                        <span className="wbp-pill-label">动作</span>
-                        <select
-                          aria-label="核心动作"
-                          value={controls.actionPose}
-                          disabled={busyAll || isBusyActive}
-                          onChange={(e) =>
-                            setControls((c) => ({ ...c, actionPose: e.target.value as PrevisActionPose }))
-                          }
-                        >
-                          {PREVIS_ACTION_OPTIONS.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+                    <label className="wba-tweak-pill">
+                      <span className="wba-tweak-label">运镜方式</span>
+                      <select
+                        aria-label="摄像机运镜"
+                        value={controls.cameraMove}
+                        disabled={busyAll || isBusyActive}
+                        onChange={(e) =>
+                          setControls((c) => ({ ...c, cameraMove: e.target.value as PrevisCameraMove }))
+                        }
+                      >
+                        {PREVIS_MOVE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
 
-                      <label className="wbp-pill">
-                        <span className="wbp-pill-label">运镜</span>
-                        <select
-                          aria-label="摄像机运镜"
-                          value={controls.cameraMove}
-                          disabled={busyAll || isBusyActive}
-                          onChange={(e) =>
-                            setControls((c) => ({ ...c, cameraMove: e.target.value as PrevisCameraMove }))
-                          }
-                        >
-                          {PREVIS_MOVE_OPTIONS.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-
-                      <label className="wbp-pill">
-                        <span className="wbp-pill-label">时长</span>
-                        <select
-                          aria-label="预演时长"
-                          value={controls.duration}
-                          disabled={busyAll || isBusyActive}
-                          onChange={(e) =>
-                            setControls((c) => ({ ...c, duration: Number(e.target.value) || 5 }))
-                          }
-                        >
-                          {PREVIS_DURATION_OPTIONS.map((sec) => (
-                            <option key={sec} value={sec}>
-                              {sec}s
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    </div>
-                  ) : null}
+                    <label className="wba-tweak-pill">
+                      <span className="wba-tweak-label">时长</span>
+                      <select
+                        aria-label="预演时长"
+                        value={controls.duration}
+                        disabled={busyAll || isBusyActive}
+                        onChange={(e) =>
+                          setControls((c) => ({ ...c, duration: Number(e.target.value) || 5 }))
+                        }
+                      >
+                        {PREVIS_DURATION_OPTIONS.map((sec) => (
+                          <option key={sec} value={sec}>
+                            {sec}s
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
                 </div>
 
-                <div className="wba-editor-actions">
+                {error ? <div className="wbp-error">{error}</div> : null}
+
+                <div className="wba-editor-footer">
                   <button
                     type="button"
-                    className={`wbp-rerender-btn ${controlsDirty || promptDirty ? 'wbp-rerender-btn--dirty' : ''}`}
+                    className={`wba-rerender-capsule ${controlsDirty || promptDirty ? 'is-dirty' : ''}`}
                     disabled={busyAll || isBusyActive}
                     onClick={() => void handleRerenderActive()}
                     data-wba-rerender-shot
@@ -759,29 +928,7 @@ export default function WhiteboxAnimaticModal({
                       </>
                     )}
                   </button>
-
-                  <button
-                    type="button"
-                    className={`wbp-ref-btn ${isBoundActive ? 'wbp-ref-btn--bound' : ''}`}
-                    disabled={busyAll || isBusyActive || !activeItem.ready}
-                    onClick={handleBindRefActive}
-                    data-wba-bind-ref
-                  >
-                    {isBoundActive ? (
-                      <>
-                        <Check size={13} aria-hidden="true" />
-                        已设参考
-                      </>
-                    ) : (
-                      <>
-                        <Star size={13} aria-hidden="true" />
-                        设为参考视频
-                      </>
-                    )}
-                  </button>
                 </div>
-
-                {error ? <div className="wbp-error">{error}</div> : null}
               </>
             ) : (
               <div className="wbp-empty-hint">请从底部时间轴选择分镜</div>
@@ -789,11 +936,11 @@ export default function WhiteboxAnimaticModal({
           </aside>
         </div>
 
-        {/* 底部 76px 时间轴条 + 导出按钮 */}
+        {/* ---------- 最底部通栏：84px 电影胶片感等比时间轴 ---------- */}
         <footer className="wba-footer">
           <div className="wba-timeline-wrap" aria-label="分镜时间轴">
             {items.map((item, idx) => {
-              const widthPx = Math.round(Math.max(88, Math.min(220, item.seconds * 30)))
+              const widthPx = Math.round(Math.max(96, Math.min(230, item.seconds * 32)))
               const isActive = idx === activeIndex
               const isGenBusy = busyShotId === item.shotId
               return (
@@ -813,6 +960,7 @@ export default function WhiteboxAnimaticModal({
                   }}
                   title={`${item.no} · ${item.seconds}s · ${item.size} · ${item.move}`}
                 >
+                  {isActive ? <span className="wba-playhead" aria-hidden="true" /> : null}
                   {item.ready && item.thumbUrl ? (
                     <img className="wba-block-thumb" src={item.thumbUrl} alt="" loading="lazy" />
                   ) : null}
@@ -841,31 +989,6 @@ export default function WhiteboxAnimaticModal({
                 </div>
               )
             })}
-          </div>
-
-          <div className="wba-footer-export">
-            {animatic?.videoUrl ? (
-              <a
-                className="wba-toggle-btn wba-toggle-btn--on"
-                href={animatic.videoUrl}
-                download={`whitebox-animatic-E${String(epNo).padStart(2, '0')}.mp4`}
-                data-wba-export
-              >
-                <Download size={13} aria-hidden="true" />
-                导出整集 MP4
-              </a>
-            ) : (
-              <button
-                type="button"
-                className="wba-toggle-btn"
-                disabled={busyAll || readyCount === 0}
-                onClick={() => void handleBuildAnimatic(false)}
-                title="把当前已就绪的白模分镜拼接导出为连续 MP4"
-              >
-                <Download size={13} aria-hidden="true" />
-                导出整集 MP4
-              </button>
-            )}
           </div>
         </footer>
       </div>
