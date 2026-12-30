@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Check, ExternalLink, Film, Plus, Search, Sparkles, X } from 'lucide-react'
+import { Check, ExternalLink, Film, Plus, Sparkles, X } from 'lucide-react'
 import {
   importCaseToVfxActionApi,
   importPackItemToVfxActionApi,
@@ -28,7 +28,6 @@ export default function VfxActionPickerModal({
   onOpenFullCaseLibrary,
 }: Props) {
   const [sourceTab, setSourceTab] = useState<'packs' | 'cases'>('packs')
-  const [query, setQuery] = useState('')
   const [packCategory, setPackCategory] = useState('全部')
   const [packCategories, setPackCategories] = useState<string[]>([])
   const [packItems, setPackItems] = useState<PublicVfxActionPackItem[]>([])
@@ -43,42 +42,38 @@ export default function VfxActionPickerModal({
       const res = await listPublicVfxActionPacksApi({
         kind,
         category: packCategory === '全部' ? '' : packCategory,
-        q: query.trim(),
       })
       setPackItems(res.items || [])
       setPackCategories(res.categories || [])
     } catch (e) {
-      toast(e instanceof Error ? e.message : '加载公共素材包失败')
+      toast(e instanceof Error ? e.message : '加载公共参考视频包失败')
     } finally {
       setLoading(false)
     }
-  }, [kind, packCategory, query, toast])
+  }, [kind, packCategory, toast])
 
   const loadCases = useCallback(async () => {
     setLoading(true)
     try {
       const res = await fetchPromptCases({
-        q: query.trim(),
         page: 1,
         pageSize: 36,
       })
       setCaseItems((res.items || []).filter((c) => c.media_type === 'video' || c.media_type === 'image'))
     } catch (e) {
-      toast(e instanceof Error ? e.message : '加载提示词案例库失败')
+      toast(e instanceof Error ? e.message : '加载案例库视频失败')
     } finally {
       setLoading(false)
     }
-  }, [query, toast])
+  }, [toast])
 
   useEffect(() => {
-    const t = window.setTimeout(() => {
-      if (sourceTab === 'packs') void loadPacks()
-      else void loadCases()
-    }, 120)
-    return () => window.clearTimeout(t)
+    if (sourceTab === 'packs') void loadPacks()
+    else void loadCases()
   }, [sourceTab, loadPacks, loadCases])
 
   const handleImportPack = async (item: PublicVfxActionPackItem) => {
+    if (busyId === item.id || importedIds[item.id]) return
     if (!projectName) {
       toast('请先打开一个项目')
       return
@@ -87,16 +82,17 @@ export default function VfxActionPickerModal({
     try {
       await importPackItemToVfxActionApi(projectName, { packId: item.id, kind })
       setImportedIds((prev) => ({ ...prev, [item.id]: true }))
-      toast(`已收编进本项目：${item.name}`)
+      toast(`已收进当前项目：${item.name}`)
       onImported()
     } catch (e) {
-      toast(e instanceof Error ? e.message : '收编失败')
+      toast(e instanceof Error ? e.message : '收进项目失败')
     } finally {
       setBusyId('')
     }
   }
 
   const handleImportCase = async (item: PromptCaseItem) => {
+    if (busyId === item.id || importedIds[item.id]) return
     if (!projectName) {
       toast('请先打开一个项目')
       return
@@ -114,10 +110,10 @@ export default function VfxActionPickerModal({
         durationSec: item.duration_sec || 0,
       })
       setImportedIds((prev) => ({ ...prev, [item.id]: true }))
-      toast(`已收编进本项目：${item.title}`)
+      toast(`已收进当前项目：${item.title}`)
       onImported()
     } catch (e) {
-      toast(e instanceof Error ? e.message : '收编失败')
+      toast(e instanceof Error ? e.message : '收进项目失败')
     } finally {
       setBusyId('')
     }
@@ -127,16 +123,15 @@ export default function VfxActionPickerModal({
     <div className="va-modal-mask" onClick={onClose}>
       <div className="va-modal va-picker-modal" onClick={(e) => e.stopPropagation()}>
         <div className="va-modal-head">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div className="va-picker-title">
             <Sparkles size={16} />
-            <h3>按特点搜索挑选 · {kind === 'vfx' ? '特效与特技' : '动作与武术'}</h3>
+            <h3>挑选参考视频 · {kind === 'vfx' ? '特效与特技' : '动作与武术'}</h3>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div className="va-picker-head-actions">
             {onOpenFullCaseLibrary ? (
               <button
                 type="button"
-                className="va-btn-ghost"
-                style={{ height: 30, fontSize: 12 }}
+                className="va-btn-ghost va-picker-link-btn"
                 onClick={() => {
                   onClose()
                   onOpenFullCaseLibrary()
@@ -153,7 +148,7 @@ export default function VfxActionPickerModal({
         </div>
 
         <div className="va-picker-bar">
-          <div className="va-cat-flow" role="tablist">
+          <div className="va-cat-flow" role="tablist" aria-label="参考视频来源">
             <button
               type="button"
               role="tab"
@@ -161,7 +156,7 @@ export default function VfxActionPickerModal({
               className={`va-cat-chip ${sourceTab === 'packs' ? 'is-active' : ''}`}
               onClick={() => setSourceTab('packs')}
             >
-              公共真实素材包（开源动捕白模 / 免版税特效）
+              公共参考视频包
             </button>
             <button
               type="button"
@@ -170,36 +165,19 @@ export default function VfxActionPickerModal({
               className={`va-cat-chip ${sourceTab === 'cases' ? 'is-active' : ''}`}
               onClick={() => setSourceTab('cases')}
             >
-              提示词案例库
+              案例库视频
             </button>
-          </div>
-
-          <div className="va-search-pill" style={{ maxWidth: 320 }}>
-            <Search size={14} aria-hidden="true" />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={
-                kind === 'vfx'
-                  ? '输入特点关键词：火焰、爆炸、烟雾、雷电、粒子…'
-                  : '输入特点关键词：直拳、跑酷、白模、闪避、踢腿…'
-              }
-              autoFocus
-            />
-            {query ? (
-              <button type="button" className="va-micro-btn" onClick={() => setQuery('')}>
-                <X size={12} />
-              </button>
-            ) : null}
           </div>
         </div>
 
         {sourceTab === 'packs' && packCategories.length > 0 ? (
-          <div className="va-cat-flow">
+          <div className="va-cat-flow" role="tablist" aria-label="分类筛选">
             {['全部', ...packCategories].map((c) => (
               <button
                 key={c}
                 type="button"
+                role="tab"
+                aria-selected={packCategory === c}
                 className={`va-cat-chip ${packCategory === c ? 'is-active' : ''}`}
                 onClick={() => setPackCategory(c)}
               >
@@ -210,22 +188,24 @@ export default function VfxActionPickerModal({
         ) : null}
 
         {loading ? (
-          <div className="va-empty" style={{ padding: '36px 20px' }}>
-            <p>正在搜索真实素材…</p>
+          <div className="va-empty va-picker-empty">
+            <p>正在加载参考视频…</p>
           </div>
         ) : sourceTab === 'packs' ? (
           packItems.length === 0 ? (
-            <div className="va-empty" style={{ padding: '36px 20px' }}>
-              <p>未找到匹配的公共真实素材，试试换一个特点关键词。</p>
+            <div className="va-empty va-picker-empty">
+              <p>当前分类暂无公共参考视频。</p>
             </div>
           ) : (
             <div className="va-picker-grid">
               {packItems.map((item) => {
                 const done = Boolean(importedIds[item.id])
+                const busy = busyId === item.id
                 return (
                   <article
                     key={item.id}
-                    className="va-card is-action"
+                    className={`va-card is-action va-picker-card ${done ? 'is-imported' : ''}`}
+                    onClick={() => void handleImportPack(item)}
                     onMouseEnter={(e) => {
                       const v = e.currentTarget.querySelector('video')
                       if (v) void v.play().catch(() => {})
@@ -256,19 +236,22 @@ export default function VfxActionPickerModal({
                     <span className="va-card-badge">
                       {item.sourceType.includes('bvh') ? '白模动捕' : item.category || '免版税'}
                     </span>
-                    <div className="va-card-hover-actions" style={{ opacity: 1 }}>
+                    <div className="va-card-hover-actions va-picker-card-actions">
                       <button
                         type="button"
                         className="va-micro-btn"
-                        disabled={busyId === item.id}
-                        onClick={() => void handleImportPack(item)}
+                        disabled={busy || done}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void handleImportPack(item)
+                        }}
                       >
                         {done ? <Check size={11} /> : <Plus size={11} />}
-                        {done ? '已收编' : busyId === item.id ? '收编中…' : '收进本项目'}
+                        {done ? '已收进' : busy ? '收进中…' : '收进项目'}
                       </button>
                     </div>
                     <div className="va-card-footer">
-                      <div style={{ minWidth: 0 }}>
+                      <div className="va-picker-card-meta">
                         <div className="va-card-title">{item.name}</div>
                         <div className="va-card-sub">
                           {[item.category, item.martialStyle, ...(item.tags || []).slice(0, 2)]
@@ -283,17 +266,19 @@ export default function VfxActionPickerModal({
             </div>
           )
         ) : caseItems.length === 0 ? (
-          <div className="va-empty" style={{ padding: '36px 20px' }}>
-            <p>提示词案例库暂无匹配条目。</p>
+          <div className="va-empty va-picker-empty">
+            <p>案例库暂无可用视频。</p>
           </div>
         ) : (
           <div className="va-picker-grid">
             {caseItems.map((item) => {
               const done = Boolean(importedIds[item.id])
+              const busy = busyId === item.id
               return (
                 <article
                   key={item.id}
-                  className="va-card is-action"
+                  className={`va-card is-action va-picker-card ${done ? 'is-imported' : ''}`}
+                  onClick={() => void handleImportCase(item)}
                   onMouseEnter={(e) => {
                     const v = e.currentTarget.querySelector('video')
                     if (v) void v.play().catch(() => {})
@@ -327,19 +312,22 @@ export default function VfxActionPickerModal({
                   {item.category_name ? (
                     <span className="va-card-badge">{item.category_name}</span>
                   ) : null}
-                  <div className="va-card-hover-actions" style={{ opacity: 1 }}>
+                  <div className="va-card-hover-actions va-picker-card-actions">
                     <button
                       type="button"
                       className="va-micro-btn"
-                      disabled={busyId === item.id}
-                      onClick={() => void handleImportCase(item)}
+                      disabled={busy || done}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        void handleImportCase(item)
+                      }}
                     >
                       {done ? <Check size={11} /> : <Plus size={11} />}
-                      {done ? '已收编' : busyId === item.id ? '收编中…' : '收进本项目'}
+                      {done ? '已收进' : busy ? '收进中…' : '收进项目'}
                     </button>
                   </div>
                   <div className="va-card-footer">
-                    <div style={{ minWidth: 0 }}>
+                    <div className="va-picker-card-meta">
                       <div className="va-card-title">{item.title}</div>
                       <div className="va-card-sub">
                         {item.video_prompt || item.image_prompt || item.category_name || '案例库'}

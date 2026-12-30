@@ -301,7 +301,7 @@ export default function ActionMartialPanel({
         <div className="va-topbar-actions">
           <button type="button" className="va-btn-ghost" onClick={() => setPickerOpen(true)}>
             <Sparkles size={14} />
-            按特点搜索挑选
+            挑选参考视频
           </button>
           <button type="button" className="va-btn-ghost" onClick={() => void openImportModal()}>
             <Layers size={14} />
@@ -334,11 +334,11 @@ export default function ActionMartialPanel({
           <Film size={28} />
           <h3>本项目还没有动作与武术资产</h3>
           <p>
-            无内置假招式。你可以从提示词案例库一键收编真实动作参考，或直接从本项目的深度捕捉、Blender 白模预演及本地视频导入。
+            项目默认保持空库。你可以直接挑选公共参考视频包与案例库视频收进当前项目，或从深度捕捉、白模预演及本地视频导入。
           </p>
           <div className="va-empty-actions">
             <button type="button" className="va-btn-primary" onClick={() => setPickerOpen(true)}>
-              按特点搜索挑选 →
+              挑选参考视频
             </button>
             <button type="button" className="va-btn-ghost" onClick={() => void openImportModal()}>
               <Layers size={14} />
