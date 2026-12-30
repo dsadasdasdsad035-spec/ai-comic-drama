@@ -313,6 +313,8 @@ export async function buildEpisodeWhiteboxAnimatic(opts: {
   fillMissing?: boolean
   includeAudio?: boolean
   aspect?: string
+  modelKey?: string
+  skillId?: string
 }): Promise<WhiteboxAnimaticResult> {
   const url = `/api/projects/${encodeURIComponent(opts.projectName)}/episodes/${encodeURIComponent(String(opts.epNo))}/whitebox-animatic`
   const res = await fetch(url, {
@@ -323,6 +325,8 @@ export async function buildEpisodeWhiteboxAnimatic(opts: {
       fillMissing: opts.fillMissing !== false,
       includeAudio: Boolean(opts.includeAudio),
       aspect: opts.aspect || '16:9',
+      ...(opts.modelKey ? { modelKey: opts.modelKey } : {}),
+      ...(opts.skillId !== undefined ? { skillId: opts.skillId } : {}),
     }),
   })
   const j = await res.json().catch(() => ({ ok: false, message: `HTTP ${res.status}` }))

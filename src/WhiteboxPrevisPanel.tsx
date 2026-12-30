@@ -72,7 +72,6 @@ export default function WhiteboxPrevisPanel({
   const [note, setNote] = useState('')
   const timerRef = useRef<number | null>(null)
 
-  // 切换分镜卡时，自动同步该分镜的画面/动作描述
   useEffect(() => {
     setDirectorPrompt(buildDefaultDirectorPrompt(data))
   }, [shotNodeId])
@@ -220,14 +219,14 @@ export default function WhiteboxPrevisPanel({
           <Clapperboard size={14} aria-hidden="true" />
           白模动作预演
         </span>
-        <span className="wbp-free-badge">Blender 渲染免费 · AI 编排按文本计费</span>
+        <span className="wbp-free-badge">0 积分重渲</span>
       </header>
 
       <div className="wbp-config" data-wbp-config>
         <div className="wbp-config-row">
           <CapModelSelect
             cap="text"
-            label="编排模型"
+            label=""
             settings={settings}
             value={modelKey}
             onChange={setModelKey}
@@ -238,7 +237,7 @@ export default function WhiteboxPrevisPanel({
           />
           <SkillSelect
             kind="whitebox"
-            label="编排技能"
+            label=""
             value={skillId}
             onChange={setSkillId}
             storageKey={SKILL_STORAGE_KEYS.whitebox}
@@ -249,31 +248,16 @@ export default function WhiteboxPrevisPanel({
           />
         </div>
 
-        <label className="wbp-prompt-field">
-          <span className="wbp-prompt-label">导演走位 / 动作指令</span>
-          <textarea
-            className="wbp-prompt-input"
-            rows={2}
-            value={directorPrompt}
-            disabled={busy}
-            onChange={(e) => setDirectorPrompt(e.target.value)}
-            placeholder="自动带入当前分镜画面/动作描述，可随时修改补充人物走位与运镜节奏…"
-            data-wbp-director-prompt
-          />
-        </label>
-
-        {previs?.videoUrl ? (
-          <button
-            type="button"
-            className="wbp-gen-btn wbp-gen-btn--full"
-            disabled={busy || !projectName}
-            onClick={() => void handleGenerate()}
-            data-wbp-generate
-          >
-            <Sparkles size={13} aria-hidden="true" />
-            生成白模预演（AI 编排）
-          </button>
-        ) : null}
+        <textarea
+          className="wbp-prompt-input"
+          rows={2}
+          value={directorPrompt}
+          disabled={busy}
+          onChange={(e) => setDirectorPrompt(e.target.value)}
+          placeholder="导演走位 / 动作指令（自动带入分镜描述，可直接改词）…"
+          aria-label="导演走位指令"
+          data-wbp-director-prompt
+        />
       </div>
 
       <div className={`wbp-viewport ${isPortrait ? 'wbp-viewport--portrait' : ''}`}>
@@ -302,29 +286,12 @@ export default function WhiteboxPrevisPanel({
               preload="metadata"
             />
             <span className="wbp-meta-badge">
-              Blender 4.5 · {previs.height >= 1000 ? `${previs.width}p` : `${previs.height}p`} · {previs.fps}fps
+              Blender · {previs.height >= 1000 ? `${previs.width}p` : `${previs.height}p`} · {previs.fps}fps
             </span>
           </>
         ) : (
           <div className="wbp-empty">
-            <svg
-              className="wbp-wireframe-icon"
-              width="38"
-              height="38"
-              viewBox="0 0 40 40"
-              fill="none"
-              aria-hidden="true"
-            >
-              <circle cx="20" cy="10" r="4" stroke="currentColor" strokeWidth="1.5" />
-              <path
-                d="M12 22L16 16H24L28 22M16 16V26L14 35M24 16V26L26 35M7 33C13 30 27 30 33 33"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-            <p className="wbp-empty-hint">先用 Blender 白模预演人物走位与运镜（参数微调重渲 0 积分）</p>
+            <p className="wbp-empty-hint">先用 Blender 白模预演人物走位与运镜</p>
             <button
               type="button"
               className="wbp-gen-btn"
@@ -333,7 +300,7 @@ export default function WhiteboxPrevisPanel({
               data-wbp-generate
             >
               <Sparkles size={13} aria-hidden="true" />
-              生成白模预演（AI 编排）
+              生成白模预演
             </button>
           </div>
         )}
@@ -365,7 +332,7 @@ export default function WhiteboxPrevisPanel({
               {isBoundAsRef ? (
                 <>
                   <Check size={13} aria-hidden="true" />
-                  已设为参考视频
+                  已设参考
                 </>
               ) : (
                 <>
@@ -373,6 +340,19 @@ export default function WhiteboxPrevisPanel({
                   设为参考视频
                 </>
               )}
+            </button>
+          </div>
+
+          <div className="wbp-sub-actions">
+            <button
+              type="button"
+              className="wbp-link-btn"
+              disabled={busy || !projectName}
+              onClick={() => void handleGenerate()}
+              data-wbp-generate
+            >
+              <Sparkles size={12} aria-hidden="true" />
+              按提示词重新 AI 编排
             </button>
           </div>
 
@@ -385,7 +365,7 @@ export default function WhiteboxPrevisPanel({
               data-wbp-tweaks-toggle
             >
               <span className="wbp-tweaks-toggle-label">
-                动作与运镜参数
+                微调参数
                 {isDirty ? <span className="wbp-dirty-dot" title="参数已修改，可 0 积分重渲" /> : null}
               </span>
               <span className="wbp-tweaks-toggle-meta">

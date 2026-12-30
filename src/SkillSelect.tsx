@@ -1,10 +1,14 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Check, ChevronDown, ChevronUp } from 'lucide-react'
 import { listSkillTexts } from './skills/api'
 import type { SkillTextRecord } from './skills/types'
 import './skillSelect.css'
 
 export type SkillAssetKind = 'character' | 'scene' | 'prop' | 'whitebox'
 
+/**
+ * 场景化精准白名单：默认仅展示与当前场景强相关的技能，彻底隐藏无关项
+ */
 export const RECOMMENDED_SKILL_IDS: Record<SkillAssetKind, readonly string[]> = {
   character: ['character-refs', 'hell-grind-ai-cinema-suite', 'short-drama-assets'],
   scene: ['novel-art', 'short-drama-assets', 'hell-grind-ai-cinema-suite'],
@@ -14,6 +18,7 @@ export const RECOMMENDED_SKILL_IDS: Record<SkillAssetKind, readonly string[]> = 
     'scenario-blender-previs-storyboard',
     'scenario-blender-blockout',
     'shot-by-shot-visualization',
+    'novel-staging',
   ],
 }
 
@@ -89,6 +94,29 @@ export function sortSkillsForKind(
   return items
 }
 
+/**
+ * 按场景白名单过滤技能：
+ * - showAll = false 时仅返回白名单内技能（若当前选中的 value 不在白名单内，也保留该项避免显示断档）
+ * - showAll = true 时返回全部已安装技能
+ */
+export function filterSkillsForKind(
+  records: Pick<SkillTextRecord, 'id' | 'text' | 'source' | 'skillhub'>[],
+  kind: SkillAssetKind,
+  showAll = false,
+  currentValue = '',
+): { visible: SkillOptionItem[]; hidden: SkillOptionItem[]; total: number } {
+  const sorted = sortSkillsForKind(records, kind)
+  const recommended = sorted.filter((s) => s.recommended)
+  const others = sorted.filter((s) => !s.recommended)
+  if (showAll) {
+    return { visible: sorted, hidden: [], total: sorted.length }
+  }
+  const activeOutside = currentValue ? others.find((s) => s.id === currentValue) : undefined
+  const visible = activeOutside ? [...recommended, activeOutside] : recommended
+  const hidden = activeOutside ? others.filter((s) => s.id !== activeOutside.id) : others
+  return { visible, hidden, total: sorted.length }
+}
+
 export function readStoredSkillId(storageKey: string, fallback = ''): string {
   if (typeof window === 'undefined' || !storageKey) return fallback
   try {
@@ -140,10 +168,9 @@ export type SkillSelectProps = {
 }
 
 /**
- * 统一素材生图技能选择器（对标 CapModelSelect / ImageResolutionSelect）：
- * - 从 /api/skills 动态拉取已安装技能
- * - 按 kind 智能置顶推荐技能，并提供「不使用技能（原文直出）」选项
- * - 支持 compact 紧凑模式、语义 Token 与 localStorage 记忆
+ * 场景化精准过滤技能选择器：
+ * - 默认严格按场景白名单展示相关技能，彻底隐藏无关项
+ * - 下拉菜单最底部提供极简折叠「显示全部 N 个技能 ▾」逃生口，点开才展开全部技能
  */
 export function SkillSelect({
   kind,
@@ -158,6 +185,9 @@ export function SkillSelect({
 }: SkillSelectProps) {
   const [records, setRecords] = useState<SkillTextRecord[]>(() => cachedSkillRecords ?? [])
   const [loading, setLoading] = useState<boolean>(() => !cachedSkillRecords)
+  const [open, setOpen] = useState(false)
+  const [showAll, setShowAll] = useState(false)
+  const rootRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     let alive = true
@@ -184,62 +214,155 @@ export function SkillSelect({
     }
   }, [])
 
+  // 点击外部或按 Escape 关闭下拉菜单
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setOpen(false)
+      }
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onPointerDown, true)
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown, true)
+      document.removeEventListener('keydown', onKeyDown, true)
+    }
+  }, [open])
+
+  // 每次关闭菜单时收起「显示全部」，保持日常零噪音
+  useEffect(() => {
+    if (!open) setShowAll(false)
+  }, [open])
+
   const sorted = useMemo(() => sortSkillsForKind(records, kind), [records, kind])
-  const recommended = useMemo(() => sorted.filter((s) => s.recommended), [sorted])
-  const others = useMemo(() => sorted.filter((s) => !s.recommended), [sorted])
+  const { visible, hidden, total } = useMemo(
+    () => filterSkillsForKind(records, kind, showAll, value),
+    [records, kind, showAll, value],
+  )
 
   const activeItem = useMemo(() => sorted.find((s) => s.id === value) ?? null, [sorted, value])
-
   const effectiveStorageKey = storageKey ?? SKILL_STORAGE_KEYS[kind]
 
-  const handleChange = (next: string) => {
+  const handleSelect = (next: string) => {
     onChange(next)
     if (effectiveStorageKey) writeStoredSkillId(effectiveStorageKey, next)
+    setOpen(false)
   }
 
+  const triggerText = loading
+    ? '加载技能…'
+    : activeItem
+      ? activeItem.name
+      : '不使用技能（原文直出）'
+
   return (
-    <label
-      className={`sks-root${compact ? ' is-compact' : ''}${value ? ' is-active' : ''}${className ? ` ${className}` : ''}`}
+    <div
+      ref={rootRef}
+      className={`sks-root${compact ? ' is-compact' : ''}${value ? ' is-active' : ''}${open ? ' is-open' : ''}${className ? ` ${className}` : ''}`}
       data-skill-select
       data-skill-kind={kind}
       data-skill-value={value}
       title={
         activeItem
           ? `${activeItem.name} (${activeItem.id})${activeItem.description ? `\n${activeItem.description}` : ''}`
-          : '不使用技能，直接使用当前原文提示词生图'
+          : '不使用技能，直接使用当前原文提示词'
       }
     >
       {label ? <span className="sks-label">{label}</span> : null}
       <div className="sks-select-wrap">
-        <select
-          className="sks-select"
+        <button
+          type="button"
+          className="sks-trigger"
           aria-label={ariaLabel}
+          aria-haspopup="listbox"
+          aria-expanded={open}
           disabled={disabled || loading}
-          value={value}
-          onChange={(e) => handleChange(e.target.value)}
+          onClick={() => setOpen((v) => !v)}
+          data-skill-trigger
         >
-          <option value="">不使用技能（原文直出）</option>
-          {recommended.length > 0 ? (
-            <optgroup label="推荐技能">
-              {recommended.map((s) => (
-                <option key={s.id} value={s.id}>
-                  ★ {s.name}
-                </option>
-              ))}
-            </optgroup>
-          ) : null}
-          {others.length > 0 ? (
-            <optgroup label="全部已安装技能">
-              {others.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </optgroup>
-          ) : null}
-        </select>
+          <span className="sks-trigger-text">{triggerText}</span>
+          <ChevronDown size={12} className="sks-trigger-caret" aria-hidden="true" />
+        </button>
+
+        {open ? (
+          <div className="sks-menu" role="listbox" aria-label={ariaLabel} data-skill-menu>
+            <div className="sks-menu-list">
+              <button
+                type="button"
+                role="option"
+                aria-selected={value === ''}
+                className={`sks-option${value === '' ? ' is-selected' : ''}`}
+                onClick={() => handleSelect('')}
+                data-skill-option=""
+              >
+                <span className="sks-option-main">
+                  <span className="sks-option-name">不使用技能（原文直出）</span>
+                </span>
+                {value === '' ? <Check size={12} className="sks-option-check" aria-hidden="true" /> : null}
+              </button>
+
+              {visible.length > 0 ? (
+                <div className="sks-group-label">{showAll ? '全部技能' : '当前场景推荐'}</div>
+              ) : null}
+
+              {visible.map((s) => {
+                const selected = s.id === value
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    className={`sks-option${selected ? ' is-selected' : ''}`}
+                    title={s.description || s.id}
+                    onClick={() => handleSelect(s.id)}
+                    data-skill-option={s.id}
+                  >
+                    <span className="sks-option-main">
+                      <span className="sks-option-name">
+                        {s.recommended ? '★ ' : ''}
+                        {s.name}
+                      </span>
+                    </span>
+                    {selected ? <Check size={12} className="sks-option-check" aria-hidden="true" /> : null}
+                  </button>
+                )
+              })}
+            </div>
+
+            {hidden.length > 0 || showAll ? (
+              <div className="sks-menu-footer">
+                <button
+                  type="button"
+                  className="sks-show-all-btn"
+                  onClick={() => setShowAll((v) => !v)}
+                  data-skill-show-all
+                >
+                  {showAll ? (
+                    <>
+                      <span>收起其他技能</span>
+                      <ChevronUp size={12} aria-hidden="true" />
+                    </>
+                  ) : (
+                    <>
+                      <span>显示全部 {total} 个技能</span>
+                      <ChevronDown size={12} aria-hidden="true" />
+                    </>
+                  )}
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </div>
-    </label>
+    </div>
   )
 }
 
