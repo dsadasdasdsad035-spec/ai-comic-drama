@@ -90,6 +90,7 @@ export default function SamplesGalleryPanel({ toast, isAdmin: isAdminProp }: Pro
   const [stageOverride, setStageOverride] = useState<{ kind: 'image' | 'video'; url: string; label: string } | null>(null)
   const [copiedKey, setCopiedKey] = useState<string>('')
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
 
   // 原位音频试听
   const [playingAudioUrl, setPlayingAudioUrl] = useState<string>('')
@@ -159,6 +160,19 @@ export default function SamplesGalleryPanel({ toast, isAdmin: isAdminProp }: Pro
     void loadCases()
   }, [loadCases])
 
+  // Cmd/Ctrl+K 快捷聚焦搜索条
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        searchInputRef.current?.focus()
+        searchInputRef.current?.select()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   // Esc 关闭放映室
   useEffect(() => {
     if (!activeCase) return
@@ -223,10 +237,9 @@ export default function SamplesGalleryPanel({ toast, isAdmin: isAdminProp }: Pro
 
   return (
     <div className="pcl-root">
-      {/* 3.1 极简毛玻璃顶栏 */}
+      {/* 2.1 悬浮无分割线毛玻璃顶栏 */}
       <header className="pcl-topbar">
         <div className="pcl-topbar-left">
-          <span className="pcl-brand">案例库</span>
           <nav className="pcl-type-tabs" aria-label="成品类型筛选">
             {MEDIA_TABS.map((t) => (
               <button
@@ -241,17 +254,18 @@ export default function SamplesGalleryPanel({ toast, isAdmin: isAdminProp }: Pro
           </nav>
         </div>
 
-        <div className="pcl-topbar-right">
+        <div className="pcl-topbar-center">
           <div className="pcl-search-wrap">
             <Search size={14} className="pcl-search-icon" />
             <input
+              ref={searchInputRef}
               type="text"
               className="pcl-search-input"
-              placeholder="搜索 流体、粒子、转场、景别…"
+              placeholder="搜索 电影运镜、流体、胶片、景别…"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
             />
-            {searchInput && (
+            {searchInput ? (
               <button
                 type="button"
                 className="pcl-search-clear"
@@ -260,9 +274,13 @@ export default function SamplesGalleryPanel({ toast, isAdmin: isAdminProp }: Pro
               >
                 <X size={13} />
               </button>
+            ) : (
+              <kbd className="pcl-search-kbd">⌘K</kbd>
             )}
           </div>
+        </div>
 
+        <div className="pcl-topbar-right">
           {isAdmin && (
             <>
               <button
@@ -270,7 +288,7 @@ export default function SamplesGalleryPanel({ toast, isAdmin: isAdminProp }: Pro
                 className="pcl-admin-link"
                 onClick={() => setCatModalOpen(true)}
               >
-                分类管理
+                分类
               </button>
               <button
                 type="button"
@@ -281,21 +299,20 @@ export default function SamplesGalleryPanel({ toast, isAdmin: isAdminProp }: Pro
                 }}
               >
                 <Plus size={14} />
-                <span>新增案例</span>
+                <span>新增</span>
               </button>
             </>
           )}
         </div>
       </header>
 
-      {/* 3.2 轻盈无框分类胶囊流 */}
+      {/* 2.1 轻盈无框分类流 */}
       <div className="pcl-cat-bar" role="tablist" aria-label="案例分类">
         <button
           type="button"
           className={`pcl-cat-pill ${categoryId === '' ? 'is-active' : ''}`}
           onClick={() => setCategoryId('')}
         >
-          {categoryId === '' && <span className="pcl-cat-dot" />}
           <span>全部</span>
           <span className="pcl-cat-count">{totalCount}</span>
         </button>
@@ -306,14 +323,13 @@ export default function SamplesGalleryPanel({ toast, isAdmin: isAdminProp }: Pro
             className={`pcl-cat-pill ${categoryId === cat.id ? 'is-active' : ''}`}
             onClick={() => setCategoryId(cat.id)}
           >
-            {categoryId === cat.id && <span className="pcl-cat-dot" />}
             <span>{cat.name}</span>
             <span className="pcl-cat-count">{cat.case_count}</span>
           </button>
         ))}
       </div>
 
-      {/* 3.3 无界电影画廊 */}
+      {/* 2.2 真瀑布流电影画廊 */}
       <main className="pcl-grid-wrap">
         {loading ? (
           <div className="pcl-empty">正在加载电影画廊…</div>
@@ -336,12 +352,19 @@ export default function SamplesGalleryPanel({ toast, isAdmin: isAdminProp }: Pro
             )}
           </div>
         ) : (
-          <div className="pcl-grid">
+          <div className="pcl-masonry">
             {items.map((item) => (
               <CinemaCard
                 key={item.id}
                 item={item}
                 isPlayingAudio={playingAudioUrl === item.media_url && Boolean(item.media_url)}
+                isCopied={copiedKey === `card:${item.id}`}
+                onQuickCopy={(e) => {
+                  e.stopPropagation()
+                  const primaryPrompt = item.video_prompt || item.image_prompt
+                  if (!primaryPrompt) return
+                  handleCopy(`card:${item.id}`, primaryPrompt, '提示词')
+                }}
                 onToggleAudio={(e) => toggleInlineAudio(item.media_url, e)}
                 onOpen={() => {
                   setActiveCase(item)
@@ -679,11 +702,15 @@ export default function SamplesGalleryPanel({ toast, isAdmin: isAdminProp }: Pro
 function CinemaCard({
   item,
   isPlayingAudio,
+  isCopied,
+  onQuickCopy,
   onToggleAudio,
   onOpen,
 }: {
   item: PromptCaseItem
   isPlayingAudio: boolean
+  isCopied: boolean
+  onQuickCopy: (e: React.MouseEvent) => void
   onToggleAudio: (e: React.MouseEvent) => void
   onOpen: () => void
 }) {
@@ -706,27 +733,11 @@ function CinemaCard({
   }
 
   const dur = formatDuration(item.duration_sec)
-  const badgeText =
-    item.media_type === 'video'
-      ? dur || '视频'
-      : item.media_type === 'image'
-        ? '图片'
-        : item.media_type === 'music'
-          ? dur ? `音乐 · ${dur}` : '音乐'
-          : dur ? `音频 · ${dur}` : '音频'
-
-  const promptHint =
-    item.video_prompt && item.image_prompt
-      ? '双提示词'
-      : item.video_prompt
-        ? '视频提示词'
-        : item.image_prompt
-          ? '图片提示词'
-          : ''
+  const hasPrompt = Boolean(item.video_prompt || item.image_prompt)
 
   return (
     <div
-      className="cinema-card"
+      className={`pcl-card is-${item.media_type}`}
       role="button"
       tabIndex={0}
       onClick={onOpen}
@@ -739,7 +750,23 @@ function CinemaCard({
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
     >
-      <span className="cinema-card-badge">{badgeText}</span>
+      {/* 视频类：左上角仅留极淡时长微点；图片类默认 0 徽标 */}
+      {item.media_type === 'video' && dur && (
+        <span className="pcl-card-duration">{dur}</span>
+      )}
+
+      {/* 悬停态右上角：磨砂「复制提示词」微钮 */}
+      {hasPrompt && (
+        <button
+          type="button"
+          className={`pcl-card-copy ${isCopied ? 'is-copied' : ''}`}
+          onClick={onQuickCopy}
+          aria-label="复制提示词"
+        >
+          {isCopied ? <Check size={12} /> : <Copy size={12} />}
+          <span>{isCopied ? '已复制' : '复制提示词'}</span>
+        </button>
+      )}
 
       {item.media_type === 'video' ? (
         item.media_url ? (
@@ -751,7 +778,7 @@ function CinemaCard({
             loop
             playsInline
             preload={hovered ? 'auto' : 'metadata'}
-            className="cinema-card-media"
+            className="pcl-card-media"
           />
         ) : (
           <div className="cinema-card-audio-stage">
@@ -764,7 +791,7 @@ function CinemaCard({
             src={item.cover_url || item.media_url}
             alt={item.title}
             loading="lazy"
-            className="cinema-card-media"
+            className="pcl-card-media"
           />
         ) : (
           <div className="cinema-card-audio-stage">
@@ -779,6 +806,8 @@ function CinemaCard({
             <span style={{ height: isPlayingAudio ? 14 : 22 }} />
             <span style={{ height: isPlayingAudio ? 26 : 12 }} />
             <span style={{ height: isPlayingAudio ? 16 : 18 }} />
+            <span style={{ height: isPlayingAudio ? 22 : 11 }} />
+            <span style={{ height: isPlayingAudio ? 15 : 19 }} />
           </div>
           <button
             type="button"
@@ -791,12 +820,12 @@ function CinemaCard({
         </div>
       )}
 
-      <div className="cinema-card-scrim" />
-      <div className="cinema-card-caption">
-        <div className="cinema-card-title">{item.title}</div>
-        <div className="cinema-card-sub">
-          {[item.category_name || '未分类', promptHint].filter(Boolean).join(' · ')}
-        </div>
+      <div className="pcl-card-scrim" />
+      <div className="pcl-card-caption">
+        <div className="pcl-card-title">{item.title}</div>
+        {item.category_name && (
+          <div className="pcl-card-sub">{item.category_name}</div>
+        )}
       </div>
     </div>
   )
