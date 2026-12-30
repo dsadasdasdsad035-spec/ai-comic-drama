@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 /**
- * 临时冷启动采集脚本：从 higgsfield.ai 公开展示页按类型每类提取 1 条代表性视频、
- * 对应提示词与参考素材，并结合本地学院精选图片/音乐/音频素材，整理生成可导入数据包
- * data/case-media/seed-cases.json。
- *
- * 合规红线：
- * 1. 仅访问公开展示页，不做全站抓取；
- * 2. 如遇任何 CAPTCHA / Cloudflare Turnstile / 登录拦截，立即中止并回报，不做绕过。
+ * 公开案例全量采集脚本：
+ * 1. 自动发现 https://higgsfield.ai/apps 公开展示页下的全部分类与全部公开视频案例；
+ * 2. 提取每条案例的视频、参考封面图、提示词、中文分类名与高频中文检索标签；
+ * 3. 结合本地学院精选图片/音乐/音频素材，生成 data/case-media/seed-cases.json；
+ * 4. 支持礼貌请求节流、URL 去重、已有文件跳过复用；
+ * 5. 合规红线：严禁绕过反爬/验证码/登录拦截，如遇拦截立刻停止并保存已采集结果。
  *
  * 用法：
  *   node scripts/collect-higgsfield-cases.mjs
@@ -24,62 +23,184 @@ const MUSIC_DIR = path.join(OUT_DIR, 'music')
 const AUDIO_DIR = path.join(OUT_DIR, 'audio')
 const SEED_JSON_PATH = path.join(OUT_DIR, 'seed-cases.json')
 
+const BASE_URL = 'https://higgsfield.ai'
+const APPS_INDEX_URL = `${BASE_URL}/apps`
+const REQUEST_DELAY_MS = 250
+
 const USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 
 /**
- * 严格按类型每类仅配置 1 条代表性公开展示页目标
+ * 分类目录元信息（中文化分类名、slug、默认标签与排序）
  */
-const VIDEO_TARGETS = [
-  {
+const CATEGORY_META = {
+  'fluid-particle': {
+    name: '流体粒子',
+    sortOrder: 10,
+    tags: ['流体粒子', '流体', '粒子', '高速水花', '广告特效'],
+  },
+  'action-vfx': {
+    name: '动作特效',
+    sortOrder: 20,
+    tags: ['动作特效', '环绕运镜', '子弹时间', '视觉冲击', '慢动作'],
+  },
+  'director-transition': {
+    name: '导演转场',
+    sortOrder: 30,
+    tags: ['导演转场', '转场', '无缝衔接', '剪辑节奏', '多镜联动'],
+  },
+  'camera-movement': {
+    name: '景别运镜',
+    sortOrder: 40,
+    tags: ['景别运镜', '运镜', '机位切换', '空间透视', '分镜设计'],
+  },
+  'relight-lighting': {
+    name: '光影重塑',
+    sortOrder: 45,
+    tags: ['光影重塑', '打光', '氛围光影', '色温调节', '电影布光'],
+  },
+  'enhance-style': {
+    name: '风格增强',
+    sortOrder: 50,
+    tags: ['风格增强', '画质提升', '造型风格', '视觉质感', '换装'],
+  },
+  'face-identity': {
+    name: '人脸与角色',
+    sortOrder: 55,
+    tags: ['人脸与角色', '角色一致', '换脸', '肖像', '人物重塑'],
+  },
+  'video-editing': {
+    name: '视频剪辑特效',
+    sortOrder: 60,
+    tags: ['视频剪辑特效', '后期剪辑', '节奏卡点', '转场', '去背景'],
+  },
+  'ads-products': {
+    name: '商业广告与产品',
+    sortOrder: 65,
+    tags: ['商业广告与产品', '广告大片', '产品展示', '品牌视觉', '运镜'],
+  },
+  'games-characters': {
+    name: '游戏与二次元角色',
+    sortOrder: 70,
+    tags: ['游戏与二次元角色', '游戏风格', '二次元', '3D手办', '变形'],
+  },
+  'creative-extras': {
+    name: '创意脑洞特效',
+    sortOrder: 75,
+    tags: ['创意脑洞特效', '脑洞视觉', '微距', '微缩世界', '变形'],
+  },
+  'trending-templates': {
+    name: '热门病毒模板',
+    sortOrder: 80,
+    tags: ['热门病毒模板', '爆款特效', '社媒短片', '趣味变形', '视觉冲击'],
+  },
+  'character-design': {
+    name: '角色定妆',
+    sortOrder: 85,
+    tags: ['角色定妆', '三视图', '一致性设定', '学院精选'],
+  },
+  'scene-visual': {
+    name: '场景视觉',
+    sortOrder: 90,
+    tags: ['场景视觉', '全景构图', '光影氛围', '学院精选'],
+  },
+  'music-bgm': {
+    name: '配乐',
+    sortOrder: 95,
+    tags: ['配乐', 'BGM', '氛围音乐', '学院精选'],
+  },
+  'audio-sfx': {
+    name: '音效',
+    sortOrder: 100,
+    tags: ['音效', '环境音', '动作音效', '学院精选'],
+  },
+}
+
+/**
+ * higgsfield.ai/apps 分类路径 -> 本地 categoryKey 映射
+ */
+const APPS_CATEGORY_PATH_MAP = {
+  '/apps/camera-motion': 'camera-movement',
+  '/apps/enhance-style': 'enhance-style',
+  '/apps/face-identity': 'face-identity',
+  '/apps/video-editing': 'video-editing',
+  '/apps/ads-products': 'ads-products',
+  '/apps/games-characters': 'games-characters',
+  '/apps/extras': 'creative-extras',
+  '/apps/trending-templates': 'trending-templates',
+  '/apps/relight': 'relight-lighting',
+}
+
+/**
+ * 保留已有 4 条历史案例的固定 ID、分类与文件名，确保向后兼容与幂等复用
+ */
+const LEGACY_APP_OVERRIDES = {
+  'bullet-time-splash': {
     id: 'hf-fluid-bullet-time-splash',
-    category: '流体粒子',
     categoryKey: 'fluid-particle',
-    slug: 'bullet-time-splash',
-    pageUrl: 'https://higgsfield.ai/apps/bullet-time-splash',
-    mode: 'detail',
-    fallbackTitle: 'Bullet Time Splash — 360° 水花定格流体特效',
-    tags: ['流体粒子', '子弹时间', '高速水花', '广告特效'],
+    fileSlug: 'bullet-time-splash',
+    tags: ['流体粒子', '流体', '粒子', '子弹时间', '高速水花', '慢动作', '广告特效'],
     promptTemplate: (desc) =>
       `Cinematic 360-degree bullet-time freeze frame with dramatic high-speed water splash droplets suspended mid-air around the subject, crisp rim lighting, ultra-detailed fluid dynamics, 4K commercial VFX shot. (${desc})`,
   },
-  {
+  'bullet-time-scene': {
     id: 'hf-action-bullet-time-scene',
-    category: '动作特效',
     categoryKey: 'action-vfx',
-    slug: 'bullet-time-scene',
-    pageUrl: 'https://higgsfield.ai/apps/bullet-time-scene',
-    mode: 'detail',
-    fallbackTitle: 'Bullet Time Scene — 动态环绕动作特效',
-    tags: ['动作特效', '环绕运镜', '子弹时间', '视觉冲击'],
+    fileSlug: 'bullet-time-scene',
+    tags: ['动作特效', '环绕运镜', '运镜', '子弹时间', '慢动作', '视觉冲击'],
     promptTemplate: (desc) =>
       `Dynamic 360-degree orbital bullet-time action shot spinning smoothly around the central subject while the adaptive background shifts with high-energy motion blur, dramatic studio contrast, cinematic VFX. (${desc})`,
   },
-  {
+  transitions: {
     id: 'hf-transition-seamless',
-    category: '导演转场',
     categoryKey: 'director-transition',
-    slug: 'transitions',
-    pageUrl: 'https://higgsfield.ai/apps/transitions',
-    mode: 'detail',
-    fallbackTitle: 'Seamless Video Transitions — 电影级无缝转场',
-    tags: ['导演转场', '无缝衔接', '剪辑节奏', '多镜联动'],
+    fileSlug: 'transitions',
+    tags: ['导演转场', '转场', '无缝衔接', '剪辑节奏', '多镜联动'],
     promptTemplate: (desc) =>
       `Seamless cinematic camera transition morphing smoothly between two distinct scenes with matched motion momentum, natural lighting continuity, and fluid director-grade pacing. (${desc})`,
   },
-  {
+  angles: {
     id: 'hf-camera-angles',
-    category: '景别运镜',
     categoryKey: 'camera-movement',
-    slug: 'camera-motion-angles',
-    pageUrl: 'https://higgsfield.ai/apps/camera-motion',
-    mode: 'collection-card',
-    matchAriaPrefix: 'Angles 2.0',
-    fallbackTitle: 'Angles 2.0 — 多景别与多角度运镜',
-    tags: ['景别运镜', '机位切换', '空间透视', '分镜设计'],
+    fileSlug: 'camera-motion-angles',
+    tags: ['景别运镜', '运镜', '机位切换', '空间透视', '分镜设计'],
     promptTemplate: (desc) =>
       `Consistent subject filmed across multiple cinematic camera angles and shot scales—from wide establishing view to dramatic low-angle close-up—preserving lighting, wardrobe, and spatial geometry. (${desc})`,
   },
+}
+
+/**
+ * 独立详情页补充目标（不在 8 个合集分类页卡片中但属于公开展示页）
+ */
+const EXTRA_DETAIL_TARGETS = [
+  {
+    slug: 'bullet-time-splash',
+    pageUrl: 'https://higgsfield.ai/apps/bullet-time-splash',
+    categoryKey: 'fluid-particle',
+    fallbackTitle: 'Bullet Time Splash — 360° 水花定格流体特效',
+  },
+  {
+    slug: 'relight',
+    pageUrl: 'https://higgsfield.ai/apps/relight',
+    categoryKey: 'relight-lighting',
+    fallbackTitle: 'AI Image Relighter — 电影级光影重塑',
+  },
+]
+
+/**
+ * 关键词自动补标规则：让用户搜索高频中文特效词能秒命中
+ */
+const KEYWORD_TAG_RULES = [
+  { re: /splash|water|liquid|fluid|wave|droplet|cloud|smoke|particle|dust|spark/i, tags: ['流体', '粒子'] },
+  { re: /fire|flame|explod|blast|burn|on fire|lava|boom|impact|strike/i, tags: ['爆炸', '火焰'] },
+  { re: /morph|transform|swap|recast|melt|shift|turn into|plush|figure|stylist|outfit/i, tags: ['变形', '风格转换'] },
+  { re: /angle|camera|orbit|zoom|pan|360|rotation|shot|cinematic|bullet time|spin/i, tags: ['运镜', '环绕'] },
+  { re: /transition|matchcut|cut|reel|beat|sync|seamless/i, tags: ['转场', '卡点'] },
+  { re: /micro|macro|miniature|tiny|close-?up|skin|detail/i, tags: ['微距', '细节质感'] },
+  { re: /slow|freeze|bullet|time|suspend/i, tags: ['慢动作', '定格'] },
+  { re: /relight|light|shadow|glow|neon|atmosphere/i, tags: ['光影', '打光'] },
+  { re: /3d|render|figure|game|character|anime|plushie/i, tags: ['3D', '角色'] },
+  { re: /ad|product|billboard|truck|brand|commercial|ugc/i, tags: ['商业广告', '产品'] },
 ]
 
 /**
@@ -184,6 +305,8 @@ const LOCAL_SEED_ASSETS = [
   },
 ]
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
 function detectBlockers(status, html, finalUrl) {
   if (status === 403 || status === 429) {
     return `HTTP ${status} 访问受限`
@@ -207,6 +330,12 @@ function decodeHtmlEntities(str = '') {
     .trim()
 }
 
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+}
+
 async function fetchHtml(url) {
   const res = await fetch(url, {
     headers: { 'user-agent': USER_AGENT, accept: 'text/html,application/xhtml+xml' },
@@ -223,18 +352,89 @@ async function fetchHtml(url) {
   return html
 }
 
-async function downloadBinary(url, destPath) {
+async function downloadBinaryWithReuse(url, destPath) {
+  if (fs.existsSync(destPath)) {
+    const stat = fs.statSync(destPath)
+    if (stat.size > 0) {
+      return { bytes: stat.size, reused: true }
+    }
+  }
   const res = await fetch(url, {
     headers: { 'user-agent': USER_AGENT },
     redirect: 'follow',
   })
+  if (res.status === 403 || res.status === 429) {
+    throw new Error(`BLOCKED: 媒体下载返回 HTTP ${res.status} (${url})`)
+  }
   if (!res.ok) {
     throw new Error(`下载失败 HTTP ${res.status}: ${url}`)
   }
   const buf = Buffer.from(await res.arrayBuffer())
   fs.mkdirSync(path.dirname(destPath), { recursive: true })
   fs.writeFileSync(destPath, buf)
-  return buf.length
+  return { bytes: buf.length, reused: false }
+}
+
+/**
+ * 从 /apps 首页自动发现分类页链接（结合已知分类映射）
+ */
+function discoverCategoryPages(indexHtml) {
+  const discovered = []
+  const seen = new Set()
+  const knownPaths = Object.keys(APPS_CATEGORY_PATH_MAP).filter((p) => p !== '/apps/relight')
+
+  // 优先按页面出现顺序收录已知分类页
+  for (const p of knownPaths) {
+    if (indexHtml.includes(`href="${p}"`) && !seen.has(p)) {
+      seen.add(p)
+      discovered.push({
+        path: p,
+        url: `${BASE_URL}${p}`,
+        categoryKey: APPS_CATEGORY_PATH_MAP[p],
+      })
+    }
+  }
+  // 兜底确保不漏
+  for (const p of knownPaths) {
+    if (!seen.has(p)) {
+      seen.add(p)
+      discovered.push({
+        path: p,
+        url: `${BASE_URL}${p}`,
+        categoryKey: APPS_CATEGORY_PATH_MAP[p],
+      })
+    }
+  }
+  return discovered
+}
+
+/**
+ * 从分类页提取所有公开视频卡片
+ */
+function extractCardsFromCategoryPage(html, defaultCategoryKey) {
+  const results = []
+  const re =
+    /<a[^>]+href="(\/apps\/[a-z0-9-]+)"[^>]*>(?:(?!<\/a>)[\s\S])*?<video[^>]*?poster="([^"]*)"[^>]*?src="(https:\/\/cdn\.higgsfield\.ai\/[^"]+\.mp4)"[^>]*?aria-label="([^"]*)"/gi
+  for (const m of html.matchAll(re)) {
+    const [, href, rawPoster, videoUrl, ariaRaw] = m
+    const slug = href.replace(/^\/apps\//, '').trim()
+    const aria = decodeHtmlEntities(ariaRaw)
+    const [namePart, ...rest] = aria.split(/\s+[—-]\s+/)
+    const title = (namePart || slug).trim()
+    const desc = (rest.join(' — ') || aria).trim()
+    const posterMatch = rawPoster.match(/https:\/\/cdn\.higgsfield\.ai\/[^"'\\\s<>]+\.(?:webp|jpg|jpeg|png)/i)
+    const refImageUrl = posterMatch ? posterMatch[0] : null
+    results.push({
+      slug,
+      pageUrl: `${BASE_URL}${href}`,
+      categoryKey: defaultCategoryKey,
+      title,
+      desc,
+      videoUrl,
+      refImageUrl,
+    })
+  }
+  return results
 }
 
 function extractFromDetailPage(html, target) {
@@ -249,6 +449,9 @@ function extractFromDetailPage(html, target) {
     throw new Error(`未在页面提取到公开 mp4: ${target.pageUrl}`)
   }
   return {
+    slug: target.slug,
+    pageUrl: target.pageUrl,
+    categoryKey: target.categoryKey,
     title,
     desc,
     videoUrl: mp4s[0],
@@ -256,30 +459,24 @@ function extractFromDetailPage(html, target) {
   }
 }
 
-function extractFromCollectionCard(html, target) {
-  // 匹配 <video ... poster=".../https://cdn.higgsfield.ai/...webp" src="https://cdn.higgsfield.ai/...mp4" ... aria-label="Angles 2.0 — ...">
-  const re =
-    /poster="[^"]*?(https:\/\/cdn\.higgsfield\.ai\/[^"]+\.(?:webp|jpg|jpeg|png))"[^>]*?src="(https:\/\/cdn\.higgsfield\.ai\/[^"]+\.mp4)"[^>]*?aria-label="([^"]+)"/g
-  for (const m of html.matchAll(re)) {
-    const [, refImageUrl, videoUrl, ariaRaw] = m
-    const aria = decodeHtmlEntities(ariaRaw)
-    if (aria.startsWith(target.matchAriaPrefix)) {
-      const [namePart, ...rest] = aria.split(/\s+[—-]\s+/)
-      return {
-        title: namePart ? `${namePart} — ${target.category}` : target.fallbackTitle,
-        desc: rest.join(' — ') || aria,
-        videoUrl,
-        refImageUrl,
-      }
+function buildTags(categoryKey, slug, title, desc, overrideTags) {
+  const meta = CATEGORY_META[categoryKey] || { name: categoryKey, tags: [categoryKey] }
+  const tags = new Set([...(overrideTags || []), ...(meta.tags || [])])
+  const text = `${slug} ${title} ${desc}`
+  for (const rule of KEYWORD_TAG_RULES) {
+    if (rule.re.test(text)) {
+      for (const t of rule.tags) tags.add(t)
     }
   }
-  throw new Error(`未在合集页匹配到代表性卡片 (${target.matchAriaPrefix}): ${target.pageUrl}`)
+  return [...tags].slice(0, 12)
 }
 
-function formatBytes(bytes) {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+function buildPrompt(categoryName, title, desc, override) {
+  if (override?.promptTemplate) {
+    return override.promptTemplate(desc || title)
+  }
+  const cleanDesc = desc || title
+  return `Cinematic AI video effect inspired by "${title}" (${categoryName}): ${cleanDesc}. High production value, smooth camera motion, cohesive lighting and crisp visual details.`
 }
 
 async function main() {
@@ -288,34 +485,91 @@ async function main() {
   }
 
   const cases = []
+  const seenSlugs = new Set()
+  const seenVideoUrls = new Set()
   let blocked = false
   let blockReason = null
+  let downloadedVideos = 0
+  let reusedVideos = 0
 
-  console.log('[collect] 开始采集 higgsfield.ai 公开展示页代表性视频案例（每类仅 1 条）...')
+  console.log('[collect] 1/4 访问 higgsfield.ai/apps 自动发现公开分类页...')
+  let discoveredEntries = []
+  try {
+    const indexHtml = await fetchHtml(APPS_INDEX_URL)
+    const categoryPages = discoverCategoryPages(indexHtml)
+    console.log(`[collect] 发现 ${categoryPages.length} 个分类页:`, categoryPages.map((c) => c.path).join(', '))
 
-  for (const target of VIDEO_TARGETS) {
+    for (const catPage of categoryPages) {
+      await sleep(REQUEST_DELAY_MS)
+      const html = await fetchHtml(catPage.url)
+      const cards = extractCardsFromCategoryPage(html, catPage.categoryKey)
+      console.log(`  [scan] ${catPage.path} (${CATEGORY_META[catPage.categoryKey]?.name || catPage.categoryKey}): 提取到 ${cards.length} 条公开视频`)
+      for (const card of cards) {
+        if (seenSlugs.has(card.slug)) continue
+        seenSlugs.add(card.slug)
+        discoveredEntries.push(card)
+      }
+    }
+
+    // 补充独立详情页（bullet-time-splash / relight）
+    for (const extra of EXTRA_DETAIL_TARGETS) {
+      if (seenSlugs.has(extra.slug)) continue
+      await sleep(REQUEST_DELAY_MS)
+      const html = await fetchHtml(extra.pageUrl)
+      const item = extractFromDetailPage(html, extra)
+      seenSlugs.add(item.slug)
+      discoveredEntries.push(item)
+      console.log(`  [scan] ${extra.pageUrl} (${CATEGORY_META[extra.categoryKey]?.name || extra.categoryKey}): 提取到 1 条独立展示视频`)
+    }
+  } catch (err) {
+    const msg = String(err?.message || err)
+    if (msg.startsWith('BLOCKED:')) {
+      blocked = true
+      blockReason = msg
+      console.error(`[collect] 触发合规红线立即停止: ${msg}`)
+    } else {
+      throw err
+    }
+  }
+
+  console.log(`[collect] 2/4 开始节流下载视频与参考封面（共 ${discoveredEntries.length} 条去重候选）...`)
+  for (const entry of discoveredEntries) {
+    if (blocked) break
+    if (seenVideoUrls.has(entry.videoUrl)) {
+      console.log(`  [DEDUP] 跳过重复视频 URL: ${entry.slug}`)
+      continue
+    }
+    seenVideoUrls.add(entry.videoUrl)
+
+    const override = LEGACY_APP_OVERRIDES[entry.slug]
+    const categoryKey = override?.categoryKey || entry.categoryKey
+    const categoryMeta = CATEGORY_META[categoryKey] || { name: categoryKey, sortOrder: 100, tags: [categoryKey] }
+    const fileSlug = override?.fileSlug || entry.slug
+    const caseId = override?.id || `hf-${categoryKey}-${entry.slug}`
+
     try {
-      const html = await fetchHtml(target.pageUrl)
-      const extracted =
-        target.mode === 'collection-card'
-          ? extractFromCollectionCard(html, target)
-          : extractFromDetailPage(html, target)
-
-      const videoExt = path.extname(new URL(extracted.videoUrl).pathname) || '.mp4'
-      const videoFileName = `${target.slug}${videoExt}`
+      const videoExt = path.extname(new URL(entry.videoUrl).pathname) || '.mp4'
+      const videoFileName = `${fileSlug}${videoExt}`
       const videoDest = path.join(VIDEOS_DIR, videoFileName)
-      const videoBytes = await downloadBinary(extracted.videoUrl, videoDest)
+      const videoRes = await downloadBinaryWithReuse(entry.videoUrl, videoDest)
+      if (videoRes.reused) reusedVideos += 1
+      else {
+        downloadedVideos += 1
+        await sleep(REQUEST_DELAY_MS)
+      }
 
       let posterPath = null
       let refLocalFile = null
       let refBytes = 0
       const referenceAssets = []
 
-      if (extracted.refImageUrl) {
-        const refExt = path.extname(new URL(extracted.refImageUrl).pathname) || '.webp'
-        const refFileName = `${target.slug}-ref${refExt}`
+      if (entry.refImageUrl) {
+        const refExt = path.extname(new URL(entry.refImageUrl).pathname) || '.webp'
+        const refFileName = `${fileSlug}-ref${refExt}`
         const refDest = path.join(REFS_DIR, refFileName)
-        refBytes = await downloadBinary(extracted.refImageUrl, refDest)
+        const refRes = await downloadBinaryWithReuse(entry.refImageUrl, refDest)
+        refBytes = refRes.bytes
+        if (!refRes.reused) await sleep(120)
         posterPath = `/case-media/refs/${refFileName}`
         refLocalFile = path.relative(ROOT, refDest)
         referenceAssets.push({
@@ -323,32 +577,37 @@ async function main() {
           role: 'poster-reference',
           path: posterPath,
           localFile: refLocalFile,
-          sourceUrl: extracted.refImageUrl,
+          sourceUrl: entry.refImageUrl,
           bytes: refBytes,
         })
       }
 
+      const displayTitle =
+        override?.id === 'hf-camera-angles'
+          ? `${entry.title} — ${categoryMeta.name}`
+          : entry.title
+
       const item = {
-        id: target.id,
-        title: extracted.title,
+        id: caseId,
+        title: displayTitle,
         mediaType: 'video',
-        category: target.category,
-        categoryKey: target.categoryKey,
-        tags: target.tags,
+        category: categoryMeta.name,
+        categoryKey,
+        tags: buildTags(categoryKey, entry.slug, entry.title, entry.desc, override?.tags),
         source: 'higgsfield',
-        sourceUrl: target.pageUrl,
+        sourceUrl: entry.pageUrl,
         license: 'reference-only',
-        description: extracted.desc,
-        prompt: target.promptTemplate(extracted.desc || extracted.title),
+        description: entry.desc,
+        prompt: buildPrompt(categoryMeta.name, entry.title, entry.desc, override),
         mediaPath: `/case-media/videos/${videoFileName}`,
         localFile: path.relative(ROOT, videoDest),
-        bytes: videoBytes,
+        bytes: videoRes.bytes,
         posterPath,
         referenceAssets,
       }
       cases.push(item)
       console.log(
-        `  [OK] [${target.category}] ${item.title} | video=${item.localFile} (${formatBytes(videoBytes)}) | ref=${refLocalFile || 'none'} (${formatBytes(refBytes)})`,
+        `  [${videoRes.reused ? 'REUSE' : 'OK'}] [${categoryMeta.name}] ${item.title} (${formatBytes(videoRes.bytes)})`,
       )
     } catch (err) {
       const msg = String(err?.message || err)
@@ -358,26 +617,23 @@ async function main() {
         console.error(`[collect] 触发合规红线立即停止: ${msg}`)
         break
       }
-      console.error(`  [ERR] [${target.category}] ${target.pageUrl}: ${msg}`)
+      console.error(`  [ERR] [${categoryMeta.name}] ${entry.slug}: ${msg}`)
     }
   }
 
-  if (blocked) {
-    process.exitCode = 2
-    return
-  }
-
-  console.log('[collect] 整理本地学院精选图片/音乐/音频代表案例...')
+  console.log('[collect] 3/4 整理本地学院精选图片/音乐/音频代表案例...')
   for (const asset of LOCAL_SEED_ASSETS) {
     if (!fs.existsSync(asset.srcFile)) {
       console.warn(`  [SKIP] 本地文件不存在: ${path.relative(ROOT, asset.srcFile)}`)
       continue
     }
     const destPath = path.join(OUT_DIR, asset.destSubdir, asset.destName)
-    fs.copyFileSync(asset.srcFile, destPath)
+    if (!fs.existsSync(destPath)) {
+      fs.copyFileSync(asset.srcFile, destPath)
+    }
     const stat = fs.statSync(destPath)
     const mediaPath = `/case-media/${asset.destSubdir}/${asset.destName}`
-    const item = {
+    cases.push({
       id: asset.id,
       title: asset.title,
       mediaType: asset.mediaType,
@@ -394,22 +650,37 @@ async function main() {
       bytes: stat.size,
       posterPath: asset.mediaType === 'image' ? mediaPath : null,
       referenceAssets: [],
-    }
-    cases.push(item)
-    console.log(
-      `  [OK] [${asset.mediaType}/${asset.category}] ${item.title} | file=${item.localFile} (${formatBytes(stat.size)})`,
-    )
+    })
   }
 
   const byMediaType = {}
   const byCategory = {}
+  const categoryMap = new Map()
+  let totalBytes = 0
+
   for (const c of cases) {
     byMediaType[c.mediaType] = (byMediaType[c.mediaType] || 0) + 1
     byCategory[c.category] = (byCategory[c.category] || 0) + 1
+    totalBytes += Number(c.bytes || 0)
+    for (const ref of c.referenceAssets || []) {
+      totalBytes += Number(ref.bytes || 0)
+    }
+    if (!categoryMap.has(c.categoryKey)) {
+      const meta = CATEGORY_META[c.categoryKey] || { name: c.category, sortOrder: 100 }
+      categoryMap.set(c.categoryKey, {
+        slug: c.categoryKey,
+        name: meta.name || c.category,
+        sortOrder: meta.sortOrder ?? 100,
+        count: 0,
+      })
+    }
+    categoryMap.get(c.categoryKey).count += 1
   }
 
+  const categories = [...categoryMap.values()].sort((a, b) => a.sortOrder - b.sortOrder)
+
   const seedPackage = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     generatedAt: new Date().toISOString(),
     syncBasePath: '/case-media',
     remoteTarget: '134.175.142.203:/case-media/*',
@@ -417,16 +688,26 @@ async function main() {
     blockReason,
     summary: {
       total: cases.length,
+      totalCategories: categories.length,
+      totalBytes,
+      totalSizeHuman: formatBytes(totalBytes),
+      downloadedVideos,
+      reusedVideos,
       byMediaType,
       byCategory,
     },
+    categories,
     cases,
   }
 
   fs.writeFileSync(SEED_JSON_PATH, JSON.stringify(seedPackage, null, 2) + '\n', 'utf8')
-  console.log(`\n[collect] 完成！已写入 ${path.relative(ROOT, SEED_JSON_PATH)}（共 ${cases.length} 条案例）`)
-  console.log('[collect] 按媒体类型统计:', JSON.stringify(byMediaType))
-  console.log('[collect] 按分类统计:', JSON.stringify(byCategory))
+  console.log(`\n[collect] 4/4 完成！已写入 ${path.relative(ROOT, SEED_JSON_PATH)}`)
+  console.log(`[collect] 总案例: ${cases.length} | 总分类: ${categories.length} | 视频: ${byMediaType.video || 0} (新下 ${downloadedVideos}, 复用 ${reusedVideos}) | 总体积: ${formatBytes(totalBytes)}`)
+  console.log('[collect] 各分类明细:', JSON.stringify(byCategory))
+
+  if (blocked) {
+    process.exitCode = 2
+  }
 }
 
 await main()
