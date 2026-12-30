@@ -355,9 +355,25 @@ export function canonicalProjectMediaRef(ref) {
  * 找不到不抛错，返回 null，由调用方用自己的领域文案报错。
  */
 export function localFileForRef(ref, appRoot) {
-  const canon = canonicalProjectMediaRef(ref)
+  let canon = canonicalProjectMediaRef(ref)
   if (!canon || canon.startsWith('data:') || /^https?:\/\//i.test(canon)) return null
+  if (canon.startsWith('/api/')) {
+    const projAssetMatch = canon.match(/^\/api\/projects\/([^/]+)\/assets\/([^/]+)$/)
+    if (projAssetMatch) {
+      canon = `/project-assets/${projAssetMatch[1]}/${projAssetMatch[2]}`
+    } else {
+      canon = canon.slice('/api'.length)
+    }
+  }
   try {
+    if (canon.startsWith('/case-media/')) {
+      const base = path.resolve(appRoot || process.cwd(), 'data', 'case-media')
+      const relPath = decodeURIComponent(canon.slice('/case-media/'.length))
+      const full = path.resolve(base, relPath)
+      const back = path.relative(base, full)
+      if (!back || back.startsWith('..') || path.isAbsolute(back)) return null
+      return fs.existsSync(full) ? full : null
+    }
     const pm = parseProjectMediaUrl(canon)
     const file = pm ? locateProjectMediaFile(appRoot, pm.name, pm.file) : mediaPathFromUrl(appRoot, canon)
     return fs.existsSync(file) ? file : null

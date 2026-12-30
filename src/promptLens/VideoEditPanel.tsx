@@ -137,17 +137,17 @@ export default function VideoEditPanel({ projectName, toast }: Props) {
         <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
           <button
             type="button"
-            className="btn-primary"
+            className="pl-pill-btn is-primary"
             disabled={!selectedUrl}
             onClick={togglePlay}
-            style={{ flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+            style={{ flex: 1 }}
           >
             {playing ? <Pause size={14} /> : <Play size={14} />}
             <span>{playing ? '暂停' : '试看片段'}</span>
           </button>
           <button
             type="button"
-            className="btn-ghost"
+            className="pl-pill-btn"
             disabled={!selectedUrl}
             onClick={() => toast(`已记录剪辑区间 ${startSec} 秒 - ${endSec} 秒（${speed} 倍速）`)}
           >

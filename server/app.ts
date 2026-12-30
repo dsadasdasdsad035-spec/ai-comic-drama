@@ -10050,8 +10050,8 @@ export function createAppHandler({ root }: { root: string }) {
           }
           try {
             const body = await readJson(req)
-            const rel = String(body.video || '')
-            const local = rel.startsWith('/') ? mediaPathFromUrl(root, rel) : rel
+            const rel = String(body.video || '').trim()
+            const local = localFileForRef(rel, root) || (!rel.startsWith('/') && rel ? rel : null)
             if (!local || !fs.existsSync(local)) throw new Error('视频不存在')
             const count = Math.min(6, Math.max(2, Number(body.count) || 3))
             const dur = await probeDuration(local).catch(() => 0)
