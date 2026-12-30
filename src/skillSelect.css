@@ -1,5 +1,5 @@
 /* ============================================================================
-   SkillSelect：素材生图统一技能选择器
+   SkillSelect：场景化精准过滤技能选择器
    100% 沿用 ChatGPT Dark / Light 语义 Token，零硬编码色值。
    ============================================================================ */
 
@@ -23,12 +23,18 @@
   display: inline-flex;
   align-items: center;
   min-width: 0;
+  flex: 1 1 auto;
 }
 
-.sks-select {
-  appearance: auto;
-  max-width: 210px;
-  padding: 4px 10px;
+.sks-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  max-width: 220px;
+  height: 28px;
+  padding: 0 8px 0 10px;
   border-radius: var(--r-md);
   border: 1px solid var(--line-2);
   background: var(--bg-2);
@@ -44,32 +50,160 @@
     box-shadow var(--dur-fast) var(--ease);
 }
 
-.sks-root.is-compact .sks-select {
-  padding: 3px 8px;
+.sks-root.is-compact .sks-trigger {
+  height: 28px;
+  padding: 0 7px 0 8px;
   font-size: var(--fs-2xs);
-  max-width: 185px;
+  max-width: 190px;
 }
 
-.sks-root.is-active .sks-select {
+.sks-root.is-active .sks-trigger {
   background: var(--accent-dim);
   border-color: var(--accent-line);
   color: var(--accent);
   font-weight: 600;
 }
 
-.sks-select:hover:not(:disabled) {
+.sks-trigger:hover:not(:disabled) {
   border-color: var(--accent-line);
   background: var(--panel);
 }
 
-.sks-select:focus-visible {
+.sks-trigger:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }
 
-.sks-select:disabled {
+.sks-trigger:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.sks-trigger-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  text-align: left;
+}
+
+.sks-trigger-caret {
+  flex-shrink: 0;
+  opacity: 0.75;
+  transition: transform var(--dur-fast) var(--ease);
+}
+
+.sks-root.is-open .sks-trigger-caret {
+  transform: rotate(180deg);
+}
+
+.sks-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: var(--z-popover, 60);
+  min-width: 220px;
+  max-width: 300px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line-2);
+  background: var(--panel);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.sks-menu-list {
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.sks-group-label {
+  padding: 5px 8px 3px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--muted);
+  user-select: none;
+}
+
+.sks-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.sks-option:hover {
+  background: var(--panel-2);
+}
+
+.sks-option.is-selected {
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.sks-option-main {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.sks-option-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sks-option-check {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.sks-menu-footer {
+  border-top: 1px solid var(--line);
+  padding: 4px;
+  background: var(--bg-2);
+}
+
+.sks-show-all-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.sks-show-all-btn:hover {
+  background: var(--panel-2);
+  color: var(--text-2);
 }
 
 .sks-prompt-preview {

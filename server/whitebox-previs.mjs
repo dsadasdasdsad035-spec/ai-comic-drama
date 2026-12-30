@@ -946,6 +946,8 @@ export async function handleBuildEpisodeWhiteboxAnimatic({
   const episode = Math.max(1, Number(epMatch ? epMatch[1] : epId) || 1)
   const fillMissing = body.fillMissing !== false
   const includeAudio = Boolean(body.includeAudio)
+  const modelKey = typeof body.modelKey === 'string' && body.modelKey.trim() ? body.modelKey.trim() : undefined
+  const skillId = typeof body.skillId === 'string' ? body.skillId : undefined
 
   const rootDir = resolveRoot(appRoot)
   let project = readProject(rootDir, projectName)
@@ -983,7 +985,11 @@ export async function handleBuildEpisodeWhiteboxAnimatic({
       appRoot,
       projectName,
       shotId: shot.id,
-      body: { aspect },
+      body: {
+        aspect,
+        ...(modelKey ? { modelKey } : {}),
+        ...(skillId !== undefined ? { skillId } : {}),
+      },
       completeText,
     })
     generatedShotIds.push(shot.id)
