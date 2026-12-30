@@ -5229,21 +5229,31 @@ function Shell() {
           </Suspense>
         </AppShell>
       ) : gated.kind === 'billing-admin' ? (
-        <div className="app billing-admin-global" data-billing-admin>
-          <header className="topbar">
-            <nav className="crumbs" aria-label="位置">
-              <button type="button" className="crumb crumb-hub" onClick={replaceWithHub} title="返回项目大厅">
-                项目
-              </button>
-              <span className="crumb-sep" aria-hidden>
-                /
-              </span>
-              <span className="crumb crumb-view" aria-current="page">
-                计费与账单管理
-              </span>
-            </nav>
-            <div className="spacer" />
-            <div className="topbar-tools">
+        <AppShell
+          view={view}
+          projectTitle={currentSummary.title || projectName}
+          onNavigate={changeView}
+          onReturnHub={replaceWithHub}
+          onOpenGlobal={(hash) => navigate(hash)}
+          activeGlobal={billingAdminHash()}
+          globalCrumb="计费与账单管理"
+          shellClassName="billing-admin-global"
+          shellDataAttrs={{ 'data-billing-admin': '' }}
+          isAdmin={isAdmin}
+          projectSlot={
+            <ProjectMenu
+              currentProjectName={projectName}
+              projects={projects}
+              variant="rail"
+              onOpenProject={changeProject}
+              onReturnHub={replaceWithHub}
+              onCreated={applyProjectCreated}
+              onDeleted={applyProjectDeletion}
+            />
+          }
+          episodeSlot={null}
+          globalTools={
+            <>
               <BalanceBadge
                 isLoggedIn={session.status === 'authenticated'}
                 userEmail={session.user?.email}
@@ -5252,44 +5262,56 @@ function Shell() {
                 onOpenLedger={() => setBillingDrawerOpen(true)}
               />
               <DownloadClientButton onClick={() => setDownloadModalOpen(true)} />
-              <ThemeToggle />
-            </div>
-          </header>
-          <div className="app-main">
-            {session.status === 'loading' ? (
-              <div className="bp-guard-page">
-                <div className="bp-state-box">正在验证管理员权限…</div>
-              </div>
-            ) : isAdmin ? (
-              <Suspense fallback={VIEW_FALLBACK}>
-                <LazyBillingAdminConsole />
+              <Suspense fallback={null}>
+                <LazyTaskCenter />
               </Suspense>
-            ) : (
-              <div className="bp-guard-page" data-billing-admin-forbidden>
-                <section className="bp-guard-card" role="region" aria-labelledby="billing-admin-guard-title">
-                  <h2 id="billing-admin-guard-title" className="bp-guard-title">
-                    仅管理员可访问计费与账单管理
-                  </h2>
-                  <p className="bp-guard-desc">
-                    {session.status === 'authenticated'
-                      ? '当前账号为普通会员，无法查看或修改全平台定价、消费账单与支付订单。个人余额与消费明细可在顶部账户中心查看。'
-                      : '请先使用管理员账号登录后访问计费与账单管理后台。'}
-                  </p>
-                  <div className="bp-guard-actions">
-                    <button type="button" className="bp-btn bp-btn-primary" onClick={replaceWithHub}>
-                      返回创作
+            </>
+          }
+          railFooter={<ThemeToggle />}
+          counts={{ assets: designSheetCount + characters.length }}
+          collapsed={railCollapsed}
+          onToggleCollapsed={toggleRail}
+          hiddenViews={[
+            ...(studioEnabled ? [] : (['creative'] as ViewId[])),
+            ...(!isAdmin ? (['settings'] as ViewId[]) : []),
+          ]}
+          onIntent={(target) => {
+            if (target === 'creative') setStudioIntent(true)
+          }}
+        >
+          {session.status === 'loading' ? (
+            <div className="bp-guard-page">
+              <div className="bp-state-box">正在验证管理员权限…</div>
+            </div>
+          ) : isAdmin ? (
+            <Suspense fallback={VIEW_FALLBACK}>
+              <LazyBillingAdminConsole />
+            </Suspense>
+          ) : (
+            <div className="bp-guard-page" data-billing-admin-forbidden>
+              <section className="bp-guard-card" role="region" aria-labelledby="billing-admin-guard-title">
+                <h2 id="billing-admin-guard-title" className="bp-guard-title">
+                  仅管理员可访问计费与账单管理
+                </h2>
+                <p className="bp-guard-desc">
+                  {session.status === 'authenticated'
+                    ? '当前账号为普通会员，无法查看或修改全平台定价、消费账单与支付订单。个人余额与消费明细可在顶部账户中心查看。'
+                    : '请先使用管理员账号登录后访问计费与账单管理后台。'}
+                </p>
+                <div className="bp-guard-actions">
+                  <button type="button" className="bp-btn bp-btn-primary" onClick={replaceWithHub}>
+                    返回创作
+                  </button>
+                  {session.status !== 'authenticated' && (
+                    <button type="button" className="bp-btn" onClick={() => navigate(accountHash())}>
+                      前往登录
                     </button>
-                    {session.status !== 'authenticated' && (
-                      <button type="button" className="bp-btn" onClick={() => navigate(accountHash())}>
-                        前往登录
-                      </button>
-                    )}
-                  </div>
-                </section>
-              </div>
-            )}
-          </div>
-        </div>
+                  )}
+                </div>
+              </section>
+            </div>
+          )}
+        </AppShell>
       ) : gated.kind === 'account' ? (
         /*
          * 账号页不套 AppShell：未登录时左栏所有项目菜单都不可用，留着外壳

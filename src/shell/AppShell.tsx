@@ -22,7 +22,7 @@ export type AppShellProps = {
   hiddenViews?: ViewId[]
   /** 入口的提前意图（指针悬停 / 键盘聚焦），用于预热重视图 */
   onIntent?: (view: ViewId) => void
-  /** 全局页面入口（案例库 / 知识库 / Bot 协作 / 学院）：目标 hash */
+  /** 全局页面入口（案例库 / 知识库 / Bot 协作 / 学院 / 计费与账单）：目标 hash */
   onOpenGlobal?: (hash: string) => void
   /** 当前全局页的 hash（项目视图下为空），用于左栏高亮与顶栏面包屑 */
   activeGlobal?: string
