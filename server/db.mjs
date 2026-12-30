@@ -19,13 +19,25 @@ import { randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { projectHealthCore } from '../src/promptAuditCore.mjs'
 
-const NAME_RE = /^[a-zA-Z0-9_-]{1,40}$/
+const UNSAFE_NAME_RE = /[\/\\\x00-\x1f\x7f]/
+const DOTS_ONLY_RE = /^\.+$/
+const MAX_NAME_CHARS = 100
+const MAX_NAME_UTF8_BYTES = 200
 const SCHEMA_VERSION = 1
 
-/** 项目名只允许字母数字下划线短横，挡掉 ../ 之类的路径穿越 */
+export function isSafeProjectName(name) {
+  const v = String(name ?? '').trim()
+  if (!v) return false
+  if (v.length > MAX_NAME_CHARS || Buffer.byteLength(v, 'utf8') > MAX_NAME_UTF8_BYTES) return false
+  if (DOTS_ONLY_RE.test(v) || v.includes('..')) return false
+  if (UNSAFE_NAME_RE.test(v)) return false
+  return true
+}
+
+/** 项目名放行合法中文/Unicode 与常规历史字符，严格拦截路径穿越与控制字符 */
 export function safeProjectName(name) {
   const v = String(name ?? '').trim()
-  if (!NAME_RE.test(v)) throw new Error(`项目名不合法：${v}`)
+  if (!isSafeProjectName(v)) throw new Error(`项目名不合法：${v}`)
   return v
 }
 
@@ -721,7 +733,7 @@ function migrateFromJson(root) {
   if (done) return
   const dirs = fs
     .readdirSync(root, { withFileTypes: true })
-    .filter((d) => d.isDirectory() && NAME_RE.test(d.name))
+    .filter((d) => d.isDirectory() && !d.name.startsWith('.') && isSafeProjectName(d.name))
     .map((d) => d.name)
   let migrated = 0
   for (const name of dirs) {

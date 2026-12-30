@@ -289,9 +289,12 @@ export function deleteProject(root, name, opts = {}) {
 
     // 事务已提交：从这里开始只清理文件，失败不影响数据一致性
     const warnings = []
-    const projectDir = path.join(root, n)
+    const resolvedRoot = path.resolve(root)
+    const projectDir = path.resolve(resolvedRoot, n)
+    const projectDirSafe =
+      projectDir !== resolvedRoot && projectDir.startsWith(resolvedRoot + path.sep)
     let filesRemoved = false
-    if (fs.existsSync(projectDir)) {
+    if (projectDirSafe && fs.existsSync(projectDir)) {
       try {
         fs.rmSync(projectDir, { recursive: true, force: true })
         filesRemoved = true
@@ -300,8 +303,11 @@ export function deleteProject(root, name, opts = {}) {
       }
     }
     const appRoot = String(opts.appRoot || process.cwd())
-    const draftsDir = statePath(appRoot, '.scene-drafts', n)
-    if (fs.existsSync(draftsDir)) {
+    const draftsBase = path.resolve(statePath(appRoot, '.scene-drafts'))
+    const draftsDir = path.resolve(draftsBase, n)
+    const draftsDirSafe =
+      draftsDir !== draftsBase && draftsDir.startsWith(draftsBase + path.sep)
+    if (draftsDirSafe && fs.existsSync(draftsDir)) {
       try {
         fs.rmSync(draftsDir, { recursive: true, force: true })
       } catch (e) {
