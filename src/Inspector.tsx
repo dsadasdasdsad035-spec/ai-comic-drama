@@ -886,8 +886,6 @@ type Props = {
   onAddAssetRef?: (shotNodeId: string, kind: 'image' | 'video' | 'audio', url: string, title: string) => void
   /** 一键把白模预演绑定为该镜的首选 reference_video */
   onBindWhiteboxReferenceVideo?: (shotNodeId: string, videoUrl: string, title: string) => void
-  /** 直达整集白模预演工作台并自动定位当前分镜 */
-  onOpenWhiteboxAnimatic?: (shotId: string) => void
   projectStyle: string
   stagePick: StagePick
   onPickStage: (stage: Stage, key: string) => void
@@ -1129,7 +1127,6 @@ function InspectorBody({
   onPickStage,
   onAddAssetCard,
   onAddAssetRef,
-  onOpenWhiteboxAnimatic,
   hasPrevShot,
   onPublishClipFrame,
   onLinkPrevShotTail,
@@ -1371,8 +1368,6 @@ function InspectorBody({
     refImgCount || refVidCount || refAudCount
       ? `图 ${refImgCount} · 视 ${refVidCount} · 音 ${refAudCount}`
       : '未绑定'
-  const hasWhiteboxPrevis = Boolean(d.whiteboxPrevis?.videoUrl)
-  const previsStatusLabel = hasWhiteboxPrevis ? '已就绪' : '未生成'
 
   return (
     <aside
@@ -1673,26 +1668,6 @@ function InspectorBody({
             onAddAsset={addAssetFromSlot}
           />
         </Fold>
-
-        <div className="wbp-shortcut-row" data-whitebox-shortcut>
-          <span className="wbp-shortcut-meta">
-            白模预演（
-            <span
-              className={`wbp-shortcut-status ${hasWhiteboxPrevis ? 'wbp-shortcut-status--ready' : ''}`}
-            >
-              {previsStatusLabel}
-            </span>
-            ）
-          </span>
-          <button
-            type="button"
-            className="wbp-shortcut-btn"
-            onClick={() => onOpenWhiteboxAnimatic?.(String(d.shotId || d.no || node.id))}
-            disabled={!onOpenWhiteboxAnimatic}
-          >
-            打开工作台 →
-          </button>
-        </div>
       </div>
 
       </div>
