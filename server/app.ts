@@ -382,6 +382,8 @@ import {
   importWhiteboxToAction,
   listImportableActionSources,
   saveUploadedVfxActionMedia,
+  listPublicVfxActionPacks,
+  importPackItemToVfxAction,
 } from './vfx-action-assets.mjs'
 // @ts-ignore 宿主导块 .mjs
 import { ingestShot3dReference } from './shot3d-ingest.mjs'
@@ -12670,6 +12672,24 @@ export function createAppHandler({ root }: { root: string }) {
           return
         }
 
+        // ---- 公共真实特效/动作素材包检索：GET /api/vfx-action-packs ----
+        if (url === '/api/vfx-action-packs' && req.method === 'GET') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          try {
+            const q = new URL(req.url || '', 'http://x').searchParams
+            const data = listPublicVfxActionPacks({
+              kind: String(q.get('kind') || '').trim(),
+              category: String(q.get('category') || '').trim(),
+              q: String(q.get('q') || '').trim(),
+            })
+            res.end(JSON.stringify({ ok: true, ...data }))
+          } catch (e: any) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
+          return
+        }
+
         // ---- 项目级武术体系定调：/api/projects/:id/martial-arts-styles ----
         const martialStylesMatch = url.match(/^\/api\/projects\/([^/]+)\/martial-arts-styles$/)
         if (martialStylesMatch) {
@@ -12716,6 +12736,14 @@ export function createAppHandler({ root }: { root: string }) {
             if (tail === 'import-case' && req.method === 'POST') {
               const body = (await readJson(req)) || {}
               const asset = importCaseToVfxAction(rootDir, projectId, body)
+              res.statusCode = 201
+              res.end(JSON.stringify({ ok: true, asset }))
+              return
+            }
+
+            if (tail === 'import-pack' && req.method === 'POST') {
+              const body = (await readJson(req)) || {}
+              const asset = importPackItemToVfxAction(rootDir, projectId, body)
               res.statusCode = 201
               res.end(JSON.stringify({ ok: true, asset }))
               return

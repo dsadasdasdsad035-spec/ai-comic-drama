@@ -611,6 +611,27 @@
   color: var(--ink);
 }
 
+.va-picker-modal {
+  width: min(980px, 100%);
+}
+
+.va-picker-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.va-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 14px;
+  max-height: 54vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
 @media (max-width: 960px) {
   .va-action-layout.has-drawer {
     grid-template-columns: 1fr;

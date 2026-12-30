@@ -15,6 +15,7 @@ import {
   type ImportableActionSource,
   type VfxActionAsset,
 } from './vfxActionApi'
+import VfxActionPickerModal from './VfxActionPickerModal'
 import './vfxAction.css'
 
 type Props = {
@@ -59,6 +60,7 @@ export default function ActionMartialPanel({
 
   // 从深度捕捉 / 白模预演一键导入弹窗
   const [importOpen, setImportOpen] = useState(false)
+  const [pickerOpen, setPickerOpen] = useState(false)
   const [importLoading, setImportLoading] = useState(false)
   const [depthSources, setDepthSources] = useState<ImportableActionSource[]>([])
   const [whiteboxSources, setWhiteboxSources] = useState<ImportableActionSource[]>([])
@@ -297,9 +299,9 @@ export default function ActionMartialPanel({
           ) : null}
         </div>
         <div className="va-topbar-actions">
-          <button type="button" className="va-btn-ghost" onClick={goCaseLibrary}>
+          <button type="button" className="va-btn-ghost" onClick={() => setPickerOpen(true)}>
             <Sparkles size={14} />
-            去案例库挑选
+            按特点搜索挑选
           </button>
           <button type="button" className="va-btn-ghost" onClick={() => void openImportModal()}>
             <Layers size={14} />
@@ -335,8 +337,8 @@ export default function ActionMartialPanel({
             无内置假招式。你可以从提示词案例库一键收编真实动作参考，或直接从本项目的深度捕捉、Blender 白模预演及本地视频导入。
           </p>
           <div className="va-empty-actions">
-            <button type="button" className="va-btn-primary" onClick={goCaseLibrary}>
-              去案例库挑选 →
+            <button type="button" className="va-btn-primary" onClick={() => setPickerOpen(true)}>
+              按特点搜索挑选 →
             </button>
             <button type="button" className="va-btn-ghost" onClick={() => void openImportModal()}>
               <Layers size={14} />
@@ -525,6 +527,17 @@ export default function ActionMartialPanel({
           ) : null}
         </div>
       )}
+
+      {pickerOpen ? (
+        <VfxActionPickerModal
+          projectName={projectName}
+          kind="action"
+          toast={toast}
+          onClose={() => setPickerOpen(false)}
+          onImported={() => void loadAssets()}
+          onOpenFullCaseLibrary={goCaseLibrary}
+        />
+      ) : null}
 
       {/* 新建招式弹窗 */}
       {createOpen ? (

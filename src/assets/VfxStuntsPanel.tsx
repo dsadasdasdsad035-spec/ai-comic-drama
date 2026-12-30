@@ -11,6 +11,7 @@ import {
   type VfxActionAsset,
   type VfxIntensity,
 } from './vfxActionApi'
+import VfxActionPickerModal from './VfxActionPickerModal'
 import './vfxAction.css'
 
 type Props = {
@@ -43,6 +44,7 @@ export default function VfxStuntsPanel({
   const [copiedId, setCopiedId] = useState('')
 
   const [modalOpen, setModalOpen] = useState(false)
+  const [pickerOpen, setPickerOpen] = useState(false)
   const [editing, setEditing] = useState<VfxActionAsset | null>(null)
   const [formName, setFormName] = useState('')
   const [formCategory, setFormCategory] = useState<string>(VFX_CATEGORIES[0])
@@ -210,9 +212,9 @@ export default function VfxStuntsPanel({
           ) : null}
         </div>
         <div className="va-topbar-actions">
-          <button type="button" className="va-btn-ghost" onClick={goCaseLibrary}>
+          <button type="button" className="va-btn-ghost" onClick={() => setPickerOpen(true)}>
             <Sparkles size={14} />
-            去案例库挑选
+            按特点搜索挑选
           </button>
           <button type="button" className="va-btn-primary" onClick={openCreate}>
             <Plus size={14} />
@@ -248,8 +250,8 @@ export default function VfxStuntsPanel({
             项目默认保持纯净空库，不注入未经验证的假预设。你可以直接前往提示词案例库一键收编真实视频与提示词，或上传本地参考素材。
           </p>
           <div className="va-empty-actions">
-            <button type="button" className="va-btn-primary" onClick={goCaseLibrary}>
-              去案例库挑选 →
+            <button type="button" className="va-btn-primary" onClick={() => setPickerOpen(true)}>
+              按特点搜索挑选 →
             </button>
             <button type="button" className="va-btn-ghost" onClick={openCreate}>
               <Upload size={14} />
@@ -340,6 +342,17 @@ export default function VfxStuntsPanel({
           ))}
         </div>
       )}
+
+      {pickerOpen ? (
+        <VfxActionPickerModal
+          projectName={projectName}
+          kind="vfx"
+          toast={toast}
+          onClose={() => setPickerOpen(false)}
+          onImported={() => void loadAssets()}
+          onOpenFullCaseLibrary={goCaseLibrary}
+        />
+      ) : null}
 
       {modalOpen ? (
         <div className="va-modal-mask" onClick={() => setModalOpen(false)}>

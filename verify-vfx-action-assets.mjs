@@ -14,6 +14,8 @@ import {
   importDepthCaptureToAction,
   importWhiteboxToAction,
   saveUploadedVfxActionMedia,
+  listPublicVfxActionPacks,
+  importPackItemToVfxAction,
 } from './server/vfx-action-assets.mjs'
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'vfx-action-verify-'))
@@ -118,11 +120,21 @@ try {
   assert.equal(uploaded.mediaType, 'video')
   assert.ok(uploaded.mediaUrl.includes('/project-assets/'))
 
-  // 8. 删除
+  // 8. 公共真实素材包检索与一键收编
+  const allPacks = listPublicVfxActionPacks()
+  assert.ok(allPacks.items.length >= 19, `公共素材包应至少含 19 条真实素材，实际 ${allPacks.items.length}`)
+  const punchSearch = listPublicVfxActionPacks({ kind: 'action', q: '直拳 白模' })
+  assert.ok(punchSearch.items.some((x) => x.id === 'cmu-punch-combo'), '按特点关键词搜索应命中 cmu-punch-combo')
+  const importedPack = importPackItemToVfxAction(tmpRoot, projectId, { packId: 'cmu-punch-combo', kind: 'action' })
+  assert.equal(importedPack.kind, 'action')
+  assert.equal(importedPack.sourceType, 'whitebox_previs')
+  assert.ok(importedPack.mediaUrl.includes('/case-media/action-presets/cmu-punch-combo.mp4'))
+
+  // 9. 删除
   assert.equal(deleteVfxActionAsset(tmpRoot, projectId, vfx.id), true)
   assert.equal(getVfxActionAsset(tmpRoot, projectId, vfx.id), null)
 
-  console.log('[verify-vfx-action-assets] ALL PASSED (8/8)')
+  console.log('[verify-vfx-action-assets] ALL PASSED (9/9)')
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true })
 }

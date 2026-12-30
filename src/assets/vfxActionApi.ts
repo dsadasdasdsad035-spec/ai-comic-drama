@@ -228,3 +228,47 @@ export async function uploadVfxActionMediaApi(
     body: fd,
   })
 }
+
+export interface PublicVfxActionPackItem {
+  id: string
+  kind: VfxActionKind
+  name: string
+  category: string
+  tags: string[]
+  martialStyle?: string
+  sourceType: string
+  license?: string
+  mediaUrl: string
+  posterUrl?: string
+  prompt: string
+  description?: string
+  duration?: number
+}
+
+export async function listPublicVfxActionPacksApi(params?: {
+  kind?: VfxActionKind
+  category?: string
+  q?: string
+}): Promise<{
+  summary: Record<string, unknown>
+  categories: string[]
+  items: PublicVfxActionPackItem[]
+}> {
+  const qs = new URLSearchParams()
+  if (params?.kind) qs.set('kind', params.kind)
+  if (params?.category) qs.set('category', params.category)
+  if (params?.q) qs.set('q', params.q)
+  const suffix = qs.toString() ? `?${qs.toString()}` : ''
+  return reqJson(`/api/vfx-action-packs${suffix}`)
+}
+
+export async function importPackItemToVfxActionApi(
+  projectName: string,
+  payload: { packId: string; kind?: VfxActionKind },
+): Promise<{ asset: VfxActionAsset }> {
+  return reqJson(`/api/projects/${encodeURIComponent(projectName)}/vfx-action-assets/import-pack`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}

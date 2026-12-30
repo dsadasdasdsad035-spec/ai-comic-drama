@@ -351,6 +351,10 @@ function inferVfxCategoryFromCase(caseRow) {
 export function importCaseToVfxAction(root, projectId, input = {}) {
   const pid = safeProjectName(projectId)
   const kind = input.kind === 'action' ? 'action' : 'vfx'
+  const packId = String(input.packId || '').trim()
+  if (packId) {
+    return importPackItemToVfxAction(root, pid, { ...input, packId, kind })
+  }
   const caseId = String(input.caseId || '').trim()
 
   let caseRow = null
@@ -536,4 +540,126 @@ export function saveUploadedVfxActionMedia(root, projectId, { filename = '', mim
     mediaUrl: `/project-assets/${encodeURIComponent(pid)}/vfx-action/${encodeURIComponent(outName)}`,
     filename: outName,
   }
+}
+
+function resolvePacksJsonPath() {
+  const candidates = [
+    path.join(process.cwd(), 'data', 'case-media', 'seed-vfx-action-packs.json'),
+    path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'data', 'case-media', 'seed-vfx-action-packs.json'),
+  ]
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p
+  }
+  return ''
+}
+
+function readPublicPacksManifest() {
+  const filePath = resolvePacksJsonPath()
+  if (!filePath) {
+    return { schemaVersion: 1, summary: { total: 0 }, items: [] }
+  }
+  try {
+    const raw = fs.readFileSync(filePath, 'utf8')
+    const parsed = JSON.parse(raw)
+    return {
+      schemaVersion: parsed.schemaVersion || 1,
+      generatedAt: parsed.generatedAt || '',
+      summary: parsed.summary || { total: Array.isArray(parsed.items) ? parsed.items.length : 0 },
+      items: Array.isArray(parsed.items) ? parsed.items : [],
+    }
+  } catch {
+    return { schemaVersion: 1, summary: { total: 0 }, items: [] }
+  }
+}
+
+export function listPublicVfxActionPacks({ kind = '', category = '', q = '' } = {}) {
+  const manifest = readPublicPacksManifest()
+  const k = String(kind || '').trim().toLowerCase()
+  const cat = String(category || '').trim()
+  const tokens = String(q || '')
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+
+  let items = manifest.items.map((item) => ({
+    ...item,
+    mediaUrl: resolveMediaUrl(item.mediaUrl || ''),
+    posterUrl: resolveMediaUrl(item.posterUrl || ''),
+  }))
+
+  if (VALID_KINDS.has(k)) {
+    items = items.filter((item) => String(item.kind || '').toLowerCase() === k)
+  }
+  const categories = Array.from(new Set(items.map((i) => String(i.category || '').trim()).filter(Boolean)))
+
+  if (cat && cat !== '全部' && cat !== 'all') {
+    items = items.filter((item) => String(item.category || '').trim() === cat)
+  }
+
+  if (tokens.length > 0) {
+    items = items.filter((item) => {
+      const hay = [
+        item.name,
+        item.category,
+        item.martialStyle,
+        item.prompt,
+        item.description,
+        item.sourceType,
+        ...(Array.isArray(item.tags) ? item.tags : []),
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase()
+      return tokens.every((t) => hay.includes(t))
+    })
+  }
+
+  return {
+    summary: manifest.summary,
+    categories,
+    items,
+  }
+}
+
+export function importPackItemToVfxAction(root, projectId, input = {}) {
+  const pid = safeProjectName(projectId)
+  const packId = String(input.packId || '').trim()
+  if (!packId) throw new Error('缺少公共素材包条目 packId')
+
+  const manifest = readPublicPacksManifest()
+  const item = manifest.items.find((x) => x && x.id === packId)
+  if (!item) throw new Error(`未找到公共素材包条目：${packId}`)
+
+  const kind = VALID_KINDS.has(String(input.kind || '').toLowerCase())
+    ? String(input.kind).toLowerCase()
+    : item.kind === 'action'
+      ? 'action'
+      : 'vfx'
+
+  const mappedSourceType =
+    String(item.sourceType || '').includes('bvh') || String(item.sourceType || '').includes('blender')
+      ? 'whitebox_previs'
+      : 'case_library'
+
+  return createVfxActionAsset(root, pid, {
+    kind,
+    name: String(input.name || item.name || '').trim(),
+    category: String(input.category || item.category || '').trim(),
+    mediaType: 'video',
+    mediaUrl: resolveMediaUrl(item.mediaUrl || ''),
+    posterUrl: resolveMediaUrl(item.posterUrl || ''),
+    prompt: String(input.prompt ?? item.prompt ?? '').trim(),
+    sourceType: mappedSourceType,
+    sourceCaseId: `pack:${item.id}`,
+    martialStyle: String(input.martialStyle || item.martialStyle || '').trim(),
+    tempo: String(input.tempo || '').trim(),
+    durationSec: Number(item.duration || 0) || 0,
+    tags: Array.isArray(item.tags) ? item.tags : [],
+    meta: {
+      packId: item.id,
+      packSourceType: item.sourceType || '',
+      license: item.license || '',
+    },
+  })
 }

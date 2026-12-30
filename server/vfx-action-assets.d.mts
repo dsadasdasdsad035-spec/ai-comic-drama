@@ -100,3 +100,19 @@ export declare function saveUploadedVfxActionMedia(
   projectId: string,
   input: { filename?: string; mimeType?: string; buffer: Buffer },
 ): { mediaType: 'image' | 'video'; mediaUrl: string; filename: string }
+
+export declare function listPublicVfxActionPacks(opts?: {
+  kind?: string
+  category?: string
+  q?: string
+}): {
+  summary: Record<string, unknown>
+  categories: string[]
+  items: Array<Record<string, unknown>>
+}
+
+export declare function importPackItemToVfxAction(
+  root: string,
+  projectId: string,
+  input?: Record<string, unknown>,
+): VfxActionAsset
