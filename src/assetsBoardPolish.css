@@ -130,6 +130,14 @@
   gap: 2px;
 }
 
+.ab-menu-pop.ab-menu-pop-portal {
+  position: fixed;
+  top: auto;
+  left: auto;
+  z-index: 1200;
+  overflow-y: auto;
+}
+
 .ab-menu-item {
   width: 100%;
   min-height: 28px;

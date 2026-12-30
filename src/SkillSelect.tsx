@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Check, ChevronDown, ChevronUp } from 'lucide-react'
 import { listSkillTexts } from './skills/api'
 import type { SkillTextRecord } from './skills/types'
@@ -187,7 +188,40 @@ export function SkillSelect({
   const [loading, setLoading] = useState<boolean>(() => !cachedSkillRecords)
   const [open, setOpen] = useState(false)
   const [showAll, setShowAll] = useState(false)
+  const [menuPos, setMenuPos] = useState<{
+    top: number
+    left: number
+    minWidth: number
+    maxHeight: number
+  } | null>(null)
   const rootRef = useRef<HTMLDivElement | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+
+  const updateMenuPos = useCallback(() => {
+    const trigger = triggerRef.current
+    if (!trigger) return
+    const rect = trigger.getBoundingClientRect()
+    const margin = 8
+    const gap = 4
+    const minWidth = Math.max(220, Math.min(300, Math.round(rect.width)))
+    const measuredWidth = menuRef.current?.offsetWidth || minWidth
+    const maxLeft = Math.max(margin, window.innerWidth - measuredWidth - margin)
+    const left = Math.max(margin, Math.min(rect.left, maxLeft))
+    const spaceBelow = window.innerHeight - rect.bottom - margin - gap
+    const spaceAbove = rect.top - margin - gap
+    const openUpward = spaceBelow < 180 && spaceAbove > spaceBelow
+    if (openUpward) {
+      const maxHeight = Math.max(140, Math.min(360, spaceAbove))
+      const measuredHeight = menuRef.current?.offsetHeight || Math.min(260, maxHeight)
+      const top = Math.max(margin, rect.top - gap - Math.min(measuredHeight, maxHeight))
+      setMenuPos({ top, left, minWidth, maxHeight })
+    } else {
+      const maxHeight = Math.max(140, Math.min(360, spaceBelow))
+      const top = Math.max(margin, Math.min(rect.bottom + gap, window.innerHeight - margin - 80))
+      setMenuPos({ top, left, minWidth, maxHeight })
+    }
+  }, [])
 
   useEffect(() => {
     let alive = true
@@ -214,11 +248,24 @@ export function SkillSelect({
     }
   }, [])
 
-  // 点击外部或按 Escape 关闭下拉菜单
+  // 点击外部或按 Escape 关闭下拉菜单，同时在滚动/resize 时同步浮层位置
+  useLayoutEffect(() => {
+    if (!open) {
+      setMenuPos(null)
+      return
+    }
+    updateMenuPos()
+  }, [open, showAll, updateMenuPos])
+
   useEffect(() => {
     if (!open) return
     const onPointerDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+      const target = e.target as Node
+      if (
+        rootRef.current &&
+        !rootRef.current.contains(target) &&
+        (!menuRef.current || !menuRef.current.contains(target))
+      ) {
         setOpen(false)
       }
     }
@@ -228,13 +275,18 @@ export function SkillSelect({
         setOpen(false)
       }
     }
+    const onViewportChange = () => updateMenuPos()
     document.addEventListener('mousedown', onPointerDown, true)
     document.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('resize', onViewportChange)
+    window.addEventListener('scroll', onViewportChange, true)
     return () => {
       document.removeEventListener('mousedown', onPointerDown, true)
       document.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('resize', onViewportChange)
+      window.removeEventListener('scroll', onViewportChange, true)
     }
-  }, [open])
+  }, [open, updateMenuPos])
 
   // 每次关闭菜单时收起「显示全部」，保持日常零噪音
   useEffect(() => {
@@ -278,6 +330,7 @@ export function SkillSelect({
       {label ? <span className="sks-label">{label}</span> : null}
       <div className="sks-select-wrap">
         <button
+          ref={triggerRef}
           type="button"
           className="sks-trigger"
           aria-label={ariaLabel}
@@ -291,8 +344,23 @@ export function SkillSelect({
           <ChevronDown size={12} className="sks-trigger-caret" aria-hidden="true" />
         </button>
 
-        {open ? (
-          <div className="sks-menu" role="listbox" aria-label={ariaLabel} data-skill-menu>
+        {open && menuPos && typeof document !== 'undefined'
+          ? createPortal(
+              <div
+                ref={menuRef}
+                className="sks-menu"
+                role="listbox"
+                aria-label={ariaLabel}
+                data-skill-menu
+                style={{
+                  position: 'fixed',
+                  top: `${menuPos.top}px`,
+                  left: `${menuPos.left}px`,
+                  minWidth: `${menuPos.minWidth}px`,
+                  maxHeight: `${menuPos.maxHeight}px`,
+                  zIndex: 1200,
+                }}
+              >
             <div className="sks-menu-list">
               <button
                 type="button"
@@ -359,8 +427,10 @@ export function SkillSelect({
                 </button>
               </div>
             ) : null}
-          </div>
-        ) : null}
+              </div>,
+              document.body,
+            )
+          : null}
       </div>
     </div>
   )

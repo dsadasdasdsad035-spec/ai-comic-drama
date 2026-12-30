@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Box, ChevronDown, ChevronUp, Eye, Film, Flame, Layers, Mic, MoreHorizontal, Mountain, Music2, Package, ScanEye, Sparkles, Swords, Users, Wand2 } from 'lucide-react'
 import './assetsBoardPolish.css'
 import {
@@ -226,23 +227,66 @@ export default function AssetBoard({
   const [refineDesignId, setRefineDesignId] = useState<string | null>(null)
   const [refineHistory, setRefineHistory] = useState<Record<string, AssetRefineHistoryEntry[]>>({})
   const [batchMenuOpen, setBatchMenuOpen] = useState(false)
+  const [batchMenuPos, setBatchMenuPos] = useState<{ top: number; right: number; maxHeight: number } | null>(null)
   const batchMenuRef = useRef<HTMLDivElement>(null)
+  const batchMenuPopRef = useRef<HTMLDivElement>(null)
   const designsRef = useRef(designs)
   const savedSigRef = useRef('')
   const epochRef = useRef(0)
   /** 空板起始提示：本次会话关掉就不再出现 */
   const [tipOpen, setTipOpen] = useState(true)
 
+  const updateBatchMenuPos = useCallback(() => {
+    const anchor = batchMenuRef.current
+    if (!anchor) return
+    const rect = anchor.getBoundingClientRect()
+    const margin = 8
+    const gap = 4
+    const menuWidth = batchMenuPopRef.current?.offsetWidth || 168
+    const right = Math.max(margin, Math.min(window.innerWidth - rect.right, window.innerWidth - menuWidth - margin))
+    const top = Math.max(margin, Math.min(rect.bottom + gap, window.innerHeight - margin - 80))
+    const maxHeight = Math.max(120, window.innerHeight - top - margin)
+    setBatchMenuPos({ top, right, maxHeight })
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!batchMenuOpen) {
+      setBatchMenuPos(null)
+      return
+    }
+    updateBatchMenuPos()
+  }, [batchMenuOpen, updateBatchMenuPos])
+
   useEffect(() => {
     if (!batchMenuOpen) return
     const onDocDown = (e: MouseEvent) => {
-      if (batchMenuRef.current && !batchMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node
+      if (
+        batchMenuRef.current &&
+        !batchMenuRef.current.contains(target) &&
+        (!batchMenuPopRef.current || !batchMenuPopRef.current.contains(target))
+      ) {
         setBatchMenuOpen(false)
       }
     }
-    document.addEventListener('mousedown', onDocDown)
-    return () => document.removeEventListener('mousedown', onDocDown)
-  }, [batchMenuOpen])
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setBatchMenuOpen(false)
+      }
+    }
+    const onViewportChange = () => updateBatchMenuPos()
+    document.addEventListener('mousedown', onDocDown, true)
+    document.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('resize', onViewportChange)
+    window.addEventListener('scroll', onViewportChange, true)
+    return () => {
+      document.removeEventListener('mousedown', onDocDown, true)
+      document.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('resize', onViewportChange)
+      window.removeEventListener('scroll', onViewportChange, true)
+    }
+  }, [batchMenuOpen, updateBatchMenuPos])
   useEffect(() => {
     designsRef.current = designs
   }, [designs])
@@ -1100,20 +1144,34 @@ export default function AssetBoard({
                   >
                     <MoreHorizontal size={15} />
                   </button>
-                  {batchMenuOpen && (
-                    <div className="ab-menu-pop" role="menu">
-                      <button
-                        type="button"
-                        className="ab-menu-item"
-                        onClick={() => {
-                          setBatchMenuOpen(false)
-                          characterProps.onToggleChars()
-                        }}
-                      >
-                        <span>{characterProps.charsOn ? '角色已在画布（点击切换）' : '全部上画布'}</span>
-                      </button>
-                    </div>
-                  )}
+                  {batchMenuOpen && batchMenuPos && typeof document !== 'undefined'
+                    ? createPortal(
+                        <div
+                          ref={batchMenuPopRef}
+                          className="ab-menu-pop ab-menu-pop-portal"
+                          role="menu"
+                          style={{
+                            position: 'fixed',
+                            top: `${batchMenuPos.top}px`,
+                            right: `${batchMenuPos.right}px`,
+                            maxHeight: `${batchMenuPos.maxHeight}px`,
+                            zIndex: 1200,
+                          }}
+                        >
+                          <button
+                            type="button"
+                            className="ab-menu-item"
+                            onClick={() => {
+                              setBatchMenuOpen(false)
+                              characterProps.onToggleChars()
+                            }}
+                          >
+                            <span>{characterProps.charsOn ? '角色已在画布（点击切换）' : '全部上画布'}</span>
+                          </button>
+                        </div>,
+                        document.body,
+                      )
+                    : null}
                 </div>
               ) : null}
             </>
@@ -1151,45 +1209,59 @@ export default function AssetBoard({
                 >
                   <MoreHorizontal size={15} />
                 </button>
-                {batchMenuOpen && (
-                  <div className="ab-menu-pop" role="menu">
-                    <button
-                      type="button"
-                      className="ab-menu-item"
-                      disabled={!canPush}
-                      onClick={() => {
-                        setBatchMenuOpen(false)
-                        pushAll()
-                      }}
-                    >
-                      <span>全部加入画布</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="ab-menu-item"
-                      disabled={!projectName || ready !== projectName}
-                      onClick={() => {
-                        setBatchMenuOpen(false)
-                        setStockOpen(true)
-                      }}
-                    >
-                      <span>在线素材列表</span>
-                    </button>
-                    <div className="ab-menu-sep" />
-                    <button
-                      type="button"
-                      className="ab-menu-item"
-                      disabled={!projectName || ready !== projectName}
-                      data-add-design={tab === 'prop' ? 'scene' : 'prop'}
-                      onClick={() => {
-                        setBatchMenuOpen(false)
-                        addDesign(tab === 'prop' ? 'scene' : 'prop')
-                      }}
-                    >
-                      <span>+ 新建{tab === 'prop' ? '场景' : '道具'}卡</span>
-                    </button>
-                  </div>
-                )}
+                {batchMenuOpen && batchMenuPos && typeof document !== 'undefined'
+                  ? createPortal(
+                      <div
+                        ref={batchMenuPopRef}
+                        className="ab-menu-pop ab-menu-pop-portal"
+                        role="menu"
+                        style={{
+                          position: 'fixed',
+                          top: `${batchMenuPos.top}px`,
+                          right: `${batchMenuPos.right}px`,
+                          maxHeight: `${batchMenuPos.maxHeight}px`,
+                          zIndex: 1200,
+                        }}
+                      >
+                        <button
+                          type="button"
+                          className="ab-menu-item"
+                          disabled={!canPush}
+                          onClick={() => {
+                            setBatchMenuOpen(false)
+                            pushAll()
+                          }}
+                        >
+                          <span>全部加入画布</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="ab-menu-item"
+                          disabled={!projectName || ready !== projectName}
+                          onClick={() => {
+                            setBatchMenuOpen(false)
+                            setStockOpen(true)
+                          }}
+                        >
+                          <span>在线素材列表</span>
+                        </button>
+                        <div className="ab-menu-sep" />
+                        <button
+                          type="button"
+                          className="ab-menu-item"
+                          disabled={!projectName || ready !== projectName}
+                          data-add-design={tab === 'prop' ? 'scene' : 'prop'}
+                          onClick={() => {
+                            setBatchMenuOpen(false)
+                            addDesign(tab === 'prop' ? 'scene' : 'prop')
+                          }}
+                        >
+                          <span>+ 新建{tab === 'prop' ? '场景' : '道具'}卡</span>
+                        </button>
+                      </div>,
+                      document.body,
+                    )
+                  : null}
               </div>
             </>
           )
