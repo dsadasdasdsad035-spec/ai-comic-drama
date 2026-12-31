@@ -1,6 +1,12 @@
 import { useState } from 'react'
-import type { DesignKind } from '../api'
 import {
+  COSTUME_COLLAR_OPTIONS,
+  COSTUME_COLOR_SWATCHES,
+  COSTUME_FABRIC_OPTIONS,
+  COSTUME_HEM_OPTIONS,
+  COSTUME_SILHOUETTE_OPTIONS,
+  COSTUME_SLEEVE_OPTIONS,
+  COSTUME_V2_QUICK_PRESETS,
   describeColorTempPlain,
   PROP_CRAFT_OPTIONS,
   PROP_LIGHTING_OPTIONS,
@@ -15,18 +21,22 @@ import {
   SCENE_V2_QUICK_PRESETS,
   SCENE_VIEW_OPTIONS,
   SCENE_WEATHER_OPTIONS,
+  type AssetRefineKind,
+  type CostumeTuning,
   type PropTuning,
   type SceneTuning,
   type StructureStrength,
 } from './types'
 
 type TuningPanelProps = {
-  kind: DesignKind
+  kind: AssetRefineKind
   sceneTuning: SceneTuning
   propTuning: PropTuning
+  costumeTuning?: CostumeTuning
   disabled: boolean
   onChangeSceneTuning: (next: SceneTuning) => void
   onChangePropTuning: (next: PropTuning) => void
+  onChangeCostumeTuning?: (next: CostumeTuning) => void
   onChangeStructureStrength: (next: StructureStrength) => void
 }
 
@@ -82,12 +92,263 @@ export function TuningPanel({
   kind,
   sceneTuning,
   propTuning,
+  costumeTuning = {},
   disabled,
   onChangeSceneTuning,
   onChangePropTuning,
+  onChangeCostumeTuning,
   onChangeStructureStrength,
 }: TuningPanelProps) {
   const [moreOpen, setMoreOpen] = useState(false)
+
+  if (kind === 'costume' && onChangeCostumeTuning) {
+    return (
+      <div className="ar-v2-tuning" data-costume-tuning-panel>
+        {/* 1. 一键风格预设 */}
+        <section className="ar-v2-sec">
+          <div className="ar-v2-sec-head">
+            <span className="ar-v2-sec-title">一键风格预设</span>
+            <span className="ar-v2-sec-sub">点选即刻联动版型与材质</span>
+          </div>
+          <div className="ar-v2-pill-grid">
+            {COSTUME_V2_QUICK_PRESETS.map((p) => {
+              const on = costumeTuning.preset === p.id
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  disabled={disabled}
+                  className={`ar-v2-pill${on ? ' is-on' : ''}`}
+                  title={p.plain}
+                  onClick={() => {
+                    if (on) {
+                      onChangeCostumeTuning({ ...costumeTuning, preset: undefined })
+                    } else {
+                      onChangeCostumeTuning({ ...costumeTuning, ...p.tuning, preset: p.id })
+                      onChangeStructureStrength(p.structureStrength)
+                    }
+                  }}
+                >
+                  {p.label}
+                </button>
+              )
+            })}
+          </div>
+        </section>
+
+        {/* 2. 版型与廓形 */}
+        <section className="ar-v2-sec">
+          <div className="ar-v2-sec-head">
+            <span className="ar-v2-sec-title">版型与廓形</span>
+          </div>
+          <div className="ar-v2-pill-grid">
+            {COSTUME_SILHOUETTE_OPTIONS.map((opt) => {
+              const on = costumeTuning.silhouette === opt.id
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={disabled}
+                  className={`ar-v2-pill${on ? ' is-on' : ''}`}
+                  onClick={() =>
+                    onChangeCostumeTuning({
+                      ...costumeTuning,
+                      silhouette: on ? undefined : (opt.id as CostumeTuning['silhouette']),
+                    })
+                  }
+                >
+                  {opt.label}
+                </button>
+              )
+            })}
+          </div>
+        </section>
+
+        {/* 3. 颜色与配色 */}
+        <section className="ar-v2-sec">
+          <div className="ar-v2-sec-head">
+            <span className="ar-v2-sec-title">颜色与配色</span>
+            <span className="ar-v2-sec-sub">主色 / 辅色</span>
+          </div>
+          <div className="ar-costume-swatch-row">
+            <span className="ar-costume-swatch-lbl">主色</span>
+            <div className="ar-costume-swatches">
+              {COSTUME_COLOR_SWATCHES.map((c) => {
+                const on = costumeTuning.primaryColor === c.id
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    disabled={disabled}
+                    title={`主色：${c.label}`}
+                    className={`ar-costume-dot ${c.swatchClass}${on ? ' is-on' : ''}`}
+                    onClick={() =>
+                      onChangeCostumeTuning({
+                        ...costumeTuning,
+                        primaryColor: on ? undefined : c.id,
+                      })
+                    }
+                  />
+                )
+              })}
+            </div>
+          </div>
+          <div className="ar-costume-swatch-row">
+            <span className="ar-costume-swatch-lbl">辅色</span>
+            <div className="ar-costume-swatches">
+              {COSTUME_COLOR_SWATCHES.map((c) => {
+                const on = costumeTuning.secondaryColor === c.id
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    disabled={disabled}
+                    title={`辅色：${c.label}`}
+                    className={`ar-costume-dot ${c.swatchClass}${on ? ' is-on' : ''}`}
+                    onClick={() =>
+                      onChangeCostumeTuning({
+                        ...costumeTuning,
+                        secondaryColor: on ? undefined : c.id,
+                      })
+                    }
+                  />
+                )
+              })}
+            </div>
+          </div>
+          <input
+            type="text"
+            className="ar-costume-color-input"
+            disabled={disabled}
+            maxLength={120}
+            value={costumeTuning.colorNote || ''}
+            onChange={(e) =>
+              onChangeCostumeTuning({ ...costumeTuning, colorNote: e.target.value })
+            }
+            placeholder="自然语言改色，如：整体改为雾霾蓝配银灰滚边"
+          />
+        </section>
+
+        {/* 4. 面料材质（6 颗高光材质色球卡） */}
+        <section className="ar-v2-sec">
+          <div className="ar-v2-sec-head">
+            <span className="ar-v2-sec-title">面料材质</span>
+            <span className="ar-v2-sec-sub">6 种高定面料</span>
+          </div>
+          <div className="ar-v2-orb-grid" data-costume-fabric-orbs>
+            {COSTUME_FABRIC_OPTIONS.map((opt) => {
+              const on = costumeTuning.fabric === opt.id
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={disabled}
+                  className={`ar-v2-orb-card${on ? ' is-on' : ''}`}
+                  onClick={() =>
+                    onChangeCostumeTuning({
+                      ...costumeTuning,
+                      fabric: on ? undefined : (opt.id as CostumeTuning['fabric']),
+                    })
+                  }
+                >
+                  <span className={`ar-v2-orb ${opt.swatchClass || ''}`} aria-hidden="true" />
+                  <span className="ar-v2-orb-lbl">{opt.label}</span>
+                </button>
+              )
+            })}
+          </div>
+        </section>
+
+        {/* 5. 局部部件快改（默认折叠） */}
+        <section className="ar-v2-sec">
+          <button
+            type="button"
+            className="ar-v2-fold-btn"
+            onClick={() => setMoreOpen((v) => !v)}
+          >
+            <span>局部部件快改（领型 / 袖型 / 裤型裙摆）</span>
+            <span>{moreOpen ? '▴' : '▾'}</span>
+          </button>
+          {moreOpen ? (
+            <div className="ar-costume-parts-body">
+              <div className="ar-costume-part-group">
+                <span className="ar-v2-sec-sub">领型</span>
+                <div className="ar-v2-pill-grid">
+                  {COSTUME_COLLAR_OPTIONS.map((opt) => {
+                    const on = costumeTuning.collar === opt.id
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={disabled}
+                        className={`ar-v2-pill${on ? ' is-on' : ''}`}
+                        onClick={() =>
+                          onChangeCostumeTuning({
+                            ...costumeTuning,
+                            collar: on ? undefined : (opt.id as CostumeTuning['collar']),
+                          })
+                        }
+                      >
+                        {opt.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+              <div className="ar-costume-part-group">
+                <span className="ar-v2-sec-sub">袖型</span>
+                <div className="ar-v2-pill-grid">
+                  {COSTUME_SLEEVE_OPTIONS.map((opt) => {
+                    const on = costumeTuning.sleeve === opt.id
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={disabled}
+                        className={`ar-v2-pill${on ? ' is-on' : ''}`}
+                        onClick={() =>
+                          onChangeCostumeTuning({
+                            ...costumeTuning,
+                            sleeve: on ? undefined : (opt.id as CostumeTuning['sleeve']),
+                          })
+                        }
+                      >
+                        {opt.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+              <div className="ar-costume-part-group">
+                <span className="ar-v2-sec-sub">裤型 / 裙摆</span>
+                <div className="ar-v2-pill-grid">
+                  {COSTUME_HEM_OPTIONS.map((opt) => {
+                    const on = costumeTuning.hem === opt.id
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={disabled}
+                        className={`ar-v2-pill${on ? ' is-on' : ''}`}
+                        onClick={() =>
+                          onChangeCostumeTuning({
+                            ...costumeTuning,
+                            hem: on ? undefined : (opt.id as CostumeTuning['hem']),
+                          })
+                        }
+                      >
+                        {opt.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            </div>
+          ) : null}
+        </section>
+      </div>
+    )
+  }
 
   if (kind === 'scene') {
     const activeWeather = sceneTuning.timeWeather || []

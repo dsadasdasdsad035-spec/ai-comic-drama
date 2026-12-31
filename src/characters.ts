@@ -174,6 +174,15 @@ export type CharacterSheet = {
    * 要让它进分镜，必须先「设为三视图」变成 image。
    */
   referenceImages?: string[]
+  /** 角色虚拟试穿沉淀的换装造型列表，可直接供画布分镜与多宫格引用 */
+  outfits?: Array<{
+    id: string
+    name: string
+    costumeId?: string
+    imageUrl: string
+    scope?: string
+    createdAt: string
+  }>
 }
 
 export const EXPRESSION_SUFFIX =

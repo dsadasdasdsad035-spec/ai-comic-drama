@@ -1,5 +1,6 @@
 import type { AppSettings, DesignKind, DesignSheet } from '../api'
 
+export type AssetRefineKind = DesignKind | 'costume'
 export type AssetRefineMode = 'annotate' | 'inpaint' | 'preset'
 export type AssetRefineTab = 'global' | 'local'
 export type StructureStrength = 'strong' | 'balanced' | 'creative'
@@ -25,6 +26,26 @@ export type PropTuning = {
   lightingBg?: 'studio_clean' | 'macro_product' | 'dark_rim' | 'cyber_neon_refl'
   craftDetail?: 'minimal_industrial' | 'precision_mecha' | 'handcrafted_raw' | 'antique_patina'
   viewStyle?: 'keep_view' | 'three_view' | 'iso_45' | 'realistic_photo' | 'guoman_painted'
+}
+
+export type CostumeTuning = {
+  preset?: string
+  silhouette?: 'slim' | 'oversize' | 'a_line' | 'structured_shoulder' | 'asymmetric'
+  primaryColor?: string
+  secondaryColor?: string
+  colorNote?: string
+  fabric?: 'cotton_linen' | 'silk_satin' | 'heavy_denim' | 'matte_leather' | 'techwear_shell' | 'wool_knit'
+  collar?: 'mandarin' | 'lapel' | 'v_neck' | 'hooded'
+  sleeve?: 'puff' | 'sleeveless' | 'tech_cuff'
+  hem?: 'wide_leg' | 'pleated' | 'slit' | 'train'
+}
+
+export type QuickCostumePresetV2 = {
+  id: string
+  label: string
+  plain: string
+  tuning: CostumeTuning
+  structureStrength: StructureStrength
 }
 
 export type VisualOptionItem = {
@@ -76,7 +97,7 @@ export type BrushStroke = {
 
 export type AssetRefinePreset = {
   id: string
-  assetKind: DesignKind
+  assetKind: AssetRefineKind
   label: string
   desc: string
 }
@@ -108,9 +129,13 @@ export type AssetRefineApplyPayload = {
   mode: AssetRefineMode
 }
 
+export type AssetRefineDesign = Omit<DesignSheet, 'kind'> & {
+  kind: AssetRefineKind
+}
+
 export type AssetRefineModalProps = {
   open: boolean
-  design: DesignSheet
+  design: AssetRefineDesign
   projectId: string
   sourceImageUrl: string
   settings: AppSettings | null
@@ -190,7 +215,7 @@ export function presetsForKind(kind: DesignKind): AssetRefinePreset[] {
   return kind === 'prop' ? PROP_PRESETS : SCENE_PRESETS
 }
 
-export const ANNOTATION_QUICK_HINTS: Record<DesignKind, string[]> = {
+export const ANNOTATION_QUICK_HINTS: Record<AssetRefineKind, string[]> = {
   scene: [
     '把此处招牌改为发光中文霓虹灯牌',
     '清理这片区域的杂物与多余垃圾',
@@ -203,9 +228,15 @@ export const ANNOTATION_QUICK_HINTS: Record<DesignKind, string[]> = {
     '去除此处的杂物遮挡并补全原有结构',
     '强化此处皮革/木纹的真实微观纹理',
   ],
+  costume: [
+    '把圆领改成中式立领盘扣',
+    '裙摆加一圈暗金云纹刺绣',
+    '袖口改为机能魔术贴束口设计',
+    '胸口增加金属徽章与压胶拉链细节',
+  ],
 }
 
-export const INPAINT_QUICK_HINTS: Record<DesignKind, string[]> = {
+export const INPAINT_QUICK_HINTS: Record<AssetRefineKind, string[]> = {
   scene: [
     '清理涂抹区域的杂物并自然补全地面纹理',
     '将涂抹区域改为温暖亮灯的落地橱窗',
@@ -217,6 +248,12 @@ export const INPAINT_QUICK_HINTS: Record<DesignKind, string[]> = {
     '让涂抹区域的符文发出柔和青蓝色微光',
     '清理涂抹区域的污渍并强化金属拉丝质感',
     '修复涂抹区域的边缘畸变，保持对称工整',
+  ],
+  costume: [
+    '把涂抹的衣领区域改为立领盘扣剪裁',
+    '在涂抹的裙摆/下摆区域加入暗金刺绣滚边',
+    '将涂抹区域的面料改为哑光机能冲锋布',
+    '在涂抹的袖口区域增加银灰反光压胶条',
   ],
 }
 
@@ -416,10 +453,89 @@ export function describeColorTempPlain(k: number | null | undefined): string {
   return `${clamped}K · 清冷电影感`
 }
 
+export const COSTUME_V2_QUICK_PRESETS: QuickCostumePresetV2[] = [
+  {
+    id: 'minimal_silhouette',
+    label: '高级极简廓形',
+    plain: '极简高定立体剪裁',
+    tuning: { preset: 'minimal_silhouette', silhouette: 'structured_shoulder', fabric: 'wool_knit' },
+    structureStrength: 'balanced',
+  },
+  {
+    id: 'hanfu_gold',
+    label: '古风织金刺绣',
+    plain: '古风织金与丝绸光泽',
+    tuning: { preset: 'hanfu_gold', fabric: 'silk_satin', collar: 'mandarin' },
+    structureStrength: 'balanced',
+  },
+  {
+    id: 'cyber_techwear',
+    label: '赛博机能防水',
+    plain: '压胶冲锋布与机能卡扣',
+    tuning: { preset: 'cyber_techwear', fabric: 'techwear_shell', sleeve: 'tech_cuff' },
+    structureStrength: 'balanced',
+  },
+  {
+    id: 'vintage_washed',
+    label: '做旧复古水洗',
+    plain: '复古酶洗落色质感',
+    tuning: { preset: 'vintage_washed', fabric: 'heavy_denim' },
+    structureStrength: 'strong',
+  },
+]
+
+export const COSTUME_SILHOUETTE_OPTIONS: VisualOptionItem[] = [
+  { id: 'slim', label: '修身剪裁', plain: '修身剪裁廓形' },
+  { id: 'oversize', label: 'Oversize', plain: '宽松 Oversize 廓形' },
+  { id: 'a_line', label: '收腰 A 字', plain: '收腰 A 字廓形' },
+  { id: 'structured_shoulder', label: '立体垫肩', plain: '立体垫肩廓形' },
+  { id: 'asymmetric', label: '不对称解构', plain: '不对称解构剪裁' },
+]
+
+export const COSTUME_COLOR_SWATCHES: Array<{ id: string; label: string; swatchClass: string }> = [
+  { id: '曜石黑', label: '曜石黑', swatchClass: 'is-c-obsidian' },
+  { id: '月光白', label: '月光白', swatchClass: 'is-c-ivory' },
+  { id: '雾霾蓝', label: '雾霾蓝', swatchClass: 'is-c-haze-blue' },
+  { id: '绯红朱砂', label: '绯红', swatchClass: 'is-c-crimson' },
+  { id: '玄青墨绿', label: '玄青', swatchClass: 'is-c-pine' },
+  { id: '流光香槟金', label: '香槟金', swatchClass: 'is-c-gold' },
+  { id: '银灰滚边', label: '银灰', swatchClass: 'is-c-silver' },
+]
+
+export const COSTUME_FABRIC_OPTIONS: VisualOptionItem[] = [
+  { id: 'cotton_linen', label: '柔软棉麻', plain: '柔软棉麻', swatchClass: 'is-f-linen' },
+  { id: 'silk_satin', label: '光泽丝绸', plain: '光泽丝绸', swatchClass: 'is-f-silk' },
+  { id: 'heavy_denim', label: '重磅牛仔', plain: '重磅牛仔', swatchClass: 'is-f-denim' },
+  { id: 'matte_leather', label: '哑光皮革', plain: '哑光皮革', swatchClass: 'is-f-leather' },
+  { id: 'techwear_shell', label: '机能冲锋布', plain: '赛博机能冲锋布', swatchClass: 'is-f-tech' },
+  { id: 'wool_knit', label: '粗纺毛呢', plain: '粗纺毛呢/针织', swatchClass: 'is-f-wool' },
+]
+
+export const COSTUME_COLLAR_OPTIONS: VisualOptionItem[] = [
+  { id: 'mandarin', label: '中式立领', plain: '中式立领' },
+  { id: 'lapel', label: '西装翻领', plain: '西装翻领' },
+  { id: 'v_neck', label: '优雅 V 领', plain: '优雅 V 领' },
+  { id: 'hooded', label: '机能连帽', plain: '机能连帽' },
+]
+
+export const COSTUME_SLEEVE_OPTIONS: VisualOptionItem[] = [
+  { id: 'puff', label: '泡泡袖', plain: '泡泡袖' },
+  { id: 'sleeveless', label: '无袖', plain: '无袖剪裁' },
+  { id: 'tech_cuff', label: '机能束口袖', plain: '机能束口袖' },
+]
+
+export const COSTUME_HEM_OPTIONS: VisualOptionItem[] = [
+  { id: 'wide_leg', label: '阔腿', plain: '阔腿垂坠' },
+  { id: 'pleated', label: '百褶', plain: '立体百褶' },
+  { id: 'slit', label: '开叉', plain: '利落开叉' },
+  { id: 'train', label: '拖尾', plain: '优雅拖尾' },
+]
+
 export function buildPlainEffectSummary(opts: {
-  kind: DesignKind
+  kind: AssetRefineKind
   sceneTuning: SceneTuning
   propTuning: PropTuning
+  costumeTuning?: CostumeTuning
   structureStrength: StructureStrength
   annotationCount: number
   hasMask: boolean
@@ -446,7 +562,7 @@ export function buildPlainEffectSummary(opts: {
     if (styleItem) parts.push(styleItem.label)
     const dofItem = SCENE_DOF_OPTIONS.find((x) => x.id === st.dofLens)
     if (dofItem) parts.push(dofItem.label)
-  } else {
+  } else if (opts.kind === 'prop') {
     const pt = opts.propTuning
     if (pt.materials?.length) {
       const names = pt.materials
@@ -462,6 +578,25 @@ export function buildPlainEffectSummary(opts: {
     if (craftItem) parts.push(craftItem.label)
     const viewItem = PROP_VIEW_STYLE_OPTIONS.find((x) => x.id === pt.viewStyle)
     if (viewItem) parts.push(viewItem.label)
+  } else if (opts.kind === 'costume' && opts.costumeTuning) {
+    const ct = opts.costumeTuning
+    const presetItem = COSTUME_V2_QUICK_PRESETS.find((x) => x.id === ct.preset)
+    if (presetItem) parts.push(presetItem.label)
+    const silItem = COSTUME_SILHOUETTE_OPTIONS.find((x) => x.id === ct.silhouette)
+    if (silItem) parts.push(silItem.plain)
+    if (ct.colorNote) {
+      parts.push(ct.colorNote)
+    } else if (ct.primaryColor || ct.secondaryColor) {
+      parts.push([ct.primaryColor, ct.secondaryColor ? `配${ct.secondaryColor}` : ''].filter(Boolean).join(''))
+    }
+    const fabItem = COSTUME_FABRIC_OPTIONS.find((x) => x.id === ct.fabric)
+    if (fabItem) parts.push(fabItem.plain)
+    const collarItem = COSTUME_COLLAR_OPTIONS.find((x) => x.id === ct.collar)
+    if (collarItem) parts.push(collarItem.plain)
+    const sleeveItem = COSTUME_SLEEVE_OPTIONS.find((x) => x.id === ct.sleeve)
+    if (sleeveItem) parts.push(sleeveItem.plain)
+    const hemItem = COSTUME_HEM_OPTIONS.find((x) => x.id === ct.hem)
+    if (hemItem) parts.push(hemItem.plain)
   }
 
   if (opts.annotationCount > 0) parts.push(`叠加 ${opts.annotationCount} 处局部标注`)

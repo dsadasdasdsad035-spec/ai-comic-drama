@@ -550,6 +550,25 @@ CREATE TABLE IF NOT EXISTS project_martial_styles (
   styles_json     TEXT NOT NULL DEFAULT '[]',
   updated_at      TEXT NOT NULL
 );
+
+-- 项目级「服装」资产表（支持多品类、多风格、多格式、可视化微调与角色虚拟试穿记录）
+CREATE TABLE IF NOT EXISTS project_costume_assets (
+  id                 TEXT PRIMARY KEY,
+  project_id         TEXT NOT NULL,
+  name               TEXT NOT NULL DEFAULT '',
+  category           TEXT NOT NULL DEFAULT 'outerwear',
+  style              TEXT NOT NULL DEFAULT '现代日常',
+  format             TEXT NOT NULL DEFAULT 'ghost_mannequin',
+  prompt             TEXT NOT NULL DEFAULT '',
+  skill_id           TEXT NOT NULL DEFAULT 'costume-concept-sheet',
+  image_url          TEXT NOT NULL DEFAULT '',
+  resolution         TEXT NOT NULL DEFAULT '2K',
+  tuning_json        TEXT NOT NULL DEFAULT '{}',
+  tryon_records_json TEXT NOT NULL DEFAULT '[]',
+  created_at         TEXT NOT NULL,
+  updated_at         TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_project_costume_assets_project ON project_costume_assets(project_id, created_at DESC);
 `
 
 /** 固定列之外的 shot 字段全部收进 extra，读写时展开合并 */

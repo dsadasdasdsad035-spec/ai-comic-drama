@@ -153,9 +153,120 @@ export const ASSET_REFINE_PROP_PRESETS = {
   },
 }
 
+export const ASSET_REFINE_COSTUME_PRESETS = {
+  minimal_silhouette: {
+    id: 'minimal_silhouette',
+    assetKind: 'costume',
+    label: '高级极简廓形',
+    desc: '高定立体剪裁、克制极简线条与高级哑光垂坠',
+    aliases: ['minimal_silhouette', 'minimal-silhouette', '极简廓形', '高级极简廓形'],
+    prompt:
+      '将服装整体升级为高定极简廓形美学：强化利落流畅的立体剪裁线条与克制比例，去除多余繁琐装饰，呈现高级哑光面料的自然重力垂坠与细腻走线，严格保留服装核心品类与主结构辨识度',
+    summary: '高级极简廓形',
+  },
+  hanfu_gold: {
+    id: 'hanfu_gold',
+    assetKind: 'costume',
+    label: '古风织金刺绣',
+    desc: '华美东方暗纹织金、云纹盘扣与丝绸光泽',
+    aliases: ['hanfu_gold', 'hanfu-gold', '古风织金', '古风织金刺绣'],
+    prompt:
+      '为服装融入高定古风织金刺绣工艺：在衣襟、袖口与下摆点缀细腻暗金云纹/缠枝刺绣与立体滚边，面料呈现温润丝绸织锦光泽与层次丰富的自然垂坠褶皱，严格保持服装主体轮廓与展示视角不变',
+    summary: '古风织金刺绣',
+  },
+  cyber_techwear: {
+    id: 'cyber_techwear',
+    assetKind: 'costume',
+    label: '赛博机能防水',
+    desc: '哑光压胶防水布、战术织带、反光滚边与金属卡扣',
+    aliases: ['cyber_techwear', 'cyber-techwear', '赛博机能', '赛博机能防水'],
+    prompt:
+      '将服装重塑为高阶赛博机能风质感：采用哑光压胶防水冲锋布与立体多片式剪裁，加入克制精致的压胶防水拉链、金属磁吸卡扣、机能织带与微妙低饱和反光滚边细节，呈现硬朗挺括的机能垂感',
+    summary: '赛博机能防水',
+  },
+  vintage_washed: {
+    id: 'vintage_washed',
+    assetKind: 'costume',
+    label: '做旧复古水洗',
+    desc: '自然酶洗落色、毛边做旧质感与复古温润色调',
+    aliases: ['vintage_washed', 'vintage-washed', '复古水洗', '做旧复古水洗'],
+    prompt:
+      '为服装赋予真实复古水洗做旧质感：在缝线、领口、袖口与褶皱受力处呈现细腻自然的酶洗落色、微磨白与柔和复古色调，增强织物肌理与穿着岁月感，严格保留原有版型结构与边缘清晰度',
+    summary: '做旧复古水洗',
+  },
+}
+
 export const ASSET_REFINE_PRESETS = {
   ...ASSET_REFINE_SCENE_PRESETS,
   ...ASSET_REFINE_PROP_PRESETS,
+  ...ASSET_REFINE_COSTUME_PRESETS,
+}
+
+export const COSTUME_SILHOUETTE_PROMPTS = {
+  slim: { label: '修身剪裁', prompt: '服装版型调整为利落修身剪裁（tailored slim fit），贴合身体比例、线条干净利落' },
+  oversize: { label: '宽松 Oversize', prompt: '服装版型调整为宽松 Oversize 廓形，落肩宽袖、自然空气感垂坠褶皱' },
+  a_line: { label: '收腰 A 字', prompt: '服装版型调整为收腰 A 字廓形，强调高腰收束与优雅外扩下摆' },
+  structured_shoulder: { label: '立体垫肩', prompt: '服装肩部强化为高定立体垫肩结构，肩线挺括有建筑感' },
+  asymmetric: { label: '不对称解构', prompt: '服装版型融入克制的不对称解构剪裁，错落衣襟或斜裁下摆增强设计张力' },
+}
+
+export const COSTUME_FABRIC_PROMPTS = {
+  cotton_linen: { label: '柔软棉麻', prompt: '面料材质改为天然柔软棉麻，可见细腻经纬织纹与柔和哑光垂坠' },
+  silk_satin: { label: '光泽丝绸', prompt: '面料材质改为高定光泽真丝绸缎，呈现丝滑流动的高光折射与轻盈垂坠褶皱' },
+  heavy_denim: { label: '重磅牛仔', prompt: '面料材质改为重磅斜纹丹宁牛仔，挺括有筋骨感，车线清晰扎实' },
+  matte_leather: { label: '哑光皮革', prompt: '面料材质改为高级哑光小牛皮革，细密天然皮纹与克制柔和的漫反射高光' },
+  techwear_shell: { label: '赛博机能冲锋布', prompt: '面料材质改为防风防水压胶机能冲锋布，哑光硬挺并带科技压胶接缝细节' },
+  wool_knit: { label: '粗纺毛呢/针织', prompt: '面料材质改为厚实粗纺毛呢或立体针织肌理，手感温润饱满、边缘柔和' },
+}
+
+export const COSTUME_COLLAR_PROMPTS = {
+  mandarin: { label: '中式立领', prompt: '领型快改为精致立领/中式立领结构，线条挺拔利落' },
+  lapel: { label: '西装翻领', prompt: '领型快改为经典翻领/驳领剪裁，折角清晰利落' },
+  v_neck: { label: '优雅 V 领', prompt: '领型快改为利落 V 领剪裁，拉长颈部比例' },
+  hooded: { label: '机能连帽', prompt: '领部增加立体连帽结构，帽檐自然垂坠成型' },
+}
+
+export const COSTUME_SLEEVE_PROMPTS = {
+  puff: { label: '泡泡袖', prompt: '袖型快改为立体泡泡袖设计，肩头微蓬、袖口自然收束' },
+  sleeveless: { label: '无袖剪裁', prompt: '袖型快改为干净利落的无袖剪裁，袖窿包边工整' },
+  tech_cuff: { label: '机能束口袖', prompt: '袖型快改为机能魔术贴/罗纹束口袖，袖口层次分明' },
+}
+
+export const COSTUME_HEM_PROMPTS = {
+  wide_leg: { label: '阔腿垂坠', prompt: '下装/下摆快改为大气阔腿垂坠剪裁，纵向褶皱流畅' },
+  pleated: { label: '立体百褶', prompt: '下摆快改为均匀工整的立体百褶设计，压褶锐利自然' },
+  slit: { label: '利落开叉', prompt: '下摆加入克制利落的侧开叉或前开叉设计，增强动感层次' },
+  train: { label: '优雅拖尾', prompt: '下摆延伸为优雅飘逸的礼服拖尾轮廓，垂坠感自然' },
+}
+
+export function normalizeCostumeTuning(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const out = {}
+  if (typeof raw.silhouette === 'string' && COSTUME_SILHOUETTE_PROMPTS[raw.silhouette.trim()]) {
+    out.silhouette = raw.silhouette.trim()
+  }
+  if (typeof raw.fabric === 'string' && COSTUME_FABRIC_PROMPTS[raw.fabric.trim()]) {
+    out.fabric = raw.fabric.trim()
+  }
+  if (typeof raw.primaryColor === 'string' && raw.primaryColor.trim()) {
+    out.primaryColor = raw.primaryColor.trim().slice(0, 40)
+  }
+  if (typeof raw.secondaryColor === 'string' && raw.secondaryColor.trim()) {
+    out.secondaryColor = raw.secondaryColor.trim().slice(0, 40)
+  }
+  if (typeof raw.colorNote === 'string' && raw.colorNote.trim()) {
+    out.colorNote = raw.colorNote.trim().slice(0, 120)
+  }
+  if (typeof raw.collar === 'string' && COSTUME_COLLAR_PROMPTS[raw.collar.trim()]) {
+    out.collar = raw.collar.trim()
+  }
+  if (typeof raw.sleeve === 'string' && COSTUME_SLEEVE_PROMPTS[raw.sleeve.trim()]) {
+    out.sleeve = raw.sleeve.trim()
+  }
+  if (typeof raw.hem === 'string' && COSTUME_HEM_PROMPTS[raw.hem.trim()]) {
+    out.hem = raw.hem.trim()
+  }
+  return Object.keys(out).length > 0 ? out : null
 }
 
 // =========================================================================
@@ -542,6 +653,7 @@ function normalizePropTuning(raw) {
 export function getAssetRefinePresets(assetKind) {
   if (assetKind === 'scene') return Object.values(ASSET_REFINE_SCENE_PRESETS)
   if (assetKind === 'prop') return Object.values(ASSET_REFINE_PROP_PRESETS)
+  if (assetKind === 'costume') return Object.values(ASSET_REFINE_COSTUME_PRESETS)
   return Object.values(ASSET_REFINE_PRESETS)
 }
 
@@ -549,7 +661,12 @@ function lookupPreset(assetKind, raw) {
   const s = String(raw ?? '').trim()
   if (!s) return null
   const lower = s.toLowerCase()
-  const primaryCatalog = assetKind === 'prop' ? ASSET_REFINE_PROP_PRESETS : ASSET_REFINE_SCENE_PRESETS
+  const primaryCatalog =
+    assetKind === 'prop'
+      ? ASSET_REFINE_PROP_PRESETS
+      : assetKind === 'costume'
+        ? ASSET_REFINE_COSTUME_PRESETS
+        : ASSET_REFINE_SCENE_PRESETS
   for (const item of Object.values(primaryCatalog)) {
     if (item.id === lower || item.label === s || item.aliases.some((a) => a.toLowerCase() === lower)) {
       return item
@@ -731,8 +848,8 @@ export function validateAssetRefineInput(body) {
   const rawKind = body.assetKind === undefined || body.assetKind === null || body.assetKind === ''
     ? 'scene'
     : body.assetKind
-  if (rawKind !== 'scene' && rawKind !== 'prop') {
-    throw new AssetRefineParamError(`不支持的素材类型 assetKind：${String(rawKind)}（仅支持 scene / prop）`)
+  if (rawKind !== 'scene' && rawKind !== 'prop' && rawKind !== 'costume') {
+    throw new AssetRefineParamError(`不支持的素材类型 assetKind：${String(rawKind)}（仅支持 scene / prop / costume）`)
   }
   const assetKind = rawKind
 
@@ -764,7 +881,7 @@ export function validateAssetRefineInput(body) {
   const maskDataUrl = mode === 'inpaint' ? validateMaskDataUrl(body.maskDataUrl) : ''
   const strength = normalizeStrength(body.strength, 70)
 
-  // v2.0 结构化微调参数（兼容 sceneTuning / propTuning / adjustments）
+  // v2.0 结构化微调参数（兼容 sceneTuning / propTuning / costumeTuning / adjustments）
   const rawAdj = body.adjustments && typeof body.adjustments === 'object' ? body.adjustments : null
   const sceneTuning =
     assetKind === 'scene'
@@ -774,11 +891,15 @@ export function validateAssetRefineInput(body) {
     assetKind === 'prop'
       ? normalizePropTuning(body.propTuning || (rawAdj ? rawAdj : null))
       : null
+  const costumeTuning =
+    assetKind === 'costume'
+      ? normalizeCostumeTuning(body.costumeTuning || (rawAdj ? rawAdj : null))
+      : null
   const structureStrength = normalizeStructureStrength(
     body.structureStrength ?? rawAdj?.preserveStrength,
     strength,
   )
-  const hasStructuredTuning = Boolean(sceneTuning || propTuning)
+  const hasStructuredTuning = Boolean(sceneTuning || propTuning || costumeTuning)
 
   if (body.customPrompt !== undefined && body.customPrompt !== null && typeof body.customPrompt !== 'string') {
     throw new AssetRefineParamError('customPrompt 必须是字符串')
@@ -838,6 +959,7 @@ export function validateAssetRefineInput(body) {
     structureStrength,
     sceneTuning,
     propTuning,
+    costumeTuning,
     customPrompt,
     maskDataUrl,
     ratio,
@@ -1013,6 +1135,36 @@ export function buildAssetRefinePrompt(rawInput, opts = {}) {
     if (pt.viewStyle && PROP_VIEW_STYLE_PROMPTS[pt.viewStyle]?.prompt) {
       segments.push(PROP_VIEW_STYLE_PROMPTS[pt.viewStyle].prompt)
       notes.push(PROP_VIEW_STYLE_PROMPTS[pt.viewStyle].label)
+    }
+  } else if (input.assetKind === 'costume' && input.costumeTuning) {
+    const ct = input.costumeTuning
+    if (ct.silhouette && COSTUME_SILHOUETTE_PROMPTS[ct.silhouette]?.prompt) {
+      segments.push(COSTUME_SILHOUETTE_PROMPTS[ct.silhouette].prompt)
+      notes.push(COSTUME_SILHOUETTE_PROMPTS[ct.silhouette].label)
+    }
+    if (ct.primaryColor || ct.secondaryColor || ct.colorNote) {
+      const colorParts = []
+      if (ct.primaryColor) colorParts.push(`主色调调整为「${ct.primaryColor}」`)
+      if (ct.secondaryColor) colorParts.push(`辅色/滚边调整为「${ct.secondaryColor}」`)
+      if (ct.colorNote) colorParts.push(ct.colorNote)
+      segments.push(`服装配色重塑：${colorParts.join('，')}，色彩过渡自然高级，保留面料真实质感与明暗层次`)
+      notes.push(ct.colorNote || [ct.primaryColor, ct.secondaryColor].filter(Boolean).join('配'))
+    }
+    if (ct.fabric && COSTUME_FABRIC_PROMPTS[ct.fabric]?.prompt) {
+      segments.push(COSTUME_FABRIC_PROMPTS[ct.fabric].prompt)
+      notes.push(COSTUME_FABRIC_PROMPTS[ct.fabric].label)
+    }
+    if (ct.collar && COSTUME_COLLAR_PROMPTS[ct.collar]?.prompt) {
+      segments.push(COSTUME_COLLAR_PROMPTS[ct.collar].prompt)
+      notes.push(COSTUME_COLLAR_PROMPTS[ct.collar].label)
+    }
+    if (ct.sleeve && COSTUME_SLEEVE_PROMPTS[ct.sleeve]?.prompt) {
+      segments.push(COSTUME_SLEEVE_PROMPTS[ct.sleeve].prompt)
+      notes.push(COSTUME_SLEEVE_PROMPTS[ct.sleeve].label)
+    }
+    if (ct.hem && COSTUME_HEM_PROMPTS[ct.hem]?.prompt) {
+      segments.push(COSTUME_HEM_PROMPTS[ct.hem].prompt)
+      notes.push(COSTUME_HEM_PROMPTS[ct.hem].label)
     }
   }
 
@@ -1415,7 +1567,7 @@ export function registerAssetRefineRoutes(app, deps = {}) {
     const queryStr = String(req.url || '').split('?')[1] || ''
     const params = new URLSearchParams(queryStr)
     const kind = params.get('kind') || params.get('assetKind') || ''
-    if (kind && kind !== 'scene' && kind !== 'prop') {
+    if (kind && kind !== 'scene' && kind !== 'prop' && kind !== 'costume') {
       sendJson(res, 400, { ok: false, kind: 'bad-request', message: `不支持的素材类型：${kind}` })
       return
     }
@@ -1423,6 +1575,7 @@ export function registerAssetRefineRoutes(app, deps = {}) {
       ok: true,
       scene: Object.values(ASSET_REFINE_SCENE_PRESETS),
       prop: Object.values(ASSET_REFINE_PROP_PRESETS),
+      costume: Object.values(ASSET_REFINE_COSTUME_PRESETS),
       presets: getAssetRefinePresets(kind || undefined),
     })
   }
@@ -1727,11 +1880,11 @@ export function registerAssetRefineRoutes(app, deps = {}) {
   async function handleAssetRefineHttp(req, res, urlOverride) {
     const rawUrl = urlOverride || req.url || ''
     const pathname = String(rawUrl).split('?')[0]
-    if (pathname === '/api/asset/refine/presets') {
+    if (pathname === '/api/asset/refine/presets' || pathname === '/api/assets/refine/presets') {
       await handlePresets(req, res)
       return true
     }
-    if (pathname === '/api/asset/refine') {
+    if (pathname === '/api/asset/refine' || pathname === '/api/assets/refine') {
       await handleAssetRefinePost(req, res)
       return true
     }
@@ -1744,7 +1897,13 @@ export function registerAssetRefineRoutes(app, deps = {}) {
       app.get('/api/asset/refine/presets', (req, res) => {
         void handlePresets(req, res)
       })
+      app.get('/api/assets/refine/presets', (req, res) => {
+        void handlePresets(req, res)
+      })
       app.post('/api/asset/refine', (req, res) => {
+        void handleAssetRefinePost(req, res)
+      })
+      app.post('/api/assets/refine', (req, res) => {
         void handleAssetRefinePost(req, res)
       })
     } else if (typeof app.use === 'function') {

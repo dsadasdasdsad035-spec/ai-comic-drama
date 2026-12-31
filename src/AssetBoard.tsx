@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Box, ChevronDown, ChevronUp, Eye, Film, Flame, Layers, Mic, MoreHorizontal, Mountain, Music2, Package, ScanEye, Sparkles, Swords, Users, Wand2 } from 'lucide-react'
+import { Box, ChevronDown, ChevronUp, Eye, Film, Flame, Layers, Mic, MoreHorizontal, Mountain, Music2, Package, ScanEye, Shirt, Sparkles, Swords, Users, Wand2 } from 'lucide-react'
 import './assetsBoardPolish.css'
 import {
   generateImage,
@@ -56,6 +56,7 @@ import MusicSfxStudio from './music/MusicSfxStudio'
 import DepthCapturePanel, { type DepthCaptureProjectVideo } from './assets/DepthCapturePanel'
 import VfxStuntsPanel from './assets/VfxStuntsPanel'
 import ActionMartialPanel from './assets/ActionMartialPanel'
+import CostumeAssetsPanel from './assets/CostumeAssetsPanel'
 import { AssetRefineModal, type AssetRefineApplyPayload } from './assetRefine'
 
 type AssetRefineHistoryEntry = {
@@ -82,6 +83,7 @@ const LazyMaterial3dStudio = lazy(() => import('./material3d/Material3dStudio'))
 
 type MaterialTab =
   | DesignKind
+  | 'costume'
   | 'vfx'
   | 'action'
   | 'video'
@@ -208,6 +210,7 @@ export default function AssetBoard({
   const [loading, setLoading] = useState(false)
   const [vfxCount, setVfxCount] = useState<number | null>(null)
   const [actionCount, setActionCount] = useState<number | null>(null)
+  const [costumeCount, setCostumeCount] = useState<number | null>(null)
   const [stockOpen, setStockOpen] = useState(false)
   const [videoAddOpen, setVideoAddOpen] = useState(false)
   useEffect(() => {
@@ -981,7 +984,7 @@ export default function AssetBoard({
   }, [project?.material3dScenes])
   const shown = useMemo(
     () =>
-      tab === 'vfx' || tab === 'action' || tab === 'video' || tab === 'character' || tab === 'studio3d' ||
+      tab === 'costume' || tab === 'vfx' || tab === 'action' || tab === 'video' || tab === 'character' || tab === 'studio3d' ||
       tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'music' || tab === 'depth'
         ? []
         : designs.filter((d) => d.kind === tab),
@@ -991,7 +994,7 @@ export default function AssetBoard({
     shown,
     designListMatch,
     BOARD_LIST_PAGE_SIZE,
-    tab === 'vfx' || tab === 'action' || tab === 'character' || tab === 'video' || tab === 'studio3d' ||
+    tab === 'costume' || tab === 'vfx' || tab === 'action' || tab === 'character' || tab === 'video' || tab === 'studio3d' ||
     tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'music' || tab === 'depth' ? 'scene' : tab,
   )
   const sceneCount = designs.filter((d) => d.kind === 'scene').length
@@ -1030,6 +1033,10 @@ export default function AssetBoard({
                 ? projectName
                   ? `音乐与音效工坊${musicAudioCount !== null ? ` · ${musicAudioCount} 条音轨` : ''}`
                   : '音乐与音效工坊 · 先选择项目'
+              : tab === 'costume'
+                ? projectName
+                  ? `服装资产库${costumeCount !== null ? ` · ${costumeCount} 套` : ''}`
+                  : '服装资产库 · 先选择项目'
               : tab === 'vfx'
                 ? projectName
                   ? `特效与特技${vfxCount !== null ? ` · ${vfxCount} 条资产` : ''}`
@@ -1048,7 +1055,7 @@ export default function AssetBoard({
           </span>
         }
         settings={
-          lexiconOpen || tab === 'vfx' || tab === 'action' || tab === 'video' || tab === 'studio3d' || tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'music' || tab === 'depth' ? null : tab === 'character' ? (
+          lexiconOpen || tab === 'costume' || tab === 'vfx' || tab === 'action' || tab === 'video' || tab === 'studio3d' || tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'music' || tab === 'depth' ? null : tab === 'character' ? (
             <>
               <CapModelSelect
                 cap="view"
@@ -1175,7 +1182,7 @@ export default function AssetBoard({
                 </div>
               ) : null}
             </>
-          ) : tab === 'vfx' || tab === 'action' || tab === 'depth' || tab === 'music' ? null : tab === 'video' ? (
+          ) : tab === 'costume' || tab === 'vfx' || tab === 'action' || tab === 'depth' || tab === 'music' ? null : tab === 'video' ? (
             <button
               type="button"
               className="ab-btn-primary-sm"
@@ -1295,6 +1302,19 @@ export default function AssetBoard({
         <button type="button" className={tab === 'prop' && !lexiconOpen ? 'on' : ''} onClick={() => { setLexiconOpen(false); setTab('prop') }}>
           <Package size={14} aria-hidden="true" />
           道具 <span>{propCount}</span>
+        </button>
+        <button
+          type="button"
+          className={!lexiconOpen && tab === 'costume' ? 'on' : ''}
+          data-asset-costume-tab
+          onClick={() => {
+            setLexiconOpen(false)
+            setTab('costume')
+          }}
+          title="服装资产库：多品类生成、可视化微调与角色虚拟试穿"
+        >
+          <Shirt size={14} aria-hidden="true" />
+          服装{costumeCount !== null ? <span>{costumeCount}</span> : null}
         </button>
         <button
           type="button"
@@ -1428,6 +1448,10 @@ export default function AssetBoard({
                 ? '音色库：项目固定音色样本，供角色卡与画布音频生成共用'
               : tab === 'music'
                 ? '音乐与音效工坊：剧情配乐 · 主题曲 · 环境底噪 · 动作 SFX · 画布一键联动'
+              : tab === 'costume'
+                ? projectName
+                  ? `服装资产库${costumeCount !== null ? ` · ${costumeCount} 套` : ''}`
+                  : '服装资产库 · 先选择项目'
               : tab === 'vfx'
                 ? '特效与特技：从案例库一键收编或上传本地参考，画布生视频一键引用'
               : tab === 'action'
@@ -1493,6 +1517,19 @@ export default function AssetBoard({
               .catch(() => {})
           }}
           toast={toast}
+        />
+      ) : tab === 'costume' ? (
+        <CostumeAssetsPanel
+          projectId={projectName || ''}
+          settings={settings}
+          characters={characters}
+          onCountChange={setCostumeCount}
+          onCharacterOutfitSaved={() => {
+            if (!projectName) return
+            getProject(projectName)
+              .then((p) => setProject(p))
+              .catch(() => {})
+          }}
         />
       ) : tab === 'vfx' ? (
         <VfxStuntsPanel

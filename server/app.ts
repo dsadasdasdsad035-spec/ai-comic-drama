@@ -453,6 +453,7 @@ import {
   validateFaceRefineInput,
 } from './face-refine.mjs'
 import { registerAssetRefineRoutes } from './asset-refine.mjs'
+import { registerCostumeAssetRoutes } from './costume-assets.mjs'
 import {
   blendFaceRefineInpaint,
   inferNearestRatio,
@@ -4093,6 +4094,31 @@ export function createAppHandler({ root }: { root: string }) {
   } catch (e) {
     console.warn(`[billing] 本机账本初始化失败：${(e as Error)?.message || e}`)
   }
+
+  const handleCostumeAssets = registerCostumeAssetRoutes(null, {
+    root,
+    defaultImageModel: effImageModel('view'),
+    upstreamTimeoutMs: SEEDREAM_TIMEOUT_MS,
+    readJson,
+    safeProjectName,
+    localFileForRef,
+    saveProjectImage,
+    pickModel: (modelKey?: string) => pickFaceRefineModel(modelKey),
+    billingDecision,
+    guardImage: guardApimartImage,
+    finalizeImage: finalizeApimartImage,
+    releaseHold: releaseApimartHold,
+    providerKey,
+    missingKeyMessage,
+    resolveApimartBaseUrl,
+    resolveApimartHttpsProxy,
+    uploadApimartImage,
+    buildApimartImagePayload,
+    submitApimartImage,
+    pollApimartTask,
+    imageUrlsFromTask,
+    downloadApimartResult,
+  })
 
   const handleAssetRefine = registerAssetRefineRoutes(null, {
     root,
@@ -14532,6 +14558,7 @@ export function createAppHandler({ root }: { root: string }) {
 
         // ---- 素材-场景/道具「标注精修」：/api/asset/refine & /api/asset/refine/presets ----
         if (url === '/api/asset/refine' || url === '/api/asset/refine/presets') {
+          if (await handleCostumeAssets(req, res, url)) return
           if (await handleAssetRefine(req, res, url)) return
         }
 

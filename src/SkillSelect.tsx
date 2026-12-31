@@ -5,7 +5,7 @@ import { listSkillTexts } from './skills/api'
 import type { SkillTextRecord } from './skills/types'
 import './skillSelect.css'
 
-export type SkillAssetKind = 'character' | 'scene' | 'prop' | 'whitebox'
+export type SkillAssetKind = 'character' | 'scene' | 'prop' | 'costume' | 'whitebox'
 
 /**
  * 场景化精准白名单：默认仅展示与当前场景强相关的技能，彻底隐藏无关项
@@ -14,6 +14,7 @@ export const RECOMMENDED_SKILL_IDS: Record<SkillAssetKind, readonly string[]> = 
   character: ['character-refs', 'hell-grind-ai-cinema-suite', 'short-drama-assets'],
   scene: ['novel-art', 'short-drama-assets', 'hell-grind-ai-cinema-suite'],
   prop: ['novel-art', 'short-drama-assets', 'hell-grind-ai-cinema-suite'],
+  costume: ['costume-concept-sheet', 'costume-vton-styling'],
   whitebox: [
     'whitebox-to-video-pipeline',
     'scenario-blender-previs-storyboard',
@@ -27,6 +28,7 @@ export const SKILL_STORAGE_KEYS: Record<SkillAssetKind, string> = {
   character: 'storyboard-skill-select-character',
   scene: 'storyboard-skill-select-scene',
   prop: 'storyboard-skill-select-prop',
+  costume: 'storyboard-skill-select-costume',
   whitebox: 'storyboard-skill-select-whitebox',
 }
 

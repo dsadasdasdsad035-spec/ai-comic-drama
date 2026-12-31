@@ -1,0 +1,566 @@
+/* 素材库「服装」模块 — 100% 语义 Token，零硬编码色值 */
+
+.cst-root {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 20px 28px;
+  min-height: 0;
+  flex: 1;
+  color: var(--text);
+  background: var(--bg);
+}
+
+/* 顶部极简控制条（52px） */
+.cst-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 14px;
+  border-radius: 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+
+.cst-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cst-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.cst-count {
+  font-size: 12px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+}
+
+.cst-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cst-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--btn-primary-bg);
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity var(--dur-fast) ease;
+}
+
+.cst-primary-btn:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.cst-primary-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.cst-ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+.cst-ghost-btn:hover:not(:disabled) {
+  border-color: var(--line-2);
+  color: var(--text);
+}
+
+/* 轻盈双维筛选流 */
+.cst-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.cst-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cst-pill {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background var(--dur-fast) ease, color var(--dur-fast) ease, border-color var(--dur-fast) ease;
+}
+
+.cst-pill:hover {
+  color: var(--text);
+  background: var(--panel);
+}
+
+.cst-pill.is-on {
+  color: var(--text);
+  background: var(--panel-2);
+  border-color: var(--line-2);
+  font-weight: 500;
+}
+
+/* 生成表单折叠区 */
+.cst-gen-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+}
+
+.cst-gen-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cst-input,
+.cst-textarea,
+.cst-select {
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--text);
+  font-size: 12px;
+  padding: 7px 10px;
+  font-family: var(--font-sans);
+}
+
+.cst-input:focus,
+.cst-textarea:focus,
+.cst-select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.cst-textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 64px;
+}
+
+/* 4 列响应式 3:4 服装画廊 */
+.cst-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
+  gap: 16px;
+}
+
+.costume-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  transition: border-color var(--dur-fast) ease, transform var(--dur-fast) ease;
+}
+
+.costume-card:hover {
+  border-color: var(--line-2);
+}
+
+.cst-card-media {
+  position: relative;
+  aspect-ratio: 3 / 4;
+  background: var(--bg-2);
+  overflow: hidden;
+}
+
+.cst-card-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cst-card-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.cst-format-badge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: 11px;
+  backdrop-filter: blur(8px);
+}
+
+.cst-card-del {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+.costume-card:hover .cst-card-del {
+  opacity: 1;
+}
+
+.cst-card-del:hover {
+  color: var(--danger);
+}
+
+.cst-card-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+}
+
+.cst-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cst-card-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cst-card-sub {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cst-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cst-card-actions .cst-ghost-btn,
+.cst-card-actions .cst-primary-btn {
+  flex: 1;
+  justify-content: center;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.cst-empty {
+  padding: 48px 20px;
+  text-align: center;
+  border-radius: 14px;
+  border: 1px dashed var(--line);
+  color: var(--muted);
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.cst-error {
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+  font-size: 12px;
+}
+
+/* 角色虚拟试穿弹窗（L3 毛玻璃骨架，z-index: 60） */
+.cst-tryon-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  backdrop-filter: blur(12px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.cst-tryon-modal {
+  width: min(1140px, 94vw);
+  height: min(650px, 88vh);
+  border-radius: 18px;
+  background: var(--bg-2);
+  border: 1px solid var(--line-2);
+  display: flex;
+  overflow: hidden;
+  box-shadow: 0 24px 64px color-mix(in srgb, var(--bg) 70%, transparent);
+}
+
+.cst-tryon-left {
+  width: 268px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+  overflow-y: auto;
+}
+
+.cst-tryon-sec-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+
+.cst-char-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.cst-char-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: var(--bg-2);
+  color: var(--text-2);
+  cursor: pointer;
+  text-align: left;
+}
+
+.cst-char-item:hover {
+  border-color: var(--line);
+  color: var(--text);
+}
+
+.cst-char-item.is-on {
+  border-color: var(--btn-primary-bg);
+  color: var(--text);
+  background: var(--panel-2);
+}
+
+.cst-char-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  object-fit: cover;
+  background: var(--panel-2);
+  flex-shrink: 0;
+}
+
+.cst-tryon-right {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.cst-tryon-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.cst-id-lock-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ok) 40%, transparent);
+  color: var(--ok);
+  font-size: 11px;
+}
+
+.cst-id-lock-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ok);
+}
+
+.cst-tryon-stage {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 1.35fr;
+  gap: 14px;
+  padding: 16px;
+  align-items: center;
+}
+
+.cst-tryon-pane {
+  height: 100%;
+  min-height: 0;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  overflow: hidden;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cst-tryon-pane img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.cst-tryon-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+
+/* 服装精修面板内色板与材质球（100% 语义 Token 混色） */
+.ar-costume-swatch-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.ar-costume-swatch-lbl {
+  font-size: 11px;
+  color: var(--muted);
+  width: 28px;
+  flex-shrink: 0;
+}
+
+.ar-costume-swatches {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ar-costume-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  cursor: pointer;
+  padding: 0;
+}
+
+.ar-costume-dot.is-on {
+  outline: 2px solid var(--btn-primary-bg);
+  outline-offset: 2px;
+}
+
+.ar-costume-dot.is-c-obsidian { background: var(--bg); }
+.ar-costume-dot.is-c-ivory { background: var(--text); }
+.ar-costume-dot.is-c-haze-blue { background: var(--accent); }
+.ar-costume-dot.is-c-crimson { background: var(--danger); }
+.ar-costume-dot.is-c-pine { background: var(--ok); }
+.ar-costume-dot.is-c-gold { background: var(--warn); }
+.ar-costume-dot.is-c-silver { background: var(--muted); }
+
+.ar-costume-color-input {
+  width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--text);
+  font-size: 11px;
+  padding: 6px 8px;
+  margin-top: 4px;
+}
+
+.ar-v2-orb.is-f-linen { background: color-mix(in srgb, var(--text) 65%, var(--warn) 35%); }
+.ar-v2-orb.is-f-silk { background: color-mix(in srgb, var(--text) 80%, var(--accent) 20%); }
+.ar-v2-orb.is-f-denim { background: color-mix(in srgb, var(--accent) 55%, var(--bg) 45%); }
+.ar-v2-orb.is-f-leather { background: color-mix(in srgb, var(--bg) 75%, var(--muted) 25%); }
+.ar-v2-orb.is-f-tech { background: color-mix(in srgb, var(--bg-2) 60%, var(--accent) 40%); }
+.ar-v2-orb.is-f-wool { background: color-mix(in srgb, var(--muted) 70%, var(--warn) 30%); }
+
+.ar-costume-parts-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.ar-costume-part-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}

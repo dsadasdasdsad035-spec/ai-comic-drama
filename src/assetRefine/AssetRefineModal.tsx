@@ -22,6 +22,7 @@ import {
   type BrushStroke,
   type BrushTool,
   type CompareViewMode,
+  type CostumeTuning,
   type PropTuning,
   type ProxyErrBody,
   type SceneTuning,
@@ -82,6 +83,7 @@ export function AssetRefineModal({
   // v2.0 全局可视化微调状态
   const [sceneTuning, setSceneTuning] = useState<SceneTuning>({})
   const [propTuning, setPropTuning] = useState<PropTuning>({})
+  const [costumeTuning, setCostumeTuning] = useState<CostumeTuning>({})
   const [structureStrength, setStructureStrength] = useState<StructureStrength>('balanced')
 
   // 局部标注状态（100% 保留）
@@ -204,6 +206,19 @@ export function AssetRefineModal({
           sceneTuning.dofLens,
       )
     }
+    if (design.kind === 'costume') {
+      return Boolean(
+        costumeTuning.preset ||
+          costumeTuning.silhouette ||
+          costumeTuning.primaryColor ||
+          costumeTuning.secondaryColor ||
+          costumeTuning.colorNote?.trim() ||
+          costumeTuning.fabric ||
+          costumeTuning.collar ||
+          costumeTuning.sleeve ||
+          costumeTuning.hem,
+      )
+    }
     return Boolean(
       propTuning.preset ||
         (propTuning.materials && propTuning.materials.length > 0) ||
@@ -212,7 +227,7 @@ export function AssetRefineModal({
         propTuning.craftDetail ||
         propTuning.viewStyle,
     )
-  }, [design.kind, sceneTuning, propTuning])
+  }, [design.kind, sceneTuning, propTuning, costumeTuning])
 
   const plainSummary = useMemo(
     () =>
@@ -220,11 +235,12 @@ export function AssetRefineModal({
         kind: design.kind,
         sceneTuning,
         propTuning,
+        costumeTuning,
         structureStrength,
         annotationCount: annotations.length,
         hasMask: hasBrushStroke,
       }),
-    [design.kind, sceneTuning, propTuning, structureStrength, annotations.length, hasBrushStroke],
+    [design.kind, sceneTuning, propTuning, costumeTuning, structureStrength, annotations.length, hasBrushStroke],
   )
 
   // 导出纯黑白蒙版 dataURL（涂抹区纯白，未涂区纯黑；与原图等比例）
@@ -396,6 +412,9 @@ export function AssetRefineModal({
         structureStrength,
         ...(design.kind === 'scene' && hasGlobalTuning ? { sceneTuning } : {}),
         ...(design.kind === 'prop' && hasGlobalTuning ? { propTuning } : {}),
+        ...(design.kind === 'costume' && hasGlobalTuning
+          ? { costumeTuning, ...(costumeTuning.preset ? { preset: costumeTuning.preset } : {}) }
+          : {}),
         customPrompt: customPrompt.trim(),
         ...(maskDataUrl ? { maskDataUrl } : {}),
       }
@@ -642,9 +661,11 @@ export function AssetRefineModal({
                     kind={design.kind}
                     sceneTuning={sceneTuning}
                     propTuning={propTuning}
+                    costumeTuning={costumeTuning}
                     disabled={submitting}
                     onChangeSceneTuning={setSceneTuning}
                     onChangePropTuning={setPropTuning}
+                    onChangeCostumeTuning={setCostumeTuning}
                     onChangeStructureStrength={setStructureStrength}
                   />
 
