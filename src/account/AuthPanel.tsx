@@ -66,7 +66,7 @@ export function AuthPanel({ account }: { account: BillingAccount }) {
       <div className="acct-auth-card">
         <div className="acct-auth-head">
           <img className="acct-auth-mark" src={brandMark} alt="" aria-hidden />
-          <h2>{mode === 'login' ? '登录蓝豆账号' : '创建蓝豆账号'}</h2>
+          <h2>{mode === 'login' ? '登录蓝豆芽账号' : '创建蓝豆芽账号'}</h2>
           <p>积分用于平台代调用模型；本地自有 Key 不消耗积分。</p>
         </div>
 

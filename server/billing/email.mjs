@@ -99,7 +99,7 @@ function verificationMail(email, verifyUrl) {
   const text = [
     '你好，',
     '',
-    '感谢注册蓝豆。请点击下面的链接完成邮箱验证（24 小时内有效）：',
+    '感谢注册蓝豆芽。请点击下面的链接完成邮箱验证（24 小时内有效）：',
     '',
     verifyUrl,
     '',
@@ -108,11 +108,11 @@ function verificationMail(email, verifyUrl) {
   const html = `<!doctype html>
 <html lang="zh-CN"><body style="font-family:-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;line-height:1.7;color:#1a1a1a">
   <p>你好，</p>
-  <p>感谢注册蓝豆。请点击下面的链接完成邮箱验证（24 小时内有效）：</p>
+  <p>感谢注册蓝豆芽。请点击下面的链接完成邮箱验证（24 小时内有效）：</p>
   <p><a href="${verifyUrl}" style="color:#4f46e5">${verifyUrl}</a></p>
   <p style="color:#888;font-size:13px">如果这不是你本人的操作，忽略本邮件即可。</p>
 </body></html>`
-  return { subject: '【蓝豆】请验证你的邮箱', text, html }
+  return { subject: '【蓝豆芽】请验证你的邮箱', text, html }
 }
 
 /** 校验 smtp 配置是否齐全，返回缺失项的中文提示；齐全时返回 null */

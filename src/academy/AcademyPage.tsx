@@ -1334,7 +1334,7 @@ export default function AcademyPage({
                     </button>
                   </div>
                 </div>
-                <h1 className="ac-hero-title">蓝豆创作学院</h1>
+                <h1 className="ac-hero-title">蓝豆芽创作学院</h1>
               </div>
             </div>
           )

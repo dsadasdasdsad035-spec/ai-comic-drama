@@ -92,8 +92,8 @@ export default function ProjectHub({
     <div className="hub">
       <header className="hub-top">
         <div className="brand">
-          <img className="brand-logo" src={brandMark} alt="蓝豆" width={22} height={22} />
-          <b>蓝豆</b>
+          <img className="brand-logo" src={brandMark} alt="蓝豆芽" width={22} height={22} />
+          <b>蓝豆芽</b>
           <span className="brand-sub">项目大厅</span>
         </div>
         <div className="spacer" />
