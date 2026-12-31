@@ -525,9 +525,13 @@ Heavy night rain tapping on cafe glass window, distant neon street hum, occasion
 
 > **界面说明**：实拍「素材 → 音乐/音效 → 剧情配乐 & 主题曲」切至 **Suno V6.1** 并关闭「纯音乐模式」后的带词演唱面板——支持一键「AI 写词」（可关联知识库剧本）与 \`[Verse] / [Chorus]\` 结构化歌词直填出歌，右侧同步保留 \`clip_id\` 与 P1 去人声分轨入口
 
-### 实战案例：《赛博猫咖大劫案》OP 主题曲《霓虹猫爪追击令》结构化歌词与 Suno 演唱配置
+### 实战案例：《赛博猫咖大劫案》OP 主题曲《霓虹猫爪追击令》真实演唱版试听与 Suno 参数配置
 
-下方歌词与曲风配置可直接一键复制填入 Suno V6.1「带词演唱模式」（关闭纯音乐开关，声线选 \`Female\` 少女元气女声）：
+下方音频为在蓝豆芽 Music Studio v2.0 中选择 **Suno V6.1**、关闭「纯音乐模式（\`instrumental: false\`）」、声线选 **\`Female\` 少女元气女声** 真实生成的完整演唱版 OP 主题曲（48kHz 立体声 / 192kbps MP3 / 时长 85.7s）：
+
+[audio:2.6 漫剧 OP 主题曲试听（Suno V6.1 带人声演唱版 · 《霓虹猫爪追击令》 · 85.7s）](/academy-media/ch2-6-theme-song-vocal.mp3)
+
+> **实跑模型参数**：引擎 \`apimart:suno\` · 版本 \`v6.1\` · 模式 \`带词演唱（instrumental: false）\` · 声线 \`vocal_gender: f（Female）\` · 曲风 \`J-Pop 赛博二次元摇滚 / 132 BPM\`。下方风格词与结构化歌词可直接一键复制复现同款 OP 质感：
 
 \`\`\`text
 【Suno V6.1 主题曲风格词（Style）】
@@ -9243,9 +9247,17 @@ function isUneditedLegacySingleSourceTarget(row, defaultChapter) {
     normalizedBrandMd.includes('## 6.3 深度动作视频反哺生成') &&
     normalizedBrandMd.endsWith('完成视听闭环。') &&
     (normalizedBrandMd.match(/^##\s+/gm) || []).length === 3
+  const isLegacyCh2Missing26Vocal =
+    defaultChapter.id === 'ch-02-dialogue-audio' &&
+    !normalizedBrandMd.includes('/academy-media/ch2-6-theme-song-vocal.mp3') &&
+    normalizedBrandMd.includes('## 2.1 素材音色库管理与角色声线绑定') &&
+    normalizedBrandMd.includes('## 2.6 漫剧主题曲歌词创作、演唱模式与分轨避让台词') &&
+    normalizedBrandMd.includes('/academy-media/ch2-6-music-studio-lyrics.png') &&
+    normalizedBrandMd.endsWith('黄金法则，三步就能把 AI 漫剧听感拉齐到院线番剧水准。') &&
+    (normalizedBrandMd.match(/^##\s+/gm) || []).length === 7
 
-  // 正文既不是最新单源版，也不匹配任何历史默认版（v1–v22 或旧品牌名版/含 4.5 旧第 4 章/缺 1.9 旧第 1 章/缺 6.4 旧第 6 章）-> 管理员手工改过正文，严格保护不覆盖
-  if (!isAlreadyLatestMd && !isLegacyBrandMd && !isLegacyCh4With45 && !isLegacyCh1Missing19 && !isLegacyCh1MissingGridRefine && !isLegacyCh6Missing64 && !isV1Md && !isV2ToV5Md && !isV6Md && !isV7Md && !isV8Md && !isV9Md && !isV10Md && !isV11Md && !isV12Md && !isV13Md && !isV14Md && !isV15Md && !isV16Md && !isV17Md && !isV18Md && !isV19Md && !isV20Md && !isV21Md && !isV22Md) return false
+  // 正文既不是最新单源版，也不匹配任何历史默认版（v1–v22 或旧品牌名版/含 4.5 旧第 4 章/缺 1.9 旧第 1 章/缺 6.4 旧第 6 章/缺 2.6 人声主题曲旧第 2 章）-> 管理员手工改过正文，严格保护不覆盖
+  if (!isAlreadyLatestMd && !isLegacyBrandMd && !isLegacyCh4With45 && !isLegacyCh1Missing19 && !isLegacyCh1MissingGridRefine && !isLegacyCh6Missing64 && !isLegacyCh2Missing26Vocal && !isV1Md && !isV2ToV5Md && !isV6Md && !isV7Md && !isV8Md && !isV9Md && !isV10Md && !isV11Md && !isV12Md && !isV13Md && !isV14Md && !isV15Md && !isV16Md && !isV17Md && !isV18Md && !isV19Md && !isV20Md && !isV21Md && !isV22Md) return false
 
   // 若旧独立 JSON / 提示词字段中有任何一项被管理员自定义过 -> 严格保护不覆盖
   if (!isLegacyMediaUnedited(row, defaultChapter.id)) return false

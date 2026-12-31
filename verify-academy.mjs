@@ -1753,9 +1753,17 @@ async function main() {
         assert.ok(st.size >= 80 * 1024 && st.size <= 2.0 * 1024 * 1024, `${sfxUrl} 体积应合理，实际 ${st.size}`)
       }
       assert.ok([...ch2Sec25.matchAll(/```text\n[\s\S]+?\n```/g)].length >= 2, '第 2 章 2.5 必须附带环境音与 SFX 对应可一键复制提示词代码块')
-      // 2.6 漫剧主题曲歌词示例 + 分轨去人声避让台词说明
+      // 2.6 漫剧主题曲歌词示例 + 真实演唱版音频试听 + 分轨去人声避让台词说明
       const ch2Sec26 = ch2Parts.find((p) => /^##\s+2\.6\b/.test(p))
       assert.ok(ch2Sec26, '第 2 章必须包含小节 2.6')
+      assert.ok(
+        extractRichMediaFromMarkdown(ch2Sec26).audios.some((a) => a.url === '/academy-media/ch2-6-theme-song-vocal.mp3'),
+        '第 2 章 2.6 必须嵌入真实演唱版主题曲试听：/academy-media/ch2-6-theme-song-vocal.mp3',
+      )
+      {
+        const st = fs.statSync(path.join(publicDir, 'academy-media/ch2-6-theme-song-vocal.mp3'))
+        assert.ok(st.size >= 500 * 1024 && st.size <= 5 * 1024 * 1024, `ch2-6-theme-song-vocal.mp3 体积应合理，实际 ${st.size}`)
+      }
       assert.ok(ch2Sec26.includes('[Verse 1]') && ch2Sec26.includes('[Chorus]'), '第 2 章 2.6 必须包含 [Verse] / [Chorus] 主题曲结构歌词')
       assert.ok(ch2Sec26.includes('词曲分轨') && ch2Sec26.includes('clip_id'), '第 2 章 2.6 必须说明 P1 词曲分轨去人声避让台词思路')
       assert.ok(/```text\n[\s\S]+?\n```/.test(ch2Sec26), '第 2 章 2.6 必须附带主题曲歌词代码块')
@@ -2054,7 +2062,7 @@ async function main() {
       assert.ok(ch11.contentMd.includes('expert-omni') && ch11.contentMd.includes('expert-blender'), '第 11 章必须详解 expert-omni 与 expert-blender')
 
       assert.ok(totalImages >= 40, `11 大章节图片内嵌总数应 >= 40，实际 ${totalImages}`)
-      assert.equal(totalAudios, 8, `全学院仅第 2 章保留音频（8 条：配音 4 条 + BGM/环境音/SFX 4 条），其余 1/3/4/5/6/7/8/9/10/11 章严格为 0，实际总数 ${totalAudios}`)
+      assert.equal(totalAudios, 9, `全学院仅第 2 章保留音频（9 条：配音 4 条 + BGM/环境音/SFX 4 条 + 2.6 人声主题曲 1 条），其余 1/3/4/5/6/7/8/9/10/11 章严格为 0，实际总数 ${totalAudios}`)
       assert.ok(totalVideos >= 20, `11 大章节视频内嵌总数应 >= 20，实际 ${totalVideos}`)
       assert.ok(totalCodeBlocks >= 41, `11 大章节 Prompt 代码块总数应 >= 41，实际 ${totalCodeBlocks}`)
 
@@ -2086,6 +2094,7 @@ async function main() {
         '/academy-media/ch2-4-bgm-chase.mp3',
         '/academy-media/ch2-5-ambience-rain-cafe.mp3',
         '/academy-media/ch2-5-sfx-sprint-energy.mp3',
+        '/academy-media/ch2-6-theme-song-vocal.mp3',
         '/academy-media/ch2-3-lipsync.mp4',
         '/academy-media/ch2-7-three-track-mix.mp4',
         '/academy-media/ch3-1-canvas-t2i.png',
@@ -5181,6 +5190,51 @@ async function main() {
         .run(customMd, 'ch-01-visual-consistency')
       const protectedRes = upgradeLegacyDefaultChapters(legacyCh1Db)
       assert.equal(protectedRes.upgradedCount, 0, '管理员手改第 1 章绝不可被覆盖')
+    })
+
+    // 26. 存量第 2 章缺失 2.6 演唱版主题曲试听音频时自动平滑升级 + 幂等与管理员编辑保护
+    await test('存量第 2 章缺失 2.6 演唱版主题曲试听音频时自动平滑升级，且管理员手改受保护', async () => {
+      const legacyCh2DbPath = path.join(tmpDir, 'state', 'data', 'legacy-ch2-vocal-theme.sqlite')
+      const legacyCh2Db = openBillingDbFile(legacyCh2DbPath)
+      ensureAcademySeeded(legacyCh2Db)
+
+      const latestCh2 = DEFAULT_ACADEMY_CHAPTERS.find((c) => c.id === 'ch-02-dialogue-audio')
+      assert.ok(latestCh2, '默认第 2 章必须存在')
+      assert.ok(
+        latestCh2.content_md.includes('/academy-media/ch2-6-theme-song-vocal.mp3'),
+        '第 2 章必须嵌入 ch2-6-theme-song-vocal.mp3 试听音频',
+      )
+
+      // 模拟旧库第 2 章（不含 ch2-6-theme-song-vocal.mp3 试听音频）
+      const oldCh2Md = latestCh2.content_md.replace(
+        /### 实战案例：《赛博猫咖大劫案》OP 主题曲《霓虹猫爪追击令》真实演唱版试听与 Suno 参数配置[\s\S]*?复制复现同款 OP 质感：/,
+        '### 实战案例：《赛博猫咖大劫案》OP 主题曲《霓虹猫爪追击令》结构化歌词与 Suno 演唱配置\n\n下方歌词与曲风配置可直接一键复制填入 Suno V6.1「带词演唱模式」（关闭纯音乐开关，声线选 `Female` 少女元气女声）：',
+      )
+      assert.ok(!oldCh2Md.includes('/academy-media/ch2-6-theme-song-vocal.mp3'))
+      assert.ok(oldCh2Md.endsWith('黄金法则，三步就能把 AI 漫剧听感拉齐到院线番剧水准。'))
+
+      legacyCh2Db
+        .prepare('UPDATE academy_chapters SET content_md = ? WHERE id = ?')
+        .run(oldCh2Md, 'ch-02-dialogue-audio')
+
+      const res = upgradeLegacyDefaultChapters(legacyCh2Db)
+      assert.ok(res.upgradedIds.includes('ch-02-dialogue-audio'), '存量旧第 2 章必须自动平滑升级')
+      const after = legacyCh2Db
+        .prepare('SELECT content_md FROM academy_chapters WHERE id = ?')
+        .get('ch-02-dialogue-audio')
+      assert.ok(after.content_md.includes('/academy-media/ch2-6-theme-song-vocal.mp3'))
+
+      // 再次调用严格幂等
+      const resAgain = upgradeLegacyDefaultChapters(legacyCh2Db)
+      assert.equal(resAgain.upgradedCount, 0, '迁移后重复调用必须 0 更新')
+
+      // 管理员手工编辑后的第 2 章绝不被覆盖
+      const customMd = `${oldCh2Md}\n\n管理员自定义补充说明。`
+      legacyCh2Db
+        .prepare('UPDATE academy_chapters SET content_md = ? WHERE id = ?')
+        .run(customMd, 'ch-02-dialogue-audio')
+      const protectedRes = upgradeLegacyDefaultChapters(legacyCh2Db)
+      assert.equal(protectedRes.upgradedCount, 0, '管理员手改第 2 章绝不可被覆盖')
     })
 
     console.log(`\nALL PASSED (${passed} checks)`)
