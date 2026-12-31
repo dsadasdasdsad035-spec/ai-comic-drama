@@ -2683,6 +2683,16 @@ export async function refineStoryboardGridPanel(
     characterRefUrls?: string[]
     layout3dRefUrl?: string
     layout3dSource?: GridPanelLayout3dSource
+    layout3dMeta?: {
+      focalPreset?: string
+      pitchDeg?: number
+      subjectPosition?: string
+      subjectFacing?: string
+      actionPace?: string
+      motionDir?: string
+      cameraCurve?: string
+      lockedFrameSec?: number
+    }
     shotSize?: string
     skillId?: string
     annotations?: Array<{

@@ -54,17 +54,31 @@ check('shot_reframe 模式带景别胶囊通过', () => {
   assert.equal(built.refImageUrls[0], '/n1.png')
 })
 
-check('layout_3d 模式带 Blender 白模帧通过且白模帧置顶', () => {
+check('layout_3d 模式带 Blender 白模帧与局部标注/微调参数通过且白模帧置顶', () => {
   const r = validateGridPanelRefineInput({
     mode: 'layout_3d',
     sourceImageUrl: '/a.png',
     layout3dSource: 'whitebox',
     layout3dRefUrl: 'data:image/jpeg;base64,AAAA',
     neighborImageUrls: ['/n1.png'],
+    layout3dMeta: {
+      focalPreset: '35mm 中景',
+      pitchDeg: 15,
+      subjectPosition: '偏右',
+      actionPace: '常规节奏',
+      motionDir: '原地转身',
+      cameraCurve: '环绕推进',
+      lockedFrameSec: 1.4,
+    },
+    annotations: [
+      { type: 'box', x: 0.54, y: 0.32, w: 0.16, h: 0.24, instruction: '右手举起怀表幅度加大' },
+    ],
   })
   assert.equal(r.ok, true)
   const built = buildGridPanelRefinePrompt(r.data)
   assert.match(built.prompt, /BLENDER WHITEBOX PREVIS/)
+  assert.match(built.prompt, /3D \/ WHITEBOX REFINE PARAMS:.*35mm 中景.*\+15°仰拍.*锁定动作帧=1\.4s/)
+  assert.match(built.prompt, /LOCAL 3D \/ MOTION ANNOTATIONS:[\s\S]*右手举起怀表幅度加大/)
   assert.equal(built.refImageUrls[0], 'data:image/jpeg;base64,AAAA')
   assert.equal(built.refImageUrls[1], '/n1.png')
 })

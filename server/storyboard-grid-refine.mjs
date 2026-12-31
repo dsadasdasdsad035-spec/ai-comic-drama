@@ -64,6 +64,10 @@ export function validateGridPanelRefineInput(body = {}) {
     ? [...new Set(body.characterRefUrls.map((u) => String(u || '').trim()).filter(Boolean))].slice(0, 4)
     : []
   const skillId = String(body.skillId || 'storyboard-panel-refine').trim()
+  const layout3dMeta =
+    body.layout3dMeta && typeof body.layout3dMeta === 'object' && !Array.isArray(body.layout3dMeta)
+      ? body.layout3dMeta
+      : null
 
   if (mode === 'detail' && !prompt && annotations.length === 0 && !maskDataUrl) {
     return { ok: false, message: '「修细节」模式请至少填写精修指令、添加图钉/框选标注或使用画笔涂抹' }
@@ -71,7 +75,7 @@ export function validateGridPanelRefineInput(body = {}) {
   if (mode === 'shot_reframe' && !prompt && !shotSize) {
     return { ok: false, message: '「改景别」模式请至少选择一个景别/机位胶囊或填写重绘指令' }
   }
-  if (mode === 'layout_3d' && !layout3dRefUrl && !prompt) {
+  if (mode === 'layout_3d' && !layout3dRefUrl && !prompt && annotations.length === 0 && !layout3dMeta) {
     return { ok: false, message: '「3D / 白模定构图」模式请选择 3D 机位底图、抽取白模预演帧或填写构图指令' }
   }
 
@@ -85,6 +89,7 @@ export function validateGridPanelRefineInput(body = {}) {
       characterRefUrls,
       layout3dRefUrl,
       layout3dSource,
+      layout3dMeta,
       shotSize,
       skillId,
       annotations,
@@ -106,6 +111,7 @@ export function buildGridPanelRefinePrompt(input) {
     characterRefUrls = [],
     layout3dRefUrl = '',
     layout3dSource = 'scene3d',
+    layout3dMeta = null,
     shotSize = '',
     annotations = [],
     maskDataUrl = '',
@@ -187,6 +193,38 @@ export function buildGridPanelRefinePrompt(input) {
         (p) => p.id === shotSize || p.label === shotSize,
       )
       lines.push(`CAMERA NOTE: ${preset ? preset.prompt : shotSize}`)
+    }
+    if (layout3dMeta && typeof layout3dMeta === 'object') {
+      const metaParts = []
+      if (layout3dMeta.focalPreset) metaParts.push(`焦段/景别=${String(layout3dMeta.focalPreset)}`)
+      if (Number.isFinite(Number(layout3dMeta.pitchDeg))) {
+        const deg = Number(layout3dMeta.pitchDeg)
+        metaParts.push(`仰俯角=${deg > 0 ? `+${deg}°仰拍` : deg < 0 ? `${deg}°俯拍` : '0°平视'}`)
+      }
+      if (layout3dMeta.subjectPosition) metaParts.push(`人物站位=${String(layout3dMeta.subjectPosition)}`)
+      if (layout3dMeta.subjectFacing) metaParts.push(`人物朝向=${String(layout3dMeta.subjectFacing)}`)
+      if (layout3dMeta.actionPace) metaParts.push(`动作节奏=${String(layout3dMeta.actionPace)}`)
+      if (layout3dMeta.motionDir) metaParts.push(`走位方向=${String(layout3dMeta.motionDir)}`)
+      if (layout3dMeta.cameraCurve) metaParts.push(`运镜曲线=${String(layout3dMeta.cameraCurve)}`)
+      if (Number.isFinite(Number(layout3dMeta.lockedFrameSec))) {
+        metaParts.push(`锁定动作帧=${Number(layout3dMeta.lockedFrameSec).toFixed(1)}s`)
+      }
+      if (metaParts.length > 0) {
+        lines.push(`3D / WHITEBOX REFINE PARAMS: ${metaParts.join(' · ')}`)
+      }
+    }
+    if (annotations.length > 0) {
+      const annLines = annotations.map((a, idx) => {
+        const mark = CIRCLED_NUMBERS[idx] || `(${idx + 1})`
+        const xPct = Math.round(Number(a.x || 0) * 100)
+        const yPct = Math.round(Number(a.y || 0) * 100)
+        const loc =
+          a.type === 'box' && a.w && a.h
+            ? `区域 (${xPct}%, ${yPct}% 宽${Math.round(Number(a.w) * 100)}% 高${Math.round(Number(a.h) * 100)}%)`
+            : `坐标 (${xPct}%, ${yPct}%)`
+        return `${mark} ${loc}: ${String(a.instruction || '局部构图/动作微调').trim()}`
+      })
+      lines.push(`LOCAL 3D / MOTION ANNOTATIONS:\n${annLines.join('\n')}`)
     }
   }
 

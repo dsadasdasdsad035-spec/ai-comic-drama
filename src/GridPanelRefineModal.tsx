@@ -1,14 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  Box,
   Check,
   Columns2,
+  Compass,
   ExternalLink,
-  Film,
   Loader2,
   MapPin,
   Paintbrush,
+  Pause,
+  Play,
+  RefreshCw,
+  RotateCcw,
   Sparkles,
   Square,
   Star,
@@ -41,6 +44,27 @@ import type {
   CompareViewMode,
 } from './assetRefine/types'
 import type { Material3dScene } from './material3d/material3dTypes'
+import {
+  buildWhiteboxPrevisJsonForRefine,
+  formatPitchLabel,
+  formatTimecode,
+  inherit3dRefineFromShot,
+  render3dCompositionSnapshot,
+  SCENE3D_FACING_OPTIONS,
+  SCENE3D_FOCAL_OPTIONS,
+  SCENE3D_POSITION_OPTIONS,
+  WHITEBOX_CURVE_OPTIONS,
+  WHITEBOX_DURATION_OPTIONS,
+  WHITEBOX_MOTION_OPTIONS,
+  WHITEBOX_PACE_OPTIONS,
+  type Scene3dRefineState,
+  type WhiteboxRefineState,
+} from './gridPanel3dRefine'
+import {
+  generateShotWhiteboxPrevis,
+  rerenderShotWhiteboxPrevis,
+  type PrevisJson,
+} from './whiteboxPrevis'
 import './assetRefine/assetRefine.css'
 import './gridPanelRefine.css'
 
@@ -56,6 +80,17 @@ const SHOT_PRESETS: Array<{ id: string; label: string }> = [
   { id: 'over_shoulder', label: '过肩镜头' },
   { id: 'high_angle', label: '俯拍' },
 ]
+
+type Stage3dTool = 'pin' | 'box' | 'orbit'
+
+type Local3dMark = {
+  kind: 'pin' | 'box'
+  x: number
+  y: number
+  w?: number
+  h?: number
+  label: string
+}
 
 export type GridPanelRefineModalProps = {
   open: boolean
@@ -74,7 +109,7 @@ export type GridPanelRefineModalProps = {
   characterRefUrls?: string[]
   settings: AppSettings | null
   initialModelKey?: string
-  /** 与本格关联的分镜卡（用于白模预演视频读取与贴回同步） */
+  /** 与本格关联的分镜卡（用于自动继承场景/角色/动作参数与白模预演重渲） */
   linkedShot?: ProjectShot | null
   /** 项目 3D 场景列表（含已存机位书签） */
   material3dScenes?: Material3dScene[]
@@ -122,6 +157,11 @@ export function GridPanelRefineModal({
     [slices, cellIndex],
   )
 
+  const inherited = useMemo(
+    () => inherit3dRefineFromShot(linkedShot, cellIndex, initialPrompt),
+    [linkedShot, cellIndex, initialPrompt],
+  )
+
   const [mode, setMode] = useState<GridPanelRefineMode>('detail')
   const [selectedNeighborIndices, setSelectedNeighborIndices] = useState<Set<number>>(
     () => new Set(neighborSlices.map((s) => s.index)),
@@ -151,14 +191,37 @@ export function GridPanelRefineModal({
   const [imgDim, setImgDim] = useState<{ w: number; h: number }>({ w: 1280, h: 720 })
   const [compareView, setCompareView] = useState<CompareViewMode>('curtain')
   const [splitPct, setSplitPct] = useState<number>(50)
-  const [elapsedSec, setElapsedSec] = useState<number>(0)
+  const [elapsedSec] = useState<number>(0)
 
-  // 模式 3：3D 场景书签 & Blender 白模抽帧
+  // 模式 3：场景三维 & Blender 白模交互式微调态
   const [layout3dSource, setLayout3dSource] = useState<GridPanelLayout3dSource>('scene3d')
   const [selectedBookmarkKey, setSelectedBookmarkKey] = useState<string>('')
   const [layout3dRefUrl, setLayout3dRefUrl] = useState<string>('')
-  const [whiteboxTime, setWhiteboxTime] = useState<number>(0)
-  const [whiteboxDuration, setWhiteboxDuration] = useState<number>(0)
+
+  const [scene3dState, setScene3dState] = useState<Scene3dRefineState>(() => inherited.scene3d)
+  const [whiteboxState, setWhiteboxState] = useState<WhiteboxRefineState>(() => inherited.whitebox)
+  const [stage3dTool, setStage3dTool] = useState<Stage3dTool>('pin')
+  const [yawOffsetDeg, setYawOffsetDeg] = useState<number>(0)
+  const [scene3dMark, setScene3dMark] = useState<Local3dMark | null>(null)
+  const [whiteboxMark, setWhiteboxMark] = useState<Local3dMark | null>(null)
+  const [dragBoxStart, setDragBoxStart] = useState<{ x: number; y: number } | null>(null)
+  const [orbitDragStart, setOrbitDragStart] = useState<{ clientX: number; yaw: number } | null>(null)
+  const stage3dRef = useRef<HTMLDivElement | null>(null)
+
+  // 白模预演视频 & 时间轴抽帧状态
+  const [whiteboxVideoUrl, setWhiteboxVideoUrl] = useState<string>(
+    () => linkedShot?.whitebox_previs?.videoUrl || '',
+  )
+  const [whiteboxPrevisJson, setWhiteboxPrevisJson] = useState<PrevisJson | null>(
+    () => (linkedShot?.whitebox_previs?.previsJson as PrevisJson | undefined) || null,
+  )
+  const [whiteboxTime, setWhiteboxTime] = useState<number>(1.4)
+  const [whiteboxDuration, setWhiteboxDuration] = useState<number>(
+    () => Number(linkedShot?.whitebox_previs?.duration) || inherited.whitebox.duration,
+  )
+  const [whiteboxPlaying, setWhiteboxPlaying] = useState<boolean>(false)
+  const [whiteboxRerendering, setWhiteboxRerendering] = useState<boolean>(false)
+  const [lockedFrameSec, setLockedFrameSec] = useState<number>(1.4)
   const videoRef = useRef<HTMLVideoElement | null>(null)
 
   // 生成与贴回状态
@@ -190,9 +253,7 @@ export function GridPanelRefineModal({
     return out
   }, [material3dScenes])
 
-  const whiteboxVideoUrl = linkedShot?.whitebox_previs?.videoUrl || ''
-
-  // 打开时重置状态
+  // 打开时重置并自动继承当前分镜卡信息
   useEffect(() => {
     if (!open) return
     setMode('detail')
@@ -207,6 +268,39 @@ export function GridPanelRefineModal({
     setCanvasMode('annotate')
     setCompareView('curtain')
     setSplitPct(50)
+
+    // 自动继承 3D & 白模参数
+    setScene3dState(inherited.scene3d)
+    setWhiteboxState(inherited.whitebox)
+    setYawOffsetDeg(0)
+    setStage3dTool('pin')
+    setScene3dMark({
+      kind: 'pin',
+      x: inherited.scene3d.position === 'right' ? 0.62 : inherited.scene3d.position === 'left' ? 0.36 : 0.5,
+      y: 0.42,
+      label: `${inherited.subjectName}站位${
+        inherited.scene3d.position === 'right' ? '右移' : inherited.scene3d.position === 'left' ? '左移' : '居中'
+      } · 镜头${formatPitchLabel(inherited.scene3d.pitchDeg)}`,
+    })
+    setWhiteboxMark({
+      kind: 'box',
+      x: 0.54,
+      y: 0.32,
+      w: 0.16,
+      h: 0.24,
+      label: inherited.whitebox.localInstruction.slice(0, 18) || '局部动作幅度微调',
+    })
+
+    const wbUrl = linkedShot?.whitebox_previs?.videoUrl || ''
+    const wbDur = Number(linkedShot?.whitebox_previs?.duration) || inherited.whitebox.duration
+    const initSec = Math.min(wbDur, Math.round(wbDur * 0.45 * 10) / 10)
+    setWhiteboxVideoUrl(wbUrl)
+    setWhiteboxPrevisJson((linkedShot?.whitebox_previs?.previsJson as PrevisJson | undefined) || null)
+    setWhiteboxDuration(wbDur)
+    setWhiteboxTime(initSec)
+    setLockedFrameSec(initSec)
+    setWhiteboxPlaying(false)
+
     if (bookmarkOptions.length > 0) {
       setSelectedBookmarkKey(bookmarkOptions[0].key)
       setLayout3dRefUrl(bookmarkOptions[0].previewImage || '')
@@ -214,7 +308,7 @@ export function GridPanelRefineModal({
       setSelectedBookmarkKey('')
       setLayout3dRefUrl('')
     }
-  }, [open, cellIndex, initialPrompt, neighborSlices, bookmarkOptions])
+  }, [open, cellIndex, initialPrompt, neighborSlices, bookmarkOptions, inherited, linkedShot])
 
   useEffect(() => {
     return () => {
@@ -237,6 +331,21 @@ export function GridPanelRefineModal({
     [neighborSlices, selectedNeighborIndices],
   )
 
+  const focalLabel = useMemo(
+    () => SCENE3D_FOCAL_OPTIONS.find((f) => f.id === scene3dState.focalId)?.shotLabel || '35mm 标准',
+    [scene3dState.focalId],
+  )
+
+  const posLabel = useMemo(
+    () => SCENE3D_POSITION_OPTIONS.find((p) => p.id === scene3dState.position)?.label || '居中',
+    [scene3dState.position],
+  )
+
+  const facingLabel = useMemo(
+    () => SCENE3D_FACING_OPTIONS.find((f) => f.id === scene3dState.facing)?.label || '正对镜头',
+    [scene3dState.facing],
+  )
+
   // 实时白话摘要
   const plainSummary = useMemo(() => {
     const cellTag = `第 ${String(cellIndex).padStart(2, '0')} 格`
@@ -255,27 +364,235 @@ export function GridPanelRefineModal({
       const shotLabel = SHOT_PRESETS.find((p) => p.id === shotSize)?.label || shotSize
       return `✦ 即将生效：重绘${cellTag} · ${neighborText}${shotLabel ? ` · 切换为${shotLabel}` : ''}`
     }
-    const srcText = layout3dSource === 'whitebox' ? 'Blender 白模抽帧定动作构图' : '场景三维机位定空间构图'
-    return `✦ 即将生效：${cellTag}采用${srcText} · ${neighborText}`
-  }, [cellIndex, mode, selectedNeighborUrls.length, annotations.length, strokes.length, prompt, shotSize, layout3dSource])
+    if (layout3dSource === 'whitebox') {
+      return `✦ 白模预演：${formatTimecode(lockedFrameSec)} 动作帧 · ${whiteboxState.duration}s 极速预览`
+    }
+    return `✦ 实时 3D 构图：${focalLabel} · ${formatPitchLabel(scene3dState.pitchDeg)} · ${inherited.subjectName}${posLabel}站位`
+  }, [
+    cellIndex,
+    mode,
+    selectedNeighborUrls.length,
+    annotations.length,
+    strokes.length,
+    prompt,
+    shotSize,
+    layout3dSource,
+    lockedFrameSec,
+    whiteboxState.duration,
+    focalLabel,
+    scene3dState.pitchDeg,
+    inherited.subjectName,
+    posLabel,
+  ])
 
-  const handleCaptureWhiteboxFrame = useCallback(() => {
-    const v = videoRef.current
-    if (!v || !v.videoWidth || !v.videoHeight) {
-      setErrorMsg('白模预演视频尚未加载完成，请稍候再抽帧')
+  // 0 积分实时刷新 3D 构图底图
+  const handleRefresh3dComposition = useCallback(() => {
+    const snap = render3dCompositionSnapshot({
+      state: scene3dState,
+      subjectName: inherited.subjectName,
+      yawOffsetDeg,
+      annotationLabel: scene3dMark?.label,
+      annotationPos: scene3dMark ? { x: scene3dMark.x, y: scene3dMark.y } : undefined,
+    })
+    if (snap) {
+      setLayout3dRefUrl(snap)
+      setRefinedUrl('')
+      setErrorMsg('')
+      onToast?.(`已 0 积分刷新 3D 构图（${focalLabel} · ${formatPitchLabel(scene3dState.pitchDeg)}）`)
+    }
+  }, [scene3dState, inherited.subjectName, yawOffsetDeg, scene3dMark, focalLabel, onToast])
+
+  // 抽取当前白模帧
+  const captureCurrentWhiteboxFrame = useCallback(
+    (secOverride?: number): string => {
+      const v = videoRef.current
+      const sec = secOverride ?? whiteboxTime
+      if (v && v.videoWidth && v.videoHeight) {
+        const canvas = document.createElement('canvas')
+        canvas.width = v.videoWidth
+        canvas.height = v.videoHeight
+        const ctx = canvas.getContext('2d')
+        if (ctx) {
+          ctx.drawImage(v, 0, 0, canvas.width, canvas.height)
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.9)
+          setLayout3dRefUrl(dataUrl)
+          setLockedFrameSec(sec)
+          return dataUrl
+        }
+      }
+      setLockedFrameSec(sec)
+      return layout3dRefUrl
+    },
+    [whiteboxTime, layout3dRefUrl],
+  )
+
+  // 0 积分重渲 Blender 白模预演
+  const handleRerenderWhitebox = useCallback(async () => {
+    if (!projectId) {
+      setErrorMsg('缺少项目标识，无法触发白模预演重渲')
       return
     }
-    const canvas = document.createElement('canvas')
-    canvas.width = v.videoWidth
-    canvas.height = v.videoHeight
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-    ctx.drawImage(v, 0, 0, canvas.width, canvas.height)
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.9)
-    setLayout3dRefUrl(dataUrl)
+    setWhiteboxRerendering(true)
     setErrorMsg('')
-    onToast?.(`已抽取 ${whiteboxTime.toFixed(1)}s 白模帧作为构图底图`)
-  }, [whiteboxTime, onToast])
+    try {
+      const shotId = String(linkedShot?.id || linkedShot?.no || `cell-${cellIndex}`)
+      const nextJson = buildWhiteboxPrevisJsonForRefine({
+        base: whiteboxPrevisJson,
+        aspect,
+        scenePreset: inherited.scenePreset,
+        subjectName: inherited.subjectName,
+        state: whiteboxState,
+      })
+      const result = whiteboxPrevisJson
+        ? await rerenderShotWhiteboxPrevis({
+            projectName: projectId,
+            shotId,
+            aspect,
+            previsJson: nextJson,
+          })
+        : await generateShotWhiteboxPrevis({
+            projectName: projectId,
+            shotId,
+            aspect,
+            previsJson: nextJson,
+            customPrompt: whiteboxState.localInstruction.trim() || undefined,
+            shot: linkedShot
+              ? {
+                  id: linkedShot.id,
+                  no: linkedShot.no,
+                  seconds: whiteboxState.duration,
+                  size: linkedShot.size,
+                  move: linkedShot.move,
+                  prompt: linkedShot.keyframe_prompt,
+                  video_prompt: linkedShot.video_prompt,
+                  cast: linkedShot.cast,
+                  scene_slug: linkedShot.scene_slug,
+                }
+              : undefined,
+          })
+      setWhiteboxVideoUrl(result.videoUrl)
+      setWhiteboxPrevisJson(result.previsJson)
+      setWhiteboxDuration(result.duration || whiteboxState.duration)
+      const nextLock = Math.min(result.duration || whiteboxState.duration, lockedFrameSec)
+      setWhiteboxTime(nextLock)
+      setLockedFrameSec(nextLock)
+      setRefinedUrl('')
+      onToast?.(`白模预演已 0 积分重渲完成（${result.duration || whiteboxState.duration}s）`)
+    } catch (e: any) {
+      setErrorMsg(e?.message || '0 积分重渲白模失败')
+    } finally {
+      setWhiteboxRerendering(false)
+    }
+  }, [
+    projectId,
+    linkedShot,
+    cellIndex,
+    whiteboxPrevisJson,
+    aspect,
+    inherited.scenePreset,
+    inherited.subjectName,
+    whiteboxState,
+    lockedFrameSec,
+    onToast,
+  ])
+
+  // 3D/白模画布指针交互：点选局部 / 框选区域 / 自由机位
+  const handleStage3dPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const el = stage3dRef.current
+      if (!el) return
+      const rect = el.getBoundingClientRect()
+      const nx = Math.max(0.05, Math.min(0.95, (e.clientX - rect.left) / rect.width))
+      const ny = Math.max(0.08, Math.min(0.92, (e.clientY - rect.top) / rect.height))
+
+      if (stage3dTool === 'orbit' && layout3dSource === 'scene3d') {
+        setOrbitDragStart({ clientX: e.clientX, yaw: yawOffsetDeg })
+        return
+      }
+      if (stage3dTool === 'box') {
+        setDragBoxStart({ x: nx, y: ny })
+        return
+      }
+      // 点选局部
+      if (layout3dSource === 'scene3d') {
+        const label =
+          scene3dState.localInstruction.trim().slice(0, 24) ||
+          `${inherited.subjectName}站位${posLabel} · ${formatPitchLabel(scene3dState.pitchDeg)}`
+        setScene3dMark({ kind: 'pin', x: nx, y: ny, label })
+      } else {
+        const label = whiteboxState.localInstruction.trim().slice(0, 20) || '局部动作幅度加大'
+        setWhiteboxMark({ kind: 'pin', x: nx, y: ny, label })
+      }
+    },
+    [stage3dTool, layout3dSource, yawOffsetDeg, scene3dState, inherited.subjectName, posLabel, whiteboxState],
+  )
+
+  const handleStage3dPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (orbitDragStart) {
+        const dx = e.clientX - orbitDragStart.clientX
+        setYawOffsetDeg(Math.max(-35, Math.min(35, Math.round(orbitDragStart.yaw + dx * 0.25))))
+        return
+      }
+      if (dragBoxStart && stage3dRef.current) {
+        const rect = stage3dRef.current.getBoundingClientRect()
+        const nx = Math.max(0.05, Math.min(0.95, (e.clientX - rect.left) / rect.width))
+        const ny = Math.max(0.08, Math.min(0.92, (e.clientY - rect.top) / rect.height))
+        const x = Math.min(dragBoxStart.x, nx)
+        const y = Math.min(dragBoxStart.y, ny)
+        const w = Math.max(0.06, Math.abs(nx - dragBoxStart.x))
+        const h = Math.max(0.08, Math.abs(ny - dragBoxStart.y))
+        if (layout3dSource === 'scene3d') {
+          setScene3dMark({
+            kind: 'box',
+            x,
+            y,
+            w,
+            h,
+            label: scene3dState.localInstruction.trim().slice(0, 22) || '局部构图微调',
+          })
+        } else {
+          setWhiteboxMark({
+            kind: 'box',
+            x,
+            y,
+            w,
+            h,
+            label: whiteboxState.localInstruction.trim().slice(0, 20) || '局部动作轨迹微调',
+          })
+        }
+      }
+    },
+    [orbitDragStart, dragBoxStart, layout3dSource, scene3dState.localInstruction, whiteboxState.localInstruction],
+  )
+
+  const handleStage3dPointerUp = useCallback(() => {
+    setOrbitDragStart(null)
+    setDragBoxStart(null)
+  }, [])
+
+  // 白模时间轴 7 格关键帧刻度
+  const whiteboxTicks = useMemo(() => {
+    const dur = Math.max(1, whiteboxDuration || whiteboxState.duration)
+    const count = 7
+    return Array.from({ length: count }, (_, i) => Math.round(((dur * i) / (count - 1)) * 10) / 10)
+  }, [whiteboxDuration, whiteboxState.duration])
+
+  const handleSelectWhiteboxTick = useCallback(
+    (t: number) => {
+      setWhiteboxTime(t)
+      setLockedFrameSec(t)
+      if (videoRef.current) {
+        videoRef.current.pause()
+        setWhiteboxPlaying(false)
+        videoRef.current.currentTime = t
+      }
+      window.setTimeout(() => {
+        captureCurrentWhiteboxFrame(t)
+      }, 120)
+    },
+    [captureCurrentWhiteboxFrame],
+  )
 
   const handleGenerate = useCallback(async () => {
     if (!currentSlice?.url) {
@@ -300,6 +617,85 @@ export function GridPanelRefineModal({
         maskDataUrl = maskCanvas.toDataURL('image/png')
       }
 
+      // 3D / 白模模式下自动准备构图底图与结构化微调元数据
+      let effectiveLayout3dRefUrl = layout3dRefUrl
+      let effectivePrompt = prompt.trim()
+      let effectiveAnnotations = annotations.map((a) => ({
+        type: a.kind,
+        x: a.x,
+        y: a.y,
+        w: a.kind === 'box' ? a.w : undefined,
+        h: a.kind === 'box' ? a.h : undefined,
+        instruction: a.instruction,
+      }))
+      let layout3dMeta:
+        | {
+            focalPreset?: string
+            pitchDeg?: number
+            subjectPosition?: string
+            subjectFacing?: string
+            actionPace?: string
+            motionDir?: string
+            cameraCurve?: string
+            lockedFrameSec?: number
+          }
+        | undefined
+
+      if (mode === 'layout_3d') {
+        if (layout3dSource === 'scene3d') {
+          if (!effectiveLayout3dRefUrl) {
+            effectiveLayout3dRefUrl = render3dCompositionSnapshot({
+              state: scene3dState,
+              subjectName: inherited.subjectName,
+              yawOffsetDeg,
+              annotationLabel: scene3dMark?.label,
+              annotationPos: scene3dMark ? { x: scene3dMark.x, y: scene3dMark.y } : undefined,
+            })
+            if (effectiveLayout3dRefUrl) setLayout3dRefUrl(effectiveLayout3dRefUrl)
+          }
+          effectivePrompt = scene3dState.localInstruction.trim() || effectivePrompt
+          effectiveAnnotations = scene3dMark
+            ? [
+                {
+                  type: scene3dMark.kind,
+                  x: scene3dMark.x,
+                  y: scene3dMark.y,
+                  w: scene3dMark.w,
+                  h: scene3dMark.h,
+                  instruction: scene3dState.localInstruction.trim() || scene3dMark.label,
+                },
+              ]
+            : []
+          layout3dMeta = {
+            focalPreset: focalLabel,
+            pitchDeg: scene3dState.pitchDeg,
+            subjectPosition: posLabel,
+            subjectFacing: facingLabel,
+          }
+        } else {
+          effectiveLayout3dRefUrl = captureCurrentWhiteboxFrame(lockedFrameSec)
+          effectivePrompt = whiteboxState.localInstruction.trim() || effectivePrompt
+          effectiveAnnotations = whiteboxMark
+            ? [
+                {
+                  type: whiteboxMark.kind,
+                  x: whiteboxMark.x,
+                  y: whiteboxMark.y,
+                  w: whiteboxMark.w,
+                  h: whiteboxMark.h,
+                  instruction: whiteboxState.localInstruction.trim() || whiteboxMark.label,
+                },
+              ]
+            : []
+          layout3dMeta = {
+            actionPace: WHITEBOX_PACE_OPTIONS.find((o) => o.id === whiteboxState.pace)?.label,
+            motionDir: WHITEBOX_MOTION_OPTIONS.find((o) => o.id === whiteboxState.motionDir)?.label,
+            cameraCurve: WHITEBOX_CURVE_OPTIONS.find((o) => o.id === whiteboxState.cameraCurve)?.label,
+            lockedFrameSec,
+          }
+        }
+      }
+
       const res = await refineStoryboardGridPanel(
         {
           projectId,
@@ -309,23 +705,14 @@ export function GridPanelRefineModal({
           sourceImageUrl: currentSlice.url,
           neighborImageUrls: selectedNeighborUrls,
           characterRefUrls,
-          layout3dRefUrl: mode === 'layout_3d' ? layout3dRefUrl : undefined,
+          layout3dRefUrl: mode === 'layout_3d' ? effectiveLayout3dRefUrl || undefined : undefined,
           layout3dSource: mode === 'layout_3d' ? layout3dSource : undefined,
-          shotSize: mode === 'shot_reframe' || mode === 'layout_3d' ? shotSize : undefined,
+          layout3dMeta,
+          shotSize: mode === 'shot_reframe' ? shotSize : mode === 'layout_3d' ? focalLabel : undefined,
           skillId,
-          annotations:
-            mode === 'detail'
-              ? annotations.map((a) => ({
-                  type: a.kind,
-                  x: a.x,
-                  y: a.y,
-                  w: a.kind === 'box' ? a.w : undefined,
-                  h: a.kind === 'box' ? a.h : undefined,
-                  instruction: a.instruction,
-                }))
-              : [],
+          annotations: mode === 'detail' || mode === 'layout_3d' ? effectiveAnnotations : [],
           maskDataUrl: maskDataUrl || undefined,
-          prompt: prompt.trim(),
+          prompt: effectivePrompt,
           aspect,
           globalStyle,
           modelKey: modelKey || undefined,
@@ -336,7 +723,7 @@ export function GridPanelRefineModal({
       setRefinedUrl(res.imageUrl)
       setCompareView('curtain')
       setSplitPct(50)
-      onToast?.(`第 ${String(cellIndex).padStart(2, '0')} 格预览已生成，可拖动卷帘对比`)
+      onToast?.(`第 ${String(cellIndex).padStart(2, '0')} 格预览已生成，可拖动卷帘对比或贴回宫格`)
     } catch (e: any) {
       if (e?.name !== 'AbortError') {
         setErrorMsg(e?.message || '单格精修失败')
@@ -364,6 +751,17 @@ export function GridPanelRefineModal({
     globalStyle,
     modelKey,
     resolution,
+    scene3dState,
+    whiteboxState,
+    inherited.subjectName,
+    yawOffsetDeg,
+    scene3dMark,
+    whiteboxMark,
+    focalLabel,
+    posLabel,
+    facingLabel,
+    lockedFrameSec,
+    captureCurrentWhiteboxFrame,
     onToast,
   ])
 
@@ -372,6 +770,12 @@ export function GridPanelRefineModal({
     setCompositing(true)
     setErrorMsg('')
     try {
+      const syncText =
+        mode === 'layout_3d'
+          ? layout3dSource === 'whitebox'
+            ? whiteboxState.localInstruction.trim()
+            : scene3dState.localInstruction.trim()
+          : prompt.trim()
       const res = await compositeStoryboardGridPanel({
         projectId,
         planId,
@@ -385,7 +789,7 @@ export function GridPanelRefineModal({
         trimBorderPx,
         crop: currentSlice?.crop,
         syncShotId: linkedShot?.id,
-        syncPrompt: prompt.trim() || undefined,
+        syncPrompt: syncText || undefined,
       })
       await onComposited({
         fullImageUrl: res.fullImageUrl,
@@ -401,6 +805,11 @@ export function GridPanelRefineModal({
     }
   }, [
     refinedUrl,
+    mode,
+    layout3dSource,
+    whiteboxState.localInstruction,
+    scene3dState.localInstruction,
+    prompt,
     projectId,
     planId,
     cellIndex,
@@ -412,12 +821,28 @@ export function GridPanelRefineModal({
     trimBorderPx,
     currentSlice,
     linkedShot,
-    prompt,
     onComposited,
     onClose,
   ])
 
   if (!open || !currentSlice) return null
+
+  const isLayout3d = mode === 'layout_3d'
+  const showInteractive3dStage = isLayout3d && !refinedUrl
+  const activeMark = layout3dSource === 'scene3d' ? scene3dMark : whiteboxMark
+
+  // 3D 立板实时预览几何样式
+  const figureScale =
+    scene3dState.focalId === '85mm'
+      ? 1.24
+      : scene3dState.focalId === '50mm'
+        ? 1.08
+        : scene3dState.focalId === '24mm' || scene3dState.focalId === 'wide'
+          ? 0.78
+          : 0.96
+  const figureLeftPct =
+    (scene3dState.position === 'left' ? 35 : scene3dState.position === 'right' ? 63 : 50) + yawOffsetDeg * 0.25
+  const figureTranslateY = -scene3dState.pitchDeg * 0.65
 
   return createPortal(
     <div className="gpr-overlay" role="dialog" aria-modal="true" aria-label="单格可视化精修与贴回">
@@ -453,124 +878,324 @@ export function GridPanelRefineModal({
         <div className="gpr-body">
           {/* 左侧 65% 纯黑沉浸画布 */}
           <div className="gpr-stage-col">
-            <div className="gpr-stage-toolbar">
-              <button
-                type="button"
-                className={`gpr-tool-btn ${canvasMode === 'annotate' && annotationTool === 'pin' ? 'is-active' : ''}`}
-                onClick={() => {
-                  setCanvasMode('annotate')
-                  setAnnotationTool('pin')
-                }}
-              >
-                <MapPin size={13} />
-                <span>图钉</span>
-              </button>
-              <button
-                type="button"
-                className={`gpr-tool-btn ${canvasMode === 'annotate' && annotationTool === 'box' ? 'is-active' : ''}`}
-                onClick={() => {
-                  setCanvasMode('annotate')
-                  setAnnotationTool('box')
-                }}
-              >
-                <Square size={13} />
-                <span>框选</span>
-              </button>
-              <button
-                type="button"
-                className={`gpr-tool-btn ${canvasMode === 'inpaint' ? 'is-active' : ''}`}
-                onClick={() => setCanvasMode('inpaint')}
-              >
-                <Paintbrush size={13} />
-                <span>画笔</span>
-              </button>
-              {refinedUrl && (
-                <button
-                  type="button"
-                  className={`gpr-tool-btn ${compareView === 'curtain' ? 'is-active' : ''}`}
-                  onClick={() => setCompareView(compareView === 'curtain' ? 'after' : 'curtain')}
+            {showInteractive3dStage ? (
+              <>
+                {/* 3D / 白模专属顶部居中 36px 磨砂微条 */}
+                <div className="gpr-stage-toolbar">
+                  <button
+                    type="button"
+                    className={`gpr-tool-btn ${stage3dTool === 'pin' ? 'is-active' : ''}`}
+                    onClick={() => setStage3dTool('pin')}
+                  >
+                    <MapPin size={13} />
+                    <span>点选局部</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`gpr-tool-btn ${stage3dTool === 'box' ? 'is-active' : ''}`}
+                    onClick={() => setStage3dTool('box')}
+                  >
+                    <Square size={13} />
+                    <span>{layout3dSource === 'whitebox' ? '框选轨迹' : '框选区域'}</span>
+                  </button>
+                  {layout3dSource === 'scene3d' ? (
+                    <button
+                      type="button"
+                      className={`gpr-tool-btn ${stage3dTool === 'orbit' ? 'is-active' : ''}`}
+                      onClick={() => setStage3dTool('orbit')}
+                    >
+                      <Compass size={13} />
+                      <span>自由机位</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className={`gpr-tool-btn ${whiteboxPlaying ? 'is-active' : ''}`}
+                      disabled={!whiteboxVideoUrl}
+                      onClick={() => {
+                        const v = videoRef.current
+                        if (!v) return
+                        if (v.paused) {
+                          void v.play()
+                          setWhiteboxPlaying(true)
+                        } else {
+                          v.pause()
+                          setWhiteboxPlaying(false)
+                        }
+                      }}
+                    >
+                      {whiteboxPlaying ? <Pause size={13} /> : <Play size={13} />}
+                      <span>{whiteboxPlaying ? '暂停预演' : '播放预演'}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="gpr-tool-btn"
+                    onClick={() => {
+                      setYawOffsetDeg(0)
+                      if (layout3dSource === 'scene3d') {
+                        setScene3dState(inherited.scene3d)
+                      } else {
+                        setWhiteboxState(inherited.whitebox)
+                      }
+                    }}
+                  >
+                    <RotateCcw size={13} />
+                    <span>{layout3dSource === 'whitebox' ? '重置' : '重置视角'}</span>
+                  </button>
+                </div>
+
+                {/* 3D / 白模沉浸交互画布 */}
+                <div
+                  ref={stage3dRef}
+                  className={`gpr-3d-stage ${stage3dTool === 'orbit' ? 'is-orbit' : ''}`}
+                  onPointerDown={handleStage3dPointerDown}
+                  onPointerMove={handleStage3dPointerMove}
+                  onPointerUp={handleStage3dPointerUp}
+                  onPointerLeave={handleStage3dPointerUp}
                 >
-                  <Columns2 size={13} />
-                  <span>对比</span>
-                </button>
-              )}
-              <button
-                type="button"
-                className="gpr-tool-btn"
-                onClick={() => {
-                  if (canvasMode === 'inpaint') setStrokes((prev) => prev.slice(0, -1))
-                  else setAnnotations((prev) => prev.slice(0, -1))
-                }}
-                title="撤销上一笔或标注"
-              >
-                <Undo2 size={13} />
-                <span>撤销</span>
-              </button>
-            </div>
+                  {/* 电影安全框四角 */}
+                  <span className="gpr-safe-corner is-tl" aria-hidden="true" />
+                  <span className="gpr-safe-corner is-tr" aria-hidden="true" />
+                  <span className="gpr-safe-corner is-bl" aria-hidden="true" />
+                  <span className="gpr-safe-corner is-br" aria-hidden="true" />
+                  <div className="gpr-3d-grid-floor" aria-hidden="true" />
 
-            <div className="gpr-stage-canvas">
-              <AssetRefineStage
-                assetName={`第 ${String(cellIndex).padStart(2, '0')} 格`}
-                sourceImageUrl={currentSlice.url}
-                mode={canvasMode}
-                submitting={submitting}
-                elapsedSec={elapsedSec}
-                onCancelGenerate={() => {
-                  abortRef.current?.abort()
-                  setSubmitting(false)
-                }}
-                annotationTool={annotationTool}
-                onChangeAnnotationTool={setAnnotationTool}
-                annotations={annotations}
-                selectedAnnotationId={selectedAnnotationId}
-                onSelectAnnotation={setSelectedAnnotationId}
-                onAddAnnotation={(ann) => {
-                  setAnnotations((prev) => [...prev, ann])
-                  setSelectedAnnotationId(ann.id)
-                }}
-                onUpdateAnnotation={(id, patch) =>
-                  setAnnotations((prev) =>
-                    prev.map((a) => (a.id === id ? ({ ...a, ...patch } as AssetAnnotation) : a)),
-                  )
-                }
-                onUndoAnnotation={() => setAnnotations((prev) => prev.slice(0, -1))}
-                onClearAnnotations={() => setAnnotations([])}
-                brushTool={brushTool}
-                onChangeBrushTool={setBrushTool}
-                brushSize={brushSize}
-                onChangeBrushSize={setBrushSize}
-                strokes={strokes}
-                onPushStroke={(st) => setStrokes((prev) => [...prev, st])}
-                onUndoStroke={() => setStrokes((prev) => prev.slice(0, -1))}
-                onClearStrokes={() => setStrokes([])}
-                imgDim={imgDim}
-                onImgDimChange={setImgDim}
-                result={
-                  refinedUrl
-                    ? ({
-                        ok: true,
-                        imageUrl: refinedUrl,
-                        mode: 'annotate',
-                        appliedPrompt: prompt,
-                        summaryNotes: plainSummary,
-                      } as AssetRefineResponse)
-                    : null
-                }
-                compareView={refinedUrl ? compareView : 'before'}
-                onChangeCompareView={setCompareView}
-                splitPct={splitPct}
-                onChangeSplitPct={setSplitPct}
-                plainSummary={plainSummary}
-                onActivateMode={setCanvasMode}
-              />
-            </div>
+                  {layout3dSource === 'scene3d' ? (
+                    <>
+                      {layout3dRefUrl && !layout3dRefUrl.startsWith('data:image/jpeg') && (
+                        <img className="gpr-3d-bg-img" src={layout3dRefUrl} alt="3D 场景机位" />
+                      )}
+                      <div
+                        className={`gpr-3d-standee is-facing-${scene3dState.facing}`}
+                        style={{
+                          left: `${figureLeftPct}%`,
+                          transform: `translate(-50%, calc(-50% + ${figureTranslateY}px)) scale(${figureScale})`,
+                        }}
+                      >
+                        <div className="gpr-3d-standee-head" />
+                        <div className="gpr-3d-standee-body" />
+                      </div>
+                    </>
+                  ) : whiteboxVideoUrl ? (
+                    <video
+                      ref={videoRef}
+                      className="gpr-wb-video"
+                      src={whiteboxVideoUrl}
+                      muted
+                      playsInline
+                      loop
+                      crossOrigin="anonymous"
+                      onLoadedMetadata={(e) => {
+                        const d = e.currentTarget.duration || whiteboxState.duration
+                        setWhiteboxDuration(d)
+                        const target = Math.min(d, lockedFrameSec)
+                        e.currentTarget.currentTime = target
+                        setWhiteboxTime(target)
+                      }}
+                      onTimeUpdate={(e) => {
+                        if (whiteboxPlaying) {
+                          setWhiteboxTime(e.currentTarget.currentTime)
+                        }
+                      }}
+                    />
+                  ) : (
+                    <div className="gpr-wb-placeholder">
+                      <div className="gpr-wb-mannequin">
+                        <div className="gpr-wb-head" />
+                        <div className="gpr-wb-torso" />
+                      </div>
+                      <span className="gpr-wb-empty-tip">点击右下角「0 积分重渲白模」即可实时生成 Blender 动态预览</span>
+                    </div>
+                  )}
 
-            <div className="gpr-summary-pill" title={plainSummary}>
-              {plainSummary}
-            </div>
+                  {/* 框选轨迹 / 区域虚线框 */}
+                  {activeMark?.kind === 'box' && activeMark.w && activeMark.h && (
+                    <div
+                      className="gpr-3d-box-overlay"
+                      style={{
+                        left: `${activeMark.x * 100}%`,
+                        top: `${activeMark.y * 100}%`,
+                        width: `${activeMark.w * 100}%`,
+                        height: `${activeMark.h * 100}%`,
+                      }}
+                    />
+                  )}
+
+                  {/* 极简磨砂 ① 标注微标气泡 */}
+                  {activeMark && (
+                    <div
+                      className={`gpr-3d-pin-bubble ${layout3dSource === 'whitebox' ? 'is-whitebox' : ''}`}
+                      style={{
+                        left: `${Math.min(78, Math.max(12, (activeMark.kind === 'box' ? activeMark.x + (activeMark.w || 0) : activeMark.x) * 100 + 2))}%`,
+                        top: `${Math.min(82, Math.max(16, activeMark.y * 100))}%`,
+                      }}
+                    >
+                      <span className="gpr-3d-pin-num">1</span>
+                      <span className="gpr-3d-pin-text">{activeMark.label}</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* 白模模式：底部极简暗黑时间轴抽帧条（68px） */}
+                {layout3dSource === 'whitebox' ? (
+                  <div className="gpr-wb-timeline">
+                    <div className="gpr-wb-timeline-head">
+                      <span className="gpr-wb-timeline-meta">
+                        Blender 白模抽帧条 · {formatTimecode(whiteboxTime)} / {formatTimecode(whiteboxDuration)}
+                      </span>
+                      <span className="gpr-wb-lock-pill">
+                        <span className="gpr-live-dot" />
+                        {formatTimecode(lockedFrameSec)} · 已锁定动作帧
+                      </span>
+                    </div>
+                    <div className="gpr-wb-ticks">
+                      {whiteboxTicks.map((t) => {
+                        const isLocked = Math.abs(t - lockedFrameSec) < 0.26
+                        return (
+                          <button
+                            key={t}
+                            type="button"
+                            className={`gpr-wb-tick ${isLocked ? 'is-locked' : ''}`}
+                            onClick={() => handleSelectWhiteboxTick(t)}
+                          >
+                            <span>{t.toFixed(1)}s{isLocked ? ' ★' : ''}</span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="gpr-summary-pill gpr-summary-pill--3d" title={plainSummary}>
+                    <span className="gpr-summary-text">{plainSummary}</span>
+                    <span className="gpr-summary-free">
+                      <span className="gpr-live-dot" />0 积分预览
+                    </span>
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                <div className="gpr-stage-toolbar">
+                  <button
+                    type="button"
+                    className={`gpr-tool-btn ${canvasMode === 'annotate' && annotationTool === 'pin' ? 'is-active' : ''}`}
+                    onClick={() => {
+                      setCanvasMode('annotate')
+                      setAnnotationTool('pin')
+                    }}
+                  >
+                    <MapPin size={13} />
+                    <span>图钉</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`gpr-tool-btn ${canvasMode === 'annotate' && annotationTool === 'box' ? 'is-active' : ''}`}
+                    onClick={() => {
+                      setCanvasMode('annotate')
+                      setAnnotationTool('box')
+                    }}
+                  >
+                    <Square size={13} />
+                    <span>框选</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`gpr-tool-btn ${canvasMode === 'inpaint' ? 'is-active' : ''}`}
+                    onClick={() => setCanvasMode('inpaint')}
+                  >
+                    <Paintbrush size={13} />
+                    <span>画笔</span>
+                  </button>
+                  {refinedUrl && (
+                    <button
+                      type="button"
+                      className={`gpr-tool-btn ${compareView === 'curtain' ? 'is-active' : ''}`}
+                      onClick={() => setCompareView(compareView === 'curtain' ? 'after' : 'curtain')}
+                    >
+                      <Columns2 size={13} />
+                      <span>对比</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="gpr-tool-btn"
+                    onClick={() => {
+                      if (canvasMode === 'inpaint') setStrokes((prev) => prev.slice(0, -1))
+                      else setAnnotations((prev) => prev.slice(0, -1))
+                    }}
+                    title="撤销上一笔或标注"
+                  >
+                    <Undo2 size={13} />
+                    <span>撤销</span>
+                  </button>
+                </div>
+
+                <div className="gpr-stage-canvas">
+                  <AssetRefineStage
+                    assetName={`第 ${String(cellIndex).padStart(2, '0')} 格`}
+                    sourceImageUrl={currentSlice.url}
+                    mode={canvasMode}
+                    submitting={submitting}
+                    elapsedSec={elapsedSec}
+                    onCancelGenerate={() => {
+                      abortRef.current?.abort()
+                      setSubmitting(false)
+                    }}
+                    annotationTool={annotationTool}
+                    onChangeAnnotationTool={setAnnotationTool}
+                    annotations={annotations}
+                    selectedAnnotationId={selectedAnnotationId}
+                    onSelectAnnotation={setSelectedAnnotationId}
+                    onAddAnnotation={(ann) => {
+                      setAnnotations((prev) => [...prev, ann])
+                      setSelectedAnnotationId(ann.id)
+                    }}
+                    onUpdateAnnotation={(id, patch) =>
+                      setAnnotations((prev) =>
+                        prev.map((a) => (a.id === id ? ({ ...a, ...patch } as AssetAnnotation) : a)),
+                      )
+                    }
+                    onUndoAnnotation={() => setAnnotations((prev) => prev.slice(0, -1))}
+                    onClearAnnotations={() => setAnnotations([])}
+                    brushTool={brushTool}
+                    onChangeBrushTool={setBrushTool}
+                    brushSize={brushSize}
+                    onChangeBrushSize={setBrushSize}
+                    strokes={strokes}
+                    onPushStroke={(st) => setStrokes((prev) => [...prev, st])}
+                    onUndoStroke={() => setStrokes((prev) => prev.slice(0, -1))}
+                    onClearStrokes={() => setStrokes([])}
+                    imgDim={imgDim}
+                    onImgDimChange={setImgDim}
+                    result={
+                      refinedUrl
+                        ? ({
+                            ok: true,
+                            imageUrl: refinedUrl,
+                            mode: 'annotate',
+                            appliedPrompt: prompt,
+                            summaryNotes: plainSummary,
+                          } as AssetRefineResponse)
+                        : null
+                    }
+                    compareView={refinedUrl ? compareView : 'before'}
+                    onChangeCompareView={setCompareView}
+                    splitPct={splitPct}
+                    onChangeSplitPct={setSplitPct}
+                    plainSummary={plainSummary}
+                    onActivateMode={setCanvasMode}
+                  />
+                </div>
+
+                <div className="gpr-summary-pill" title={plainSummary}>
+                  {plainSummary}
+                </div>
+              </>
+            )}
           </div>
 
-          {/* 右侧 368px 极简面板 */}
+          {/* 右侧 368px 极简高定面板 */}
           <aside className="gpr-side">
             <div className="gpr-side-scroll">
               {/* 顶部 3 段模式切换 */}
@@ -604,228 +1229,453 @@ export function GridPanelRefineModal({
                 </button>
               </div>
 
-              {/* 相邻格一致性参考缩略条 */}
-              {neighborSlices.length > 0 && (
-                <div className="gpr-section">
-                  <div className="gpr-section-head">
-                    <span>相邻格一致性锚点（锁画风/角色/光影）</span>
-                    <span>
-                      已选 {selectedNeighborUrls.length}/{neighborSlices.length}
-                    </span>
-                  </div>
-                  <div className="gpr-neighbors-strip">
-                    {neighborSlices.map((sl) => {
-                      const active = selectedNeighborIndices.has(sl.index)
-                      return (
-                        <button
-                          key={sl.index}
-                          type="button"
-                          className={`gpr-neighbor-card ${active ? 'is-selected' : ''}`}
-                          onClick={() => {
-                            setSelectedNeighborIndices((prev) => {
-                              const next = new Set(prev)
-                              if (next.has(sl.index)) next.delete(sl.index)
-                              else next.add(sl.index)
-                              return next
-                            })
-                          }}
-                          title={`点击${active ? '取消' : '启用'}第 ${String(sl.index).padStart(2, '0')} 格参考`}
-                        >
-                          <img src={sl.url} alt={`参考格 ${sl.index}`} />
-                          <span className="gpr-neighbor-tag">{String(sl.index).padStart(2, '0')}</span>
-                          {active && (
-                            <span className="gpr-neighbor-check">
-                              <Check size={10} />
-                            </span>
-                          )}
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* SkillSelect 技能选择 */}
-              <div className="gpr-section">
-                <SkillSelect
-                  kind="grid_panel_refine"
-                  value={skillId}
-                  storageKey={SKILL_STORAGE_KEYS.grid_panel_refine}
-                  onChange={(next) => {
-                    setSkillId(next)
-                    writeStoredSkillId(SKILL_STORAGE_KEYS.grid_panel_refine, next)
-                  }}
-                  label="精修技能"
-                  compact
-                />
-              </div>
-
-              {/* 模式 2：景别 / 机位快选胶囊 */}
-              {mode === 'shot_reframe' && (
-                <div className="gpr-section">
-                  <div className="gpr-section-head">
-                    <span>景别 / 机位快选</span>
-                  </div>
-                  <div className="gpr-shot-grid">
-                    {SHOT_PRESETS.map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        className={`gpr-chip ${shotSize === p.id ? 'is-active' : ''}`}
-                        onClick={() => setShotSize(shotSize === p.id ? '' : p.id)}
-                      >
-                        {p.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* 模式 3：3D / 白模定构图（双入口） */}
-              {mode === 'layout_3d' && (
-                <div className="gpr-section">
-                  <div className="gpr-3d-tabs">
+              {isLayout3d ? (
+                <>
+                  {/* 无框双 Tab：场景三维 | 白模预演 */}
+                  <div className="gpr-frameless-tabs" role="tablist" aria-label="3D 与白模模式切换">
                     <button
                       type="button"
-                      className={`gpr-chip ${layout3dSource === 'scene3d' ? 'is-active' : ''}`}
-                      onClick={() => setLayout3dSource('scene3d')}
+                      role="tab"
+                      aria-selected={layout3dSource === 'scene3d'}
+                      className={`gpr-frameless-tab ${layout3dSource === 'scene3d' ? 'is-active' : ''}`}
+                      onClick={() => {
+                        setLayout3dSource('scene3d')
+                        setStage3dTool('pin')
+                      }}
                     >
-                      <Box size={12} style={{ marginRight: 4, verticalAlign: -2 }} />
-                      场景三维机位
+                      场景三维
                     </button>
                     <button
                       type="button"
-                      className={`gpr-chip ${layout3dSource === 'whitebox' ? 'is-active' : ''}`}
-                      onClick={() => setLayout3dSource('whitebox')}
+                      role="tab"
+                      aria-selected={layout3dSource === 'whitebox'}
+                      className={`gpr-frameless-tab ${layout3dSource === 'whitebox' ? 'is-active' : ''}`}
+                      onClick={() => {
+                        setLayout3dSource('whitebox')
+                        setStage3dTool('box')
+                      }}
                     >
-                      <Film size={12} style={{ marginRight: 4, verticalAlign: -2 }} />
-                      Blender 白模预演
+                      白模预演
                     </button>
                   </div>
 
                   {layout3dSource === 'scene3d' ? (
-                    <div className="gpr-3d-box">
-                      <select
-                        className="gpr-select"
-                        value={selectedBookmarkKey}
-                        onChange={(e) => {
-                          const k = e.target.value
-                          setSelectedBookmarkKey(k)
-                          const found = bookmarkOptions.find((o) => o.key === k)
-                          setLayout3dRefUrl(found?.previewImage || '')
-                        }}
-                      >
-                        {bookmarkOptions.length === 0 ? (
-                          <option value="">暂无已存 3D 场景机位书签</option>
-                        ) : (
-                          bookmarkOptions.map((o) => (
-                            <option key={o.key} value={o.key}>
-                              {o.label}
-                            </option>
-                          ))
-                        )}
-                      </select>
-                      <div className="gpr-3d-preview">
-                        {layout3dRefUrl ? (
-                          <img src={layout3dRefUrl} alt="3D 机位底图" />
-                        ) : (
-                          <span>选择已存机位或进入场景三维回传机位底图</span>
-                        )}
+                    <>
+                      {/* 1. 景别与焦段胶囊（2×3） */}
+                      <div className="gpr-section">
+                        <div className="gpr-section-head">
+                          <span>景别与焦段</span>
+                          <span className="gpr-inherit-tag">已继承 {inherited.shotLabel}</span>
+                        </div>
+                        <div className="gpr-shot-grid">
+                          {SCENE3D_FOCAL_OPTIONS.map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              className={`gpr-chip ${scene3dState.focalId === opt.id ? 'is-active' : ''}`}
+                              onClick={() => setScene3dState((s) => ({ ...s, focalId: opt.id }))}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                      {onOpenMaterial3d && (
-                        <button type="button" className="gpr-secondary-btn" onClick={onOpenMaterial3d}>
-                          <ExternalLink size={12} />
-                          <span>进入场景三维调机位</span>
-                        </button>
+
+                      {/* 2. 仰俯机位微调条 */}
+                      <div className="gpr-section">
+                        <div className="gpr-section-head">
+                          <span>仰俯机位微调</span>
+                          <span className="gpr-mono-accent">{formatPitchLabel(scene3dState.pitchDeg)}</span>
+                        </div>
+                        <input
+                          type="range"
+                          className="gpr-pitch-slider"
+                          min={-30}
+                          max={30}
+                          step={5}
+                          value={scene3dState.pitchDeg}
+                          onChange={(e) => {
+                            const deg = Number(e.target.value)
+                            setScene3dState((s) => ({ ...s, pitchDeg: deg }))
+                            setScene3dMark((m) =>
+                              m
+                                ? {
+                                    ...m,
+                                    label: `${inherited.subjectName}站位${posLabel} · 镜头${formatPitchLabel(deg)}`,
+                                  }
+                                : m,
+                            )
+                          }}
+                        />
+                        <div className="gpr-pitch-scale">
+                          <span>-30° 俯拍</span>
+                          <span>0° 平视</span>
+                          <span>+30° 仰拍</span>
+                        </div>
+                      </div>
+
+                      {/* 3. 人物站位 / 朝向快选 */}
+                      <div className="gpr-section">
+                        <div className="gpr-section-head">
+                          <span>人物站位 / 朝向</span>
+                        </div>
+                        <div className="gpr-shot-grid">
+                          {SCENE3D_POSITION_OPTIONS.map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              className={`gpr-chip ${scene3dState.position === opt.id ? 'is-active' : ''}`}
+                              onClick={() => {
+                                setScene3dState((s) => ({ ...s, position: opt.id }))
+                                setScene3dMark((m) =>
+                                  m
+                                    ? {
+                                        ...m,
+                                        x: opt.id === 'right' ? 0.63 : opt.id === 'left' ? 0.35 : 0.5,
+                                        label: `${inherited.subjectName}站位${opt.label} · 镜头${formatPitchLabel(scene3dState.pitchDeg)}`,
+                                      }
+                                    : m,
+                                )
+                              }}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="gpr-shot-grid">
+                          {SCENE3D_FACING_OPTIONS.map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              className={`gpr-chip ${scene3dState.facing === opt.id ? 'is-active' : ''}`}
+                              onClick={() => setScene3dState((s) => ({ ...s, facing: opt.id }))}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* 可选：已有 3D 场景书签快选 */}
+                      {bookmarkOptions.length > 0 && (
+                        <div className="gpr-section">
+                          <div className="gpr-section-head">
+                            <span>3D 场景机位书签</span>
+                            {onOpenMaterial3d && (
+                              <button type="button" className="gpr-inline-link" onClick={onOpenMaterial3d}>
+                                <ExternalLink size={11} />
+                                <span>场景三维</span>
+                              </button>
+                            )}
+                          </div>
+                          <select
+                            className="gpr-select"
+                            value={selectedBookmarkKey}
+                            onChange={(e) => {
+                              const k = e.target.value
+                              setSelectedBookmarkKey(k)
+                              const found = bookmarkOptions.find((o) => o.key === k)
+                              setLayout3dRefUrl(found?.previewImage || '')
+                            }}
+                          >
+                            {bookmarkOptions.map((o) => (
+                              <option key={o.key} value={o.key}>
+                                {o.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
                       )}
-                    </div>
+
+                      {/* 4. 局部微调指令框（双向同步画布 ① 标注） */}
+                      <div className="gpr-section">
+                        <div className="gpr-section-head">
+                          <span>局部微调指令</span>
+                          {scene3dMark && <span className="gpr-link-badge">已关联标注 ①</span>}
+                        </div>
+                        <textarea
+                          className="gpr-textarea"
+                          value={scene3dState.localInstruction}
+                          onChange={(e) => {
+                            const val = e.target.value
+                            setScene3dState((s) => ({ ...s, localInstruction: val }))
+                            setScene3dMark((m) => (m ? { ...m, label: val.trim().slice(0, 24) || m.label } : m))
+                          }}
+                          placeholder="① 林小橘站位右移半步，突出左侧雨夜霓虹招牌空间感"
+                        />
+                      </div>
+                    </>
                   ) : (
-                    <div className="gpr-3d-box">
-                      {whiteboxVideoUrl ? (
-                        <>
-                          <div className="gpr-3d-preview">
-                            <video
-                              ref={videoRef}
-                              src={whiteboxVideoUrl}
-                              muted
-                              playsInline
-                              crossOrigin="anonymous"
-                              onLoadedMetadata={(e) => {
-                                const d = e.currentTarget.duration || 0
-                                setWhiteboxDuration(d)
-                                setWhiteboxTime(0)
+                    <>
+                      {/* 白模 1. 核心动作与节奏胶囊 */}
+                      <div className="gpr-section">
+                        <div className="gpr-section-head">
+                          <span>核心动作与节奏</span>
+                          <span className="gpr-inherit-tag">已继承 {inherited.shotLabel}</span>
+                        </div>
+                        <div className="gpr-shot-grid">
+                          {WHITEBOX_PACE_OPTIONS.map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              className={`gpr-chip ${whiteboxState.pace === opt.id ? 'is-active' : ''}`}
+                              onClick={() => setWhiteboxState((s) => ({ ...s, pace: opt.id }))}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* 白模 2. 走位方向 & 运镜曲线（2×2） */}
+                      <div className="gpr-section">
+                        <div className="gpr-section-head">
+                          <span>走位方向 & 运镜曲线</span>
+                        </div>
+                        <div className="gpr-3d-tabs">
+                          {WHITEBOX_MOTION_OPTIONS.map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              className={`gpr-chip ${whiteboxState.motionDir === opt.id ? 'is-active' : ''}`}
+                              onClick={() => setWhiteboxState((s) => ({ ...s, motionDir: opt.id }))}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="gpr-3d-tabs">
+                          {WHITEBOX_CURVE_OPTIONS.map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              className={`gpr-chip ${whiteboxState.cameraCurve === opt.id ? 'is-active' : ''}`}
+                              onClick={() => setWhiteboxState((s) => ({ ...s, cameraCurve: opt.id }))}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* 白模 3. 极速预演时长切换 */}
+                      <div className="gpr-section">
+                        <div className="gpr-section-head">
+                          <span>极速预演时长</span>
+                          <span className="gpr-free-tag">0 积分</span>
+                        </div>
+                        <div className="gpr-3d-tabs">
+                          {WHITEBOX_DURATION_OPTIONS.map((opt) => (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              className={`gpr-chip ${whiteboxState.duration === opt.value ? 'is-active' : ''}`}
+                              onClick={() => setWhiteboxState((s) => ({ ...s, duration: opt.value }))}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* 白模 4. 局部动作 / 特效微调输入框 */}
+                      <div className="gpr-section">
+                        <div className="gpr-section-head">
+                          <span>局部动作 / 特效微调</span>
+                          {whiteboxMark && <span className="gpr-link-badge is-ok">已关联框选 ①</span>}
+                        </div>
+                        <textarea
+                          className="gpr-textarea"
+                          value={whiteboxState.localInstruction}
+                          onChange={(e) => {
+                            const val = e.target.value
+                            setWhiteboxState((s) => ({ ...s, localInstruction: val }))
+                            setWhiteboxMark((m) => (m ? { ...m, label: val.trim().slice(0, 20) || m.label } : m))
+                          }}
+                          placeholder="① 右手举起怀表幅度加大，衣摆随转身微微扬起"
+                        />
+                      </div>
+                    </>
+                  )}
+                </>
+              ) : (
+                <>
+                  {/* 相邻格一致性参考缩略条 */}
+                  {neighborSlices.length > 0 && (
+                    <div className="gpr-section">
+                      <div className="gpr-section-head">
+                        <span>相邻格一致性锚点（锁画风/角色/光影）</span>
+                        <span>
+                          已选 {selectedNeighborUrls.length}/{neighborSlices.length}
+                        </span>
+                      </div>
+                      <div className="gpr-neighbors-strip">
+                        {neighborSlices.map((sl) => {
+                          const active = selectedNeighborIndices.has(sl.index)
+                          return (
+                            <button
+                              key={sl.index}
+                              type="button"
+                              className={`gpr-neighbor-card ${active ? 'is-selected' : ''}`}
+                              onClick={() => {
+                                setSelectedNeighborIndices((prev) => {
+                                  const next = new Set(prev)
+                                  if (next.has(sl.index)) next.delete(sl.index)
+                                  else next.add(sl.index)
+                                  return next
+                                })
                               }}
-                            />
-                          </div>
-                          <div className="gpr-scrubber-row">
-                            <input
-                              type="range"
-                              min={0}
-                              max={Math.max(0.1, whiteboxDuration)}
-                              step={0.1}
-                              value={whiteboxTime}
-                              onChange={(e) => {
-                                const t = Number(e.target.value)
-                                setWhiteboxTime(t)
-                                if (videoRef.current) videoRef.current.currentTime = t
-                              }}
-                            />
-                            <span>{whiteboxTime.toFixed(1)}s</span>
-                          </div>
-                          <button type="button" className="gpr-secondary-btn" onClick={handleCaptureWhiteboxFrame}>
-                            <Film size={12} />
-                            <span>抽取当前帧作为动作构图底图</span>
-                          </button>
-                        </>
-                      ) : (
-                        <div className="gpr-3d-preview">当前分镜暂无 Blender 白模预演视频</div>
-                      )}
+                              title={`点击${active ? '取消' : '启用'}第 ${String(sl.index).padStart(2, '0')} 格参考`}
+                            >
+                              <img src={sl.url} alt={`参考格 ${sl.index}`} />
+                              <span className="gpr-neighbor-tag">{String(sl.index).padStart(2, '0')}</span>
+                              {active && (
+                                <span className="gpr-neighbor-check">
+                                  <Check size={10} />
+                                </span>
+                              )}
+                            </button>
+                          )
+                        })}
+                      </div>
                     </div>
                   )}
-                </div>
-              )}
 
-              {/* 精修指令输入框 */}
-              <div className="gpr-section">
-                <div className="gpr-section-head">
-                  <span>精修指令</span>
-                </div>
-                <textarea
-                  className="gpr-textarea"
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                  placeholder="如：人物眼神更凌厉，雨滴反光增强，其余保持不变"
-                />
-              </div>
+                  {/* SkillSelect 技能选择 */}
+                  <div className="gpr-section">
+                    <SkillSelect
+                      kind="grid_panel_refine"
+                      value={skillId}
+                      storageKey={SKILL_STORAGE_KEYS.grid_panel_refine}
+                      onChange={(next) => {
+                        setSkillId(next)
+                        writeStoredSkillId(SKILL_STORAGE_KEYS.grid_panel_refine, next)
+                      }}
+                      label="精修技能"
+                      compact
+                    />
+                  </div>
+
+                  {/* 模式 2：景别 / 机位快选胶囊 */}
+                  {mode === 'shot_reframe' && (
+                    <div className="gpr-section">
+                      <div className="gpr-section-head">
+                        <span>景别 / 机位快选</span>
+                      </div>
+                      <div className="gpr-shot-grid">
+                        {SHOT_PRESETS.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            className={`gpr-chip ${shotSize === p.id ? 'is-active' : ''}`}
+                            onClick={() => setShotSize(shotSize === p.id ? '' : p.id)}
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 精修指令输入框 */}
+                  <div className="gpr-section">
+                    <div className="gpr-section-head">
+                      <span>精修指令</span>
+                    </div>
+                    <textarea
+                      className="gpr-textarea"
+                      value={prompt}
+                      onChange={(e) => setPrompt(e.target.value)}
+                      placeholder="如：人物眼神更凌厉，雨滴反光增强，其余保持不变"
+                    />
+                  </div>
+                </>
+              )}
 
               {errorMsg && <div className="gpr-error">{errorMsg}</div>}
             </div>
 
             {/* 底栏固定区 */}
             <footer className="gpr-footer">
-              <div className="gpr-footer-meta">
-                <span className="gpr-price-pill">
-                  {resolution} · {priceEst.label}
-                </span>
-                <button
-                  type="button"
-                  className="gpr-secondary-btn"
-                  disabled={submitting || compositing}
-                  onClick={handleGenerate}
-                >
-                  {submitting ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}
-                  <span>{submitting ? '生成中…' : '生成预览'}</span>
-                </button>
-              </div>
-              <button
-                type="button"
-                className="gpr-primary-btn"
-                disabled={!refinedUrl || compositing || submitting}
-                onClick={handleComposite}
-              >
-                {compositing ? <Loader2 size={14} className="spin" /> : <Star size={14} />}
-                <span>{compositing ? '贴回合成中…' : '贴回宫格并同步分镜卡'}</span>
-              </button>
+              {isLayout3d ? (
+                <>
+                  {layout3dSource === 'scene3d' ? (
+                    <button
+                      type="button"
+                      className="gpr-secondary-btn gpr-secondary-btn--full"
+                      disabled={submitting || compositing}
+                      onClick={handleRefresh3dComposition}
+                    >
+                      <RefreshCw size={13} />
+                      <span>实时刷新 3D 构图（0 积分）</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="gpr-secondary-btn gpr-secondary-btn--full"
+                      disabled={whiteboxRerendering || submitting || compositing}
+                      onClick={handleRerenderWhitebox}
+                    >
+                      {whiteboxRerendering ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />}
+                      <span>{whiteboxRerendering ? 'Blender 0 积分重渲中…' : '0 积分重渲白模'}</span>
+                    </button>
+                  )}
+
+                  {refinedUrl ? (
+                    <button
+                      type="button"
+                      className="gpr-primary-btn"
+                      disabled={compositing || submitting}
+                      onClick={handleComposite}
+                    >
+                      {compositing ? <Loader2 size={14} className="spin" /> : <Star size={14} />}
+                      <span>{compositing ? '贴回合成中…' : '贴回宫格并同步分镜卡'}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="gpr-primary-btn"
+                      disabled={submitting || compositing || whiteboxRerendering}
+                      onClick={handleGenerate}
+                    >
+                      {submitting ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}
+                      <span>
+                        {submitting
+                          ? '重绘单格中…'
+                          : layout3dSource === 'whitebox'
+                            ? '用当前帧重绘单格'
+                            : '以此构图重绘单格'}
+                      </span>
+                    </button>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="gpr-footer-meta">
+                    <span className="gpr-price-pill">
+                      {resolution} · {priceEst.label}
+                    </span>
+                    <button
+                      type="button"
+                      className="gpr-secondary-btn"
+                      disabled={submitting || compositing}
+                      onClick={handleGenerate}
+                    >
+                      {submitting ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}
+                      <span>{submitting ? '生成中…' : '生成预览'}</span>
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="gpr-primary-btn"
+                    disabled={!refinedUrl || compositing || submitting}
+                    onClick={handleComposite}
+                  >
+                    {compositing ? <Loader2 size={14} className="spin" /> : <Star size={14} />}
+                    <span>{compositing ? '贴回合成中…' : '贴回宫格并同步分镜卡'}</span>
+                  </button>
+                </>
+              )}
             </footer>
           </aside>
         </div>
