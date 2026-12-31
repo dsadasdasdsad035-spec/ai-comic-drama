@@ -49,6 +49,7 @@ import {
   LEGACY_V19_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   LEGACY_V20_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   LEGACY_V21_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
+  LEGACY_V22_SINGLE_SOURCE_CHAPTER_CONTENT_MD,
   MAX_ACADEMY_UPLOAD_BYTES,
   buildExportContentDisposition,
   ensureAcademySeeded,
@@ -5006,6 +5007,67 @@ async function main() {
           `assets/${sample} 字节必须与磁盘原文件完全一致`,
         )
       }
+    })
+
+    await test('存量旧第 1 章数据库记录（含历史 1.2 图注变体且不含 1.9）启动迁移后必含 1.9 与 ch1-9-costume-library', async () => {
+      const legacyDbPath = path.join(tmpDir, 'v22-ch1-migration', 'billing.sqlite')
+      const legacyDb = openBillingDbFile(legacyDbPath)
+      const oldTs = '2026-12-30T00:00:00.000Z'
+      legacyDb
+        .prepare(
+          `INSERT INTO academy_courses
+           (id, title, subtitle, description, cover_url, reward_credits, duration_days, sort_order, published, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)`,
+        )
+        .run(
+          DEFAULT_ACADEMY_COURSE_ID,
+          DEFAULT_ACADEMY_COURSE.title,
+          DEFAULT_ACADEMY_COURSE.subtitle,
+          DEFAULT_ACADEMY_COURSE.description,
+          DEFAULT_ACADEMY_COURSE.cover_url,
+          DEFAULT_ACADEMY_COURSE.reward_credits,
+          DEFAULT_ACADEMY_COURSE.duration_days,
+          oldTs,
+          oldTs,
+        )
+      const legacyCh1VariantMd = LEGACY_V22_SINGLE_SOURCE_CHAPTER_CONTENT_MD['ch-01-visual-consistency'].replace(
+        '![1.2 蓝豆芽场景精修 v2.0 实拍：「霓虹雨夜猫咖」图钉/框选/涂抹局改、雨夜霓虹预设与 Before/After 卷帘对比](/academy-media/ch1-2-scene-refine-ui.png)',
+        '![1.2 场景标注精修实拍：「霓虹雨夜猫咖」多处图钉/框选标注、雨夜霓虹预设与 Before/After 卷帘对比](/academy-media/ch1-2-scene-refine-ui.png)',
+      )
+      assert.ok(!legacyCh1VariantMd.includes('## 1.9 '), '夹具旧第 1 章不应包含 1.9')
+      assert.ok(!legacyCh1VariantMd.includes('ch1-9-costume-library'), '夹具旧第 1 章不应包含 ch1-9-costume-library')
+
+      legacyDb
+        .prepare(
+          `INSERT INTO academy_chapters
+           (id, course_id, sort_order, title, summary, content_md, prompt_text, prompts_json,
+            media_json, showcase_media_json, good_example_json, bad_example_json,
+            positive_examples_json, negative_examples_json, cases_json, published, created_at, updated_at)
+           VALUES (?, ?, 1, ?, ?, ?, '', '[]', '[]', '[]', 'null', 'null', '[]', '[]', '[]', 1, ?, ?)`,
+        )
+        .run(
+          'ch-01-visual-consistency',
+          DEFAULT_ACADEMY_COURSE_ID,
+          '1. 视觉一致性',
+          '角色四视图、场景全景、道具三视图与音色统一',
+          legacyCh1VariantMd,
+          oldTs,
+          oldTs,
+        )
+
+      const res = upgradeLegacyDefaultChapters(legacyDb)
+      assert.ok(res.upgradedIds.includes('ch-01-visual-consistency'), '存量旧第 1 章必须被自动平滑升级')
+      const after = legacyDb
+        .prepare('SELECT summary, content_md FROM academy_chapters WHERE id = ?')
+        .get('ch-01-visual-consistency')
+      assert.ok(after.content_md.includes('## 1.9 服装设定、可视化微调与角色虚拟试穿'), '迁移后第 1 章必含 1.9 服装小节')
+      assert.ok(after.content_md.includes('/academy-media/ch1-9-costume-library.png'), '迁移后第 1 章必含 ch1-9-costume-library.png')
+      assert.ok(after.content_md.includes('/academy-media/ch1-9-costume-refine-ui.png'), '迁移后第 1 章必含 ch1-9-costume-refine-ui.png')
+      assert.ok(after.content_md.includes('/academy-media/ch1-9-costume-tryon-ui.png'), '迁移后第 1 章必含 ch1-9-costume-tryon-ui.png')
+
+      // 二次调用必须严格幂等
+      const resAgain = upgradeLegacyDefaultChapters(legacyDb)
+      assert.equal(resAgain.upgradedCount, 0, '迁移后重复调用必须 0 更新')
     })
 
     console.log(`\nALL PASSED (${passed} checks)`)

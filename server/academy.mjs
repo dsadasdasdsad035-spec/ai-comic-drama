@@ -9153,9 +9153,17 @@ function isUneditedLegacySingleSourceTarget(row, defaultChapter) {
     normalizedBrandMd.includes('/academy-media/ch4-5-prompt-lens.png') &&
     normalizedBrandMd.includes('【Prompt Lens 风格与拆解要求示例】') &&
     latestMd.startsWith(normalizedBrandMd.split('\n## 4.5 Prompt Lens 视频反推拆解')[0])
+  const isLegacyCh1Missing19 =
+    defaultChapter.id === 'ch-01-visual-consistency' &&
+    !normalizedBrandMd.includes('/academy-media/ch1-9-costume-library.png') &&
+    !normalizedBrandMd.includes('## 1.9 ') &&
+    normalizedBrandMd.includes('## 1.1 角色一致性') &&
+    normalizedBrandMd.includes('## 1.8 空间轴线与身高比例一致性') &&
+    normalizedBrandMd.endsWith('双人正反打就绝不会越轴。') &&
+    (normalizedBrandMd.match(/^##\s+/gm) || []).length === 8
 
-  // 正文既不是最新单源版，也不匹配任何历史默认版（v1–v22 或旧品牌名版/含 4.5 旧第 4 章）-> 管理员手工改过正文，严格保护不覆盖
-  if (!isAlreadyLatestMd && !isLegacyBrandMd && !isLegacyCh4With45 && !isV1Md && !isV2ToV5Md && !isV6Md && !isV7Md && !isV8Md && !isV9Md && !isV10Md && !isV11Md && !isV12Md && !isV13Md && !isV14Md && !isV15Md && !isV16Md && !isV17Md && !isV18Md && !isV19Md && !isV20Md && !isV21Md && !isV22Md) return false
+  // 正文既不是最新单源版，也不匹配任何历史默认版（v1–v22 或旧品牌名版/含 4.5 旧第 4 章/缺 1.9 旧第 1 章）-> 管理员手工改过正文，严格保护不覆盖
+  if (!isAlreadyLatestMd && !isLegacyBrandMd && !isLegacyCh4With45 && !isLegacyCh1Missing19 && !isV1Md && !isV2ToV5Md && !isV6Md && !isV7Md && !isV8Md && !isV9Md && !isV10Md && !isV11Md && !isV12Md && !isV13Md && !isV14Md && !isV15Md && !isV16Md && !isV17Md && !isV18Md && !isV19Md && !isV20Md && !isV21Md && !isV22Md) return false
 
   // 若旧独立 JSON / 提示词字段中有任何一项被管理员自定义过 -> 严格保护不覆盖
   if (!isLegacyMediaUnedited(row, defaultChapter.id)) return false
