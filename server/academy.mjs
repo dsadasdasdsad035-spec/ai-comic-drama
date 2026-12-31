@@ -348,8 +348,8 @@ export const DEFAULT_ACADEMY_CHAPTERS = [
     course_id: DEFAULT_ACADEMY_COURSE_ID,
     sort_order: 2,
     title: "2. 配音、字幕与配乐音效",
-    summary: "音色库配音、字幕时间轴、BGM 配乐、环境音效与三轨混音",
-    content_md: `> **核心目标**：打通平台**「素材音色库沉淀角色干声 → 画布逐句情绪/真人感精细配音 → 画布自动生成 SRT 字幕与双轨时间轴对齐 → 音乐与音效工坊生成剧情 BGM / 环境底噪 / 动作 SFX → 声画三轨黄金配比混音」**全链路，让漫剧同时拥有清晰动人的角色对白与电影级沉浸声场。
+    summary: "音色库配音、字幕时间轴、BGM 配乐与环境音效",
+    content_md: `> **核心目标**：打通平台**「素材音色库沉淀角色干声 → 画布逐句情绪/真人感精细配音 → 画布自动生成 SRT 字幕与双轨时间轴对齐 → 音乐与音效工坊生成剧情 BGM / 环境底噪 / 动作 SFX / 主题曲」**全链路，让漫剧同时拥有清晰动人的角色对白与电影级沉浸声场。
 
 ## 2.1 素材音色库管理与角色声线绑定
 
@@ -578,37 +578,7 @@ J-Pop 赛博二次元摇滚，清亮元气少女女声主唱，高速电吉他 r
 黎明前的霓虹街 下一桩奇案正开场
 \`\`\`
 
-> **工业级进阶思路（P1 词曲分轨去人声避让台词）**：带唱词的主题曲**绝对不能直接垫在角色对话下面**，因为演唱人声与角色台词高度重叠在 **300Hz–3.5kHz** 核心频段，会立刻造成听觉互咬、台词糊成一团。平台 P0 已为每条音轨持久化上游 **\`clip_id\`**；在 P1 基于 \`clip_id\` 开放 **「词曲分轨（Stem Separation）」** 后，标准做法是将同一首主题曲一键拆出 **「纯伴奏轨（Instrumental Stem）」**——**OP/ED 片头片尾与无台词动作燃点用完整人声版，一旦切入角色对白镜头，在同 BPM 拍点无缝切到去人声纯伴奏轨并压低至 30% 电平**，实现全剧主题旋律不断档、台词字字清晰的专业剧集混音质感。
-
-## 2.7 声画合流三轨混音实战（人声 100% / SFX 70% / BGM 30%）
-
-- **音轨库一键联动分集与分镜**：在「音乐与音效工坊 → 我的音轨库」，每条已生成音频卡片都提供两个核心联动按钮：
-  1. **「设为第 N 集 BGM」**：将主配乐绑定为当前分集的全局背景音轨（系统默认按 **30%** 混音权重铺底，避免盖过人声）；
-  2. **「挂载到分镜卡」**：将环境底噪或动作 SFX 精准挂载到 \`S01\` / \`S04\` 等对应镜头的音效槽位，预览合成时自动随画面入出点对齐播放。
-- **电影级漫剧三轨混音黄金配比**：
-  - **人声 / 角色台词轨 = 100%（基准响度约 -15 LUFS）**：永远占据声场绝对中心与最高清晰度，优先用单声道/居中声像干声；
-  - **环境底噪 + 动作音效（Ambience / SFX）= 70%（约 -3 dB）**：环境底噪（约 25–30%）全段稳定铺出空间空气感，瞬间动作 SFX（约 60–70%）精准咬合蹬地、溅水、能量爆发等画面爆点；
-  - **背景配乐（BGM）= 30%（约 -10.5 dB）**：稳稳托住整场戏的情绪与节奏，建议在 **1–2kHz 人声清晰度核心频段做 -2 至 -3 dB 轻微衰减（Ducking / EQ 避让）**，让 BGM 既饱满带感又绝不抢台词。
-
-### 实战案例：《赛博猫咖大劫案》4.4 雨夜飞奔镜头「纯画面无配乐 vs 黄金三轨混音」前后对比
-
-直接复用第 4 章 4.4 高速飞奔与青金流体粒子爆发镜头（\`ch4-4-action-vfx.mp4\`），把本次真机生成的 **MiniMax \`speech-2.8-hd\` 林小橘追逐台词（100%）** + **Suno \`sounds\` 雨夜猫咖环境底噪与飞奔能量爆发 SFX（70%）** + **Suno V6.1 赛博追逐 BGM（30%）** 合成一段 13 秒前后对比示范视频，直观感受“声画合流”对电影临场感的质变提升：
-
-[video:2.7 声画合流三轨混音前后对比示范：纯画面静音 vs 黄金配比三轨混音（人声 100% / SFX 70% / BGM 30%）](/academy-media/ch2-7-three-track-mix.mp4)
-
-**三轨混音黄金配方与避坑清单（可直接复用至剪映 / Premiere / FFmpeg 后期混音）**：
-
-\`\`\`text
-【《赛博猫咖大劫案》4.4 雨夜飞奔镜 · 三轨黄金混音配方】
-1. 响度基准统一：先将人声、环境音、SFX、BGM 四条原始素材分别做 loudnorm（I=-15 LUFS, TP=-1.5 dB），消除不同模型直出响度差异；
-2. 黄金配比压制（人声 100% / SFX 70% / BGM 30%）：
-   - 人声轨（100% / 1.0x）：林小橘台词「站住！把发光猫爪怀表给我留下，今晚你休想逃出霓虹猫咖！」，延迟 0.28s 精准卡在蓄力蹬地起跑瞬间；
-   - 环境音 + SFX 轨（合计 70%）：雨夜猫咖环境底噪（0.30x 铺满全镜）+ 雨地飞奔与能量流体爆发 SFX（0.64x 精准咬合怀表青金粒子爆发峰值）；
-   - 赛博追逐 BGM 轨（30% / 0.30x）：截取高燃脉冲鼓点段，在 1400Hz 做 -3dB 轻微中频避让人声；
-3. 总线防削波：混音总线末端加柔和限幅器（alimiter limit=0.95）并导出 48kHz 立体声 AAC（160–192kbps），避免高能爆点破音。
-\`\`\`
-
-> **避坑提醒**：切忌直接把 Suno 刚生成的满响度 BGM 按 100% 原音量拖进剪辑轨——再燃的配乐只要盖过台词就会立刻变成「MV 噪音」。牢记 **100% 人声 / 70% 音效 / 30% BGM** 黄金法则，三步就能把 AI 漫剧听感拉齐到院线番剧水准。`,
+> **工业级进阶思路（P1 词曲分轨去人声避让台词）**：带唱词的主题曲**绝对不能直接垫在角色对话下面**，因为演唱人声与角色台词高度重叠在 **300Hz–3.5kHz** 核心频段，会立刻造成听觉互咬、台词糊成一团。平台 P0 已为每条音轨持久化上游 **\`clip_id\`**；在 P1 基于 \`clip_id\` 开放 **「词曲分轨（Stem Separation）」** 后，标准做法是将同一首主题曲一键拆出 **「纯伴奏轨（Instrumental Stem）」**——**OP/ED 片头片尾与无台词动作燃点用完整人声版，一旦切入角色对白镜头，在同 BPM 拍点无缝切到去人声纯伴奏轨并压低至 30% 电平**，实现全剧主题旋律不断档、台词字字清晰的专业剧集混音质感。`,
     prompt_text: '',
     prompts: [],
     prompt_templates: [],
@@ -9253,11 +9223,21 @@ function isUneditedLegacySingleSourceTarget(row, defaultChapter) {
     normalizedBrandMd.includes('## 2.1 素材音色库管理与角色声线绑定') &&
     normalizedBrandMd.includes('## 2.6 漫剧主题曲歌词创作、演唱模式与分轨避让台词') &&
     normalizedBrandMd.includes('/academy-media/ch2-6-music-studio-lyrics.png') &&
+    (normalizedBrandMd.endsWith('黄金法则，三步就能把 AI 漫剧听感拉齐到院线番剧水准。') ||
+      normalizedBrandMd.endsWith('实现全剧主题旋律不断档、台词字字清晰的专业剧集混音质感。')) &&
+    ((normalizedBrandMd.match(/^##\s+/gm) || []).length === 7 ||
+      (normalizedBrandMd.match(/^##\s+/gm) || []).length === 6)
+  const isLegacyCh2With27 =
+    defaultChapter.id === 'ch-02-dialogue-audio' &&
+    (normalizedBrandMd.includes('/academy-media/ch2-7-three-track-mix.mp4') ||
+      normalizedBrandMd.includes('## 2.7 ')) &&
+    normalizedBrandMd.includes('## 2.1 素材音色库管理与角色声线绑定') &&
+    normalizedBrandMd.includes('## 2.6 漫剧主题曲歌词创作、演唱模式与分轨避让台词') &&
     normalizedBrandMd.endsWith('黄金法则，三步就能把 AI 漫剧听感拉齐到院线番剧水准。') &&
     (normalizedBrandMd.match(/^##\s+/gm) || []).length === 7
 
-  // 正文既不是最新单源版，也不匹配任何历史默认版（v1–v22 或旧品牌名版/含 4.5 旧第 4 章/缺 1.9 旧第 1 章/缺 6.4 旧第 6 章/缺 2.6 人声主题曲旧第 2 章）-> 管理员手工改过正文，严格保护不覆盖
-  if (!isAlreadyLatestMd && !isLegacyBrandMd && !isLegacyCh4With45 && !isLegacyCh1Missing19 && !isLegacyCh1MissingGridRefine && !isLegacyCh6Missing64 && !isLegacyCh2Missing26Vocal && !isV1Md && !isV2ToV5Md && !isV6Md && !isV7Md && !isV8Md && !isV9Md && !isV10Md && !isV11Md && !isV12Md && !isV13Md && !isV14Md && !isV15Md && !isV16Md && !isV17Md && !isV18Md && !isV19Md && !isV20Md && !isV21Md && !isV22Md) return false
+  // 正文既不是最新单源版，也不匹配任何历史默认版（v1–v22 或旧品牌名版/含 4.5 旧第 4 章/缺 1.9 旧第 1 章/缺 6.4 旧第 6 章/缺 2.6 人声主题曲旧第 2 章/含 2.7 旧第 2 章）-> 管理员手工改过正文，严格保护不覆盖
+  if (!isAlreadyLatestMd && !isLegacyBrandMd && !isLegacyCh4With45 && !isLegacyCh1Missing19 && !isLegacyCh1MissingGridRefine && !isLegacyCh6Missing64 && !isLegacyCh2Missing26Vocal && !isLegacyCh2With27 && !isV1Md && !isV2ToV5Md && !isV6Md && !isV7Md && !isV8Md && !isV9Md && !isV10Md && !isV11Md && !isV12Md && !isV13Md && !isV14Md && !isV15Md && !isV16Md && !isV17Md && !isV18Md && !isV19Md && !isV20Md && !isV21Md && !isV22Md) return false
 
   // 若旧独立 JSON / 提示词字段中有任何一项被管理员自定义过 -> 严格保护不覆盖
   if (!isLegacyMediaUnedited(row, defaultChapter.id)) return false
@@ -9296,6 +9276,7 @@ export const LEGACY_DEFAULT_CHAPTER_SUMMARIES = {
     '掌握台词字数与镜头时长匹配、字幕时间轴精准对齐、以及多角色分轨音色绑定与原生音轨控制技巧。',
     '角色音色绑定、批量配音与字幕口型同步',
     '音色库管理、逐句情绪精细配音与字幕时间轴对齐',
+    '音色库配音、字幕时间轴、BGM 配乐、环境音效与三轨混音',
   ]),
   'ch-03-video-pipeline': new Set([
     '掌握 T2I、T2V、I2V 与多模态参考（文+图+音+视频）四大视频工作流选型、参数搭配与提示词四要素结构。',
