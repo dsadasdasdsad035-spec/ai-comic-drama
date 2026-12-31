@@ -6051,6 +6051,17 @@ function Shell() {
                 .map((n) => String((n.data as any)?.shotId || ''))
                 .filter(Boolean)}
               initialPlanId={gridModalPlanId}
+              material3dScenes={
+                Array.isArray(projectSnapRef.current?.material3dScenes)
+                  ? projectSnapRef.current.material3dScenes
+                  : []
+              }
+              onOpenMaterial3d={() => {
+                setGridModalOpen(false)
+                window.dispatchEvent(new CustomEvent('storyboard:open-material3d'))
+                setToast('请前往「场景三维」工作台调整机位并保存书签')
+                window.setTimeout(() => setToast(''), 3000)
+              }}
               onClose={() => {
                 setGridModalOpen(false)
                 setGridModalPlanId(null)

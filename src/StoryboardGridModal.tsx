@@ -12,6 +12,7 @@ import {
   Import,
   LayoutGrid,
   Loader2,
+  Lock,
   Pencil,
   Plus,
   RefreshCw,
@@ -44,6 +45,8 @@ import { CapModelSelect, readStoredModelKey } from './ModelSelect'
 import { estimateImageCreditsFromSettings, type ImageResolution } from './pricing'
 import { ImageResolutionSelect, readStoredImageResolution, writeStoredImageResolution } from './ImageResolutionSelect'
 import type { CharacterSheet } from './characters'
+import type { Material3dScene } from './material3d/material3dTypes'
+import { GridPanelRefineModal } from './GridPanelRefineModal'
 import './storyboardGrid.css'
 
 export type StoryboardGridModalProps = {
@@ -58,6 +61,8 @@ export type StoryboardGridModalProps = {
   episodeShots: ProjectShot[]
   selectedShotIds: string[]
   initialPlanId?: string | null
+  material3dScenes?: Material3dScene[]
+  onOpenMaterial3d?: () => void
   onClose: () => void
   onApplied: (info: { mode: 'fill_existing' | 'create_new'; count: number; shotIds: string[] }) => void | Promise<void>
   onToast?: (msg: string) => void
@@ -129,6 +134,8 @@ export function StoryboardGridModal({
   episodeShots,
   selectedShotIds,
   initialPlanId,
+  material3dScenes = [],
+  onOpenMaterial3d,
   onClose,
   onApplied,
   onToast,
@@ -190,6 +197,7 @@ export function StoryboardGridModal({
 
   // 拖拽排序、当前高亮格联动 & 分割线拖动
   const [activeCellIdx, setActiveCellIdx] = useState<number>(1)
+  const [refineCellIdx, setRefineCellIdx] = useState<number | null>(null)
   const [dragCellIdx, setDragCellIdx] = useState<number | null>(null)
   const [dropCellIdx, setDropCellIdx] = useState<number | null>(null)
   const [draggingGuide, setDraggingGuide] = useState<{ axis: 'x' | 'y'; idx: number } | null>(null)
@@ -1300,6 +1308,27 @@ export function StoryboardGridModal({
                                 {checked && <Check size={10} />}
                                 <span>{String(idx).padStart(2, '0')}</span>
                               </button>
+                              {slices.length > 0 && !isFocused && (
+                                <span className="sg-cell-lock-badge" title="其余格已锁定，单格精修时 100% 保持不动">
+                                  <Lock size={10} />
+                                  <span>已锁定</span>
+                                </span>
+                              )}
+                              {slices.length > 0 && (
+                                <button
+                                  type="button"
+                                  className="sg-cell-refine-btn"
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    setActiveCellIdx(idx)
+                                    setRefineCellIdx(idx)
+                                  }}
+                                  title={`单格精修第 ${String(idx).padStart(2, '0')} 格`}
+                                >
+                                  <Sparkles size={11} />
+                                  <span>单格精修</span>
+                                </button>
+                              )}
                             </div>
                           )
                         }),
@@ -1510,6 +1539,50 @@ export function StoryboardGridModal({
               </div>
             </div>
           </div>
+        )}
+
+        {refineCellIdx !== null && (
+          <GridPanelRefineModal
+            open={refineCellIdx !== null}
+            projectId={projectId}
+            planId={activePlanId || undefined}
+            cellIndex={refineCellIdx}
+            layout={layout}
+            aspect={aspect}
+            fullImageUrl={fullImageUrl}
+            slices={slices}
+            xSplits={xSplits}
+            ySplits={ySplits}
+            trimBorderPx={trimBorderPx}
+            globalStyle={globalStyle}
+            initialPrompt={cells.find((c) => c.index === refineCellIdx)?.prompt || ''}
+            characterRefUrls={characters.map((c) => c.image).filter(Boolean) as string[]}
+            settings={settings}
+            initialModelKey={modelKey}
+            linkedShot={
+              (selectedShotIds[refineCellIdx - 1]
+                ? episodeShots.find((s) => s.id === selectedShotIds[refineCellIdx - 1])
+                : episodeShots[refineCellIdx - 1]) || null
+            }
+            material3dScenes={material3dScenes}
+            onOpenMaterial3d={onOpenMaterial3d}
+            onClose={() => setRefineCellIdx(null)}
+            onComposited={async (res) => {
+              setFullImageUrl(res.fullImageUrl)
+              setSlices((prev) =>
+                prev.map((sl) => (sl.index === res.cellIndex ? { ...sl, url: res.panelUrl } : sl)),
+              )
+              onToast?.(
+                res.syncedShotId
+                  ? `第 ${String(res.cellIndex).padStart(2, '0')} 格已无损贴回宫格并同步分镜卡`
+                  : `第 ${String(res.cellIndex).padStart(2, '0')} 格已无损贴回宫格`,
+              )
+              if (res.syncedShotId) {
+                await onApplied({ mode: 'fill_existing', count: 1, shotIds: [res.syncedShotId] })
+              }
+            }}
+            onToast={onToast}
+          />
         )}
       </div>
     </div>

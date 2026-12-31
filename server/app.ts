@@ -39,6 +39,12 @@ import {
   normalizeGridLayout,
   resliceGridImage,
 } from './storyboard-grid.mjs'
+import {
+  buildGridPanelRefinePrompt,
+  compositePanelIntoGridImage,
+  syncRefinedPanelToShot,
+  validateGridPanelRefineInput,
+} from './storyboard-grid-refine.mjs'
 import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
@@ -14722,6 +14728,408 @@ export function createAppHandler({ root }: { root: string }) {
               mappings: Array.isArray(body.mappings) ? body.mappings : [],
             })
             res.end(JSON.stringify(result))
+            return
+          } catch (e: any) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e), kind: 'bad-request' }))
+            return
+          }
+        }
+
+        // ---- 多宫格单格三档精修：POST /api/storyboard-grid/panel-refine ----
+        if (url === '/api/storyboard-grid/panel-refine') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          if (req.method !== 'POST') {
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '只支持 POST' }))
+            return
+          }
+          const routeAbort = new AbortController()
+          const onClientClose = () => {
+            if (!res.writableEnded) routeAbort.abort()
+          }
+          res.on('close', onClientClose)
+          req.on('aborted', onClientClose)
+          res.socket?.on('close', onClientClose)
+
+          try {
+            const body = await readJson(req)
+            const projectId = safeProjectName(String(body.projectId || body.project || '').trim())
+            const validated = validateGridPanelRefineInput(body)
+            if (!validated.ok) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: validated.message, kind: 'bad-request' }))
+              return
+            }
+            const input = validated.data
+            const { prompt, refImageUrls } = buildGridPanelRefinePrompt(input)
+
+            const { entry: imgEntry, provider: imgProvider } = pickModel('image', String(body.modelKey || body.model || ''))
+            const resParsed = parseImageResolutionInput(body.resolution)
+            if (!resParsed.ok) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: resParsed.error, kind: 'bad-request' }))
+              return
+            }
+            const panelQuality = normalizeImageQuality(body.quality)
+            const panelKind: ProviderKind = imgProvider?.kind || 'ark'
+            const panelModel = imgEntry?.model || effImageModel('image')
+            const panelSpec = resolveImageRequestSpec({
+              providerKind: panelKind,
+              model: panelModel,
+              ratio: input.aspect,
+              resolution: resParsed.resolution,
+              quality: panelQuality,
+            })
+
+            if (body.dryRun) {
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  dryRun: true,
+                  projectId,
+                  mode: input.mode,
+                  cellIndex: input.cellIndex,
+                  skillId: input.skillId,
+                  aspect: input.aspect,
+                  ...(panelSpec.effectiveResolution ? { resolution: panelSpec.effectiveResolution } : {}),
+                  specKey: panelSpec.billingSpecKey,
+                  size: panelSpec.pixelSize || input.aspect,
+                  model: panelModel,
+                  modelKey: imgEntry?.key || '',
+                  prompt,
+                  refImageUrls,
+                }),
+              )
+              return
+            }
+
+            if (!imgEntry) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: '没有可用的图像模型，请到设置页配置', kind: 'no-image-model' }))
+              return
+            }
+            if (!isRunnableModel(imgEntry)) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: `模型「${imgEntry.label}」尚未接入运行时`, kind: 'unsupported' }))
+              return
+            }
+            const kind: ProviderKind = imgProvider?.kind || 'ark'
+            const model = imgEntry?.model || effImageModel('image')
+            const imgKey = providerKey(imgProvider)
+            if (!imgKey) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: missingKeyMessage(imgProvider), kind: 'no-key' }))
+              return
+            }
+
+            const refAccepted =
+              kind === 'apimart'
+                ? imgEntry.features?.imageRef !== 'none'
+                : kind === 'ark' || kind === 'ark-plan'
+            const effectiveRefs = refAccepted ? refImageUrls : []
+
+            let imageBytes: Buffer | null = null
+            let imageExt = 'png'
+
+            if (kind === 'apimart') {
+              const preDecision = billingDecision(imgProvider, req)
+              if (preDecision?.error) {
+                res.statusCode = preDecision.error.status || 401
+                res.end(JSON.stringify({ ok: false, ...preDecision.error }))
+                return
+              }
+              const base = resolveApimartBaseUrl(imgProvider?.baseUrl)
+              const featureRef = imgEntry.features?.imageRef
+              const maxRefs = featureRef === 'single' ? 1 : 10
+              const refUrls: string[] = []
+              for (const ref of effectiveRefs) {
+                if (refUrls.length >= maxRefs) break
+                try {
+                  if (/^https?:\/\//i.test(ref)) {
+                    refUrls.push(ref)
+                    continue
+                  }
+                  const dataUrl = ref.startsWith('data:image/') ? ref : resolveRef(ref, root)
+                  const m = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.*)$/)
+                  if (!m) continue
+                  const ext = /png/i.test(m[1]) ? 'png' : /webp/i.test(m[1]) ? 'webp' : 'jpg'
+                  const up = await uploadApimartImage({
+                    baseUrl: base,
+                    apiKey: imgKey,
+                    buffer: Buffer.from(m[2], 'base64'),
+                    mime: m[1],
+                    filename: `grid-panel-ref-${refUrls.length}.${ext}`,
+                    signal: routeAbort.signal,
+                  })
+                  refUrls.push(up.url)
+                } catch {
+                  /* 单张参考图上传失败继续其余参考图 */
+                }
+              }
+
+              const bill = guardApimartImage({
+                provider: imgProvider,
+                providerKind: 'apimart',
+                req,
+                model,
+                n: 1,
+                specKey: panelSpec.billingSpecKey,
+                projectId,
+              })
+              if (bill?.error) {
+                res.statusCode = bill.error.status || 402
+                res.end(JSON.stringify({ ok: false, ...bill.error }))
+                return
+              }
+
+              try {
+                const payload = buildApimartImagePayload({
+                  model,
+                  prompt,
+                  ratio: input.aspect,
+                  resolution: panelSpec.apimartResolution,
+                  quality: panelSpec.apimartQuality,
+                  refUrls,
+                  n: 1,
+                })
+                const submitted = await submitApimartImage({
+                  baseUrl: base,
+                  apiKey: imgKey,
+                  payload,
+                  signal: routeAbort.signal,
+                })
+                const taskData = submitted.url
+                  ? { result: { images: [{ url: [submitted.url] }] } }
+                  : await pollApimartTask({
+                      baseUrl: base,
+                      apiKey: imgKey,
+                      taskId: submitted.taskId || '',
+                      signal: routeAbort.signal,
+                    })
+                const urls = imageUrlsFromTask(taskData)
+                if (!urls.length) throw new ApimartError('任务未返回图片', { kind: 'api' })
+                const dl = await downloadApimartResult({ url: urls[0], signal: routeAbort.signal })
+                imageBytes = dl.bytes
+                imageExt = /jpeg|jpg/i.test(dl.contentType) ? 'jpg' : /webp/i.test(dl.contentType) ? 'webp' : 'png'
+
+                if (bill && !bill.skipBilling) {
+                  finalizeApimartImage(bill, { produced: 1, taskDatas: [taskData] })
+                }
+              } catch (err) {
+                releaseApimartHold(bill || undefined, routeAbort.signal.aborted ? 'client_aborted' : 'grid_panel_refine_failed')
+                throw err
+              }
+            } else {
+              const base = String(imgProvider?.baseUrl || 'https://ark.cn-beijing.volces.com/api/v3').replace(/\/+$/, '')
+              const imgEndpoint = `${base}/images/generations`
+              const payload: Record<string, unknown> = {
+                model,
+                prompt,
+                size: panelSpec.pixelSize,
+                ...(panelSpec.apimartQuality ? { quality: panelSpec.apimartQuality } : {}),
+                response_format: 'url',
+                ...(refAccepted ? { watermark: false } : {}),
+              }
+              if (refAccepted && effectiveRefs.length) {
+                payload.image = effectiveRefs
+                  .map((r) => (r.startsWith('data:image/') ? r : resolveRef(r, root)))
+                  .slice(0, 10)
+              }
+
+              let bill: ReturnType<typeof guardApimartImage> | null = guardApimartImage({
+                provider: imgProvider,
+                providerKind: kind || '*',
+                req,
+                model,
+                n: 1,
+                specKey: panelSpec.billingSpecKey,
+                projectId,
+              })
+              if (bill?.error) {
+                res.statusCode = bill.error.status || 402
+                res.end(JSON.stringify({ ok: false, ...bill.error }))
+                return
+              }
+
+              try {
+                const lt = linkedTimeout(routeAbort.signal, SEEDREAM_TIMEOUT_MS)
+                let upstreamJson: any
+                try {
+                  const r = await fetch(imgEndpoint, {
+                    method: 'POST',
+                    headers: { Authorization: `Bearer ${imgKey}`, 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload),
+                    signal: lt.signal,
+                  })
+                  const text = await r.text()
+                  if (!r.ok) {
+                    let msg = text.slice(0, 300)
+                    try {
+                      const j = JSON.parse(text)
+                      msg = `${j?.error?.code ?? ''} — ${j?.error?.message ?? msg}`
+                    } catch {
+                      /* ignore */
+                    }
+                    const err = new Error(msg) as Error & { kind?: string; status?: number }
+                    err.status = r.status
+                    err.kind = r.status === 401 ? 'auth' : 'api'
+                    throw err
+                  }
+                  upstreamJson = JSON.parse(text)
+                } finally {
+                  lt.dispose()
+                }
+
+                const firstItem = (upstreamJson?.data || []).find((it: any) => it?.url || it?.b64_json)
+                if (!firstItem) throw new Error('模型接口未返回图片')
+                if (firstItem.url) {
+                  const lt2 = linkedTimeout(routeAbort.signal, SEEDREAM_DOWNLOAD_TIMEOUT_MS)
+                  try {
+                    const ir = await fetch(firstItem.url, { signal: lt2.signal })
+                    if (!ir.ok) throw new Error(`下载单格精修图失败 HTTP ${ir.status}`)
+                    const ct = ir.headers.get('content-type') || ''
+                    imageExt = ct.includes('jpeg') || ct.includes('jpg') ? 'jpg' : ct.includes('webp') ? 'webp' : 'png'
+                    imageBytes = Buffer.from(await ir.arrayBuffer())
+                  } finally {
+                    lt2.dispose()
+                  }
+                } else {
+                  imageBytes = Buffer.from(firstItem.b64_json, 'base64')
+                }
+
+                if (bill && !bill.skipBilling) {
+                  finalizeApimartImage(bill, { produced: 1, taskDatas: [upstreamJson] })
+                  bill = null
+                }
+              } catch (err) {
+                if (bill) {
+                  releaseApimartHold(bill, routeAbort.signal.aborted ? 'client_aborted' : 'grid_panel_refine_failed')
+                  bill = null
+                }
+                throw err
+              }
+            }
+
+            if (!imageBytes || imageBytes.length === 0) {
+              res.statusCode = 502
+              res.end(JSON.stringify({ ok: false, message: '单格精修图片为空，请重试', kind: 'download' }))
+              return
+            }
+
+            // 若修细节模式带有画笔蒙版，做本地羽化像素融合，未涂抹区域 100% 保留原像素
+            let finalBytes = imageBytes
+            let finalExt = imageExt
+            if (input.mode === 'detail' && input.maskDataUrl) {
+              try {
+                const origFile = localFileForRef(input.sourceImageUrl, root)
+                if (origFile && fs.existsSync(origFile)) {
+                  const blended = await blendFaceRefineInpaint({
+                    sourceBytes: fs.readFileSync(origFile),
+                    generatedBytes: imageBytes,
+                    maskDataUrl: input.maskDataUrl,
+                  })
+                  if (blended?.pngBytes?.length) {
+                    finalBytes = blended.pngBytes
+                    finalExt = 'png'
+                  }
+                }
+              } catch {
+                /* 融合异常时回退直接使用生成图 */
+              }
+            }
+
+            const saved = saveProjectImage(root, projectId, finalBytes, finalExt, `grid-panel-c${String(input.cellIndex).padStart(2, '0')}`)
+            res.end(
+              JSON.stringify({
+                ok: true,
+                imageUrl: saved.url,
+                mode: input.mode,
+                cellIndex: input.cellIndex,
+                skillId: input.skillId,
+                ...(panelSpec.effectiveResolution ? { resolution: panelSpec.effectiveResolution } : {}),
+                specKey: panelSpec.billingSpecKey,
+              }),
+            )
+            return
+          } catch (e: any) {
+            res.statusCode = e?.status && Number(e.status) >= 400 ? Number(e.status) : 500
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e), kind: e?.kind || 'api' }))
+            return
+          } finally {
+            res.off('close', onClientClose)
+            req.off('aborted', onClientClose)
+            res.socket?.off('close', onClientClose)
+          }
+        }
+
+        // ---- 单格无损贴回多宫格并同步分镜卡：POST /api/storyboard-grid/panel-composite ----
+        if (url === '/api/storyboard-grid/panel-composite') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          if (req.method !== 'POST') {
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '只支持 POST' }))
+            return
+          }
+          try {
+            const body = await readJson(req)
+            const projectId = safeProjectName(String(body.projectId || body.project || '').trim())
+            const composed = await compositePanelIntoGridImage({
+              appRoot: root,
+              projectId,
+              fullImageUrl: String(body.fullImageUrl || '').trim(),
+              refinedPanelUrl: String(body.refinedPanelUrl || '').trim(),
+              cellIndex: Number(body.cellIndex) || 1,
+              layout: body.layout,
+              aspect: body.aspect,
+              xSplits: Array.isArray(body.xSplits) ? body.xSplits : null,
+              ySplits: Array.isArray(body.ySplits) ? body.ySplits : null,
+              trimBorderPx: Number(body.trimBorderPx) || 0,
+              crop: body.crop && typeof body.crop === 'object' ? body.crop : null,
+            })
+
+            const syncedShotId = body.syncShotId
+              ? syncRefinedPanelToShot({
+                  appRoot: root,
+                  projectId,
+                  shotId: String(body.syncShotId),
+                  panelUrl: composed.panelUrl,
+                  prompt: typeof body.syncPrompt === 'string' ? body.syncPrompt : '',
+                })
+              : null
+
+            // 若传入 planId，同步更新方案的 lastJob
+            const planId = String(body.planId || '').trim()
+            if (planId) {
+              try {
+                const rootDir = resolveRoot(root)
+                const plan = getGridPlan(rootDir, projectId, planId)
+                if (plan?.lastJob) {
+                  const nextSlices = Array.isArray(plan.lastJob.slices)
+                    ? plan.lastJob.slices.map((sl: any) =>
+                        Number(sl.index) === composed.cellIndex ? { ...sl, url: composed.panelUrl } : sl,
+                      )
+                    : []
+                  updateGridPlan(rootDir, projectId, planId, {
+                    lastJob: {
+                      ...plan.lastJob,
+                      fullImageUrl: composed.fullImageUrl,
+                      slices: nextSlices,
+                    },
+                  })
+                }
+              } catch {
+                /* 方案更新失败不影响贴回结果 */
+              }
+            }
+
+            res.end(
+              JSON.stringify({
+                ok: true,
+                ...composed,
+                syncedShotId,
+              }),
+            )
             return
           } catch (e: any) {
             res.statusCode = 400

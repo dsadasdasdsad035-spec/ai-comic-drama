@@ -2668,3 +2668,88 @@ export async function applyStoryboardGrid(input: {
   if (!r.ok || !j.ok) throw new Error(proxyErrorMessage(j, j.message || '应用到画布失败'))
   return j
 }
+
+export type GridPanelRefineMode = 'detail' | 'shot_reframe' | 'layout_3d'
+export type GridPanelLayout3dSource = 'scene3d' | 'whitebox'
+
+export async function refineStoryboardGridPanel(
+  input: {
+    projectId: string
+    planId?: string
+    cellIndex: number
+    mode: GridPanelRefineMode
+    sourceImageUrl: string
+    neighborImageUrls?: string[]
+    characterRefUrls?: string[]
+    layout3dRefUrl?: string
+    layout3dSource?: GridPanelLayout3dSource
+    shotSize?: string
+    skillId?: string
+    annotations?: Array<{
+      type: 'pin' | 'box'
+      x: number
+      y: number
+      w?: number
+      h?: number
+      instruction: string
+    }>
+    maskDataUrl?: string
+    prompt?: string
+    aspect?: GridAspect
+    globalStyle?: string
+    modelKey?: string
+    resolution?: '1K' | '2K' | '4K'
+    dryRun?: boolean
+  },
+  signal?: AbortSignal,
+): Promise<{
+  ok: true
+  imageUrl: string
+  mode: GridPanelRefineMode
+  cellIndex: number
+  skillId?: string
+  resolution?: '1K' | '2K' | '4K'
+  specKey?: string
+}> {
+  const r = await apiFetch('/api/storyboard-grid/panel-refine', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+    signal,
+  })
+  const j = await r.json()
+  if (!r.ok || !j.ok) throw new Error(proxyErrorMessage(j, j.message || '单格精修失败'))
+  return j
+}
+
+export async function compositeStoryboardGridPanel(input: {
+  projectId: string
+  planId?: string
+  cellIndex: number
+  fullImageUrl: string
+  refinedPanelUrl: string
+  layout: GridLayout
+  aspect: GridAspect
+  xSplits?: number[]
+  ySplits?: number[]
+  trimBorderPx?: number
+  crop?: { x: number; y: number; width: number; height: number }
+  syncShotId?: string
+  syncPrompt?: string
+}): Promise<{
+  ok: true
+  fullImageUrl: string
+  panelUrl: string
+  cellIndex: number
+  syncedShotId?: string | null
+  crop: { x: number; y: number; width: number; height: number }
+}> {
+  const r = await apiFetch('/api/storyboard-grid/panel-composite', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+  const j = await r.json()
+  if (!r.ok || !j.ok) throw new Error(proxyErrorMessage(j, j.message || '贴回宫格失败'))
+  return j
+}
