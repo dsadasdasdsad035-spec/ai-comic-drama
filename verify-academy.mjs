@@ -94,7 +94,6 @@ const EXPECTED_CHAPTER_SUBHEADINGS = {
     '## 4.2 镜头运动（推拉摇移跟）',
     '## 4.3 经典导演转场技法',
     '## 4.4 动作与特效融合',
-    '## 4.5 Prompt Lens 视频反推拆解',
   ],
   'ch-05-scriptwriting': [
     '## 5.1 创意结构与强钩子',
@@ -171,7 +170,6 @@ const EXPECTED_CH4_ALL_IMAGES = [
   '/academy-media/ch4-4-ref.png',
   '/academy-media/p1-vfx-action-tab.png',
   '/academy-media/p1-cases-library.png',
-  '/academy-media/ch4-5-prompt-lens.png',
 ]
 
 const EXPECTED_CH4_ALL_VIDEOS = [
@@ -185,7 +183,7 @@ const EXPECTED_CHAPTER_SECTION_KEYS = {
   'ch-01-visual-consistency': ['1.1', '1.2', '1.3', '1.4', '1.5', '1.6', '1.7', '1.8'],
   'ch-02-dialogue-audio': ['2.1', '2.2', '2.3', '2.4', '2.5', '2.6', '2.7'],
   'ch-03-video-pipeline': ['3.1', '3.2', '3.3', '3.4', '3.5'],
-  'ch-04-director-camera': ['4.1', '4.2', '4.3', '4.4', '4.5'],
+  'ch-04-director-camera': ['4.1', '4.2', '4.3', '4.4'],
   'ch-05-scriptwriting': ['5.1', '5.2', '5.3', '5.4'],
   'ch-06-depth-motion-ref': ['6.1', '6.2', '6.3'],
   'ch-07-scene-3d-director': ['7.1', '7.2', '7.3'],
@@ -364,7 +362,7 @@ async function main() {
         { title: '1. 视觉一致性', summary: '角色四视图、场景全景、道具三视图与音色统一' },
         { title: '2. 配音、字幕与配乐音效', summary: '音色库配音、字幕时间轴、BGM 配乐、环境音效与三轨混音' },
         { title: '3. 视频生成', summary: '文生图、文生视频、首尾帧图生视频与多模态参考' },
-        { title: '4. 运镜与转场', summary: '景别、推拉摇移运镜、导演转场、特效融合与 Prompt Lens 视频反推' },
+        { title: '4. 运镜与转场', summary: '景别、推拉摇移运镜、导演转场与特效融合' },
         { title: '5. 剧本创作', summary: '强钩子大纲、搞笑台词与分集分镜拆解' },
         { title: '6. 深度动作参考', summary: '参考视频采集、Depth Anything V2 深度捕捉与动作复现' },
         { title: '7. 三维导演台', summary: '室内装修 3D 与 Sculta 建模、空间布局搭配与多机位出图参考' },
@@ -1592,13 +1590,13 @@ async function main() {
         )
       }
 
-      // 第 4 章 4.1(6段)/4.2(5段)/4.3(6段) 全套 17 段 GFlow 分项示范 + 4.4 高阶示范 + 4.5 Prompt Lens 实拍图（全章 0 独立音频）
+      // 第 4 章 4.1(6段)/4.2(5段)/4.3(6段) 全套 17 段 GFlow 分项示范 + 4.4 高阶示范与资产库/案例库实拍图（全章 0 独立音频）
       const ch4 = defaultChapters.find((c) => c.id === 'ch-04-director-camera')
       assert.ok(ch4, '必须存在第 4 章 ch-04-director-camera')
       assert.equal(
         extractRichMediaFromMarkdown(ch4.contentMd).images.length,
         EXPECTED_CH4_ALL_IMAGES.length,
-        '第 4 章应含 4.1(6)+4.2(5)+4.3(6)+4.4(1) 纯净首帧参考图与 4.5 Prompt Lens 实拍图（共 19 张）',
+        '第 4 章应含 4.1(6)+4.2(5)+4.3(6)+4.4(1) 纯净首帧参考图与 2 张资产/案例库实拍图（共 20 张）',
       )
       assert.equal(
         extractRichMediaFromMarkdown(ch4.contentMd).videos.length,
@@ -1610,9 +1608,13 @@ async function main() {
         const sec = ch4Parts.find((p) => new RegExp(`^##\\s+${secKey.replace('.', '\\.')}\\b`).test(p))
         assert.ok(sec, `第 4 章必须包含二级小节 ${secKey}`)
         const { images, videos } = extractRichMediaFromMarkdown(sec)
+        const expectedSecImages =
+          secKey === '4.4'
+            ? [...pairs.map(([refImgUrl]) => refImgUrl), '/academy-media/p1-vfx-action-tab.png', '/academy-media/p1-cases-library.png']
+            : pairs.map(([refImgUrl]) => refImgUrl)
         assert.deepEqual(
           images.map((i) => i.url),
-          pairs.map(([refImgUrl]) => refImgUrl),
+          expectedSecImages,
           `第 4 章小节 ${secKey} 必须完整展示所有纯净首帧参考图`,
         )
         assert.deepEqual(
@@ -1649,17 +1651,7 @@ async function main() {
           }
         }
       }
-      const ch4Sec45 = ch4Parts.find((p) => /^##\s+4\.5\b/.test(p))
-      assert.ok(ch4Sec45, '第 4 章必须包含小节 4.5 Prompt Lens 视频反推拆解')
-      assert.deepEqual(
-        extractRichMediaFromMarkdown(ch4Sec45).images.map((i) => i.url),
-        ['/academy-media/p1-vfx-action-tab.png', '/academy-media/p1-cases-library.png', '/academy-media/ch4-5-prompt-lens.png'],
-        '第 4 章 4.5 必须附带 ch4-5-prompt-lens.png 实拍图',
-      )
-      {
-        const st = fs.statSync(path.join(publicDir, 'academy-media/ch4-5-prompt-lens.png'))
-        assert.ok(st.size >= 100 * 1024 && st.size <= 5 * 1024 * 1024, `ch4-5-prompt-lens.png 必须为高清 PNG（100KB–5MB），实际 ${st.size} bytes`)
-      }
+      assert.ok(!ch4.contentMd.includes('## 4.5'), '第 4 章不应再包含已下线的 4.5 小节')
 
       // P0/P1 专项断言：第 1 章 1.1 清理「拆角色模型」+ 1.1–1.8 高清成品图 + 第 2 章精修 3 张新实拍图与 LipSync 视频
       const ch1 = defaultChapters.find((c) => c.id === 'ch-01-visual-consistency')
@@ -2173,7 +2165,7 @@ async function main() {
     })
 
     // 9.5 全部 46 个标准 ## <n>.<m> 小节（1.1–11.4，含 3.5 与 8.5）内嵌媒体与实战案例 46/46 全覆盖 & 规范化工具校验
-    await test('全部 50 个标准 ## <n>.<m> 二级小节（1.1–11.4）均内嵌媒体与实战案例 50/50 全覆盖', async () => {
+    await test('全部 49 个标准 ## <n>.<m> 二级小节（1.1–11.4）均内嵌媒体与实战案例 49/49 全覆盖', async () => {
       // 保留纯函数规范化透传 sectionKey / section_key 兼容性断言
       assert.equal(normalizeSectionKey({ sectionKey: ' 1.1 ' }), '1.1')
       assert.equal(normalizeSectionKey({ section_key: '2.3' }), '2.3')
@@ -2222,9 +2214,9 @@ async function main() {
         }
       }
 
-      assert.equal(totalExpectedKeys, 50, '11 章合计必须精确包含 50 个二级小节（1.1–11.4，含 2.4–2.7、3.5 与 8.5）')
-      assert.equal(allCoveredMediaKeys.size, 50, '50 个小节必须 50/50 全部内嵌媒体')
-      assert.equal(allCoveredCaseKeys.size, 50, '50 个小节必须 50/50 全部内嵌实战案例')
+      assert.equal(totalExpectedKeys, 49, '11 章合计必须精确包含 49 个二级小节（1.1–11.4，含 2.4–2.7、3.5 与 8.5）')
+      assert.equal(allCoveredMediaKeys.size, 49, '49 个小节必须 49/49 全部内嵌媒体')
+      assert.equal(allCoveredCaseKeys.size, 49, '49 个小节必须 49/49 全部内嵌实战案例')
     })
 
     // 10. 存量 v2 默认章节（已含 ## <n>.1 但媒体为空占位）幂等升级为单源 Markdown + 管理员手改媒体受保护
@@ -3567,7 +3559,7 @@ async function main() {
       const first = upgradeLegacyDefaultChapters(v12Db)
       assert.deepEqual([...first.insertedIds], ['ch-09-bots-orchestration', 'ch-10-models-pricing', 'ch-11-experts-skills-tools'], '存量 8 章应自动补齐第 9/10/11 章')
       assert.ok(first.upgradedIds.includes('ch-01-visual-consistency'), 'v12 第 1 章应自动升级并清理拆角色模型')
-      assert.ok(first.upgradedIds.includes('ch-04-director-camera'), 'v12 第 4 章应自动升级并补齐 4.5 Prompt Lens')
+      assert.ok(first.upgradedIds.includes('ch-04-director-camera'), 'v12 第 4 章应自动升级')
       assert.ok(first.upgradedIds.includes('ch-07-scene-3d-director'), 'v12 第 7 章应自动升级并深化 7.1 Sculta')
 
       // 管理员手改第 2 章正文严格受保护
@@ -3580,7 +3572,7 @@ async function main() {
         .all(DEFAULT_ACADEMY_COURSE_ID)
       assert.equal(allRows.length, 11, '存量 8 章升级后应完整包含 11 大章节')
       assert.ok(!allRows[0].content_md.includes('拆角色模型'), '第 1 章升级后不得残留拆角色模型')
-      assert.ok(allRows[3].content_md.includes('## 4.5 Prompt Lens 视频反推拆解'), '第 4 章升级后应含 4.5 Prompt Lens')
+      assert.ok(!allRows[3].content_md.includes('## 4.5 Prompt Lens 视频反推拆解'), '第 4 章升级后不应再含已下线的 4.5 Prompt Lens')
       assert.ok(allRows[6].content_md.includes('/academy-media/ch7-1-sculta-3d.png'), '第 7 章升级后应含 Sculta 实拍图')
       assert.equal(allRows[8].id, 'ch-09-bots-orchestration')
       assert.equal(allRows[9].id, 'ch-10-models-pricing')
@@ -4565,7 +4557,6 @@ async function main() {
           'ch4-3-blur-ref.png',
           'ch4-3-zoom-ref.png',
           'ch4-4-ref.png',
-          'ch4-5-prompt-lens.png',
           'ch5-1-creative-studio.png',
           'ch5-2-funny-dialogue.png',
           'ch5-3-project-overview.png',

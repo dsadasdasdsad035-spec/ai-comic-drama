@@ -35,9 +35,9 @@ const LEGACY_COURSE_DESCRIPTIONS = new Set([
 export const DEFAULT_ACADEMY_COURSE = {
   id: DEFAULT_ACADEMY_COURSE_ID,
   title: '蓝豆AI 漫剧创作全流程实战课',
-  subtitle: '11 大核心模块：一致性规范与精修 v2.0、配音字幕与 Music Studio v2.0、多模态视频与 Takes、运镜特效/动作/拉片与 272 条案例库、剧本打磨、离线深度捕捉、三维 16:9 封面与 Sculta、Blender 白模、多智能体协作、1K/2K/4K 阶梯计费与 32 大内置技能实战',
+  subtitle: '11 大核心模块：一致性规范与精修 v2.0、配音字幕与 Music Studio v2.0、多模态视频与 Takes、运镜特效/动作与 272 条案例库、剧本打磨、离线深度捕捉、三维 16:9 封面与 Sculta、Blender 白模、多智能体协作、1K/2K/4K 阶梯计费与 32 大内置技能实战',
   description:
-    '专为蓝豆AI 漫剧创作者打造的免费体系化实战课程。涵盖角色/场景/道具/音色四维一致性与场景/道具精修 v2.0、素材音色库与 Music Studio v2.0 暗黑母带监听台、文生图/图生视频/视频多版本 Takes 全链路、特效/动作 64 段参考视频、272 条提示词案例库与 Prompt Lens 视频反推、喜剧与强钩子剧本创作、离线深度捕捉与暗黑选择器、场景三维 16:9 封面与 113 件布景家具及 Sculta 3D 道具建模、Blender 白模动作预演、多智能体 Bot 群聊协作编排、1K/2K/4K 阶梯计费与多渠道费率对比、以及内置专家、32 大内置技能（SkillSelect）与 79 项平台内置工具全景实战。完全免费报名，30 天内动手完成平台真实创作并打勾全章节即可自动领取 1 积分奖励。',
+    '专为蓝豆AI 漫剧创作者打造的免费体系化实战课程。涵盖角色/场景/道具/音色四维一致性与场景/道具精修 v2.0、素材音色库与 Music Studio v2.0 暗黑母带监听台、文生图/图生视频/视频多版本 Takes 全链路、特效/动作 64 段参考视频与 272 条提示词案例库、喜剧与强钩子剧本创作、离线深度捕捉与暗黑选择器、场景三维 16:9 封面与 113 件布景家具及 Sculta 3D 道具建模、Blender 白模动作预演、多智能体 Bot 群聊协作编排、1K/2K/4K 阶梯计费与多渠道费率对比、以及内置专家、32 大内置技能（SkillSelect）与 79 项平台内置工具全景实战。完全免费报名，30 天内动手完成平台真实创作并打勾全章节即可自动领取 1 积分奖励。',
   cover_url: '/academy-media/ch1-assets-consistency.png',
   reward_credits: DEFAULT_REWARD_CREDITS,
   duration_days: DEFAULT_DURATION_DAYS,
@@ -795,7 +795,7 @@ J-Pop 赛博二次元摇滚，清亮元气少女女声主唱，高速电吉他 r
     course_id: DEFAULT_ACADEMY_COURSE_ID,
     sort_order: 4,
     title: "4. 运镜与转场",
-    summary: "景别、推拉摇移运镜、导演转场、特效融合与 Prompt Lens 视频反推",
+    summary: "景别、推拉摇移运镜、导演转场与特效融合",
     content_md: `> **核心目标**：把「能动起来的静帧」升级为「有导演思维的影视段落」，用景别阶梯、运镜语法、无缝转场和克制特效讲好每一个情绪节拍。
 
 ## 4.1 景别体系
@@ -1142,33 +1142,9 @@ J-Pop 赛博二次元摇滚，清亮元气少女女声主唱，高速电吉他 r
 
 > **技法拆解与解说要点**：先用「蓄力蹬地 → 动态变速加速（Speed Ramp）爆发突进 → 全速高速疾驰」建立清晰的三段式物理动作骨架，并选用高阶模型 **Kling v3 Pro（1080p）** 保证高速冲刺与高频流体粒子锐利不糊；所有特效严格服从奔跑速度矢量——怀表迸发的青蓝与暖金双色能量流体气浪环绕身侧、脚下积水溅起锐利水花、雨滴与火星向后高速拉丝飞散、背景霓虹拉出动感虚化拖影，同时将主角五官与锐利眼神牢牢锁在视觉中心，实现高燃无光污染的「动作 × 特效物理交互」。
 
-## 4.5 Prompt Lens 视频反推拆解
-
-- **把爆款运镜变成可复制的结构化提示词**：看到惊艳的电影长镜头、动漫打斗或高完播运镜参考片却写不出准确专业术语时，无需反复盲试——直接打开项目 **「素材 → 提示词透视（Prompt Lens）→ 参考视频拆解」**，让视觉理解模型帮你逐镜反推出**时间区间、景别、运镜方向与完整可复用视频提示词**。
-- **三步完成参考视频反推**：
-  1. **导入并选中参考视频**：先在素材库「视频」Tab 上传本地 MP4（或通过链接入库），再到「提示词透视 → 参考视频拆解」的下拉列表选中目标参考片并预览播放；
-  2. **选择视觉理解模型与风格要求**：在「视觉理解模型」下拉选择支持视频/多帧理解的 VLM 模型（如 GPT-5.1 / Gemini Flash 等，系统对本地视频自动均匀抽取关键帧分析、对公网视频直传视频流理解），在「风格与拆解要求」补充目标画风、光影与主体连贯要求；
-  3. **一键拆解与二次复用**：点击 **「拆解镜头提示词」**，右侧「分镜拆解结果」自动按镜头序号输出结构化卡片（含 \`timeRange\`、\`shotType\` 景别、\`cameraMove\` 运镜与完整 \`prompt\`），支持一键复制提示词，把原片角色/场景替换为你自己的角色四视图与场景锚点后直接贴入分镜画布出片。
-- **同工作台延伸工具**：Prompt Lens 同时集成 **「视频剪辑」**（快速裁出最佳 4–8 秒参考段）、**「音频分析」**（提取节拍与能量峰值用于动作卡点）与 **「样例画廊」**（沉淀常用运镜范式），形成「看片拆解 → 剪辑取段 → 写词复刻」的导演拉片闭环。
-
 ![4.4 蓝豆特效与动作资产库：34 条特效与 30 条动作共 64 段参考视频瀑布流一键引用](/academy-media/p1-vfx-action-tab.png)
 
-![4.5 蓝豆 272 条提示词案例库：按流体粒子、动作特效、景别运镜、电影级视频与动漫二次元一键检索并复制提示词](/academy-media/p1-cases-library.png)
-
-![4.5 Prompt Lens 视频反推拆解：在蓝豆「拉片」Tab 暗黑选择器选择参考视频与视觉理解模型一键反推景别、运镜与提示词](/academy-media/ch4-5-prompt-lens.png)
-
-> **说明**：实拍「素材 → 提示词透视（Prompt Lens）→ 参考视频拆解」界面，左侧选择项目视频库参考片、视觉理解模型与风格要求，点击「拆解镜头提示词」即可在右侧生成结构化景别、运镜与可复用提示词
-
-### 实战案例：5 秒赛博长廊背身转身参考片一键反推结构化景别与运镜提示词
-
-在「提示词透视 → 参考视频拆解」选中项目视频库中的 5 秒参考视频，填写「保留原片景别递进与 30° 环绕推进节奏，输出可直接用于二次元赛博漫剧的中文分镜提示词」，一键反推出标准 JSON 拆解结果并复刻至分镜画布。
-
-\`\`\`text
-【Prompt Lens 风格与拆解要求示例】
-请按电影分镜师标准拆解该 5 秒参考视频：逐镜输出时间区间、景别（全景/中景/特写）、主运镜方向与速度（缓推/横移/环绕）、主辅光影方位及主体动作起止状态；输出完整可直接粘贴进出片镜的中文视频提示词，保留冷暖对比与景深层次，去除杂乱背景冗余描述。
-\`\`\`
-
-> **实操提示**：反推出的提示词重点拿走「**景别 + 运镜轨迹 + 光影节奏 + 动作骨架**」，再把其中的陌生人物与场景名词替换为你项目自己的角色锚点词和场景设定，就能既学到大师运镜又 100% 保持原创视觉一致性。`,
+![4.4 蓝豆 272 条提示词案例库：按流体粒子、动作特效、景别运镜、电影级视频与动漫二次元一键检索并复制提示词](/academy-media/p1-cases-library.png)`,
     prompt_text: '',
     prompts: [],
     prompt_templates: [],
@@ -8969,11 +8945,17 @@ function isUneditedLegacySingleSourceTarget(row, defaultChapter) {
   const isV19Md = isUneditedV19SingleSourceChapterContent(row, defaultChapter)
   const isV20Md = isUneditedV20SingleSourceChapterContent(row, defaultChapter)
   const isV21Md = isUneditedV21SingleSourceChapterContent(row, defaultChapter)
-  const isLegacyBrandMd =
-    currentMd.replaceAll('豆镜（BeanLens）', '蓝豆').replaceAll('豆镜', '蓝豆') === latestMd
+  const normalizedBrandMd = currentMd.replaceAll('豆镜（BeanLens）', '蓝豆').replaceAll('豆镜', '蓝豆')
+  const isLegacyBrandMd = normalizedBrandMd === latestMd
+  const isLegacyCh4With45 =
+    defaultChapter.id === 'ch-04-director-camera' &&
+    normalizedBrandMd.includes('## 4.5 Prompt Lens 视频反推拆解') &&
+    normalizedBrandMd.includes('/academy-media/ch4-5-prompt-lens.png') &&
+    normalizedBrandMd.includes('【Prompt Lens 风格与拆解要求示例】') &&
+    latestMd.startsWith(normalizedBrandMd.split('\n## 4.5 Prompt Lens 视频反推拆解')[0])
 
-  // 正文既不是最新单源版，也不匹配任何历史默认版（v1–v21 或旧品牌名版）-> 管理员手工改过正文，严格保护不覆盖
-  if (!isAlreadyLatestMd && !isLegacyBrandMd && !isV1Md && !isV2ToV5Md && !isV6Md && !isV7Md && !isV8Md && !isV9Md && !isV10Md && !isV11Md && !isV12Md && !isV13Md && !isV14Md && !isV15Md && !isV16Md && !isV17Md && !isV18Md && !isV19Md && !isV20Md && !isV21Md) return false
+  // 正文既不是最新单源版，也不匹配任何历史默认版（v1–v21 或旧品牌名版/含 4.5 旧第 4 章）-> 管理员手工改过正文，严格保护不覆盖
+  if (!isAlreadyLatestMd && !isLegacyBrandMd && !isLegacyCh4With45 && !isV1Md && !isV2ToV5Md && !isV6Md && !isV7Md && !isV8Md && !isV9Md && !isV10Md && !isV11Md && !isV12Md && !isV13Md && !isV14Md && !isV15Md && !isV16Md && !isV17Md && !isV18Md && !isV19Md && !isV20Md && !isV21Md) return false
 
   // 若旧独立 JSON / 提示词字段中有任何一项被管理员自定义过 -> 严格保护不覆盖
   if (!isLegacyMediaUnedited(row, defaultChapter.id)) return false
@@ -9018,6 +9000,7 @@ export const LEGACY_DEFAULT_CHAPTER_SUMMARIES = {
   'ch-04-director-camera': new Set([
     '用电影级景别阶梯、运镜语言、无缝转场技巧与克制特效，让 AI 漫剧告别 PPT 静态感，拥有大片节奏。',
     '景别、推拉摇移运镜、导演转场与特效融合',
+    '景别、推拉摇移运镜、导演转场、特效融合与 Prompt Lens 视频反推',
   ]),
   'ch-05-scriptwriting': new Set([
     '掌握黄金 3 秒钩子、反差萌喜剧结构、台词去 AI 味润色方法与分集卡点节奏，写出让人停不下来的好剧本。',
@@ -9098,7 +9081,9 @@ export function upgradeLegacyDefaultChapters(d = getBillingDb()) {
       if (
         LEGACY_COURSE_SUBTITLES.has(String(courseRow.subtitle || '').trim()) ||
         String(courseRow.subtitle || '').trim() ===
-          '11 大核心模块：一致性规范、配音字幕、多模态视频、运镜反推、剧本打磨、深度捕捉、三维与 Sculta、Blender 白模、多智能体协作、渠道费率省钱与内置专家技能工具实战'
+          '11 大核心模块：一致性规范、配音字幕、多模态视频、运镜反推、剧本打磨、深度捕捉、三维与 Sculta、Blender 白模、多智能体协作、渠道费率省钱与内置专家技能工具实战' ||
+        String(courseRow.subtitle || '').trim() ===
+          '11 大核心模块：一致性规范与精修 v2.0、配音字幕与 Music Studio v2.0、多模态视频与 Takes、运镜特效/动作/拉片与 272 条案例库、剧本打磨、离线深度捕捉、三维 16:9 封面与 Sculta、Blender 白模、多智能体协作、1K/2K/4K 阶梯计费与 32 大内置技能实战'
       ) {
         cSets.push('subtitle = ?')
         cParams.push(DEFAULT_ACADEMY_COURSE.subtitle)
@@ -9106,7 +9091,8 @@ export function upgradeLegacyDefaultChapters(d = getBillingDb()) {
       if (
         LEGACY_COURSE_DESCRIPTIONS.has(String(courseRow.description || '').trim()) ||
         String(courseRow.description || '').trim().startsWith('专为 AI 漫剧创作者打造的免费体系化实战课程。涵盖角色/场景/道具/音色四维一致性') ||
-        String(courseRow.description || '').trim().startsWith('专为豆镜（BeanLens）AI 漫剧创作者打造的免费体系化实战课程。涵盖角色/场景/道具/音色四维一致性')
+        String(courseRow.description || '').trim().startsWith('专为豆镜（BeanLens）AI 漫剧创作者打造的免费体系化实战课程。涵盖角色/场景/道具/音色四维一致性') ||
+        String(courseRow.description || '').trim().includes('272 条提示词案例库与 Prompt Lens 视频反推')
       ) {
         cSets.push('description = ?')
         cParams.push(DEFAULT_ACADEMY_COURSE.description)
