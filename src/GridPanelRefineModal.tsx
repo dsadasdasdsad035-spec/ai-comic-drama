@@ -29,7 +29,7 @@ import {
   type GridSliceRecord,
   type ProjectShot,
 } from './api'
-import { CapModelSelect } from './ModelSelect'
+import { CapModelSelect, readStoredModelKey } from './ModelSelect'
 import { ImageResolutionSelect, readStoredImageResolution, writeStoredImageResolution } from './ImageResolutionSelect'
 import { estimateImageCreditsFromSettings, type ImageResolution } from './pricing'
 import { SkillSelect, SKILL_STORAGE_KEYS, readStoredSkillId, writeStoredSkillId } from './SkillSelect'
@@ -70,6 +70,7 @@ import './gridPanelRefine.css'
 
 const RES_STORAGE_KEY = 'storyboard-grid-panel-refine-res'
 const MODEL_STORAGE_KEY = 'storyboard-grid-panel-refine-model'
+const PREVIS_TEXT_MODEL_STORAGE_KEY = 'storyboard-whitebox-previs-text-model'
 const MASK_MAX_DIM = 1536
 
 const SHOT_PRESETS: Array<{ id: string; label: string }> = [
@@ -222,6 +223,12 @@ export function GridPanelRefineModal({
   const [whiteboxPlaying, setWhiteboxPlaying] = useState<boolean>(false)
   const [whiteboxRerendering, setWhiteboxRerendering] = useState<boolean>(false)
   const [lockedFrameSec, setLockedFrameSec] = useState<number>(1.4)
+  const [whiteboxModelKey, setWhiteboxModelKey] = useState<string>(() =>
+    readStoredModelKey(PREVIS_TEXT_MODEL_STORAGE_KEY),
+  )
+  const [whiteboxSkillId, setWhiteboxSkillId] = useState<string>(() =>
+    readStoredSkillId(SKILL_STORAGE_KEYS.whitebox, 'scenario-blender-previs-storyboard'),
+  )
   const videoRef = useRef<HTMLVideoElement | null>(null)
 
   // 生成与贴回状态
@@ -449,12 +456,16 @@ export function GridPanelRefineModal({
             shotId,
             aspect,
             previsJson: nextJson,
+            modelKey: whiteboxModelKey || undefined,
+            skillId: whiteboxSkillId,
           })
         : await generateShotWhiteboxPrevis({
             projectName: projectId,
             shotId,
             aspect,
             previsJson: nextJson,
+            modelKey: whiteboxModelKey || undefined,
+            skillId: whiteboxSkillId,
             customPrompt: whiteboxState.localInstruction.trim() || undefined,
             shot: linkedShot
               ? {
@@ -492,6 +503,8 @@ export function GridPanelRefineModal({
     inherited.scenePreset,
     inherited.subjectName,
     whiteboxState,
+    whiteboxModelKey,
+    whiteboxSkillId,
     lockedFrameSec,
     onToast,
   ])
@@ -1407,11 +1420,45 @@ export function GridPanelRefineModal({
                     </>
                   ) : (
                     <>
+                      {/* 白模 0. 文本大模型与白模技能选择器（与 WhiteboxAnimaticModal 100% 拉齐） */}
+                      <div className="gpr-section">
+                        <div className="gpr-section-head">
+                          <span>编排模型与白模技能</span>
+                          <span className="gpr-inherit-tag">已继承 {inherited.shotLabel}</span>
+                        </div>
+                        <div className="gpr-wb-model-row">
+                          <CapModelSelect
+                            cap="text"
+                            label=""
+                            settings={settings}
+                            value={whiteboxModelKey}
+                            onChange={setWhiteboxModelKey}
+                            storageKey={PREVIS_TEXT_MODEL_STORAGE_KEY}
+                            className="gpr-wb-select"
+                            compact
+                            disabled={whiteboxRerendering}
+                          />
+                          <SkillSelect
+                            kind="whitebox"
+                            label=""
+                            value={whiteboxSkillId}
+                            onChange={(next) => {
+                              setWhiteboxSkillId(next)
+                              writeStoredSkillId(SKILL_STORAGE_KEYS.whitebox, next)
+                            }}
+                            storageKey={SKILL_STORAGE_KEYS.whitebox}
+                            className="gpr-wb-select"
+                            ariaLabel="选择白模编排技能"
+                            compact
+                            disabled={whiteboxRerendering}
+                          />
+                        </div>
+                      </div>
+
                       {/* 白模 1. 核心动作与节奏胶囊 */}
                       <div className="gpr-section">
                         <div className="gpr-section-head">
                           <span>核心动作与节奏</span>
-                          <span className="gpr-inherit-tag">已继承 {inherited.shotLabel}</span>
                         </div>
                         <div className="gpr-shot-grid">
                           {WHITEBOX_PACE_OPTIONS.map((opt) => (

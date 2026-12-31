@@ -941,3 +941,15 @@
   color: var(--text);
   font-weight: 600;
 }
+
+/* 白模面板：文本大模型 & 白模技能选择器双列 */
+.gpr-wb-model-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.gpr-wb-select {
+  min-width: 0;
+  width: 100%;
+}

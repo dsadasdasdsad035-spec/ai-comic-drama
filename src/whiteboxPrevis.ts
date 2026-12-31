@@ -280,6 +280,8 @@ export async function rerenderShotWhiteboxPrevis(opts: {
   shotId: string
   aspect?: string
   previsJson: PrevisJson
+  modelKey?: string
+  skillId?: string
 }): Promise<ShotWhiteboxPrevis & { elapsedMs?: number }> {
   const url = `/api/projects/${encodeURIComponent(opts.projectName)}/shots/${encodeURIComponent(opts.shotId)}/whitebox-previs/rerender`
   const res = await fetch(url, {
@@ -289,6 +291,8 @@ export async function rerenderShotWhiteboxPrevis(opts: {
     body: JSON.stringify({
       aspect: opts.aspect || opts.previsJson.aspect || '16:9',
       previsJson: opts.previsJson,
+      ...(opts.modelKey ? { modelKey: opts.modelKey } : {}),
+      ...(opts.skillId !== undefined ? { skillId: opts.skillId } : {}),
     }),
   })
   const j = await res.json().catch(() => ({ ok: false, message: `HTTP ${res.status}` }))
