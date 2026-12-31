@@ -1,6 +1,6 @@
 # 第三方组件说明
 
-本文档列出随「豆镜（BeanLens）」安装包分发的全部第三方运行时与二进制，
+本文档列出随「蓝豆」安装包分发的全部第三方运行时与二进制，
 以及它们各自适用的许可证。完整许可证全文见文末附录。
 
 生成方式：`node desktop/scripts/gen-notices.mjs`（版本号取自 `desktop/scripts/fetch-runtime.mjs`

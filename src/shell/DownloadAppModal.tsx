@@ -353,10 +353,10 @@ export default function DownloadAppModal({ open, onClose }: DownloadAppModalProp
             </div>
             <div>
               <h2 id="dl-modal-title" className="dl-modal-title">
-                下载豆镜客户端
+                下载蓝豆客户端
               </h2>
               <p id="dl-modal-subtitle" className="dl-modal-subtitle">
-                选择适合你设备的豆镜（BeanLens）桌面客户端或直接使用 Web 网页版，跨端同步分镜与创作资产。
+                选择适合你设备的蓝豆桌面客户端或直接使用 Web 网页版，跨端同步分镜与创作资产。
               </p>
             </div>
           </div>

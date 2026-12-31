@@ -34,10 +34,10 @@ const LEGACY_COURSE_DESCRIPTIONS = new Set([
 
 export const DEFAULT_ACADEMY_COURSE = {
   id: DEFAULT_ACADEMY_COURSE_ID,
-  title: '豆镜（BeanLens）AI 漫剧创作全流程实战课',
+  title: '蓝豆AI 漫剧创作全流程实战课',
   subtitle: '11 大核心模块：一致性规范与精修 v2.0、配音字幕与 Music Studio v2.0、多模态视频与 Takes、运镜特效/动作/拉片与 272 条案例库、剧本打磨、离线深度捕捉、三维 16:9 封面与 Sculta、Blender 白模、多智能体协作、1K/2K/4K 阶梯计费与 32 大内置技能实战',
   description:
-    '专为豆镜（BeanLens）AI 漫剧创作者打造的免费体系化实战课程。涵盖角色/场景/道具/音色四维一致性与场景/道具精修 v2.0、素材音色库与 Music Studio v2.0 暗黑母带监听台、文生图/图生视频/视频多版本 Takes 全链路、特效/动作 64 段参考视频、272 条提示词案例库与 Prompt Lens 视频反推、喜剧与强钩子剧本创作、离线深度捕捉与暗黑选择器、场景三维 16:9 封面与 113 件布景家具及 Sculta 3D 道具建模、Blender 白模动作预演、多智能体 Bot 群聊协作编排、1K/2K/4K 阶梯计费与多渠道费率对比、以及内置专家、32 大内置技能（SkillSelect）与 79 项平台内置工具全景实战。完全免费报名，30 天内动手完成平台真实创作并打勾全章节即可自动领取 1 积分奖励。',
+    '专为蓝豆AI 漫剧创作者打造的免费体系化实战课程。涵盖角色/场景/道具/音色四维一致性与场景/道具精修 v2.0、素材音色库与 Music Studio v2.0 暗黑母带监听台、文生图/图生视频/视频多版本 Takes 全链路、特效/动作 64 段参考视频、272 条提示词案例库与 Prompt Lens 视频反推、喜剧与强钩子剧本创作、离线深度捕捉与暗黑选择器、场景三维 16:9 封面与 113 件布景家具及 Sculta 3D 道具建模、Blender 白模动作预演、多智能体 Bot 群聊协作编排、1K/2K/4K 阶梯计费与多渠道费率对比、以及内置专家、32 大内置技能（SkillSelect）与 79 项平台内置工具全景实战。完全免费报名，30 天内动手完成平台真实创作并打勾全章节即可自动领取 1 积分奖励。',
   cover_url: '/academy-media/ch1-assets-consistency.png',
   reward_credits: DEFAULT_REWARD_CREDITS,
   duration_days: DEFAULT_DURATION_DAYS,
@@ -143,7 +143,7 @@ export const DEFAULT_ACADEMY_CHAPTERS = [
 2. **叠加 5 项场景氛围与光影预设**：右侧**「场景氛围与光影预设」**内置 **「雨夜霓虹」「黄昏逆光」「清冷阴天」「清理杂物」「增强光影」** 五大预设，既可切到顶栏「光影/材质预设」单独一键切换，也能在多处标注时按需叠加（例如叠加「雨夜霓虹」），并搭配**「精修幅度（15%–100%）」**与常用指令胶囊精确控制改动强度。
 3. **Before / After 卷帘核验 + 多轮迭代与一键撤回**：点击**「生成对比」**后，拖动左侧 **Before / After 卷帘分隔线**（或切换「查看原图 / 查看新图」）逐像素检查空间透视、门窗拓扑与局改效果；满意后可点**「继续精修」**基于新图连续迭代，或勾选**「将精修摘要补充写入场景中文摘要」**后点击**「应用到场景卡」**直接更新主图（系统自动保留修改前原图快照，卡片底栏随时支持一键撤回）。
 
-![1.2 豆镜场景精修 v2.0 实拍：「霓虹雨夜猫咖」图钉/框选/涂抹局改、雨夜霓虹预设与 Before/After 卷帘对比](/academy-media/ch1-2-scene-refine-ui.png)
+![1.2 蓝豆场景精修 v2.0 实拍：「霓虹雨夜猫咖」图钉/框选/涂抹局改、雨夜霓虹预设与 Before/After 卷帘对比](/academy-media/ch1-2-scene-refine-ui.png)
 
 > **界面说明**：实拍「素材 → 场景 → 标注精修」弹窗——左侧展示 Before / After 卷帘对比与精修摘要，右侧清晰呈现 ① 图钉（红砖墙全息猫爪灯牌）与 ② 框选（地面雨后积水倒影）多处标注清单、5 项场景光影预设（「雨夜霓虹」已激活）及一键回写摘要控制
 
@@ -396,7 +396,7 @@ export const DEFAULT_ACADEMY_CHAPTERS = [
   - **Suno V6.1（纯音乐 Instrumental 模式默认开启）**：编曲张力强、配器层次丰富，一键叠加情绪胶囊（如 \`悬疑潜行\`、\`赛博霓虹\`、\`热血追逐\`）并设置负面词排除人声，最适合高潮追逐、情绪反转与片头片尾主打曲。
 - **同一场戏准备「铺垫 + 高潮」双段 BGM 接力**：漫剧单场冲突切忌从头到尾一首曲子平铺到底。先用 **80–95 BPM 低频留白** 托住潜入搜证与压低声线的对白，在真相揭晓或动作爆发瞬间切入 **130–145 BPM 高燃脉冲鼓点**，情绪张力立刻翻倍。
 
-![2.4 豆镜 Music Studio v2.0 音乐与音效工坊实拍：暗黑母带监听台、Suno V6.1 48kHz、纯音乐/AI 歌词/BPM 控制与实时波形试听](/academy-media/ch2-4-music-studio-bgm.png)
+![2.4 蓝豆 Music Studio v2.0 音乐与音效工坊实拍：暗黑母带监听台、Suno V6.1 48kHz、纯音乐/AI 歌词/BPM 控制与实时波形试听](/academy-media/ch2-4-music-studio-bgm.png)
 
 > **界面说明**：实拍《赛博猫咖大劫案》项目下「素材 → 音乐/音效 → 剧情配乐 & 主题曲」面板——左侧切换 Flow Music / Suno 引擎、开启纯音乐模式、点选情绪胶囊并精控 BPM / 时长 / Seed，右侧实时展示生成音轨的交互式波形、\`clip_id\` 及「设为第 1 集 BGM / 挂载分镜卡」联动操作
 
@@ -621,7 +621,7 @@ J-Pop 赛博二次元摇滚，清亮元气少女女声主唱，高速电吉他 r
 - **关键参数红线**：带首帧或尾帧时，**输出比例必须选择 \`adaptive\`（自适应跟随首帧画幅）**，强传显式比例会被上游拒绝；同时**首尾帧与参考图模式互斥**，启用参考图连线时不要同时提交首帧。
 - **I2V 写词技巧**：画面外观与场景已经在首帧里定死，提示词应把 80% 篇幅用来写**「谁在动、怎么动、镜头往哪走、光影怎么变化」**，切忌重写与首帧矛盾的服饰或背景描述。
 
-![3.3 豆镜画布图生视频与多版本 Takes 实战：引用上一镜尾帧连线锁图、v1/v2 多版本成片切换与抽首帧/抽尾帧控制](/academy-media/ch3-3-canvas-i2v.png)
+![3.3 蓝豆画布图生视频与多版本 Takes 实战：引用上一镜尾帧连线锁图、v1/v2 多版本成片切换与抽首帧/抽尾帧控制](/academy-media/ch3-3-canvas-i2v.png)
 
 > **画布案例说明**：在画布点击「引用上一镜尾帧」自动将 S01 成片尾帧连线到 S02 锁死连贯起幅，右侧可随时执行「抽首帧 → 素材卡」「抽尾帧 → 素材卡」实现跨镜无缝咬合。
 
@@ -1151,11 +1151,11 @@ J-Pop 赛博二次元摇滚，清亮元气少女女声主唱，高速电吉他 r
   3. **一键拆解与二次复用**：点击 **「拆解镜头提示词」**，右侧「分镜拆解结果」自动按镜头序号输出结构化卡片（含 \`timeRange\`、\`shotType\` 景别、\`cameraMove\` 运镜与完整 \`prompt\`），支持一键复制提示词，把原片角色/场景替换为你自己的角色四视图与场景锚点后直接贴入分镜画布出片。
 - **同工作台延伸工具**：Prompt Lens 同时集成 **「视频剪辑」**（快速裁出最佳 4–8 秒参考段）、**「音频分析」**（提取节拍与能量峰值用于动作卡点）与 **「样例画廊」**（沉淀常用运镜范式），形成「看片拆解 → 剪辑取段 → 写词复刻」的导演拉片闭环。
 
-![4.4 豆镜特效与动作资产库：34 条特效与 30 条动作共 64 段参考视频瀑布流一键引用](/academy-media/p1-vfx-action-tab.png)
+![4.4 蓝豆特效与动作资产库：34 条特效与 30 条动作共 64 段参考视频瀑布流一键引用](/academy-media/p1-vfx-action-tab.png)
 
-![4.5 豆镜 272 条提示词案例库：按流体粒子、动作特效、景别运镜、电影级视频与动漫二次元一键检索并复制提示词](/academy-media/p1-cases-library.png)
+![4.5 蓝豆 272 条提示词案例库：按流体粒子、动作特效、景别运镜、电影级视频与动漫二次元一键检索并复制提示词](/academy-media/p1-cases-library.png)
 
-![4.5 Prompt Lens 视频反推拆解：在豆镜「拉片」Tab 暗黑选择器选择参考视频与视觉理解模型一键反推景别、运镜与提示词](/academy-media/ch4-5-prompt-lens.png)
+![4.5 Prompt Lens 视频反推拆解：在蓝豆「拉片」Tab 暗黑选择器选择参考视频与视觉理解模型一键反推景别、运镜与提示词](/academy-media/ch4-5-prompt-lens.png)
 
 > **说明**：实拍「素材 → 提示词透视（Prompt Lens）→ 参考视频拆解」界面，左侧选择项目视频库参考片、视觉理解模型与风格要求，点击「拆解镜头提示词」即可在右侧生成结构化景别、运镜与可复用提示词
 
@@ -1335,7 +1335,7 @@ J-Pop 赛博二次元摇滚，清亮元气少女女声主唱，高速电吉他 r
 - **为什么要做深度剥离**：直接拿真人原视频做参考，极易把原片里的真人长相、白色道服和道场背景「串色」带进漫剧成片；经过深度捕捉后，**原片外观纹理被彻底剥离**，只保留精准的三维空间层次、肢体运动骨架与挥剑轨迹。
 - **质检与裁切技巧**：若原片超过 12 秒，先截取动作最精彩的 5–8 秒核心片段再跑深度捕捉；双屏同步预览原片与深度视频，确认主角剪影边界锐利、举剑挥斩与宽马步下沉轮廓清晰无闪烁即可进入下一步。
 
-![6.2 豆镜离线深度捕捉：内置离线就绪、暗黑项目视频选择器与 Depth Anything V2 双屏逐帧对比面板](/academy-media/ch6-depth-capture.png)
+![6.2 蓝豆离线深度捕捉：内置离线就绪、暗黑项目视频选择器与 Depth Anything V2 双屏逐帧对比面板](/academy-media/ch6-depth-capture.png)
 
 > **说明**：本地 Gradio 实时连通，支持上传 MP4 一键推理并同步播放原片与深度视频对比
 
@@ -1425,7 +1425,7 @@ J-Pop 赛博二次元摇滚，清亮元气少女女声主唱，高速电吉他 r
   2. **展开代码毫米级精调**：点击 **「展开 / 手改代码」** 可直接修改 Sculta 参数化几何脚本（如精确微调 \`cylinder\` 半径、高度与 \`translate\` 落位），点击 **「手动重编并更新 .glb」** 实时热更新模型，无需打开重型 3D 软件；
   3. **无缝入场与跨集复用**：编译完成的 Sculta \`.glb\` 模型会自动加入当前三维场景并同步沉淀到「项目」GLB 资产库，切到 **「② 编排」** 即可用 3D Gizmo 精准贴地摆放，跨集换机位永久复用。
 
-![7.1 豆镜场景三维 16:9 封面与工作台入口：直览 38 对象与 4 机位缩略图](/academy-media/p1-scene3d-cover.png)
+![7.1 蓝豆场景三维 16:9 封面与工作台入口：直览 38 对象与 4 机位缩略图](/academy-media/p1-scene3d-cover.png)
 
 ![7.1 室内装修素材库选件：布景家具 113 件与 12 大室内分类筛选](/academy-media/ch7-1-studio3d-assets.png)
 
@@ -1834,7 +1834,7 @@ J-Pop 赛博二次元摇滚，清亮元气少女女声主唱，高速电吉他 r
   3. **实时积分费率徽标一眼透明**：每条模型右侧直接展示当前实时单价徽标（例如 \`0.18 积分/秒\`、\`1.25 积分/秒\`、\`4.06 积分/秒\`、\`0.03 积分/1K tok\`），面板顶部同时给出本次预计费用（如 \`¥0.48 / 次\`），动手前心里先有一本明白账。
 - **全局默认 vs 单镜覆写 & 自有 Key 免扣规则**：不手选时自动走 **「跟随全局默认（自动）」**；遇到特殊镜头（如高燃终镜或轻量空镜）可直接在单张分镜卡临时覆写模型，互不干扰。桌面端若配置了**本地自有渠道 API Key**，请求直连自有配额、**不消耗平台积分**。
 
-![10.1 豆镜渠道×能力双维模型下拉与 1K/2K/4K 阶梯计费（0.45 / 0.9 / 1.35 积分）实时费率对比](/academy-media/ch10-1-model-pricing.png)
+![10.1 蓝豆渠道×能力双维模型下拉与 1K/2K/4K 阶梯计费（0.45 / 0.9 / 1.35 积分）实时费率对比](/academy-media/ch10-1-model-pricing.png)
 
 > **说明**：实拍画布出片镜「出片模型」双维下拉框，支持搜索与多渠道筛选（\`字节 · 火山方舟\` / \`APIMart（APIB）\`），并实时展示每款模型的 \`视频参考\` / \`原生音频\` 能力标签与每秒积分费率（\`0.18 积分/秒\` vs \`4.06 积分/秒\`）
 
@@ -1924,7 +1924,7 @@ J-Pop 赛博二次元摇滚，清亮元气少女女声主唱，高速电吉他 r
     sort_order: 11,
     title: "11. 内置专家、技能与工具实战",
     summary: "内置专家能力边界、32 大内置技能与 SkillSelect 详解、提示词技能真机出片与内置工具全景",
-    content_md: `> **核心目标**：摸清豆镜（BeanLens）开箱即用的**「2 位内置专家 + 32 大内置技能（支持 SkillSelect 按场景推荐挂载）+ 79 项平台内置工具」**能力版图，学会按需点名加载专业技能产出电影级视频提示词并落地出片，让 AI 真正成为能读项目、写分镜、控运镜、调工具的影视制片搭档。
+    content_md: `> **核心目标**：摸清蓝豆开箱即用的**「2 位内置专家 + 32 大内置技能（支持 SkillSelect 按场景推荐挂载）+ 79 项平台内置工具」**能力版图，学会按需点名加载专业技能产出电影级视频提示词并落地出片，让 AI 真正成为能读项目、写分镜、控运镜、调工具的影视制片搭档。
 
 ## 11.1 内置专家全景（expert-omni 与 expert-blender）
 
@@ -1958,7 +1958,7 @@ J-Pop 赛博二次元摇滚，清亮元气少女女声主唱，高速电吉他 r
 
 ## 11.2 32 大内置技能详解与 SkillSelect
 
-豆镜（BeanLens）当前通过 \`/api/skills\` 与素材页顶栏 **「出图技能（SkillSelect）」** 提供 **32 项专业内置技能**（含当前场景智能推荐如 \`character-refs\`、\`hell-grind-ai-cinema-suite\`、\`short-drama-assets\`，以及「显示全部 32 个技能」一键切换）。内置专家采用**两段式懒加载**：先用 \`list_installed_skills\` 查目录，仅在任务命中时才调用 \`read_skill\` / \`read_skill_text\` 与 \`read_skill_file\` 读取 \`SKILL.md\` 正文和 \`references/\` 子手册，绝不浪费上下文窗口（下表精选 12 项最高频核心技能）：
+蓝豆当前通过 \`/api/skills\` 与素材页顶栏 **「出图技能（SkillSelect）」** 提供 **32 项专业内置技能**（含当前场景智能推荐如 \`character-refs\`、\`hell-grind-ai-cinema-suite\`、\`short-drama-assets\`，以及「显示全部 32 个技能」一键切换）。内置专家采用**两段式懒加载**：先用 \`list_installed_skills\` 查目录，仅在任务命中时才调用 \`read_skill\` / \`read_skill_text\` 与 \`read_skill_file\` 读取 \`SKILL.md\` 正文和 \`references/\` 子手册，绝不浪费上下文窗口（下表精选 12 项最高频核心技能）：
 
 | 序号 | 技能 ID | 是什么（定位） | 干什么（核心能力） | 什么时候用（最佳触发场景） |
 | --- | --- | --- | --- | --- |
@@ -1975,7 +1975,7 @@ J-Pop 赛博二次元摇滚，清亮元气少女女声主唱，高速电吉他 r
 | 11 | \`manim-video\` | Manim 社区版程序化动画管线 | 编写 Python 场景脚本渲染 3Blue1Brown 风格的数学推导、算法可视化、架构图与数据叙事视频 | 制作知识科普、产品架构演示、公式/图表动态解说等几何精准类视频内容时 |
 | 12 | \`orchestration\` | 多 Bot 协作与任务 DAG 编排手册 | 规范复杂任务拆解、多专业 Bot 并行 DAG 调度、子 Bot 反向追问（\`ask\`/\`reply\`）与人工决策门控制 | 一句话触发编剧、导演、美术、质检多 Bot 协同流水线并行推进长周期创作任务时 |
 
-![11.2 豆镜 32 大内置技能与 SkillSelect 选择器：顶栏出图技能下拉展示当前场景推荐与全部 32 个技能入口](/academy-media/ch11-2-skills-catalog.png)
+![11.2 蓝豆 32 大内置技能与 SkillSelect 选择器：顶栏出图技能下拉展示当前场景推荐与全部 32 个技能入口](/academy-media/ch11-2-skills-catalog.png)
 
 > **说明**：实拍「编辑机器人：全能专家 → 能力扩展 → 技能 Skills」界面，完整呈现平台全部 12 项已挂载技能 ID，并支持通过右侧「选择 / 管理」按需开关任意子集
 
@@ -8969,9 +8969,11 @@ function isUneditedLegacySingleSourceTarget(row, defaultChapter) {
   const isV19Md = isUneditedV19SingleSourceChapterContent(row, defaultChapter)
   const isV20Md = isUneditedV20SingleSourceChapterContent(row, defaultChapter)
   const isV21Md = isUneditedV21SingleSourceChapterContent(row, defaultChapter)
+  const isLegacyBrandMd =
+    currentMd.replaceAll('豆镜（BeanLens）', '蓝豆').replaceAll('豆镜', '蓝豆') === latestMd
 
-  // 正文既不是最新单源版，也不匹配任何历史默认版（v1–v21）-> 管理员手工改过正文，严格保护不覆盖
-  if (!isAlreadyLatestMd && !isV1Md && !isV2ToV5Md && !isV6Md && !isV7Md && !isV8Md && !isV9Md && !isV10Md && !isV11Md && !isV12Md && !isV13Md && !isV14Md && !isV15Md && !isV16Md && !isV17Md && !isV18Md && !isV19Md && !isV20Md && !isV21Md) return false
+  // 正文既不是最新单源版，也不匹配任何历史默认版（v1–v21 或旧品牌名版）-> 管理员手工改过正文，严格保护不覆盖
+  if (!isAlreadyLatestMd && !isLegacyBrandMd && !isV1Md && !isV2ToV5Md && !isV6Md && !isV7Md && !isV8Md && !isV9Md && !isV10Md && !isV11Md && !isV12Md && !isV13Md && !isV14Md && !isV15Md && !isV16Md && !isV17Md && !isV18Md && !isV19Md && !isV20Md && !isV21Md) return false
 
   // 若旧独立 JSON / 提示词字段中有任何一项被管理员自定义过 -> 严格保护不覆盖
   if (!isLegacyMediaUnedited(row, defaultChapter.id)) return false
@@ -9077,7 +9079,10 @@ export function upgradeLegacyDefaultChapters(d = getBillingDb()) {
     const courseRow = tx
       .prepare('SELECT id, title, subtitle, description, cover_url FROM academy_courses WHERE id = ?')
       .get(DEFAULT_ACADEMY_COURSE_ID)
-    const LEGACY_COURSE_TITLES = new Set(['AI 漫剧创作全流程实战课'])
+    const LEGACY_COURSE_TITLES = new Set([
+      'AI 漫剧创作全流程实战课',
+      '豆镜（BeanLens）AI 漫剧创作全流程实战课',
+    ])
     const curCourseTitle = String(courseRow?.title || '').trim()
     if (courseRow && (curCourseTitle === DEFAULT_ACADEMY_COURSE.title || LEGACY_COURSE_TITLES.has(curCourseTitle))) {
       const cSets = []
@@ -9100,7 +9105,8 @@ export function upgradeLegacyDefaultChapters(d = getBillingDb()) {
       }
       if (
         LEGACY_COURSE_DESCRIPTIONS.has(String(courseRow.description || '').trim()) ||
-        String(courseRow.description || '').trim().startsWith('专为 AI 漫剧创作者打造的免费体系化实战课程。涵盖角色/场景/道具/音色四维一致性')
+        String(courseRow.description || '').trim().startsWith('专为 AI 漫剧创作者打造的免费体系化实战课程。涵盖角色/场景/道具/音色四维一致性') ||
+        String(courseRow.description || '').trim().startsWith('专为豆镜（BeanLens）AI 漫剧创作者打造的免费体系化实战课程。涵盖角色/场景/道具/音色四维一致性')
       ) {
         cSets.push('description = ?')
         cParams.push(DEFAULT_ACADEMY_COURSE.description)

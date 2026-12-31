@@ -114,7 +114,7 @@ function installTray() {
   const icon = resolveTrayIcon()
   if (!icon) return
   tray = new Tray(icon)
-  tray.setToolTip('豆镜 · BeanLens')
+  tray.setToolTip('蓝豆')
   const showMainWindow = () => {
     if (!win) {
       createWindow()

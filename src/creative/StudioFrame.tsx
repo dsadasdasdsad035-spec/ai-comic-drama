@@ -69,7 +69,7 @@ export function loadingCaption(phase: HostPhase): string {
 }
 
 /** 应用产品名：创意视图的标签页标题用它，宿主产品名不出现在外壳上 */
-export const APP_TITLE = '豆镜 · BeanLens'
+export const APP_TITLE = '蓝豆'
 
 /**
  * 应用语义 token → 宿主 `--dsw-*` 变量。
