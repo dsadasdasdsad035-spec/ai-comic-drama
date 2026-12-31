@@ -14558,9 +14558,10 @@ export function createAppHandler({ root }: { root: string }) {
 
         // ---- 素材-场景/道具「标注精修」：/api/asset/refine & /api/asset/refine/presets ----
         if (url === '/api/asset/refine' || url === '/api/asset/refine/presets') {
-          if (await handleCostumeAssets(req, res, url)) return
           if (await handleAssetRefine(req, res, url)) return
         }
+
+        if (await handleCostumeAssets(req, res, url)) return
 
         // ---- 项目级「多宫格提示词方案库」CRUD：/api/projects/:id/grid-plans(/:planId) ----
         const gridPlansMatch = url.match(/^\/api\/projects\/([^/]+)\/grid-plans(?:\/([^/]+))?$/)
