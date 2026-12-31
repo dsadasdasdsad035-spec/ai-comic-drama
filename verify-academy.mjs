@@ -107,6 +107,7 @@ const EXPECTED_CHAPTER_SUBHEADINGS = {
     '## 6.1 线上 / 抖音参考视频采集（DKT / yt-dlp）',
     '## 6.2 深度捕捉（Depth Anything V2 保留动作）',
     '## 6.3 深度动作视频反哺生成',
+    '## 6.4 离线 DWPose 骨骼提取：0 积分抽全身 133 点动作骨架',
   ],
   'ch-07-scene-3d-director': [
     '## 7.1 室内装修素材库选件与 Sculta 3D 道具建模',
@@ -187,7 +188,7 @@ const EXPECTED_CHAPTER_SECTION_KEYS = {
   'ch-03-video-pipeline': ['3.1', '3.2', '3.3', '3.4', '3.5'],
   'ch-04-director-camera': ['4.1', '4.2', '4.3', '4.4'],
   'ch-05-scriptwriting': ['5.1', '5.2', '5.3', '5.4'],
-  'ch-06-depth-motion-ref': ['6.1', '6.2', '6.3'],
+  'ch-06-depth-motion-ref': ['6.1', '6.2', '6.3', '6.4'],
   'ch-07-scene-3d-director': ['7.1', '7.2', '7.3'],
   'ch-08-blender-whitebox': ['8.1', '8.2', '8.3', '8.4', '8.5'],
   'ch-09-bots-orchestration': ['9.1', '9.2', '9.3'],
@@ -366,7 +367,7 @@ async function main() {
         { title: '3. 视频生成', summary: '文生图、文生视频、首尾帧图生视频与多模态参考' },
         { title: '4. 运镜与转场', summary: '景别、推拉摇移运镜、导演转场与特效融合' },
         { title: '5. 剧本创作', summary: '强钩子大纲、搞笑台词与分集分镜拆解' },
-        { title: '6. 深度动作参考', summary: '参考视频采集、Depth Anything V2 深度捕捉与动作复现' },
+        { title: '6. 深度动作参考', summary: '参考视频采集、Depth Anything V2 深度捕捉、离线 DWPose 骨骼提取与动作复现' },
         { title: '7. 三维导演台', summary: '室内装修 3D 与 Sculta 建模、空间布局搭配与多机位出图参考' },
         { title: '8. Blender 白模参考视频', summary: '用 Blender 搭建白模动画与摄像机轨迹，精准驱动人物动作与运镜出片' },
         { title: '9. 多智能体协作与编排', summary: '多 Bot 群聊协作、SOUL 与工具能力定制、任务流与分层记忆' },
@@ -2170,7 +2171,7 @@ async function main() {
     })
 
     // 9.5 全部 46 个标准 ## <n>.<m> 小节（1.1–11.4，含 3.5 与 8.5）内嵌媒体与实战案例 46/46 全覆盖 & 规范化工具校验
-    await test('全部 50 个标准 ## <n>.<m> 二级小节（1.1–11.4）均内嵌媒体与实战案例 50/50 全覆盖', async () => {
+    await test('全部 51 个标准 ## <n>.<m> 二级小节（1.1–11.4）均内嵌媒体与实战案例 51/51 全覆盖', async () => {
       // 保留纯函数规范化透传 sectionKey / section_key 兼容性断言
       assert.equal(normalizeSectionKey({ sectionKey: ' 1.1 ' }), '1.1')
       assert.equal(normalizeSectionKey({ section_key: '2.3' }), '2.3')
@@ -2219,9 +2220,9 @@ async function main() {
         }
       }
 
-      assert.equal(totalExpectedKeys, 50, '11 章合计必须精确包含 50 个二级小节（1.1–11.4，含 1.9、2.4–2.7、3.5 与 8.5）')
-      assert.equal(allCoveredMediaKeys.size, 50, '50 个小节必须 50/50 全部内嵌媒体')
-      assert.equal(allCoveredCaseKeys.size, 50, '50 个小节必须 50/50 全部内嵌实战案例')
+      assert.equal(totalExpectedKeys, 51, '11 章合计必须精确包含 51 个二级小节（1.1–11.4，含 1.9、2.4–2.7、3.5、6.4 与 8.5）')
+      assert.equal(allCoveredMediaKeys.size, 51, '51 个小节必须 51/51 全部内嵌媒体')
+      assert.equal(allCoveredCaseKeys.size, 51, '51 个小节必须 51/51 全部内嵌实战案例')
     })
 
     // 10. 存量 v2 默认章节（已含 ## <n>.1 但媒体为空占位）幂等升级为单源 Markdown + 管理员手改媒体受保护
@@ -5067,6 +5068,66 @@ async function main() {
 
       // 二次调用必须严格幂等
       const resAgain = upgradeLegacyDefaultChapters(legacyDb)
+      assert.equal(resAgain.upgradedCount, 0, '迁移后重复调用必须 0 更新')
+    })
+
+    await test('存量旧库第 6 章（缺 6.4 离线 DWPose 骨骼提取）启动时自动平滑迁移且幂等', async () => {
+      const legacyCh6DbPath = path.join(tmpDir, 'legacy-ch6-missing-64', 'billing.sqlite')
+      const legacyCh6Db = openBillingDbFile(legacyCh6DbPath)
+      const oldTs = '2026-12-30T10:00:00.000Z'
+      legacyCh6Db
+        .prepare(
+          `INSERT INTO academy_courses
+           (id, title, subtitle, description, cover_url, reward_credits, duration_days, sort_order, published, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 1, 30, 1, 1, ?, ?)`,
+        )
+        .run(
+          DEFAULT_ACADEMY_COURSE_ID,
+          DEFAULT_ACADEMY_COURSE.title,
+          DEFAULT_ACADEMY_COURSE.subtitle,
+          DEFAULT_ACADEMY_COURSE.description,
+          DEFAULT_ACADEMY_COURSE.cover_url,
+          oldTs,
+          oldTs,
+        )
+
+      const ch6Latest = DEFAULT_ACADEMY_CHAPTERS.find((c) => c.id === 'ch-06-depth-motion-ref')
+      assert.ok(ch6Latest, '必须存在默认第 6 章')
+      const legacyCh6Md = ch6Latest.content_md.split('\n\n## 6.4 离线 DWPose 骨骼提取')[0]
+      assert.ok(!legacyCh6Md.includes('## 6.4 '), '夹具旧第 6 章不应包含 6.4')
+      assert.ok(!legacyCh6Md.includes('ch6-dwpose-demo.mp4'), '夹具旧第 6 章不应包含 ch6-dwpose-demo.mp4')
+
+      legacyCh6Db
+        .prepare(
+          `INSERT INTO academy_chapters
+           (id, course_id, sort_order, title, summary, content_md, prompt_text, prompts_json,
+            media_json, showcase_media_json, good_example_json, bad_example_json,
+            positive_examples_json, negative_examples_json, cases_json, published, created_at, updated_at)
+           VALUES (?, ?, 6, ?, ?, ?, '', '[]', '[]', '[]', 'null', 'null', '[]', '[]', '[]', 1, ?, ?)`,
+        )
+        .run(
+          'ch-06-depth-motion-ref',
+          DEFAULT_ACADEMY_COURSE_ID,
+          '6. 深度动作参考',
+          '参考视频采集、Depth Anything V2 深度捕捉与动作复现',
+          legacyCh6Md,
+          oldTs,
+          oldTs,
+        )
+
+      const res = upgradeLegacyDefaultChapters(legacyCh6Db)
+      assert.ok(res.upgradedIds.includes('ch-06-depth-motion-ref'), '存量旧第 6 章必须被自动平滑升级')
+      const after = legacyCh6Db
+        .prepare('SELECT summary, content_md FROM academy_chapters WHERE id = ?')
+        .get('ch-06-depth-motion-ref')
+      assert.equal(after.summary, '参考视频采集、Depth Anything V2 深度捕捉、离线 DWPose 骨骼提取与动作复现')
+      assert.ok(after.content_md.includes('## 6.4 离线 DWPose 骨骼提取：0 积分抽全身 133 点动作骨架'), '迁移后第 6 章必含 6.4 DWPose 小节')
+      assert.ok(after.content_md.includes('/academy-media/ch6-dwpose-ui.png'), '迁移后第 6 章必含 ch6-dwpose-ui.png')
+      assert.ok(after.content_md.includes('/academy-media/ch6-dwpose-compare.png'), '迁移后第 6 章必含 ch6-dwpose-compare.png')
+      assert.ok(after.content_md.includes('/academy-media/ch6-dwpose-demo.mp4'), '迁移后第 6 章必含 ch6-dwpose-demo.mp4')
+
+      // 二次调用必须严格幂等
+      const resAgain = upgradeLegacyDefaultChapters(legacyCh6Db)
       assert.equal(resAgain.upgradedCount, 0, '迁移后重复调用必须 0 更新')
     })
 
