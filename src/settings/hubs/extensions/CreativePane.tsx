@@ -18,17 +18,9 @@ export function CreativePane({ wb }: Props) {
         highlighted={wb.highlightedId === 'row-creative-links'}
         dataAttrs={{ 'data-creative-pi-doc': true }}
         title="创意会话关联配置"
-        subtitle="由「默认路由 → 创意对话模型」、SkillHub 技能包与已接入 MCP 工具三处协同决定。"
+        subtitle="由 SkillHub 技能包与已接入 MCP 工具协同决定，对话模型可在工作台直接切换。"
         control={
           <div className="st-inline-actions">
-            <button
-              type="button"
-              className="st-btn st-btn--compact st-btn--secondary"
-              data-creative-goto-routing
-              onClick={() => wb.openSettingsPane('routing')}
-            >
-              默认路由
-            </button>
             <button
               type="button"
               className="st-btn st-btn--compact st-btn--secondary"

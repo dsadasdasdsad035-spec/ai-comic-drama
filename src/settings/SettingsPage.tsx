@@ -78,7 +78,7 @@ export default function SettingsPage(props: Props) {
             仅管理员可访问系统设置
           </h2>
           <p className="bp-guard-desc">
-            模型渠道、API Key、默认模型路由与系统级配置仅对平台管理员开放。您的个人余额、在线充值与消费明细均可在顶部账户中心直接查看与操作。
+            模型渠道、API Key 与系统级配置仅对平台管理员开放。您的个人余额、在线充值与消费明细均可在顶部账户中心直接查看与操作。
           </p>
           <div className="bp-guard-actions">
             {props.onBackToCreate && (
@@ -180,7 +180,7 @@ function SettingsWorkbenchView(props: Props) {
   }
 
   const hasAnomalies =
-    wb.missingKeys.length > 0 || wb.billing.length > 0 || wb.invalidDefaults.length > 0
+    wb.missingKeys.length > 0 || wb.billing.length > 0
 
   return (
     <main className="settings settings-shell" data-settings-hub={wb.hub}>
@@ -331,15 +331,6 @@ function SettingsWorkbenchView(props: Props) {
                     onClick={() => wb.openSettingsPane('providers')}
                   >
                     余额不足 {wb.billing.length}
-                  </button>
-                )}
-                {wb.invalidDefaults.length > 0 && (
-                  <button
-                    type="button"
-                    className="st-status-chip warn"
-                    onClick={() => wb.openSettingsPane('routing')}
-                  >
-                    失效默认 {wb.invalidDefaults.length}
                   </button>
                 )}
               </div>

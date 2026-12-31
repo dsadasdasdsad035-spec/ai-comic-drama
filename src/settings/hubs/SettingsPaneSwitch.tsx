@@ -2,7 +2,6 @@ import type { SettingsHub } from '../settingsNav'
 import type { SettingsWorkbench } from '../useSettingsWorkbench'
 import { ProvidersPane } from './connections/ProvidersPane'
 import { ModelsPane } from './connections/ModelsPane'
-import { RoutingPane } from './pipeline/RoutingPane'
 import { LipSyncPane } from './pipeline/LipSyncPane'
 import { VoicesPane } from './pipeline/VoicesPane'
 import { AgentPane } from './extensions/AgentPane'
@@ -23,7 +22,6 @@ export function SettingsPaneSwitch({ hub, wb }: Props) {
       return (
         <>
           <ProvidersPane wb={wb} />
-          <RoutingPane wb={wb} />
           <ModelsPane wb={wb} />
         </>
       )

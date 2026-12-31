@@ -4,7 +4,6 @@ export type SettingsHub = 'models' | 'media' | 'extensions' | 'data'
 
 export type SettingsAnchor =
   | 'providers'
-  | 'routing'
   | 'models'
   | 'voices'
   | 'lipsync'
@@ -15,7 +14,7 @@ export type SettingsAnchor =
   | 'mcp'
   | 'data'
 
-export type SettingsLegacySection = SettingsAnchor | 'billing' | 'pricing' | 'knowledge' | 'experts'
+export type SettingsLegacySection = SettingsAnchor | 'routing' | 'billing' | 'pricing' | 'knowledge' | 'experts'
 
 export type SettingsPane = SettingsLegacySection
 
@@ -46,9 +45,9 @@ export const LEGACY_SECTION_TO_NAV: Record<
   SettingsLegacySection,
   { hub: SettingsHub; anchor: SettingsAnchor; pane: SettingsAnchor }
 > = {
-  // 1. 模型与渠道
+  // 1. 模型与渠道（默认模型路由已移除；旧深链安全回落到「模型库同步」）
   providers: { hub: 'models', anchor: 'providers', pane: 'providers' },
-  routing: { hub: 'models', anchor: 'routing', pane: 'routing' },
+  routing: { hub: 'models', anchor: 'models', pane: 'models' },
   models: { hub: 'models', anchor: 'models', pane: 'models' },
   // 2. 创作与媒体
   voices: { hub: 'media', anchor: 'voices', pane: 'voices' },
@@ -75,7 +74,7 @@ export const HUB_NAV: {
   icon: SettingsHubIcon
   anchors: SettingsAnchor[]
 }[] = [
-  { id: 'models', label: '模型与渠道', icon: 'Cpu', anchors: ['providers', 'routing', 'models'] },
+  { id: 'models', label: '模型与渠道', icon: 'Cpu', anchors: ['providers', 'models'] },
   { id: 'media', label: '创作与媒体', icon: 'Clapperboard', anchors: ['voices', 'lipsync', 'stock'] },
   { id: 'extensions', label: 'AI 与扩展', icon: 'Blocks', anchors: ['agent', 'creative', 'skills', 'mcp'] },
   { id: 'data', label: '数据与存储', icon: 'HardDrive', anchors: ['data'] },
@@ -84,7 +83,7 @@ export const HUB_NAV: {
 export const HUB_COPY: Record<SettingsHub, { title: string; subtitle: string }> = {
   models: {
     title: '模型与渠道',
-    subtitle: '渠道 API Key、各环节默认模型路由与模型库同步',
+    subtitle: '渠道 API Key 与模型库同步',
   },
   media: {
     title: '创作与媒体',
@@ -103,7 +102,7 @@ export const HUB_COPY: Record<SettingsHub, { title: string; subtitle: string }> 
 /** 兼容旧版路由/参数（含历史 hub 名称与已移除的 overview） */
 const EXTRA_LEGACY_ALIASES: Record<string, { hub: SettingsHub; anchor: SettingsAnchor }> = {
   connections: { hub: 'models', anchor: 'providers' },
-  pipeline: { hub: 'models', anchor: 'routing' },
+  pipeline: { hub: 'models', anchor: 'models' },
   overview: { hub: 'extensions', anchor: 'agent' },
   extensions: { hub: 'extensions', anchor: 'agent' },
   media: { hub: 'media', anchor: 'voices' },
@@ -197,66 +196,6 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     title: '渠道与 API Key 管理',
     subtitle: '配置 APIMart、字节方舟、DeepSeek、MiniMax、ElevenLabs、OpenAI 等渠道密钥与连通测试',
     keywords: ['渠道', 'provider', 'api', 'key', '密钥', 'apimart', 'ark', '方舟', 'deepseek', 'minimax', 'elevenlabs', 'openai', 'base url', '余额', '测试'],
-  },
-  {
-    targetId: 'routing',
-    hub: 'models',
-    hubLabel: '模型与渠道',
-    anchor: 'routing',
-    sectionLabel: '默认模型路由',
-    title: '各能力默认模型路由',
-    subtitle: '配置文本、视觉、生图、角色三视图、视频出片、配音与音乐的默认渠道与模型',
-    keywords: ['路由', 'routing', '默认模型', '模型路由', '文本', '视觉', '图像', '三视图', '视频', '音频', '音乐', '管线'],
-  },
-  {
-    targetId: 'row-routing-text',
-    hub: 'models',
-    hubLabel: '模型与渠道',
-    anchor: 'routing',
-    sectionLabel: '默认模型路由',
-    title: '默认文本模型（常规 / 高质量）',
-    subtitle: '拆镜、拆角色、提示词与批量文本生成的默认模型',
-    keywords: ['文本', 'text', 'textpro', 'llm', '拆镜', '拆角色'],
-  },
-  {
-    targetId: 'row-routing-image',
-    hub: 'models',
-    hubLabel: '模型与渠道',
-    anchor: 'routing',
-    sectionLabel: '默认模型路由',
-    title: '默认图像模型（出画面 / 三视图）',
-    subtitle: '画布出图与角色三视图默认生图模型',
-    keywords: ['图像', '生图', 'image', 'view', '三视图', 'seedream', '出画面'],
-  },
-  {
-    targetId: 'row-routing-video',
-    hub: 'models',
-    hubLabel: '模型与渠道',
-    anchor: 'routing',
-    sectionLabel: '默认模型路由',
-    title: '默认视频模型（首帧 / 多参考图）',
-    subtitle: '图生视频、多参考图与参考视频默认模型（Seedance 等）',
-    keywords: ['视频', 'video', 'videoref', 'seedance', '出片', '首帧', '参考视频'],
-  },
-  {
-    targetId: 'row-routing-audio',
-    hub: 'models',
-    hubLabel: '模型与渠道',
-    anchor: 'routing',
-    sectionLabel: '默认模型路由',
-    title: '默认音频与音乐模型',
-    subtitle: '台词配音与画布音乐素材默认模型',
-    keywords: ['音频', '配音', 'tts', 'audio', 'music', '音乐', '语音'],
-  },
-  {
-    targetId: 'row-stage-defaults',
-    hub: 'models',
-    hubLabel: '模型与渠道',
-    anchor: 'routing',
-    sectionLabel: '默认模型路由',
-    title: '生成环节默认与输出上限（max_tokens）',
-    subtitle: '按角色、拆镜、提示词、白模 3D 代码、视觉、创意助手细调默认模型与输出上限',
-    keywords: ['环节', 'stage', 'max_tokens', '输出上限', '白模', '3d', 'scenecode', '创意助手'],
   },
   {
     targetId: 'models',
