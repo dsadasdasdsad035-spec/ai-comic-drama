@@ -4,7 +4,6 @@ import { ProvidersPane } from './connections/ProvidersPane'
 import { ModelsPane } from './connections/ModelsPane'
 import { LipSyncPane } from './pipeline/LipSyncPane'
 import { VoicesPane } from './pipeline/VoicesPane'
-import { AgentPane } from './extensions/AgentPane'
 import { StockPane } from './extensions/StockPane'
 import { CreativePane } from './extensions/CreativePane'
 import { SkillsPane } from './extensions/SkillsPane'
@@ -36,7 +35,6 @@ export function SettingsPaneSwitch({ hub, wb }: Props) {
     case 'extensions':
       return (
         <>
-          <AgentPane wb={wb} />
           <CreativePane wb={wb} />
           <SkillsPane wb={wb} />
           <McpPane wb={wb} />

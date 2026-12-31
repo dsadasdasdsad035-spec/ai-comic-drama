@@ -8,13 +8,12 @@ export type SettingsAnchor =
   | 'voices'
   | 'lipsync'
   | 'stock'
-  | 'agent'
   | 'creative'
   | 'skills'
   | 'mcp'
   | 'data'
 
-export type SettingsLegacySection = SettingsAnchor | 'routing' | 'billing' | 'pricing' | 'knowledge' | 'experts'
+export type SettingsLegacySection = SettingsAnchor | 'routing' | 'agent' | 'billing' | 'pricing' | 'knowledge' | 'experts'
 
 export type SettingsPane = SettingsLegacySection
 
@@ -53,13 +52,13 @@ export const LEGACY_SECTION_TO_NAV: Record<
   voices: { hub: 'media', anchor: 'voices', pane: 'voices' },
   lipsync: { hub: 'media', anchor: 'lipsync', pane: 'lipsync' },
   stock: { hub: 'media', anchor: 'stock', pane: 'stock' },
-  // 3. AI 与扩展
-  agent: { hub: 'extensions', anchor: 'agent', pane: 'agent' },
+  // 3. AI 与扩展（Agent 限制面板已移除；旧深链安全回落到「创意助手」）
+  agent: { hub: 'extensions', anchor: 'creative', pane: 'creative' },
   creative: { hub: 'extensions', anchor: 'creative', pane: 'creative' },
   skills: { hub: 'extensions', anchor: 'skills', pane: 'skills' },
   mcp: { hub: 'extensions', anchor: 'mcp', pane: 'mcp' },
   // 创意专家已统一收口至顶层 #/bots；旧深链安全回落到「AI 与扩展」
-  experts: { hub: 'extensions', anchor: 'agent', pane: 'agent' },
+  experts: { hub: 'extensions', anchor: 'creative', pane: 'creative' },
   // 知识库连接分组已移除；旧深链安全回落到默认分组「模型与渠道」
   knowledge: { hub: 'models', anchor: 'providers', pane: 'providers' },
   // 4. 数据与存储（本地估算单价与账户充值均已移除/提升，旧深链安全回落到数据与存储）
@@ -76,7 +75,7 @@ export const HUB_NAV: {
 }[] = [
   { id: 'models', label: '模型与渠道', icon: 'Cpu', anchors: ['providers', 'models'] },
   { id: 'media', label: '创作与媒体', icon: 'Clapperboard', anchors: ['voices', 'lipsync', 'stock'] },
-  { id: 'extensions', label: 'AI 与扩展', icon: 'Blocks', anchors: ['agent', 'creative', 'skills', 'mcp'] },
+  { id: 'extensions', label: 'AI 与扩展', icon: 'Blocks', anchors: ['creative', 'skills', 'mcp'] },
   { id: 'data', label: '数据与存储', icon: 'HardDrive', anchors: ['data'] },
 ]
 
@@ -91,7 +90,7 @@ export const HUB_COPY: Record<SettingsHub, { title: string; subtitle: string }> 
   },
   extensions: {
     title: 'AI 与扩展',
-    subtitle: 'Agent 限制、创意助手、技能管理与 MCP 服务',
+    subtitle: '创意助手、技能管理与 MCP 服务',
   },
   data: {
     title: '数据与存储',
@@ -103,8 +102,8 @@ export const HUB_COPY: Record<SettingsHub, { title: string; subtitle: string }> 
 const EXTRA_LEGACY_ALIASES: Record<string, { hub: SettingsHub; anchor: SettingsAnchor }> = {
   connections: { hub: 'models', anchor: 'providers' },
   pipeline: { hub: 'models', anchor: 'models' },
-  overview: { hub: 'extensions', anchor: 'agent' },
-  extensions: { hub: 'extensions', anchor: 'agent' },
+  overview: { hub: 'extensions', anchor: 'creative' },
+  extensions: { hub: 'extensions', anchor: 'creative' },
   media: { hub: 'media', anchor: 'voices' },
 }
 
@@ -281,36 +280,6 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
   },
 
   // 3. AI 与扩展
-  {
-    targetId: 'agent',
-    hub: 'extensions',
-    hubLabel: 'AI 与扩展',
-    anchor: 'agent',
-    sectionLabel: 'Agent 限制',
-    title: 'Agent 运行上限与宿主权限',
-    subtitle: '配置聊天总运行时长与白模工作台宿主权限（full_host / restricted）',
-    keywords: ['agent', '限制', '超时', '时长', '宿主', '沙箱', 'blender', 'full_host', 'restricted', '工具能力'],
-  },
-  {
-    targetId: 'row-agent-timeout',
-    hub: 'extensions',
-    hubLabel: 'AI 与扩展',
-    anchor: 'agent',
-    sectionLabel: 'Agent 限制',
-    title: 'Agent 总运行时长（秒）',
-    subtitle: '所有聊天与白模工作台单轮运行总时长上限',
-    keywords: ['时长', '超时', 'timeout', 'seconds', 'agent'],
-  },
-  {
-    targetId: 'row-agent-host-mode',
-    hub: 'extensions',
-    hubLabel: 'AI 与扩展',
-    anchor: 'agent',
-    sectionLabel: 'Agent 限制',
-    title: '白模工作台 Agent 宿主权限',
-    subtitle: '切换 full_host（沙箱 bash/文件）与 restricted（仅 set_scene_code）',
-    keywords: ['宿主', '权限', 'full_host', 'restricted', '沙箱', '白模'],
-  },
   {
     targetId: 'creative',
     hub: 'extensions',
