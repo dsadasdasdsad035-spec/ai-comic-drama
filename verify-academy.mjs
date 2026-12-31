@@ -72,6 +72,7 @@ const EXPECTED_CHAPTER_SUBHEADINGS = {
     '## 1.6 光影与色调一致性',
     '## 1.7 服装与状态连贯性',
     '## 1.8 空间轴线与身高比例一致性',
+    '## 1.9 服装设定、可视化微调与角色虚拟试穿',
   ],
   'ch-02-dialogue-audio': [
     '## 2.1 素材音色库管理与角色声线绑定',
@@ -180,7 +181,7 @@ const EXPECTED_CH4_ALL_VIDEOS = [
 ]
 
 const EXPECTED_CHAPTER_SECTION_KEYS = {
-  'ch-01-visual-consistency': ['1.1', '1.2', '1.3', '1.4', '1.5', '1.6', '1.7', '1.8'],
+  'ch-01-visual-consistency': ['1.1', '1.2', '1.3', '1.4', '1.5', '1.6', '1.7', '1.8', '1.9'],
   'ch-02-dialogue-audio': ['2.1', '2.2', '2.3', '2.4', '2.5', '2.6', '2.7'],
   'ch-03-video-pipeline': ['3.1', '3.2', '3.3', '3.4', '3.5'],
   'ch-04-director-camera': ['4.1', '4.2', '4.3', '4.4'],
@@ -359,7 +360,7 @@ async function main() {
       defaultChapters = detailJson.chapters
 
       const expectedConciseChapters = [
-        { title: '1. 视觉一致性', summary: '角色四视图、场景全景、道具三视图与音色统一' },
+        { title: '1. 视觉一致性', summary: '角色四视图、场景全景、道具三视图、音色统一与服装试穿' },
         { title: '2. 配音、字幕与配乐音效', summary: '音色库配音、字幕时间轴、BGM 配乐、环境音效与三轨混音' },
         { title: '3. 视频生成', summary: '文生图、文生视频、首尾帧图生视频与多模态参考' },
         { title: '4. 运镜与转场', summary: '景别、推拉摇移运镜、导演转场与特效融合' },
@@ -1670,6 +1671,9 @@ async function main() {
         ['1.6', '/academy-media/ch1-6-lighting-tone.png', 120, 280],
         ['1.7', '/academy-media/ch1-7-costume-state.png', 120, 280],
         ['1.8', '/academy-media/ch1-8-axis-scale.png', 120, 280],
+        ['1.9', '/academy-media/ch1-9-costume-library.png', 80, 5120],
+        ['1.9', '/academy-media/ch1-9-costume-refine-ui.png', 80, 5120],
+        ['1.9', '/academy-media/ch1-9-costume-tryon-ui.png', 80, 5120],
       ]) {
         const sec = ch1Parts.find((p) => new RegExp(`^##\\s+${secKey.replace('.', '\\.')}\\b`).test(p))
         assert.ok(sec, `第 1 章必须包含二级小节 ${secKey}`)
@@ -2165,7 +2169,7 @@ async function main() {
     })
 
     // 9.5 全部 46 个标准 ## <n>.<m> 小节（1.1–11.4，含 3.5 与 8.5）内嵌媒体与实战案例 46/46 全覆盖 & 规范化工具校验
-    await test('全部 49 个标准 ## <n>.<m> 二级小节（1.1–11.4）均内嵌媒体与实战案例 49/49 全覆盖', async () => {
+    await test('全部 50 个标准 ## <n>.<m> 二级小节（1.1–11.4）均内嵌媒体与实战案例 50/50 全覆盖', async () => {
       // 保留纯函数规范化透传 sectionKey / section_key 兼容性断言
       assert.equal(normalizeSectionKey({ sectionKey: ' 1.1 ' }), '1.1')
       assert.equal(normalizeSectionKey({ section_key: '2.3' }), '2.3')
@@ -2214,9 +2218,9 @@ async function main() {
         }
       }
 
-      assert.equal(totalExpectedKeys, 49, '11 章合计必须精确包含 49 个二级小节（1.1–11.4，含 2.4–2.7、3.5 与 8.5）')
-      assert.equal(allCoveredMediaKeys.size, 49, '49 个小节必须 49/49 全部内嵌媒体')
-      assert.equal(allCoveredCaseKeys.size, 49, '49 个小节必须 49/49 全部内嵌实战案例')
+      assert.equal(totalExpectedKeys, 50, '11 章合计必须精确包含 50 个二级小节（1.1–11.4，含 1.9、2.4–2.7、3.5 与 8.5）')
+      assert.equal(allCoveredMediaKeys.size, 50, '50 个小节必须 50/50 全部内嵌媒体')
+      assert.equal(allCoveredCaseKeys.size, 50, '50 个小节必须 50/50 全部内嵌实战案例')
     })
 
     // 10. 存量 v2 默认章节（已含 ## <n>.1 但媒体为空占位）幂等升级为单源 Markdown + 管理员手改媒体受保护

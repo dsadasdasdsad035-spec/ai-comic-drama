@@ -463,7 +463,7 @@ async function resolveImageUrlToUploadable(refUrl, { root, localFileForRef, uplo
   const s = String(refUrl || '').trim()
   if (!s) throw new Error('参考图地址为空')
   if (/^https?:\/\//i.test(s)) return s
-  const localPath = localFileForRef(root, s)
+  const localPath = localFileForRef(s, root)
   if (!localPath || !fs.existsSync(localPath)) {
     throw new Error(`参考图本地文件不存在：${s}`)
   }
@@ -512,8 +512,12 @@ export function registerCostumeAssetRoutes(app, deps = {}) {
     const effResolution = resParsed.resolution || '2K'
     const quality = normalizeImageQuality(effResolution)
     const picked = typeof deps.pickModel === 'function' ? deps.pickModel(modelKey) : null
-    const effModel = picked?.model || deps.defaultImageModel || 'gemini-3-pro-image-preview'
-    const provider = picked?.provider || 'apimart'
+    const effModel = picked?.entry?.model || picked?.model || deps.defaultImageModel || 'gemini-3-pro-image-preview'
+    const providerObj =
+      picked?.provider && typeof picked.provider === 'object'
+        ? picked.provider
+        : { id: 'apimart', label: 'APIMart', kind: 'apimart', baseUrl: '' }
+    const provider = typeof picked?.provider === 'string' ? picked.provider : providerObj.id || 'apimart'
 
     let billCtx = null
     if (typeof deps.billingDecision === 'function' && typeof deps.guardImage === 'function') {
@@ -556,11 +560,11 @@ export function registerCostumeAssetRoutes(app, deps = {}) {
         return mocked
       }
 
-      const apiKey = typeof deps.providerKey === 'function' ? deps.providerKey('apimart') : ''
+      const apiKey = typeof deps.providerKey === 'function' ? deps.providerKey(providerObj) : ''
       if (!apiKey) {
         const msg =
           typeof deps.missingKeyMessage === 'function'
-            ? deps.missingKeyMessage('apimart')
+            ? deps.missingKeyMessage(providerObj)
             : '缺少 APIMart API Key'
         const err = new Error(msg)
         err.status = 400
@@ -588,35 +592,40 @@ export function registerCostumeAssetRoutes(app, deps = {}) {
         resolution: effResolution,
         quality,
       })
-      const pixelSize = pixelSizeForRatioAndResolution(ratio, effResolution)
       const payload = deps.buildApimartImagePayload({
         model: effModel,
         prompt,
         ratio,
-        size: spec.size || pixelSize,
-        resolution: effResolution,
-        quality,
-        imageUrls: uploadedUrls,
+        resolution: spec?.apimartResolution || effResolution,
+        quality: spec?.apimartQuality || quality,
+        refUrls: uploadedUrls,
+        n: 1,
       })
       const submitted = await deps.submitApimartImage({ apiKey, baseUrl, httpsProxy, payload })
-      const taskId = submitted?.task_id || submitted?.id || submitted?.data?.task_id
-      const done = await deps.pollApimartTask({
-        apiKey,
-        baseUrl,
-        httpsProxy,
-        taskId,
-        timeoutMs: deps.upstreamTimeoutMs || 180_000,
-      })
+      const taskId = submitted?.taskId || submitted?.task_id || submitted?.id || submitted?.data?.task_id
+      const done = submitted?.url
+        ? { result: { images: [{ url: [submitted.url] }] } }
+        : await deps.pollApimartTask({
+            apiKey,
+            baseUrl,
+            httpsProxy,
+            taskId,
+            timeoutMs: deps.upstreamTimeoutMs || 180_000,
+          })
       const urls = deps.imageUrlsFromTask(done)
       if (!urls || !urls.length) throw new Error('上游未返回生成图片地址')
       const dl = await deps.downloadApimartResult({
         url: urls[0],
         httpsProxy,
       })
-      const saved = saveProjectImage(root, projectId, dl.buffer, {
-        prefix: purpose === 'costume-tryon' ? 'costume-tryon' : 'costume',
-        ext: dl.ext || '.png',
-      })
+      const imgBytes = dl?.bytes || dl?.buf || dl?.buffer
+      const ext = /jpeg|jpg/i.test(dl?.contentType || '')
+        ? 'jpg'
+        : /webp/i.test(dl?.contentType || '')
+          ? 'webp'
+          : String(dl?.ext || 'png').replace(/^\./, '') || 'png'
+      const prefix = purpose === 'costume-tryon' ? 'costume-tryon' : 'costume'
+      const saved = saveProjectImage(root, projectId, imgBytes, ext, prefix)
       if (billCtx && typeof deps.finalizeImage === 'function') {
         deps.finalizeImage(billCtx, { count: 1, taskData: done })
       }
