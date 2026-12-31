@@ -5,7 +5,7 @@ import { listSkillTexts } from './skills/api'
 import type { SkillTextRecord } from './skills/types'
 import './skillSelect.css'
 
-export type SkillAssetKind = 'character' | 'scene' | 'prop' | 'costume' | 'whitebox'
+export type SkillAssetKind = 'character' | 'scene' | 'prop' | 'costume' | 'whitebox' | 'grid_panel_refine'
 
 /**
  * 场景化精准白名单：默认仅展示与当前场景强相关的技能，彻底隐藏无关项
@@ -22,6 +22,12 @@ export const RECOMMENDED_SKILL_IDS: Record<SkillAssetKind, readonly string[]> = 
     'shot-by-shot-visualization',
     'novel-staging',
   ],
+  grid_panel_refine: [
+    'storyboard-panel-refine',
+    'grid-storyboard-plan',
+    'shot-by-shot-visualization',
+    'hell-grind-ai-cinema-suite',
+  ],
 }
 
 export const SKILL_STORAGE_KEYS: Record<SkillAssetKind, string> = {
@@ -30,6 +36,7 @@ export const SKILL_STORAGE_KEYS: Record<SkillAssetKind, string> = {
   prop: 'storyboard-skill-select-prop',
   costume: 'storyboard-skill-select-costume',
   whitebox: 'storyboard-skill-select-whitebox',
+  grid_panel_refine: 'storyboard-skill-select-grid-panel-refine',
 }
 
 export type SkillOptionItem = {

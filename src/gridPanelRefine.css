@@ -1,0 +1,505 @@
+/* 分镜多宫格「三档单格精修」弹窗样式：100% ChatGPT Dark / Light 语义 Token，零硬编码色值 */
+
+.gpr-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-modal, 60) + 12);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--overlay-bg);
+  backdrop-filter: blur(10px);
+  padding: 18px;
+}
+
+.gpr-modal {
+  width: min(1220px, 95vw);
+  height: min(760px, 90vh);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: var(--shadow-pop, var(--shadow-md));
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.gpr-header {
+  height: 50px;
+  padding: 0 16px 0 18px;
+  background: color-mix(in srgb, var(--chrome-1) 86%, transparent);
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.gpr-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.gpr-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--r-full, 999px);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text);
+}
+
+.gpr-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.gpr-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gpr-close {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--r-full, 999px);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color var(--dur-fast, 150ms), background var(--dur-fast, 150ms);
+}
+
+.gpr-close:hover {
+  color: var(--text);
+  background: var(--panel-2);
+}
+
+.gpr-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+/* 左侧 65% 纯黑沉浸画布 */
+.gpr-stage-col {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-1);
+  border-right: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.gpr-stage-toolbar {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: var(--r-full, 999px);
+  background: color-mix(in srgb, var(--chrome-1) 88%, transparent);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--line);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  box-shadow: var(--shadow-sm);
+}
+
+.gpr-tool-btn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--r-full, 999px);
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: background var(--dur-fast, 150ms), color var(--dur-fast, 150ms);
+}
+
+.gpr-tool-btn:hover {
+  background: var(--panel);
+  color: var(--text);
+}
+
+.gpr-tool-btn.is-active {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+  font-weight: 600;
+}
+
+.gpr-stage-canvas {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 58px 20px 56px;
+  overflow: hidden;
+}
+
+.gpr-summary-pill {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 14px;
+  z-index: 6;
+  padding: 7px 14px;
+  border-radius: var(--r-full, 999px);
+  background: color-mix(in srgb, var(--chrome-1) 88%, transparent);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 右侧 368px 极简面板 */
+.gpr-side {
+  width: 368px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-2);
+  min-height: 0;
+}
+
+.gpr-side-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* 顶部 3 段模式切换 */
+.gpr-mode-seg {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+  padding: 3px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.gpr-mode-btn {
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--dur-fast, 150ms), color var(--dur-fast, 150ms);
+}
+
+.gpr-mode-btn:hover {
+  color: var(--text);
+}
+
+.gpr-mode-btn.is-active {
+  background: var(--panel-2);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.gpr-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.gpr-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+/* 相邻格一致性参考缩略条 */
+.gpr-neighbors-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.gpr-neighbor-card {
+  position: relative;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1.5px solid var(--line);
+  background: var(--bg-1);
+  aspect-ratio: 16 / 9;
+  padding: 0;
+  cursor: pointer;
+  transition: border-color var(--dur-fast, 150ms), opacity var(--dur-fast, 150ms);
+}
+
+.gpr-neighbor-card.is-selected {
+  border-color: var(--btn-primary-bg);
+}
+
+.gpr-neighbor-card:not(.is-selected) {
+  opacity: 0.45;
+}
+
+.gpr-neighbor-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.gpr-neighbor-tag {
+  position: absolute;
+  left: 5px;
+  top: 5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--chrome-1) 82%, transparent);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.gpr-neighbor-check {
+  position: absolute;
+  right: 5px;
+  top: 5px;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--r-full, 999px);
+  background: var(--ok);
+  color: var(--btn-primary-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 景别/机位 2×3 快选胶囊 */
+.gpr-shot-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.gpr-chip {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background var(--dur-fast, 150ms), border-color var(--dur-fast, 150ms), color var(--dur-fast, 150ms);
+}
+
+.gpr-chip:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.gpr-chip.is-active {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+  border-color: var(--btn-primary-bg);
+  font-weight: 600;
+}
+
+/* 3D / 白模定构图双入口 */
+.gpr-3d-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+.gpr-3d-box {
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gpr-select {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.gpr-3d-preview {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: var(--bg-1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.gpr-3d-preview img,
+.gpr-3d-preview video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.gpr-scrubber-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.gpr-scrubber-row input[type='range'] {
+  flex: 1;
+}
+
+.gpr-textarea {
+  width: 100%;
+  min-height: 72px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.gpr-textarea:focus {
+  outline: none;
+  border-color: var(--line-2);
+}
+
+.gpr-error {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--err) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--err) 40%, transparent);
+  color: var(--err);
+  font-size: 12px;
+}
+
+/* 底栏固定区 */
+.gpr-footer {
+  padding: 12px 16px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--bg-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.gpr-footer-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gpr-price-pill {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.gpr-secondary-btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--r-full, 999px);
+  border: 1px solid var(--line-2);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.gpr-secondary-btn:hover:not(:disabled) {
+  background: var(--panel-2);
+}
+
+.gpr-secondary-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.gpr-primary-btn {
+  width: 100%;
+  height: 38px;
+  border-radius: var(--r-full, 999px);
+  border: 0;
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.gpr-primary-btn:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+.gpr-primary-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
