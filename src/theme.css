@@ -19993,9 +19993,39 @@ button.crumb:hover {
 }
 
 .board-ep-foot-actions {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.board-ep-foot-actions .btn-mini {
+  white-space: nowrap;
+  flex-shrink: 0;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.board-ep-btn-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--panel);
+  color: var(--text-2);
+  border: 1px solid var(--line);
+}
+
+.board-ep-btn-sub:hover:not(:disabled) {
+  background: var(--panel-2);
+  color: var(--text);
+  border-color: var(--line-2);
+}
+
+.board-ep-btn-sub:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
 }
 
 .board-ep-btn-board {

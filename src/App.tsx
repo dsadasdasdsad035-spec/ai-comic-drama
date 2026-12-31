@@ -5508,6 +5508,19 @@ function Shell() {
               episodes={episodes}
               shots={projectShots}
               onPick={enterBoardEpisode}
+              onOpenGrid={(no) => {
+                setEpNo(no)
+                setGridModalPlanId(null)
+                setGridModalOpen(true)
+              }}
+              onOpenWhitebox={(no) => {
+                setEpNo(no)
+                setWhiteboxAnimaticOpen(true)
+              }}
+              onOpenPreview={(no) => {
+                setEpNo(no)
+                setPreview(true)
+              }}
               onAddEpisode={() => void handleAddEpisode()}
               addBusy={addEpisodeBusy}
               projectTitle={currentSummary.title || projectName}
@@ -5569,48 +5582,7 @@ function Shell() {
                   </span>
                 </div>
 
-                <div className="wb-bar-center">
-                  <button
-                    type="button"
-                    className="ctb-btn"
-                    disabled={!readyProject}
-                    data-open-storyboard-grid
-                    title={readyProject ? '打开分镜多宫格生成与智能切格工作台' : '先在顶栏选择项目'}
-                    onClick={() => {
-                      setGridModalPlanId(null)
-                      setGridModalOpen(true)
-                    }}
-                  >
-                    <LayoutGrid size={13} aria-hidden="true" />
-                    多宫格出图
-                  </button>
-                  <button
-                    type="button"
-                    className="ctb-btn ctb-btn--accent"
-                    disabled={!readyProject || epProjectShots.length === 0}
-                    title={
-                      !readyProject
-                        ? '先在顶栏选择项目'
-                        : epProjectShots.length === 0
-                          ? '当前集没有镜头，无法预演'
-                          : '整集白模动作预演（Blender 渲染免费，AI 编排消耗少量文本积分）'
-                    }
-                    onClick={() => setWhiteboxAnimaticOpen(true)}
-                    data-whitebox-animatic-trigger
-                  >
-                    <Clapperboard size={13} aria-hidden="true" />
-                    整集预演
-                  </button>
-                  <button
-                    type="button"
-                    className="ctb-btn"
-                    onClick={() => setPreview(true)}
-                    title="按时间尺顺序连播：有视频放视频，没视频按镜头时长定格"
-                  >
-                    <Play size={13} aria-hidden="true" />
-                    成片预览
-                  </button>
-                </div>
+                <div className="wb-bar-center" />
 
                 <div className="wb-bar-right">
                   <BoardMenu

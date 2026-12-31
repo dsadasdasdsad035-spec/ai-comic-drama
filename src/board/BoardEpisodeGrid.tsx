@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { Clapperboard, LayoutGrid, Play } from 'lucide-react'
 import type { ProjectEpisode, ProjectShot } from '../api'
 import { formatEpisodeLabel } from '../shotRows'
 import { useVideoFirstFrame } from '../videoFirstFrame'
@@ -12,6 +13,9 @@ type Props = {
   episodes: ProjectEpisode[]
   shots: ProjectShot[]
   onPick: (epNo: number) => void
+  onOpenGrid?: (epNo: number) => void
+  onOpenWhitebox?: (epNo: number) => void
+  onOpenPreview?: (epNo: number) => void
   onAddEpisode: () => void
   addBusy?: boolean
   projectTitle?: string
@@ -76,9 +80,12 @@ function EpisodeDirToolbar({
 type CardProps = {
   row: ReturnType<typeof listBoardEpisodes>[number]
   onPick: (epNo: number) => void
+  onOpenGrid?: (epNo: number) => void
+  onOpenWhitebox?: (epNo: number) => void
+  onOpenPreview?: (epNo: number) => void
 }
 
-function BoardEpisodeCard({ row, onPick }: CardProps) {
+function BoardEpisodeCard({ row, onPick, onOpenGrid, onOpenWhitebox, onOpenPreview }: CardProps) {
   const displayTitle = row.title || '未命名'
 
   return (
@@ -111,6 +118,52 @@ function BoardEpisodeCard({ row, onPick }: CardProps) {
           <button type="button" className="btn-mini primary board-ep-btn-board" onClick={() => onPick(row.no)}>
             进分镜
           </button>
+          {onOpenGrid && (
+            <button
+              type="button"
+              className="btn-mini board-ep-btn-sub"
+              data-board-ep-grid={row.no}
+              title={`打开 ${formatEpisodeLabel(row.no)} 多宫格出图与单格精修工作台`}
+              onClick={() => onOpenGrid(row.no)}
+            >
+              <LayoutGrid size={13} aria-hidden="true" />
+              <span>多宫格</span>
+            </button>
+          )}
+          {onOpenWhitebox && (
+            <button
+              type="button"
+              className="btn-mini board-ep-btn-sub"
+              data-board-ep-whitebox={row.no}
+              disabled={row.shotCount === 0}
+              title={
+                row.shotCount === 0
+                  ? '本集尚无分镜，无法进行白模预演'
+                  : `打开 ${formatEpisodeLabel(row.no)} 整集白模动作预演`
+              }
+              onClick={() => onOpenWhitebox(row.no)}
+            >
+              <Clapperboard size={13} aria-hidden="true" />
+              <span>白模预演</span>
+            </button>
+          )}
+          {onOpenPreview && (
+            <button
+              type="button"
+              className="btn-mini board-ep-btn-sub"
+              data-board-ep-preview={row.no}
+              disabled={row.shotCount === 0}
+              title={
+                row.shotCount === 0
+                  ? '本集尚无分镜，无法预览成片'
+                  : `打开 ${formatEpisodeLabel(row.no)} 成片预览`
+              }
+              onClick={() => onOpenPreview(row.no)}
+            >
+              <Play size={13} aria-hidden="true" />
+              <span>成片预览</span>
+            </button>
+          )}
         </div>
       </footer>
     </article>
@@ -125,6 +178,9 @@ export default function BoardEpisodeGrid({
   episodes,
   shots,
   onPick,
+  onOpenGrid,
+  onOpenWhitebox,
+  onOpenPreview,
   onAddEpisode,
   addBusy,
   projectTitle,
@@ -209,6 +265,9 @@ export default function BoardEpisodeGrid({
                 key={row.no}
                 row={row}
                 onPick={onPick}
+                onOpenGrid={onOpenGrid}
+                onOpenWhitebox={onOpenWhitebox}
+                onOpenPreview={onOpenPreview}
               />
             ))}
           </div>
