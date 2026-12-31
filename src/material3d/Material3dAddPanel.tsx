@@ -222,19 +222,19 @@ export default function Material3dAddPanel({
         <nav className="m3d-source-tabs m3d-source-tabs--stack" aria-label="模型来源">
           <button
             type="button"
+            className={propSource === 'sculta' ? 'on' : undefined}
+            onClick={() => onPropSource('sculta')}
+            data-m3d-source-sculta
+          >
+            Sculta 文本生成
+          </button>
+          <button
+            type="button"
             className={propSource === 'project' ? 'on' : undefined}
             onClick={() => onPropSource('project')}
           >
             项目
             {gltfAssets.length ? <span>{gltfAssets.length}</span> : null}
-          </button>
-          <button
-            type="button"
-            className={propSource === 'sculta' ? 'on' : undefined}
-            onClick={() => onPropSource('sculta')}
-            data-m3d-source-sculta
-          >
-            Sculta 生成
           </button>
           <button
             type="button"

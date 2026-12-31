@@ -71,6 +71,7 @@ import './gridPanelRefine.css'
 const RES_STORAGE_KEY = 'storyboard-grid-panel-refine-res'
 const MODEL_STORAGE_KEY = 'storyboard-grid-panel-refine-model'
 const PREVIS_TEXT_MODEL_STORAGE_KEY = 'storyboard-whitebox-previs-text-model'
+const SCULTA_MODEL_STORAGE_KEY = 'sculta-generate-model'
 const MASK_MAX_DIM = 1536
 
 const SHOT_PRESETS: Array<{ id: string; label: string }> = [
@@ -201,6 +202,13 @@ export function GridPanelRefineModal({
 
   const [scene3dState, setScene3dState] = useState<Scene3dRefineState>(() => inherited.scene3d)
   const [whiteboxState, setWhiteboxState] = useState<WhiteboxRefineState>(() => inherited.whitebox)
+  const [scultaModelKey, setScultaModelKey] = useState<string>(() =>
+    readStoredModelKey(SCULTA_MODEL_STORAGE_KEY),
+  )
+  const [scultaAssetId, setScultaAssetId] = useState<string>('')
+  const [scultaCode, setScultaCode] = useState<string>('')
+  const [scultaGenerating, setScultaGenerating] = useState<boolean>(false)
+  const [scultaStatusNote, setScultaStatusNote] = useState<string>('')
   const [stage3dTool, setStage3dTool] = useState<Stage3dTool>('pin')
   const [yawOffsetDeg, setYawOffsetDeg] = useState<number>(0)
   const [scene3dMark, setScene3dMark] = useState<Local3dMark | null>(null)
@@ -392,8 +400,10 @@ export function GridPanelRefineModal({
     posLabel,
   ])
 
-  // 0 积分实时刷新 3D 构图底图
-  const handleRefresh3dComposition = useCallback(() => {
+  // Sculta 生成 / 增量刷新 3D 场景并实时更新构图底图
+  const handleRefresh3dComposition = useCallback(async () => {
+    setErrorMsg('')
+    // 1. 先立即刷新本地 3D 构图底图快照，保证零延迟视觉反馈
     const snap = render3dCompositionSnapshot({
       state: scene3dState,
       subjectName: inherited.subjectName,
@@ -404,10 +414,67 @@ export function GridPanelRefineModal({
     if (snap) {
       setLayout3dRefUrl(snap)
       setRefinedUrl('')
-      setErrorMsg('')
-      onToast?.(`已 0 积分刷新 3D 构图（${focalLabel} · ${formatPitchLabel(scene3dState.pitchDeg)}）`)
     }
-  }, [scene3dState, inherited.subjectName, yawOffsetDeg, scene3dMark, focalLabel, onToast])
+
+    // 2. 驱动 Sculta 文本生成 / 增量微调 3D 场景（透传 modelKey 与局部 ① 标注指令）
+    if (!projectId) {
+      onToast?.(`已刷新 3D 构图（${focalLabel} · ${formatPitchLabel(scene3dState.pitchDeg)}）`)
+      return
+    }
+    setScultaGenerating(true)
+    try {
+      const instructionParts = [
+        inherited.sceneName ? `场景：${inherited.sceneName}` : '',
+        `主体角色：${inherited.subjectName}（站位${posLabel}，朝向${facingLabel}）`,
+        `机位：${focalLabel}，${formatPitchLabel(scene3dState.pitchDeg)}`,
+        scene3dMark ? `局部标注①：${scene3dMark.label}` : '',
+        scene3dState.localInstruction.trim() ? `微调指令：${scene3dState.localInstruction.trim()}` : '',
+      ].filter(Boolean)
+
+      const resp = await fetch('/api/sculta/generate', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectName: projectId,
+          modelKey: scultaModelKey || undefined,
+          messages: [{ role: 'user', content: instructionParts.join('；') }],
+          currentCode: scultaCode || undefined,
+          assetId: scultaAssetId || undefined,
+          name: `${inherited.shotLabel}-3d-scene`,
+        }),
+      })
+      const data = await resp.json().catch(() => ({ ok: false, message: `HTTP ${resp.status}` }))
+      if (!resp.ok || !data?.ok) {
+        throw new Error(data?.message || 'Sculta 生成 3D 场景失败')
+      }
+      setScultaAssetId(String(data.assetId || scultaAssetId))
+      setScultaCode(String(data.code || scultaCode))
+      setScultaStatusNote(
+        `Sculta 3D 已${scultaCode ? '增量微调' : '生成'}（${data.engine || 'auto'}）`,
+      )
+      onToast?.(`Sculta 3D 场景已${scultaCode ? '增量刷新' : '生成'}并更新构图底图`)
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Sculta 生成 3D 场景失败')
+    } finally {
+      setScultaGenerating(false)
+    }
+  }, [
+    scene3dState,
+    inherited.subjectName,
+    inherited.sceneName,
+    inherited.shotLabel,
+    yawOffsetDeg,
+    scene3dMark,
+    focalLabel,
+    posLabel,
+    facingLabel,
+    projectId,
+    scultaModelKey,
+    scultaCode,
+    scultaAssetId,
+    onToast,
+  ])
 
   // 抽取当前白模帧
   const captureCurrentWhiteboxFrame = useCallback(
@@ -1274,11 +1341,32 @@ export function GridPanelRefineModal({
 
                   {layout3dSource === 'scene3d' ? (
                     <>
+                      {/* 0. Sculta 3D 生成文本大模型选择器（Portal 防裁切） */}
+                      <div className="gpr-section">
+                        <div className="gpr-section-head">
+                          <span>Sculta 3D 建模大模型</span>
+                          <span className="gpr-inherit-tag">
+                            {scultaStatusNote || `已继承 ${inherited.shotLabel}`}
+                          </span>
+                        </div>
+                        <CapModelSelect
+                          cap="text"
+                          caps={['text', 'textPro']}
+                          label=""
+                          settings={settings}
+                          value={scultaModelKey}
+                          onChange={setScultaModelKey}
+                          storageKey={SCULTA_MODEL_STORAGE_KEY}
+                          className="gpr-wb-select"
+                          compact
+                          disabled={scultaGenerating}
+                        />
+                      </div>
+
                       {/* 1. 景别与焦段胶囊（2×3） */}
                       <div className="gpr-section">
                         <div className="gpr-section-head">
                           <span>景别与焦段</span>
-                          <span className="gpr-inherit-tag">已继承 {inherited.shotLabel}</span>
                         </div>
                         <div className="gpr-shot-grid">
                           {SCENE3D_FOCAL_OPTIONS.map((opt) => (
@@ -1650,11 +1738,17 @@ export function GridPanelRefineModal({
                     <button
                       type="button"
                       className="gpr-secondary-btn gpr-secondary-btn--full"
-                      disabled={submitting || compositing}
-                      onClick={handleRefresh3dComposition}
+                      disabled={scultaGenerating || submitting || compositing}
+                      onClick={() => void handleRefresh3dComposition()}
                     >
-                      <RefreshCw size={13} />
-                      <span>实时刷新 3D 构图（0 积分）</span>
+                      {scultaGenerating ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />}
+                      <span>
+                        {scultaGenerating
+                          ? 'Sculta 正在生成/微调 3D 场景…'
+                          : scultaCode
+                            ? 'Sculta 增量微调并刷新 3D 构图'
+                            : 'Sculta 生成/刷新 3D 场景'}
+                      </span>
                     </button>
                   ) : (
                     <button

@@ -121,7 +121,7 @@ export default function Material3dWorkbench({
   const [cc0Props, setCc0Props] = useState<Cc0PropEntry[]>([])
   const [itchProps, setItchProps] = useState<ItchPropEntry[]>([])
   const [railTab, setRailTab] = useState<Material3dRailTab>(() => (sceneDoc.objects.length > 0 ? 'compose' : 'library'))
-  const [propSource, setPropSource] = useState<PropSource>('characters')
+  const [propSource, setPropSource] = useState<PropSource>('sculta')
   const [charactersReady, setCharactersReady] = useState(false)
   const [animalsReady, setAnimalsReady] = useState(false)
   const [furnitureReady, setFurnitureReady] = useState(false)

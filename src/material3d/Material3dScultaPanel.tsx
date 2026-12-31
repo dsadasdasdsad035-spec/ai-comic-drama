@@ -179,7 +179,8 @@ export default function Material3dScultaPanel({
             gap: 4,
             padding: 6,
             borderRadius: 4,
-            background: 'rgba(0,0,0,0.25)',
+            background: 'var(--panel)',
+            border: '1px solid var(--line)',
           }}
         >
           {messages.map((m, idx) => (
@@ -202,11 +203,15 @@ export default function Material3dScultaPanel({
             }
           }}
           rows={2}
-          placeholder="描述要建的静态模型（如：2米宽书桌配两把椅子），支持多轮追问修改…"
+          placeholder={
+            assetId
+              ? '输入局部增量微调指令（如：左侧加霓虹招牌，屋檐压低 0.5 米）…'
+              : '一句话生成任意风格完整 3D 场景（古风客栈 / 赛博雨夜街头 / 奇幻祭坛 / 废土基地）…'
+          }
           style={{ flex: 1, fontSize: 12, padding: '4px 6px', resize: 'vertical' }}
         />
         <button type="button" className="btn btn-primary" disabled={busy || !prompt.trim()} onClick={() => void handleGenerate()}>
-          {busy ? '生成中…' : assetId ? '修改' : '生成'}
+          {busy ? '生成中…' : assetId ? '增量微调' : '生成 3D'}
         </button>
       </div>
 
