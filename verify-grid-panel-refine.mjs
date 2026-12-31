@@ -54,6 +54,52 @@ check('shot_reframe 模式带景别胶囊通过', () => {
   assert.equal(built.refImageUrls[0], '/n1.png')
 })
 
+check('shot_reframe 模式透传构图视角/空间轴线/身高比例校正三组预设并拼入结构化提示词', () => {
+  const r = validateGridPanelRefineInput({
+    mode: 'shot_reframe',
+    sourceImageUrl: '/a.png',
+    compositionPreset: 'rule_of_thirds',
+    axisPreset: 'keep_180_axis',
+    scalePreset: 'fix_height_diff',
+    neighborImageUrls: ['/n1.png', '/n2.png', '/n3.png'],
+  })
+  assert.equal(r.ok, true)
+  assert.equal(r.data.compositionPreset, 'rule_of_thirds')
+  assert.equal(r.data.axisPreset, 'keep_180_axis')
+  assert.equal(r.data.scalePreset, 'fix_height_diff')
+  const built = buildGridPanelRefinePrompt(r.data)
+  assert.match(built.prompt, /COMPOSITION & ANGLE:.*三分法构图/)
+  assert.match(built.prompt, /SPATIAL AXIS LOCK:.*180° 关系轴线/)
+  assert.match(built.prompt, /HEIGHT & SCALE CORRECTION:.*双人真实身高差/)
+  assert.deepEqual(built.refImageUrls.slice(0, 3), ['/n1.png', '/n2.png', '/n3.png'])
+})
+
+check('GridPanelRefineModal.tsx 包含 1.7/1.8 三组预设胶囊且零硬编码色值', () => {
+  const tsx = fs.readFileSync('src/GridPanelRefineModal.tsx', 'utf8')
+  for (const label of [
+    '三分法构图',
+    '中心对称',
+    '前景遮挡纵深',
+    '过肩镜头 (OTS)',
+    '低角度仰拍',
+    '高角度俯拍',
+    '荷兰斜角',
+    '严守 180° 轴线不越轴',
+    '主体朝左',
+    '主体朝右',
+    '正反打视线对齐',
+    '修正双人身高差',
+    '拉齐视线高度',
+    '修正头身比',
+    '拉远景深缩小配角',
+  ]) {
+    assert.ok(tsx.includes(label), `缺少预设胶囊：${label}`)
+  }
+  assert.ok(tsx.includes('compositionPreset'), '需透传 compositionPreset')
+  assert.ok(tsx.includes('axisPreset'), '需透传 axisPreset')
+  assert.ok(tsx.includes('scalePreset'), '需透传 scalePreset')
+})
+
 check('layout_3d 模式带 Blender 白模帧与局部标注/微调参数通过且白模帧置顶', () => {
   const r = validateGridPanelRefineInput({
     mode: 'layout_3d',

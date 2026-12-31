@@ -2694,6 +2694,9 @@ export async function refineStoryboardGridPanel(
       lockedFrameSec?: number
     }
     shotSize?: string
+    compositionPreset?: string
+    axisPreset?: string
+    scalePreset?: string
     skillId?: string
     annotations?: Array<{
       type: 'pin' | 'box'

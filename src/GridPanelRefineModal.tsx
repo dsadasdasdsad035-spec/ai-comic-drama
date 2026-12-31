@@ -73,6 +73,8 @@ const MODEL_STORAGE_KEY = 'storyboard-grid-panel-refine-model'
 const PREVIS_TEXT_MODEL_STORAGE_KEY = 'storyboard-whitebox-previs-text-model'
 const SCULTA_MODEL_STORAGE_KEY = 'sculta-generate-model'
 const MASK_MAX_DIM = 1536
+const EMPTY_STR_ARR: string[] = []
+const EMPTY_3D_SCENES: Material3dScene[] = []
 
 const SHOT_PRESETS: Array<{ id: string; label: string }> = [
   { id: 'extreme_closeup', label: '大特写' },
@@ -81,6 +83,30 @@ const SHOT_PRESETS: Array<{ id: string; label: string }> = [
   { id: 'low_angle', label: '低角仰拍' },
   { id: 'over_shoulder', label: '过肩镜头' },
   { id: 'high_angle', label: '俯拍' },
+]
+
+const COMPOSITION_ANGLE_PRESETS: Array<{ id: string; label: string }> = [
+  { id: 'rule_of_thirds', label: '三分法构图' },
+  { id: 'center_symmetry', label: '中心对称' },
+  { id: 'foreground_depth', label: '前景遮挡纵深' },
+  { id: 'ots', label: '过肩镜头 (OTS)' },
+  { id: 'low_angle_up', label: '低角度仰拍' },
+  { id: 'high_angle_down', label: '高角度俯拍' },
+  { id: 'dutch_angle', label: '荷兰斜角' },
+]
+
+const SPATIAL_AXIS_PRESETS: Array<{ id: string; label: string }> = [
+  { id: 'keep_180_axis', label: '严守 180° 轴线不越轴' },
+  { id: 'subject_face_left', label: '主体朝左' },
+  { id: 'subject_face_right', label: '主体朝右' },
+  { id: 'eyeline_match', label: '正反打视线对齐' },
+]
+
+const SCALE_RATIO_PRESETS: Array<{ id: string; label: string }> = [
+  { id: 'fix_height_diff', label: '修正双人身高差' },
+  { id: 'align_eyeline_height', label: '拉齐视线高度' },
+  { id: 'fix_head_body_ratio', label: '修正头身比' },
+  { id: 'pull_depth_shrink_side', label: '拉远景深缩小配角' },
 ]
 
 type Stage3dTool = 'pin' | 'box' | 'orbit'
@@ -140,11 +166,11 @@ export function GridPanelRefineModal({
   trimBorderPx,
   globalStyle = '',
   initialPrompt = '',
-  characterRefUrls = [],
+  characterRefUrls = EMPTY_STR_ARR,
   settings,
   initialModelKey = '',
   linkedShot,
-  material3dScenes = [],
+  material3dScenes = EMPTY_3D_SCENES,
   onOpenMaterial3d,
   onClose,
   onComposited,
@@ -169,6 +195,9 @@ export function GridPanelRefineModal({
     () => new Set(neighborSlices.map((s) => s.index)),
   )
   const [shotSize, setShotSize] = useState<string>('')
+  const [compositionPreset, setCompositionPreset] = useState<string>('')
+  const [axisPreset, setAxisPreset] = useState<string>('')
+  const [scalePreset, setScalePreset] = useState<string>('')
   const [skillId, setSkillId] = useState<string>(() =>
     readStoredSkillId(SKILL_STORAGE_KEYS.grid_panel_refine, 'storyboard-panel-refine'),
   )
@@ -274,6 +303,9 @@ export function GridPanelRefineModal({
     setMode('detail')
     setSelectedNeighborIndices(new Set(neighborSlices.map((s) => s.index)))
     setShotSize('')
+    setCompositionPreset('')
+    setAxisPreset('')
+    setScalePreset('')
     setPrompt(initialPrompt || '')
     setAnnotations([])
     setSelectedAnnotationId(null)
@@ -377,7 +409,16 @@ export function GridPanelRefineModal({
     }
     if (mode === 'shot_reframe') {
       const shotLabel = SHOT_PRESETS.find((p) => p.id === shotSize)?.label || shotSize
-      return `✦ 即将生效：重绘${cellTag} · ${neighborText}${shotLabel ? ` · 切换为${shotLabel}` : ''}`
+      const compLabel = COMPOSITION_ANGLE_PRESETS.find((p) => p.id === compositionPreset)?.label || ''
+      const axisLabel = SPATIAL_AXIS_PRESETS.find((p) => p.id === axisPreset)?.label || ''
+      const scaleLabel = SCALE_RATIO_PRESETS.find((p) => p.id === scalePreset)?.label || ''
+      const tags = [
+        shotLabel ? `切换为${shotLabel}` : '',
+        compLabel,
+        axisLabel,
+        scaleLabel,
+      ].filter(Boolean)
+      return `✦ 即将生效：重绘${cellTag} · ${neighborText}${tags.length ? ` · ${tags.join(' + ')}` : ''}`
     }
     if (layout3dSource === 'whitebox') {
       return `✦ 白模预演：${formatTimecode(lockedFrameSec)} 动作帧 · ${whiteboxState.duration}s 极速预览`
@@ -391,6 +432,9 @@ export function GridPanelRefineModal({
     strokes.length,
     prompt,
     shotSize,
+    compositionPreset,
+    axisPreset,
+    scalePreset,
     layout3dSource,
     lockedFrameSec,
     whiteboxState.duration,
@@ -789,6 +833,9 @@ export function GridPanelRefineModal({
           layout3dSource: mode === 'layout_3d' ? layout3dSource : undefined,
           layout3dMeta,
           shotSize: mode === 'shot_reframe' ? shotSize : mode === 'layout_3d' ? focalLabel : undefined,
+          compositionPreset: mode === 'shot_reframe' ? compositionPreset || undefined : undefined,
+          axisPreset: mode === 'shot_reframe' ? axisPreset || undefined : undefined,
+          scalePreset: mode === 'shot_reframe' ? scalePreset || undefined : undefined,
           skillId,
           annotations: mode === 'detail' || mode === 'layout_3d' ? effectiveAnnotations : [],
           maskDataUrl: maskDataUrl || undefined,
@@ -824,6 +871,9 @@ export function GridPanelRefineModal({
     layout3dRefUrl,
     layout3dSource,
     shotSize,
+    compositionPreset,
+    axisPreset,
+    scalePreset,
     skillId,
     annotations,
     prompt,
@@ -1691,25 +1741,84 @@ export function GridPanelRefineModal({
                     />
                   </div>
 
-                  {/* 模式 2：景别 / 机位快选胶囊 */}
+                  {/* 模式 2：景别 / 构图视角 / 空间轴线 / 身高比例校正 一键预设胶囊 */}
                   {mode === 'shot_reframe' && (
-                    <div className="gpr-section">
-                      <div className="gpr-section-head">
-                        <span>景别 / 机位快选</span>
+                    <>
+                      <div className="gpr-section">
+                        <div className="gpr-section-head">
+                          <span>景别 / 机位快选</span>
+                        </div>
+                        <div className="gpr-shot-grid">
+                          {SHOT_PRESETS.map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              className={`gpr-chip ${shotSize === p.id ? 'is-active' : ''}`}
+                              onClick={() => setShotSize(shotSize === p.id ? '' : p.id)}
+                            >
+                              {p.label}
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                      <div className="gpr-shot-grid">
-                        {SHOT_PRESETS.map((p) => (
-                          <button
-                            key={p.id}
-                            type="button"
-                            className={`gpr-chip ${shotSize === p.id ? 'is-active' : ''}`}
-                            onClick={() => setShotSize(shotSize === p.id ? '' : p.id)}
-                          >
-                            {p.label}
-                          </button>
-                        ))}
+
+                      <div className="gpr-section">
+                        <div className="gpr-section-head">
+                          <span>构图视角</span>
+                          <span className="gpr-inherit-tag">1.7</span>
+                        </div>
+                        <div className="gpr-chip-wrap">
+                          {COMPOSITION_ANGLE_PRESETS.map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              className={`gpr-chip gpr-chip--pill ${compositionPreset === p.id ? 'is-active' : ''}`}
+                              onClick={() => setCompositionPreset(compositionPreset === p.id ? '' : p.id)}
+                            >
+                              {p.label}
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                    </div>
+
+                      <div className="gpr-section">
+                        <div className="gpr-section-head">
+                          <span>空间轴线</span>
+                          <span className="gpr-inherit-tag">1.8</span>
+                        </div>
+                        <div className="gpr-chip-wrap">
+                          {SPATIAL_AXIS_PRESETS.map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              className={`gpr-chip gpr-chip--pill ${axisPreset === p.id ? 'is-active' : ''}`}
+                              onClick={() => setAxisPreset(axisPreset === p.id ? '' : p.id)}
+                            >
+                              {p.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="gpr-section">
+                        <div className="gpr-section-head">
+                          <span>身高比例校正</span>
+                          <span className="gpr-inherit-tag">1.8</span>
+                        </div>
+                        <div className="gpr-chip-wrap">
+                          {SCALE_RATIO_PRESETS.map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              className={`gpr-chip gpr-chip--pill ${scalePreset === p.id ? 'is-active' : ''}`}
+                              onClick={() => setScalePreset(scalePreset === p.id ? '' : p.id)}
+                            >
+                              {p.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </>
                   )}
 
                   {/* 精修指令输入框 */}

@@ -5131,6 +5131,58 @@ async function main() {
       assert.equal(resAgain.upgradedCount, 0, '迁移后重复调用必须 0 更新')
     })
 
+    // 25. 存量第 1 章（含 1.9 但不含 1.5～1.8 多宫格单格微调与新图）自动平滑升级 + 幂等与管理员编辑保护
+    await test('存量第 1 章缺失 1.5～1.8 多宫格单格微调段落与新图时自动平滑升级，且管理员手改受保护', async () => {
+      const legacyCh1DbPath = path.join(tmpDir, 'state', 'data', 'legacy-ch1-grid-refine.sqlite')
+      const legacyCh1Db = openBillingDbFile(legacyCh1DbPath)
+      ensureAcademySeeded(legacyCh1Db)
+
+      const latestCh1 = DEFAULT_ACADEMY_CHAPTERS.find((c) => c.id === 'ch-01-visual-consistency')
+      assert.ok(latestCh1, '默认第 1 章必须存在')
+      assert.ok(
+        (latestCh1.content_md.match(/### 蓝豆芽实战改善：用分镜多宫格单格微调一键修复/g) || []).length === 4,
+        '第 1 章 1.5～1.8 四个小节必须各包含 1 个多宫格单格微调实战改善子段落',
+      )
+      assert.ok(
+        latestCh1.content_md.includes('/academy-media/ch1-grid-panel-refine-presets-ui.png'),
+        '第 1 章必须嵌入 ch1-grid-panel-refine-presets-ui.png 实拍图',
+      )
+
+      // 模拟旧库第 1 章（去掉 4 个实战改善子段落与新图）
+      const oldCh1Md = latestCh1.content_md
+        .replace(/\n### 蓝豆芽实战改善：用分镜多宫格单格微调一键修复[\s\S]*?(?=\n## 1\.(?:6|7|8|9) )/g, '')
+      assert.ok(!oldCh1Md.includes('/academy-media/ch1-grid-panel-refine-presets-ui.png'))
+      assert.ok(!oldCh1Md.includes('蓝豆芽实战改善：用分镜多宫格单格微调一键修复'))
+      assert.ok(oldCh1Md.endsWith('最能锁死主角五官、发型与下半身连贯性。'))
+
+      legacyCh1Db
+        .prepare('UPDATE academy_chapters SET content_md = ? WHERE id = ?')
+        .run(oldCh1Md, 'ch-01-visual-consistency')
+
+      const res = upgradeLegacyDefaultChapters(legacyCh1Db)
+      assert.ok(res.upgradedIds.includes('ch-01-visual-consistency'), '存量旧第 1 章必须自动平滑升级')
+      const after = legacyCh1Db
+        .prepare('SELECT content_md FROM academy_chapters WHERE id = ?')
+        .get('ch-01-visual-consistency')
+      assert.ok(after.content_md.includes('/academy-media/ch1-grid-panel-refine-presets-ui.png'))
+      assert.equal(
+        (after.content_md.match(/### 蓝豆芽实战改善：用分镜多宫格单格微调一键修复/g) || []).length,
+        4,
+      )
+
+      // 再次调用严格幂等
+      const resAgain = upgradeLegacyDefaultChapters(legacyCh1Db)
+      assert.equal(resAgain.upgradedCount, 0, '迁移后重复调用必须 0 更新')
+
+      // 管理员手工编辑后的第 1 章绝不被覆盖
+      const customMd = `${oldCh1Md}\n\n管理员自定义补充说明。`
+      legacyCh1Db
+        .prepare('UPDATE academy_chapters SET content_md = ? WHERE id = ?')
+        .run(customMd, 'ch-01-visual-consistency')
+      const protectedRes = upgradeLegacyDefaultChapters(legacyCh1Db)
+      assert.equal(protectedRes.upgradedCount, 0, '管理员手改第 1 章绝不可被覆盖')
+    })
+
     console.log(`\nALL PASSED (${passed} checks)`)
   } finally {
     if (appSrv) await closeServer(appSrv.server)

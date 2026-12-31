@@ -34,6 +34,30 @@ export const SHOT_REFRAME_PRESETS = {
   high_angle: { id: 'high_angle', label: '俯拍', prompt: '切换为高机位俯拍视角（High-Angle / Top-Down Shot），清晰交代人物空间站位与环境格局' },
 }
 
+export const COMPOSITION_ANGLE_PRESETS = {
+  rule_of_thirds: { id: 'rule_of_thirds', label: '三分法构图', prompt: '采用经典三分法构图（Rule of Thirds），将主体人物眼睛与核心视觉焦点精准落于黄金三分线交点，留出呼吸空间与视线引导' },
+  center_symmetry: { id: 'center_symmetry', label: '中心对称', prompt: '采用强仪式感中心对称构图（Centered Symmetrical Composition），主体居中对齐建筑或场景中轴线，左右构图平衡庄重' },
+  foreground_depth: { id: 'foreground_depth', label: '前景遮挡纵深', prompt: '采用前景遮挡纵深构图（Foreground Framing & Depth），前景加入适度虚化的门框/物体/肩影形成前中后三层空间纵深' },
+  ots: { id: 'ots', label: '过肩镜头 (OTS)', prompt: '采用标准过肩镜头（Over-the-Shoulder Shot），前景虚化保留对手肩部与后脑轮廓，精准锁定主体表情与双人对话关系' },
+  low_angle_up: { id: 'low_angle_up', label: '低角度仰拍', prompt: '采用低角度仰拍视角（Low-Angle Upward Shot），机位下沉向上仰视主体，强化压迫感、气场与空间纵深张力' },
+  high_angle_down: { id: 'high_angle_down', label: '高角度俯拍', prompt: '采用高角度俯拍视角（High-Angle Downward Shot），机位抬高向下俯视主体与地面格局，清晰交代空间站位关系' },
+  dutch_angle: { id: 'dutch_angle', label: '荷兰斜角', prompt: '采用荷兰斜角倾斜构图（Dutch Angle / Tilted Horizon），地平线适度倾斜 12°–18°，强化悬疑不安、冲突爆发或情绪失衡张力' },
+}
+
+export const SPATIAL_AXIS_PRESETS = {
+  keep_180_axis: { id: 'keep_180_axis', label: '严守 180° 轴线不越轴', prompt: '严格遵守 180° 关系轴线规则（180-Degree Rule），机位与相邻格保持在轴线同一侧，严禁左右站位互换或越轴跳向' },
+  subject_face_left: { id: 'subject_face_left', label: '主体朝左', prompt: '严格锁定主体人物位于画面偏右并面向画面左侧（Subject Facing Left），视线与身体朝向明确向左' },
+  subject_face_right: { id: 'subject_face_right', label: '主体朝右', prompt: '严格锁定主体人物位于画面偏左并面向画面右侧（Subject Facing Right），视线与身体朝向明确向右' },
+  eyeline_match: { id: 'eyeline_match', label: '正反打视线对齐', prompt: '严格执行正反打视线匹配（Eyeline Match），根据相邻格对手位置精准对齐眼神落点与仰俯角度，确保双人对话视线严丝合缝' },
+}
+
+export const SCALE_RATIO_PRESETS = {
+  fix_height_diff: { id: 'fix_height_diff', label: '修正双人身高差', prompt: '严格修正并统一双人真实身高差比例（Consistent Height Difference），保持角色头顶与肩部相对高度与相邻格设定一致，绝不忽高忽矮' },
+  align_eyeline_height: { id: 'align_eyeline_height', label: '拉齐视线高度', prompt: '精准拉齐人物视线水平高度（Aligned Eye-Level Height），确保同景别正反打镜头中人物眼线高度自然衔接无落差跳变' },
+  fix_head_body_ratio: { id: 'fix_head_body_ratio', label: '修正头身比', prompt: '严格修正人物解剖结构与头身比例（Consistent Head-to-Body Ratio），消除大头/短腿/肩宽失调，与角色设定图和相邻格 100% 一致' },
+  pull_depth_shrink_side: { id: 'pull_depth_shrink_side', label: '拉远景深缩小配角', prompt: '拉远透视景深并按近大远小自然缩小背景配角比例（Pull Depth & Scale Down Secondary Characters），突出前景主角视觉主次关系' },
+}
+
 export function normalizePanelRefineMode(raw) {
   const s = String(raw || 'detail').trim().toLowerCase()
   return VALID_PANEL_REFINE_MODES.includes(s) ? s : ''
@@ -51,6 +75,9 @@ export function validateGridPanelRefineInput(body = {}) {
   const cellIndex = Math.max(1, Math.min(9, Math.floor(Number(body.cellIndex) || 1)))
   const prompt = String(body.prompt || '').trim()
   const shotSize = String(body.shotSize || '').trim()
+  const compositionPreset = String(body.compositionPreset || '').trim()
+  const axisPreset = String(body.axisPreset || '').trim()
+  const scalePreset = String(body.scalePreset || '').trim()
   const annotations = Array.isArray(body.annotations) ? body.annotations.filter(Boolean).slice(0, 12) : []
   const maskDataUrl = String(body.maskDataUrl || '').trim()
   const layout3dRefUrl = String(body.layout3dRefUrl || '').trim()
@@ -72,8 +99,8 @@ export function validateGridPanelRefineInput(body = {}) {
   if (mode === 'detail' && !prompt && annotations.length === 0 && !maskDataUrl) {
     return { ok: false, message: '「修细节」模式请至少填写精修指令、添加图钉/框选标注或使用画笔涂抹' }
   }
-  if (mode === 'shot_reframe' && !prompt && !shotSize) {
-    return { ok: false, message: '「改景别」模式请至少选择一个景别/机位胶囊或填写重绘指令' }
+  if (mode === 'shot_reframe' && !prompt && !shotSize && !compositionPreset && !axisPreset && !scalePreset) {
+    return { ok: false, message: '「改景别」模式请至少选择一个景别/构图/轴线/身高比例胶囊或填写重绘指令' }
   }
   if (mode === 'layout_3d' && !layout3dRefUrl && !prompt && annotations.length === 0 && !layout3dMeta) {
     return { ok: false, message: '「3D / 白模定构图」模式请选择 3D 机位底图、抽取白模预演帧或填写构图指令' }
@@ -91,6 +118,9 @@ export function validateGridPanelRefineInput(body = {}) {
       layout3dSource,
       layout3dMeta,
       shotSize,
+      compositionPreset,
+      axisPreset,
+      scalePreset,
       skillId,
       annotations,
       maskDataUrl,
@@ -113,6 +143,9 @@ export function buildGridPanelRefinePrompt(input) {
     layout3dSource = 'scene3d',
     layout3dMeta = null,
     shotSize = '',
+    compositionPreset = '',
+    axisPreset = '',
+    scalePreset = '',
     annotations = [],
     maskDataUrl = '',
     prompt = '',
@@ -172,6 +205,24 @@ export function buildGridPanelRefinePrompt(input) {
         (p) => p.id === shotSize || p.label === shotSize,
       )
       lines.push(`TARGET SHOT / CAMERA: ${preset ? preset.prompt : shotSize}`)
+    }
+    if (compositionPreset) {
+      const comp = Object.values(COMPOSITION_ANGLE_PRESETS).find(
+        (p) => p.id === compositionPreset || p.label === compositionPreset,
+      )
+      lines.push(`COMPOSITION & ANGLE: ${comp ? comp.prompt : compositionPreset}`)
+    }
+    if (axisPreset) {
+      const axis = Object.values(SPATIAL_AXIS_PRESETS).find(
+        (p) => p.id === axisPreset || p.label === axisPreset,
+      )
+      lines.push(`SPATIAL AXIS LOCK: ${axis ? axis.prompt : axisPreset}`)
+    }
+    if (scalePreset) {
+      const scale = Object.values(SCALE_RATIO_PRESETS).find(
+        (p) => p.id === scalePreset || p.label === scalePreset,
+      )
+      lines.push(`HEIGHT & SCALE CORRECTION: ${scale ? scale.prompt : scalePreset}`)
     }
   } else if (mode === 'layout_3d') {
     // 3D / 白模定构图：第一张图放 3D/白模构图底图，随后相邻格画风参考 + 角色锚点

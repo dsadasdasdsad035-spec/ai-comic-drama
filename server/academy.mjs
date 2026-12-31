@@ -223,6 +223,10 @@ export const DEFAULT_ACADEMY_CHAPTERS = [
 
 > **实操提示**：把「画风 + 勾线 + 核心材质」打包成固定前缀模板，连续多镜只改景别与动作，不改风格前缀。
 
+### 蓝豆芽实战改善：用分镜多宫格单格微调一键修复
+
+如果多宫格成片中个别分镜出现画风跳变（如某格误飘成 3D 写实或塑料高光质感），无需整张宫格推倒重来：在分集卡打开**「多宫格」→ 点选异常单格进入「单格精修」**，默认保留**相邻 3 格一致性锚点**全选状态，在**① 修细节**（用图钉/框选/画笔圈定跳变区域）或**② 改景别**模式下输入材质修正指令重绘单格，即可自动继承相邻 3 格的笔触、勾线粗细与材质质感，满意后一键**「贴回宫格并同步分镜卡」**（其余满意格 100% 像素不动）。
+
 ## 1.6 光影与色调一致性
 
 - **先定主辅光物理方位**：在场景全局图中锁死核心光源位置（如「左侧落地窗外为冷青蓝霓虹雨夜光，右侧木质吧台上方为暖琥珀爱迪生吊灯」），切换任何机位都必须服从这套物理光源拓扑。
@@ -240,6 +244,10 @@ export const DEFAULT_ACADEMY_CHAPTERS = [
 \`\`\`
 
 > **实操提示**：正反打切换机位时，光源在物理空间里没动——在提示词里显式写明「窗光在角色哪一侧、吊灯在角色哪一侧」最防光影穿帮。
+
+### 蓝豆芽实战改善：用分镜多宫格单格微调一键修复
+
+若某一格在正反打切换后出现冷暖反转或大平光穿帮，直接从分集卡**「多宫格」→「单格精修」**进入，勾选其余光影正确的**相邻 3 格**作为光影锚点，选**① 修细节**（画笔局部涂抹受光面/暗部）或**② 改景别**重新渲染，系统会自动继承相邻格的物理光源方向与冷暖色温比例，局部重绘完成后一键无损贴回宫格。
 
 ## 1.7 服装与状态连贯性
 
@@ -259,6 +267,10 @@ export const DEFAULT_ACADEMY_CHAPTERS = [
 
 > **实操提示**：AI 默认倾向生成「干净完整」的服装，凡是湿发、战损、血迹、道具持握等剧情状态，每一镜提示词都必须显式复写一遍。
 
+### 蓝豆芽实战改善：用分镜多宫格单格微调一键修复
+
+当某一格出现服装战损丢失、道具错手，或构图视角平淡缺乏层次时，在分集卡打开**「多宫格」→「单格精修」**：局部修复战损/湿发/持物可直接在**① 修细节**打图钉圈改；若需同时优化构图与机位视角，切至**② 改景别**直接点选**「构图视角」**一键预设胶囊（三分法构图 / 中心对称 / 前景遮挡纵深 / 过肩镜头 (OTS) / 低角度仰拍 / 高角度俯拍 / 荷兰斜角），或切至**③ 3D / 白模定构图**用 Sculta 场景三维 / Blender 白模锁死透视与机位后一键贴回宫格。
+
 ## 1.8 空间轴线与身高比例一致性
 
 - **严守 180° 关系轴线防越轴**：双人对话前先用双人建立镜头确定左右站位（如「林小橘始终在画面左侧面向右侧，高大男伴始终在画面右侧面向左侧」），后续全部正打与反打机位都留在轴线同一侧，绝不让两人左右互换导致观众晕向。
@@ -276,6 +288,14 @@ export const DEFAULT_ACADEMY_CHAPTERS = [
 \`\`\`
 
 > **实操提示**：只要记住「左人永远朝右看、右人永远朝左看、高看矮微俯、矮看高微仰」，双人正反打就绝不会越轴。
+
+### 蓝豆芽实战改善：用分镜多宫格单格微调一键修复
+
+双人正反打若在多宫格中出现个别格位越轴、视线错位或身高比例失调，直接在分集卡打开**「多宫格」→「单格精修」→ 切换第 ② 档「改景别」**，按需一键点选新上线的**「构图视角 / 空间轴线 / 身高比例校正」**预设胶囊（如**「严守 180° 轴线不越轴」「主体朝左 / 主体朝右」「正反打视线对齐」「修正双人身高差」「拉齐视线高度」「修正头身比」「拉远景深缩小配角」**），底部 1 行白话摘要会实时同步生效规则并与相邻 3 格画风上下文联合重绘；遇到复杂多人机位或大仰俯透视，也可切至第 **③ 档「3D / 白模定构图」**用 Sculta 场景三维或 Blender 白模锁死空间轴线与站位后再一键贴回宫格。
+
+![1.8 蓝豆芽单格精修弹窗：第 ② 档一键点选构图视角 / 空间轴线 / 身高比例校正预设胶囊并实时同步白话摘要](/academy-media/ch1-grid-panel-refine-presets-ui.png)
+
+> **界面说明**：实拍蓝豆芽「单格精修」第 ② 档「改景别」面板——右侧集成构图视角（1.7）、空间轴线（1.8）与身高比例校正（1.8）三组暗黑一键预设胶囊，点选后实时同步到底部白话摘要并透传至服务端联合相邻 3 格重绘
 
 ## 1.9 服装设定、可视化微调与角色虚拟试穿
 
@@ -9202,8 +9222,19 @@ function isUneditedLegacySingleSourceTarget(row, defaultChapter) {
     !normalizedBrandMd.includes('## 1.9 ') &&
     normalizedBrandMd.includes('## 1.1 角色一致性') &&
     normalizedBrandMd.includes('## 1.8 空间轴线与身高比例一致性') &&
-    normalizedBrandMd.endsWith('双人正反打就绝不会越轴。') &&
+    (normalizedBrandMd.endsWith('双人正反打就绝不会越轴。') ||
+      normalizedBrandMd.endsWith('透传至服务端联合相邻 3 格重绘')) &&
     (normalizedBrandMd.match(/^##\s+/gm) || []).length === 8
+  const isLegacyCh1MissingGridRefine =
+    defaultChapter.id === 'ch-01-visual-consistency' &&
+    (!normalizedBrandMd.includes('/academy-media/ch1-grid-panel-refine-presets-ui.png') ||
+      !normalizedBrandMd.includes('蓝豆芽实战改善：用分镜多宫格单格微调一键修复')) &&
+    normalizedBrandMd.includes('## 1.1 角色一致性') &&
+    normalizedBrandMd.includes('## 1.5 画风与材质一致性') &&
+    normalizedBrandMd.includes('## 1.8 空间轴线与身高比例一致性') &&
+    normalizedBrandMd.includes('/academy-media/ch1-9-costume-library.png') &&
+    normalizedBrandMd.endsWith('最能锁死主角五官、发型与下半身连贯性。') &&
+    (normalizedBrandMd.match(/^##\s+/gm) || []).length === 9
   const isLegacyCh6Missing64 =
     defaultChapter.id === 'ch-06-depth-motion-ref' &&
     !normalizedBrandMd.includes('/academy-media/ch6-dwpose-demo.mp4') &&
@@ -9214,7 +9245,7 @@ function isUneditedLegacySingleSourceTarget(row, defaultChapter) {
     (normalizedBrandMd.match(/^##\s+/gm) || []).length === 3
 
   // 正文既不是最新单源版，也不匹配任何历史默认版（v1–v22 或旧品牌名版/含 4.5 旧第 4 章/缺 1.9 旧第 1 章/缺 6.4 旧第 6 章）-> 管理员手工改过正文，严格保护不覆盖
-  if (!isAlreadyLatestMd && !isLegacyBrandMd && !isLegacyCh4With45 && !isLegacyCh1Missing19 && !isLegacyCh6Missing64 && !isV1Md && !isV2ToV5Md && !isV6Md && !isV7Md && !isV8Md && !isV9Md && !isV10Md && !isV11Md && !isV12Md && !isV13Md && !isV14Md && !isV15Md && !isV16Md && !isV17Md && !isV18Md && !isV19Md && !isV20Md && !isV21Md && !isV22Md) return false
+  if (!isAlreadyLatestMd && !isLegacyBrandMd && !isLegacyCh4With45 && !isLegacyCh1Missing19 && !isLegacyCh1MissingGridRefine && !isLegacyCh6Missing64 && !isV1Md && !isV2ToV5Md && !isV6Md && !isV7Md && !isV8Md && !isV9Md && !isV10Md && !isV11Md && !isV12Md && !isV13Md && !isV14Md && !isV15Md && !isV16Md && !isV17Md && !isV18Md && !isV19Md && !isV20Md && !isV21Md && !isV22Md) return false
 
   // 若旧独立 JSON / 提示词字段中有任何一项被管理员自定义过 -> 严格保护不覆盖
   if (!isLegacyMediaUnedited(row, defaultChapter.id)) return false
