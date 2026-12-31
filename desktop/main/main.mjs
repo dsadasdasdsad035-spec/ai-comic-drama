@@ -138,7 +138,7 @@ function installTray() {
 function boot() {
   app.whenReady().then(() => {
     const appIcon = resolveAppIcon()
-    if (appIcon && process.platform === 'darwin') {
+    if (appIcon && process.platform === 'darwin' && !app.isPackaged) {
       app.dock?.setIcon(appIcon)
     }
     installMenu()
