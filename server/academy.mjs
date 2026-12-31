@@ -9073,22 +9073,35 @@ export function upgradeLegacyDefaultChapters(d = getBillingDb()) {
     )
     const ts = nowIso()
 
-    // 若默认主课程封面仍为空或副标题/简介仍为旧版 7 模块默认文案且标题未人工修改，幂等更新
+    // 若默认主课程封面仍为空或标题/副标题/简介仍为旧版默认文案（未人工修改），幂等平滑更新
     const courseRow = tx
       .prepare('SELECT id, title, subtitle, description, cover_url FROM academy_courses WHERE id = ?')
       .get(DEFAULT_ACADEMY_COURSE_ID)
-    if (courseRow && String(courseRow.title || '').trim() === DEFAULT_ACADEMY_COURSE.title) {
+    const LEGACY_COURSE_TITLES = new Set(['AI 漫剧创作全流程实战课'])
+    const curCourseTitle = String(courseRow?.title || '').trim()
+    if (courseRow && (curCourseTitle === DEFAULT_ACADEMY_COURSE.title || LEGACY_COURSE_TITLES.has(curCourseTitle))) {
       const cSets = []
       const cParams = []
+      if (LEGACY_COURSE_TITLES.has(curCourseTitle)) {
+        cSets.push('title = ?')
+        cParams.push(DEFAULT_ACADEMY_COURSE.title)
+      }
       if (!String(courseRow.cover_url || '').trim() && DEFAULT_ACADEMY_COURSE.cover_url) {
         cSets.push('cover_url = ?')
         cParams.push(DEFAULT_ACADEMY_COURSE.cover_url)
       }
-      if (LEGACY_COURSE_SUBTITLES.has(String(courseRow.subtitle || '').trim())) {
+      if (
+        LEGACY_COURSE_SUBTITLES.has(String(courseRow.subtitle || '').trim()) ||
+        String(courseRow.subtitle || '').trim() ===
+          '11 大核心模块：一致性规范、配音字幕、多模态视频、运镜反推、剧本打磨、深度捕捉、三维与 Sculta、Blender 白模、多智能体协作、渠道费率省钱与内置专家技能工具实战'
+      ) {
         cSets.push('subtitle = ?')
         cParams.push(DEFAULT_ACADEMY_COURSE.subtitle)
       }
-      if (LEGACY_COURSE_DESCRIPTIONS.has(String(courseRow.description || '').trim())) {
+      if (
+        LEGACY_COURSE_DESCRIPTIONS.has(String(courseRow.description || '').trim()) ||
+        String(courseRow.description || '').trim().startsWith('专为 AI 漫剧创作者打造的免费体系化实战课程。涵盖角色/场景/道具/音色四维一致性')
+      ) {
         cSets.push('description = ?')
         cParams.push(DEFAULT_ACADEMY_COURSE.description)
       }
