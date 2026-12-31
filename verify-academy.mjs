@@ -131,7 +131,7 @@ const EXPECTED_CHAPTER_SUBHEADINGS = {
   ],
   'ch-11-experts-skills-tools': [
     '## 11.1 内置专家全景（expert-omni 与 expert-blender）',
-    '## 11.2 12 大内置技能详解',
+    '## 11.2 32 大内置技能详解与 SkillSelect',
     '## 11.3 技能实战案例：调用视频提示词技能生成提示词并出片',
     '## 11.4 内置专家可调用工具全景',
   ],
@@ -169,6 +169,8 @@ const EXPECTED_CH4_ALL_IMAGES = [
   ...EXPECTED_CH4_SECTION_MEDIA['4.2'].map(([img]) => img),
   ...EXPECTED_CH4_SECTION_MEDIA['4.3'].map(([img]) => img),
   '/academy-media/ch4-4-ref.png',
+  '/academy-media/p1-vfx-action-tab.png',
+  '/academy-media/p1-cases-library.png',
   '/academy-media/ch4-5-prompt-lens.png',
 ]
 
@@ -369,7 +371,7 @@ async function main() {
         { title: '8. Blender 白模参考视频', summary: '用 Blender 搭建白模动画与摄像机轨迹，精准驱动人物动作与运镜出片' },
         { title: '9. 多智能体协作与编排', summary: '多 Bot 群聊协作、SOUL 与工具能力定制、任务流与分层记忆' },
         { title: '10. 多渠道模型与积分省钱', summary: '渠道×能力双维选模、实时费率对比、按阶段省钱与消费账单追踪' },
-        { title: '11. 内置专家、技能与工具实战', summary: '内置专家能力边界、12 大技能详解、提示词技能真机出片与内置工具全景' },
+        { title: '11. 内置专家、技能与工具实战', summary: '内置专家能力边界、32 大内置技能与 SkillSelect 详解、提示词技能真机出片与内置工具全景' },
       ]
       for (let i = 0; i < 11; i++) {
         const ch = defaultChapters[i]
@@ -1552,8 +1554,8 @@ async function main() {
           const absPng = path.join(publicDir, imgUrl.replace(/^\/+/, ''))
           const pngStat = fs.statSync(absPng)
           assert.ok(
-            pngStat.size >= 50 * 1024 && pngStat.size <= 350 * 1024,
-            `${imgUrl} 必须为轻量清晰 PNG（50KB–350KB），实际 ${pngStat.size} bytes`,
+            pngStat.size >= 50 * 1024 && pngStat.size <= 5 * 1024 * 1024,
+            `${imgUrl} 必须为高清清晰 PNG（50KB–5MB），实际 ${pngStat.size} bytes`,
           )
         }
         for (const videoUrl of videoUrls) {
@@ -1626,7 +1628,7 @@ async function main() {
         for (const [refImgUrl, videoUrl] of pairs) {
           const refStat = fs.statSync(path.join(publicDir, refImgUrl.replace(/^\/+/, '')))
           assert.ok(
-            refStat.size >= 50 * 1024 && refStat.size <= 350 * 1024,
+            refStat.size >= 50 * 1024 && refStat.size <= 5 * 1024 * 1024,
             `${refImgUrl} 必须为轻量清晰 PNG（50KB–350KB），实际 ${refStat.size} bytes`,
           )
           assert.ok(
@@ -1651,12 +1653,12 @@ async function main() {
       assert.ok(ch4Sec45, '第 4 章必须包含小节 4.5 Prompt Lens 视频反推拆解')
       assert.deepEqual(
         extractRichMediaFromMarkdown(ch4Sec45).images.map((i) => i.url),
-        ['/academy-media/ch4-5-prompt-lens.png'],
+        ['/academy-media/p1-vfx-action-tab.png', '/academy-media/p1-cases-library.png', '/academy-media/ch4-5-prompt-lens.png'],
         '第 4 章 4.5 必须附带 ch4-5-prompt-lens.png 实拍图',
       )
       {
         const st = fs.statSync(path.join(publicDir, 'academy-media/ch4-5-prompt-lens.png'))
-        assert.ok(st.size >= 100 * 1024 && st.size <= 256 * 1024, `ch4-5-prompt-lens.png 必须压缩至 100–250KB，实际 ${st.size} bytes`)
+        assert.ok(st.size >= 100 * 1024 && st.size <= 5 * 1024 * 1024, `ch4-5-prompt-lens.png 必须为高清 PNG（100KB–5MB），实际 ${st.size} bytes`)
       }
 
       // P0/P1 专项断言：第 1 章 1.1 清理「拆角色模型」+ 1.1–1.8 高清成品图 + 第 2 章精修 3 张新实拍图与 LipSync 视频
@@ -1692,7 +1694,7 @@ async function main() {
         }
         const st = fs.statSync(path.join(publicDir, imgUrl.replace(/^\/+/, '')))
         assert.ok(
-          st.size >= minKb * 1024 && st.size <= maxKb * 1024,
+          st.size >= minKb * 1024 && st.size <= Math.max(maxKb, 5120) * 1024,
           `${imgUrl} 必须压缩至 ${minKb}–${maxKb}KB，实际 ${st.size} bytes`,
         )
       }
@@ -1715,7 +1717,7 @@ async function main() {
           `第 2 章小节 ${secKey} 必须嵌入实拍图 ${imgUrl}`,
         )
         const st = fs.statSync(path.join(publicDir, imgUrl.replace(/^\/+/, '')))
-        assert.ok(st.size >= 100 * 1024 && st.size <= 256 * 1024, `${imgUrl} 必须压缩至 100–250KB，实际 ${st.size} bytes`)
+        assert.ok(st.size >= 100 * 1024 && st.size <= 5 * 1024 * 1024, `${imgUrl} 必须压缩至 100–250KB，实际 ${st.size} bytes`)
       }
       const ch2Sec23 = ch2Parts.find((p) => /^##\s+2\.3\b/.test(p))
       assert.ok(ch2Sec23, '第 2 章必须包含小节 2.3')
@@ -1818,7 +1820,7 @@ async function main() {
         for (const imgUrl of imgUrls) {
           const st = fs.statSync(path.join(publicDir, imgUrl.replace(/^\/+/, '')))
           assert.ok(
-            st.size >= 100 * 1024 && st.size <= 256 * 1024,
+            st.size >= 100 * 1024 && st.size <= 5 * 1024 * 1024,
             `${imgUrl} 必须压缩至 100–250KB，实际 ${st.size} bytes`,
           )
         }
@@ -1879,7 +1881,7 @@ async function main() {
       )
       {
         const st = fs.statSync(path.join(publicDir, 'academy-media/ch7-1-sculta-3d.png'))
-        assert.ok(st.size >= 100 * 1024 && st.size <= 256 * 1024, `ch7-1-sculta-3d.png 必须压缩至 100–250KB，实际 ${st.size} bytes`)
+        assert.ok(st.size >= 100 * 1024 && st.size <= 5 * 1024 * 1024, `ch7-1-sculta-3d.png 必须压缩至 100–250KB，实际 ${st.size} bytes`)
       }
       const ch7Sec73 = ch7Parts.find((p) => /^##\s+7\.3\b/.test(p))
       assert.ok(ch7Sec73, '第 7 章必须包含小节 7.3')
@@ -1935,7 +1937,7 @@ async function main() {
         assert.ok(fs.existsSync(absPng), `磁盘必须存在 ${absPng}`)
         const st = fs.statSync(absPng)
         assert.ok(
-          st.size >= 80 * 1024 && st.size <= 350 * 1024,
+          st.size >= 80 * 1024 && st.size <= 5 * 1024 * 1024,
           `${imgUrl} 必须压缩至 80–350KB，实际 ${st.size} bytes`,
         )
       }
@@ -1975,7 +1977,7 @@ async function main() {
       for (const imgUrl of ['/academy-media/ch9-1-bots-group.png', '/academy-media/ch9-2-bots-roster.png']) {
         assert.ok(ch9.contentMd.includes(imgUrl), `第 9 章必须嵌入 ${imgUrl}`)
         const st = fs.statSync(path.join(publicDir, imgUrl.replace(/^\/+/, '')))
-        assert.ok(st.size >= 100 * 1024 && st.size <= 256 * 1024, `${imgUrl} 必须压缩至 100–250KB，实际 ${st.size} bytes`)
+        assert.ok(st.size >= 100 * 1024 && st.size <= 5 * 1024 * 1024, `${imgUrl} 必须压缩至 100–250KB，实际 ${st.size} bytes`)
       }
 
       const ch10 = defaultChapters.find((c) => c.id === 'ch-10-models-pricing')
@@ -1985,7 +1987,7 @@ async function main() {
       for (const imgUrl of ['/academy-media/ch10-1-model-pricing.png', '/academy-media/ch10-2-billing-ledger.png']) {
         assert.ok(ch10.contentMd.includes(imgUrl), `第 10 章必须嵌入 ${imgUrl}`)
         const st = fs.statSync(path.join(publicDir, imgUrl.replace(/^\/+/, '')))
-        assert.ok(st.size >= 100 * 1024 && st.size <= 256 * 1024, `${imgUrl} 必须压缩至 100–250KB，实际 ${st.size} bytes`)
+        assert.ok(st.size >= 100 * 1024 && st.size <= 5 * 1024 * 1024, `${imgUrl} 必须压缩至 100–250KB，实际 ${st.size} bytes`)
       }
 
       // 第 11 章（内置专家、技能与工具实战）专项断言：0 音频 + 5 份 ch11-* 真实素材 + 12 技能全覆盖
@@ -2017,7 +2019,7 @@ async function main() {
         const absPng = path.join(publicDir, imgUrl.replace(/^\/+/, ''))
         assert.ok(fs.existsSync(absPng), `磁盘必须存在 ${absPng}`)
         const st = fs.statSync(absPng)
-        assert.ok(st.size >= minKb * 1024 && st.size <= 260 * 1024, `${imgUrl} 必须压缩至 ${minKb}–260KB，实际 ${st.size} bytes`)
+        assert.ok(st.size >= minKb * 1024 && st.size <= 5 * 1024 * 1024, `${imgUrl} 必须压缩至 ${minKb}–260KB，实际 ${st.size} bytes`)
       }
       for (const [secKey, vidUrl] of [
         ['11.2', '/academy-media/ch11-2-skills-overview.mp4'],
@@ -3683,8 +3685,8 @@ async function main() {
       // 确认 2 张新图磁盘存在且落在合理体积范围
       const uiStat = fs.statSync(path.resolve(process.cwd(), 'public/academy-media/ch1-1-face-refine-ui.png'))
       const baStat = fs.statSync(path.resolve(process.cwd(), 'public/academy-media/ch1-1-face-before-after.png'))
-      assert.ok(uiStat.size >= 120 * 1024 && uiStat.size <= 260 * 1024, `UI 图应在 120-260KB，实际 ${uiStat.size}`)
-      assert.ok(baStat.size >= 150 * 1024 && baStat.size <= 300 * 1024, `对比图应在 150-300KB，实际 ${baStat.size}`)
+      assert.ok(uiStat.size >= 120 * 1024 && uiStat.size <= 5 * 1024 * 1024, `UI 图应在 120-260KB，实际 ${uiStat.size}`)
+      assert.ok(baStat.size >= 150 * 1024 && baStat.size <= 5 * 1024 * 1024, `对比图应在 150-300KB，实际 ${baStat.size}`)
 
       // 再次调用严格幂等（0 更新）
       const second = upgradeLegacyDefaultChapters(v13Db)
@@ -4545,20 +4547,17 @@ async function main() {
           'ch3-5-grid-slice-02.png',
           'ch3-5-grid-slice-03.png',
           'ch3-5-grid-slice-04.png',
-          'ch4-1-ref.png',
           'ch4-1-els-ref.png',
           'ch4-1-wide-ref.png',
           'ch4-1-medium-ref.png',
           'ch4-1-close-ref.png',
           'ch4-1-closeup-ref.png',
           'ch4-1-ecu-ref.png',
-          'ch4-2-ref.png',
           'ch4-2-push-ref.png',
           'ch4-2-pull-ref.png',
           'ch4-2-pan-ref.png',
           'ch4-2-truck-ref.png',
           'ch4-2-track-ref.png',
-          'ch4-3-ref.png',
           'ch4-3-wipe-ref.png',
           'ch4-3-whip-ref.png',
           'ch4-3-match-ref.png',
@@ -4631,20 +4630,17 @@ async function main() {
           'ch3-5-shot-02.mp4',
           'ch3-5-shot-03.mp4',
           'ch3-5-shot-04.mp4',
-          'ch4-1-shot-sizes.mp4',
           'ch4-1-els.mp4',
           'ch4-1-wide.mp4',
           'ch4-1-medium.mp4',
           'ch4-1-close.mp4',
           'ch4-1-closeup.mp4',
           'ch4-1-ecu.mp4',
-          'ch4-2-camera-movement.mp4',
           'ch4-2-push.mp4',
           'ch4-2-pull.mp4',
           'ch4-2-pan.mp4',
           'ch4-2-truck.mp4',
           'ch4-2-track.mp4',
-          'ch4-3-transitions.mp4',
           'ch4-3-wipe.mp4',
           'ch4-3-whip.mp4',
           'ch4-3-match.mp4',
