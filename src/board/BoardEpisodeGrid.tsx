@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { Clapperboard, LayoutGrid, Play } from 'lucide-react'
+import { ArrowRight, Clapperboard, LayoutGrid, Play } from 'lucide-react'
 import type { ProjectEpisode, ProjectShot } from '../api'
 import { formatEpisodeLabel } from '../shotRows'
 import { useVideoFirstFrame } from '../videoFirstFrame'
@@ -111,60 +111,60 @@ function BoardEpisodeCard({ row, onPick, onOpenGrid, onOpenWhitebox, onOpenPrevi
       </button>
 
       <footer className="board-ep-foot">
-        <div className="board-ep-layers" aria-hidden>
-          <span className="board-ep-pill board-ep-pill-shots">{row.shotCount} 镜</span>
-        </div>
-        <div className="board-ep-foot-actions">
-          <button type="button" className="btn-mini primary board-ep-btn-board" onClick={() => onPick(row.no)}>
-            进分镜
-          </button>
-          {onOpenGrid && (
-            <button
-              type="button"
-              className="btn-mini board-ep-btn-sub"
-              data-board-ep-grid={row.no}
-              title={`打开 ${formatEpisodeLabel(row.no)} 多宫格出图与单格精修工作台`}
-              onClick={() => onOpenGrid(row.no)}
-            >
-              <LayoutGrid size={13} aria-hidden="true" />
-              <span>多宫格</span>
-            </button>
-          )}
-          {onOpenWhitebox && (
-            <button
-              type="button"
-              className="btn-mini board-ep-btn-sub"
-              data-board-ep-whitebox={row.no}
-              disabled={row.shotCount === 0}
-              title={
-                row.shotCount === 0
-                  ? '本集尚无分镜，无法进行白模预演'
-                  : `打开 ${formatEpisodeLabel(row.no)} 整集白模动作预演`
-              }
-              onClick={() => onOpenWhitebox(row.no)}
-            >
-              <Clapperboard size={13} aria-hidden="true" />
-              <span>白模预演</span>
-            </button>
-          )}
-          {onOpenPreview && (
-            <button
-              type="button"
-              className="btn-mini board-ep-btn-sub"
-              data-board-ep-preview={row.no}
-              disabled={row.shotCount === 0}
-              title={
-                row.shotCount === 0
-                  ? '本集尚无分镜，无法预览成片'
-                  : `打开 ${formatEpisodeLabel(row.no)} 成片预览`
-              }
-              onClick={() => onOpenPreview(row.no)}
-            >
-              <Play size={13} aria-hidden="true" />
-              <span>成片预览</span>
-            </button>
-          )}
-        </div>
+        <button type="button" className="btn-mini primary board-ep-btn-board" onClick={() => onPick(row.no)}>
+          <span>进入分镜画布</span>
+          <ArrowRight size={14} aria-hidden="true" />
+        </button>
+        {(onOpenGrid || onOpenWhitebox || onOpenPreview) && (
+          <div className="board-ep-foot-subactions">
+            {onOpenGrid && (
+              <button
+                type="button"
+                className="btn-mini board-ep-btn-sub"
+                data-board-ep-grid={row.no}
+                title={`打开 ${formatEpisodeLabel(row.no)} 多宫格出图与单格精修工作台`}
+                onClick={() => onOpenGrid(row.no)}
+              >
+                <LayoutGrid size={13} aria-hidden="true" />
+                <span>多宫格</span>
+              </button>
+            )}
+            {onOpenWhitebox && (
+              <button
+                type="button"
+                className="btn-mini board-ep-btn-sub"
+                data-board-ep-whitebox={row.no}
+                disabled={row.shotCount === 0}
+                title={
+                  row.shotCount === 0
+                    ? '本集尚无分镜，无法进行白模预演'
+                    : `打开 ${formatEpisodeLabel(row.no)} 整集白模动作预演`
+                }
+                onClick={() => onOpenWhitebox(row.no)}
+              >
+                <Clapperboard size={13} aria-hidden="true" />
+                <span>白模预演</span>
+              </button>
+            )}
+            {onOpenPreview && (
+              <button
+                type="button"
+                className="btn-mini board-ep-btn-sub"
+                data-board-ep-preview={row.no}
+                disabled={row.shotCount === 0}
+                title={
+                  row.shotCount === 0
+                    ? '本集尚无分镜，无法预览成片'
+                    : `打开 ${formatEpisodeLabel(row.no)} 成片预览`
+                }
+                onClick={() => onOpenPreview(row.no)}
+              >
+                <Play size={13} aria-hidden="true" />
+                <span>成片预览</span>
+              </button>
+            )}
+          </div>
+        )}
       </footer>
     </article>
   )
