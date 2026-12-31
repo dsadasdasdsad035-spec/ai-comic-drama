@@ -114,7 +114,7 @@ export function normalizeDepthModelId(raw) {
   return 'small'
 }
 
-function resolveOrtRuntime(appRoot = process.cwd()) {
+export function resolveOrtRuntime(appRoot = process.cwd()) {
   const execDir = (() => {
     try {
       return path.dirname(process.execPath)

@@ -14,7 +14,7 @@ import crypto from 'node:crypto'
 import { Agent, ProxyAgent, fetch as undiciFetch } from 'undici'
 import { resolveSystemHttpsProxy } from './apimart-network.mjs'
 import { ensureMediaDir, mediaPath } from './paths.mjs'
-import { safeProjectName } from './db.mjs'
+import { readProject, safeProjectName, writeProject } from './db.mjs'
 import {
   canonicalProjectMediaRef,
   localFileForRef,
@@ -32,8 +32,18 @@ import {
   resolveBundledDepthRuntime,
   startDepthModelDownload,
 } from './depth-local-onnx.mjs'
+import {
+  getDwposeModelsStatus,
+  inferVideoDwposeLocal,
+  startDwposeModelDownload,
+} from './dwpose-local-onnx.mjs'
 
-export { getDepthModelsStatus, startDepthModelDownload }
+export {
+  getDepthModelsStatus,
+  startDepthModelDownload,
+  getDwposeModelsStatus,
+  startDwposeModelDownload,
+}
 
 export const DEFAULT_DEPTH_GRADIO_URL = 'https://depth-anything-video-depth-anything.hf.space'
 export const LOCAL_DEPTH_GRADIO_URL = 'http://127.0.0.1:7869'
@@ -312,13 +322,22 @@ export function normalizeDepthParams(raw = {}) {
   const rawTargetFps = merged.target_fps !== undefined ? merged.target_fps : merged.targetFps
   const rawMaxRes = merged.max_res !== undefined ? merged.max_res : merged.maxRes
   const rawGrayscale = merged.grayscale !== undefined ? merged.grayscale : merged.grayScale
+  const rawEngine = String(merged.engine || merged.mode || 'depth').trim().toLowerCase()
+  const engine = rawEngine === 'dwpose' || rawEngine === 'pose' ? 'dwpose' : 'depth'
+  const rawDrawBody = merged.draw_body !== undefined ? merged.draw_body : merged.drawBody
+  const rawDrawHands = merged.draw_hands !== undefined ? merged.draw_hands : merged.drawHands
+  const rawDrawFace = merged.draw_face !== undefined ? merged.draw_face : merged.drawFace
 
   return {
+    engine,
     max_len: parseNumberRange(rawMaxLen, 'max_len', DEPTH_PARAM_LIMITS.max_len),
     target_fps: parseNumberRange(rawTargetFps, 'target_fps', DEPTH_PARAM_LIMITS.target_fps),
     max_res: parseNumberRange(rawMaxRes, 'max_res', DEPTH_PARAM_LIMITS.max_res),
     grayscale: parseBooleanInput(rawGrayscale, DEPTH_PARAM_LIMITS.grayscale.default),
     model: normalizeDepthModelId(merged.model),
+    draw_body: parseBooleanInput(rawDrawBody, true),
+    draw_hands: parseBooleanInput(rawDrawHands, true),
+    draw_face: parseBooleanInput(rawDrawFace, true),
   }
 }
 
@@ -528,15 +547,20 @@ function jobsFilePathFor(appRoot) {
 }
 
 function publicJobView(job) {
+  const engine = job.engine || job.params?.engine || 'depth'
   return {
     id: job.id,
+    title: job.title ?? null,
+    engine,
     projectId: job.projectId ?? null,
     status: job.status,
     progress: job.progress,
+    message: job.message ?? null,
     gradioUrl: job.gradioUrl,
     params: { ...job.params },
     sourceVideoUrl: job.sourceVideoUrl,
     depthVideoUrl: job.depthVideoUrl ?? null,
+    poseVideoUrl: job.poseVideoUrl ?? (engine === 'dwpose' ? job.depthVideoUrl ?? null : null),
     grayVideoUrl: job.grayVideoUrl ?? null,
     durationMs: job.durationMs ?? null,
     error: job.error ?? null,
@@ -1338,6 +1362,75 @@ async function runDepthCaptureJob(appRoot, jobId, sourceInfo, { gradioUrl, hfTok
   }
 
   try {
+    // 离线 DWPose ONNX 骨骼提取分支（零 Python 依赖、0 积分）
+    if (params.engine === 'dwpose') {
+      if (!isStillAlive()) return
+      updateJob(appRoot, jobId, { status: 'processing', progress: 10, message: '准备离线 DWPose 模型…' })
+
+      const targetFile = `dwpose-out-${jobId}.mp4`
+      let outFilePath = ''
+      let outUrl = ''
+      if (projectId) {
+        outFilePath = resolveProjectMediaPath(appRoot, projectId, targetFile)
+        outUrl = projectMediaUrl(projectId, targetFile)
+      } else {
+        const dir = ensureMediaDir(appRoot, 'generated', 'dwpose')
+        outFilePath = path.join(dir, targetFile)
+        outUrl = `/generated/dwpose/${encodeURIComponent(targetFile)}`
+      }
+
+      await inferVideoDwposeLocal({
+        appRoot,
+        inputPath: sourceInfo.filePath,
+        outputPath: outFilePath,
+        maxLen: params.max_len,
+        targetFps: params.target_fps,
+        maxRes: params.max_res,
+        drawBody: params.draw_body !== false,
+        drawHands: params.draw_hands !== false,
+        drawFace: params.draw_face !== false,
+        signal,
+        onDownloadProgress: (dl) => {
+          if (!isStillAlive()) return
+          const dlPct = Math.min(18, Math.max(5, Math.round(5 + (dl.progress / 100) * 13)))
+          updateJob(appRoot, jobId, {
+            status: 'processing',
+            progress: dlPct,
+            message: dl.currentModel ? `下载模型 ${dl.currentModel} (${dl.progress}%)…` : `下载模型 (${dl.progress}%)…`,
+          })
+        },
+        onProgress: (doneFrames, totalFrames) => {
+          if (!isStillAlive()) return
+          const ratio = totalFrames > 0 ? Math.min(1, doneFrames / totalFrames) : 0
+          const pct = Math.min(95, Math.max(20, Math.round(20 + ratio * 75)))
+          updateJob(appRoot, jobId, {
+            status: 'processing',
+            progress: pct,
+            message: `提取骨骼 ${doneFrames}/${totalFrames} 帧`,
+          })
+        },
+      })
+
+      if (!isStillAlive()) return
+      const finishedAt = new Date().toISOString()
+      const { jobs } = loadJobsStore(appRoot)
+      const cur = jobs.find((j) => j.id === jobId)
+      const prevOwned = Array.isArray(cur?._ownedFiles) ? cur._ownedFiles : []
+      updateJob(appRoot, jobId, {
+        status: 'done',
+        progress: 100,
+        message: null,
+        depthVideoUrl: outUrl,
+        poseVideoUrl: outUrl,
+        grayVideoUrl: null,
+        durationMs: Math.max(0, Date.now() - startedAtMs),
+        error: null,
+        finishedAt,
+        _ownedFiles: [...new Set([...prevOwned, outFilePath])],
+      })
+      return
+    }
+
     // 内置离线 ONNX 深度推理分支（零配置开箱即用，无需网络与外部 Python）
     if (gradioUrl === BUILTIN_DEPTH_GRADIO_URL) {
       if (!isStillAlive()) return
@@ -1524,6 +1617,7 @@ export async function getDepthCaptureConfig(options = {}) {
 
   const appRoot = options?.appRoot || process.cwd()
   const modelsStatus = getDepthModelsStatus(appRoot)
+  const dwposeStatus = getDwposeModelsStatus(appRoot)
   const config = {
     gradioUrl,
     defaultGradioUrl: DEFAULT_DEPTH_GRADIO_URL,
@@ -1533,6 +1627,7 @@ export async function getDepthCaptureConfig(options = {}) {
     endpoint: DEPTH_GRADIO_ENDPOINT,
     hasHfToken: Boolean(hfToken),
     models: modelsStatus.models,
+    dwpose: dwposeStatus,
     defaults: {
       max_len: DEPTH_PARAM_LIMITS.max_len.default,
       target_fps: DEPTH_PARAM_LIMITS.target_fps.default,
@@ -1658,29 +1753,37 @@ export async function createDepthCaptureJob(appRoot, input = {}, options = {}) {
   const hfToken = resolveHfToken(input?.hfToken || options?.hfToken || '')
   const params = normalizeDepthParams(input)
   const fetchFn = options?.fetchImpl || createGradioFetch(options?.proxy || '')
-  const resolved = await resolveEffectiveGradioUrl({
-    appRoot,
-    gradioUrl: input?.gradioUrl || options?.gradioUrl || '',
-    localGradioUrl: options?.localGradioUrl || '',
-    localProbeTimeoutMs: options?.localProbeTimeoutMs,
-    fetchImpl: fetchFn,
-  })
-  const gradioUrl = resolved.gradioUrl
+  let gradioUrl = BUILTIN_DEPTH_GRADIO_URL
+  if (params.engine !== 'dwpose') {
+    const resolved = await resolveEffectiveGradioUrl({
+      appRoot,
+      gradioUrl: input?.gradioUrl || options?.gradioUrl || '',
+      localGradioUrl: options?.localGradioUrl || '',
+      localProbeTimeoutMs: options?.localProbeTimeoutMs,
+      fetchImpl: fetchFn,
+    })
+    gradioUrl = resolved.gradioUrl
+  }
 
-  const jobId = `dc_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`
+  const jobPrefix = params.engine === 'dwpose' ? 'pose' : 'dc'
+  const jobId = `${jobPrefix}_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`
   const sourceInfo = await prepareSourceVideo(appRoot, projectId, jobId, input, fetchFn)
 
   const startedAtMs = Date.now()
   const now = new Date(startedAtMs).toISOString()
   const record = {
     id: jobId,
+    title: String(input?.title || '').trim() || null,
+    engine: params.engine,
     projectId,
     status: 'queued',
     progress: 0,
+    message: null,
     gradioUrl,
     params,
     sourceVideoUrl: sourceInfo.url,
     depthVideoUrl: null,
+    poseVideoUrl: null,
     grayVideoUrl: null,
     durationMs: null,
     error: null,
@@ -1753,4 +1856,80 @@ export function deleteDepthCaptureJob(appRoot, jobId, options = {}) {
   }
 
   return publicJobView(removed)
+}
+
+/**
+ * 一键将已完成的深度/骨骼捕捉输出视频存入指定项目的视频素材库（`project.assets`），
+ * 供画布分镜视频生成直接引用。
+ */
+export function saveDepthCaptureJobToProjectLibrary(appRoot, jobId, options = {}) {
+  const id = String(jobId || '').trim()
+  if (!id) throw new DepthCaptureError('缺少作业 ID', 400, 'MISSING_JOB_ID')
+
+  const { jobs } = loadJobsStore(appRoot)
+  const job = jobs.find((j) => j.id === id)
+  if (!job) throw new DepthCaptureError('作业不存在', 404, 'JOB_NOT_FOUND')
+  if (job.status !== 'done' || !job.depthVideoUrl) {
+    throw new DepthCaptureError('作业尚未完成或缺少输出视频', 400, 'JOB_NOT_READY')
+  }
+
+  const rawProjectId = String(options?.projectId || job.projectId || '').trim()
+  if (!rawProjectId) {
+    throw new DepthCaptureError('请先打开一个项目再存入项目视频库', 400, 'MISSING_PROJECT_ID')
+  }
+  let projectId = ''
+  try {
+    projectId = safeProjectName(rawProjectId)
+  } catch (err) {
+    throw new DepthCaptureError(err instanceof Error ? err.message : `项目名不合法：${rawProjectId}`, 400, 'INVALID_PROJECT_ID')
+  }
+
+  const engine = job.engine || job.params?.engine || 'depth'
+  const engineLabel = engine === 'dwpose' ? '骨骼姿态' : '深度视频'
+  const baseTitle = String(options?.title || job.title || id).trim()
+  const finalTitle = baseTitle.includes(engineLabel) ? baseTitle : `${baseTitle} · ${engineLabel}`
+
+  let targetUrl = job.depthVideoUrl
+  const srcFile = localFileForRef(appRoot, job.depthVideoUrl)
+  if (!srcFile || !fs.existsSync(srcFile)) {
+    throw new DepthCaptureError(`输出视频文件不存在：${job.depthVideoUrl}`, 404, 'OUTPUT_FILE_NOT_FOUND')
+  }
+
+  // 若产物尚未在目标项目目录中，则复制一份持久化到项目 assets/
+  const expectedPrefix = `/project-assets/${encodeURIComponent(projectId)}/`
+  if (!String(targetUrl).startsWith(expectedPrefix)) {
+    const buf = fs.readFileSync(srcFile)
+    const saved = saveProjectMedia(appRoot, projectId, buf, {
+      ext: 'mp4',
+      prefix: engine === 'dwpose' ? 'dwpose' : 'depth',
+    })
+    targetUrl = saved.url
+  }
+
+  const asset = {
+    kind: 'video',
+    title: finalTitle,
+    url: targetUrl,
+    note: engine === 'dwpose' ? '离线 DWPose 骨骼姿态视频（可直接拖入分镜视频参考）' : '离线深度捕捉视频（可直接拖入分镜视频参考）',
+  }
+
+  // 同步写入项目数据库 assets（若项目存在且未重复）
+  try {
+    const proj = readProject(appRoot, projectId)
+    if (proj && typeof proj === 'object') {
+      const assets = Array.isArray(proj.assets) ? [...proj.assets] : []
+      if (!assets.some((a) => a && a.url === targetUrl)) {
+        assets.unshift(asset)
+        writeProject(appRoot, projectId, { ...proj, assets })
+      }
+    }
+  } catch {
+    /* 写入项目库失败时不阻断返回 asset，前端仍可通过 onAddAssetCard 同步 */
+  }
+
+  return {
+    projectId,
+    engine,
+    asset,
+  }
 }

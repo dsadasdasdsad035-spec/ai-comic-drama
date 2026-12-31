@@ -8,6 +8,11 @@ public/generated/
 public/videos/
 public/voices/
 public/exports/
+public/depth-capture/
+public/dwpose/
+# ONNX 模型权重（大文件，走本地缓存按需下载，绝不入库）
+*.onnx
+*.onnx.part
 # 反推案例的证据帧与报告副本（运行时产物，随媒体根备份）
 public/prompt-cases/
 # 提示词案例库媒体文件（大体积视频/音频/图片，不进 git）

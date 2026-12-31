@@ -372,7 +372,7 @@ import {
 // @ts-ignore 宿主导块 .mjs
 import { compileScultaModel, extractScultaCodeBlock, getScultaSpecText, getScultaStatus } from './sculta.mjs'
 // @ts-ignore 宿主导块 .mjs
-import { createDepthCaptureJob, deleteDepthCaptureJob, getDepthCaptureConfig, getDepthCaptureJob, getDepthModelsStatus, listDepthCaptureJobs, parseMultipartFormData, startDepthModelDownload } from './depth-capture.mjs'
+import { createDepthCaptureJob, deleteDepthCaptureJob, getDepthCaptureConfig, getDepthCaptureJob, getDepthModelsStatus, getDwposeModelsStatus, listDepthCaptureJobs, parseMultipartFormData, saveDepthCaptureJobToProjectLibrary, startDepthModelDownload, startDwposeModelDownload } from './depth-capture.mjs'
 import {
   VFX_CATEGORIES,
   MARTIAL_STYLE_OPTIONS,
@@ -9667,6 +9667,28 @@ export function createAppHandler({ root }: { root: string }) {
               return
             }
 
+            if (tail === 'dwpose/models') {
+              if (req.method !== 'GET') {
+                res.statusCode = 405
+                res.end(JSON.stringify({ ok: false, message: '只支持 GET' }))
+                return
+              }
+              res.end(JSON.stringify({ ok: true, ...getDwposeModelsStatus(root) }))
+              return
+            }
+
+            if (tail === 'dwpose/models/download') {
+              if (req.method !== 'POST') {
+                res.statusCode = 405
+                res.end(JSON.stringify({ ok: false, message: '只支持 POST' }))
+                return
+              }
+              const status = startDwposeModelDownload(root)
+              res.statusCode = 202
+              res.end(JSON.stringify({ ok: true, ...status }))
+              return
+            }
+
             if (tail === 'jobs') {
               if (req.method === 'GET') {
                 const projectId = sp.get('projectId') || ''
@@ -9717,7 +9739,29 @@ export function createAppHandler({ root }: { root: string }) {
             }
 
             if (tail.startsWith('jobs/')) {
-              const rawId = tail.slice('jobs/'.length)
+              const rest = tail.slice('jobs/'.length)
+              if (rest.endsWith('/save-to-library')) {
+                if (req.method !== 'POST') {
+                  res.statusCode = 405
+                  res.end(JSON.stringify({ ok: false, message: '只支持 POST' }))
+                  return
+                }
+                const rawId = rest.slice(0, -'/save-to-library'.length)
+                if (!rawId || rawId.includes('/')) {
+                  res.statusCode = 404
+                  res.end(JSON.stringify({ ok: false, message: '未知的深度捕捉接口' }))
+                  return
+                }
+                const jobId = decodeURIComponent(rawId)
+                const body = (await readJson(req, 64 * 1024)) || {}
+                const saved = saveDepthCaptureJobToProjectLibrary(root, jobId, {
+                  projectId: body.projectId || body.project || '',
+                  title: body.title || '',
+                })
+                res.end(JSON.stringify({ ok: true, ...saved }))
+                return
+              }
+              const rawId = rest
               if (!rawId || rawId.includes('/')) {
                 res.statusCode = 404
                 res.end(JSON.stringify({ ok: false, message: '未知的深度捕捉接口' }))

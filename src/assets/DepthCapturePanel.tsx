@@ -6,6 +6,7 @@ import {
   ChevronUp,
   Download,
   FileVideo,
+  FolderPlus,
   Layers,
   Loader2,
   Pause,
@@ -13,6 +14,7 @@ import {
   RefreshCw,
   RotateCcw,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -37,11 +39,24 @@ export type DepthCaptureProjectVideo = {
 type Props = {
   projectName?: string
   projectVideos?: DepthCaptureProjectVideo[]
+  onAddAssetCard?: (asset: { kind: 'video'; title: string; url: string; note?: string }) => void
   toast: (msg: string) => void
 }
 
+type CaptureEngine = 'depth' | 'dwpose'
 type JobStatus = 'queued' | 'uploading' | 'processing' | 'downloading' | 'done' | 'failed'
 type DepthModelId = 'small' | 'large'
+
+type DwposeModelsStatus = {
+  ortReady: boolean
+  ready: boolean
+  downloading: boolean
+  progress: number
+  downloadedBytes: number
+  totalBytes: number
+  currentModel: string | null
+  error: string | null
+}
 
 type DepthModelStatus = {
   id: DepthModelId
@@ -64,11 +79,13 @@ type DepthCaptureConfig = {
   message: string
   latencyMs?: number
   models?: Record<DepthModelId, DepthModelStatus>
+  dwpose?: DwposeModelsStatus
 }
 
 type DepthCaptureJob = {
   id: string
   title: string
+  engine: CaptureEngine
   status: JobStatus
   progress?: number
   message?: string
@@ -181,6 +198,10 @@ function normalizeConfig(raw: Record<string, unknown>): DepthCaptureConfig {
     raw.models && typeof raw.models === 'object'
       ? (raw.models as Record<DepthModelId, DepthModelStatus>)
       : undefined
+  const rawDwpose =
+    raw.dwpose && typeof raw.dwpose === 'object'
+      ? (raw.dwpose as DwposeModelsStatus)
+      : undefined
 
   return {
     defaultGradioUrl,
@@ -190,6 +211,7 @@ function normalizeConfig(raw: Record<string, unknown>): DepthCaptureConfig {
     message,
     latencyMs,
     models: rawModels,
+    dwpose: rawDwpose,
   }
 }
 
@@ -197,6 +219,8 @@ function normalizeJob(raw: Record<string, unknown>): DepthCaptureJob {
   const id = String(raw.id || raw.jobId || raw.job_id || '').trim()
   const status = normalizeStatus(raw.status || raw.state)
   const params = (raw.params && typeof raw.params === 'object' ? raw.params : {}) as Record<string, unknown>
+  const rawEngine = String(raw.engine || params.engine || 'depth').toLowerCase().trim()
+  const engine: CaptureEngine = rawEngine === 'dwpose' || rawEngine === 'pose' ? 'dwpose' : 'depth'
 
   const sourceVideoUrl = String(
     raw.sourceVideoUrl ||
@@ -256,6 +280,7 @@ function normalizeJob(raw: Record<string, unknown>): DepthCaptureJob {
   return {
     id,
     title,
+    engine,
     status,
     progress,
     message: String(raw.message || raw.progressMessage || raw.stageText || raw.detail || '').trim() || undefined,
@@ -384,8 +409,17 @@ async function readJson(res: Response): Promise<Record<string, unknown>> {
 export default function DepthCapturePanel({
   projectName = '',
   projectVideos = [],
+  onAddAssetCard,
   toast,
 }: Props) {
+  // ---- 双引擎模式 ----
+  const [engine, setEngine] = useState<CaptureEngine>('depth')
+  const [drawBody, setDrawBody] = useState(true)
+  const [drawHands, setDrawHands] = useState(true)
+  const [drawFace, setDrawFace] = useState(true)
+  const [dwposeState, setDwposeState] = useState<DwposeModelsStatus | null>(null)
+  const [savingToLibrary, setSavingToLibrary] = useState(false)
+
   // ---- 配置与连通状态 ----
   const [config, setConfig] = useState<DepthCaptureConfig | null>(null)
   const [configLoading, setConfigLoading] = useState(true)
@@ -483,6 +517,7 @@ export default function DepthCapturePanel({
         const normalized = normalizeConfig(data)
         setConfig(normalized)
         if (normalized.models) setModelsState(normalized.models)
+        if (normalized.dwpose) setDwposeState(normalized.dwpose)
         if (!customUrl && !gradioUrlInput) {
           setGradioUrlInput(normalized.gradioUrl)
         }
@@ -549,6 +584,79 @@ export default function DepthCapturePanel({
   const anyModelDownloading = Boolean(
     modelsState?.small?.downloading || modelsState?.large?.downloading,
   )
+  const dwposeDownloading = Boolean(dwposeState?.downloading)
+
+  useEffect(() => {
+    if (!dwposeDownloading) return
+    let alive = true
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await apiFetch('/api/depth-capture/dwpose/models')
+        const data = await readJson(res)
+        if (!alive) return
+        const next = data as unknown as DwposeModelsStatus
+        setDwposeState(next)
+        if (!next.downloading && next.ready) {
+          toast('离线 DWPose 骨骼模型下载完成，可随时离线提取')
+        } else if (!next.downloading && next.error) {
+          toast(`DWPose 模型下载失败：${next.error}`)
+        }
+      } catch {
+        /* ignore transient poll error */
+      }
+    }, 1500)
+    return () => {
+      alive = false
+      window.clearInterval(timer)
+    }
+  }, [dwposeDownloading, toast])
+
+  const handleDownloadDwpose = async () => {
+    try {
+      const res = await apiFetch('/api/depth-capture/dwpose/models/download', {
+        method: 'POST',
+      })
+      const data = await readJson(res)
+      setDwposeState(data as unknown as DwposeModelsStatus)
+      toast('已开始后台下载 DWPose 骨骼模型（约 350 MB）…')
+    } catch (e) {
+      toast((e as Error).message || '触发 DWPose 模型下载失败')
+    }
+  }
+
+  const handleSaveToLibrary = async (job: DepthCaptureJob) => {
+    if (savingToLibrary) return
+    if (!projectName) {
+      toast('请先打开一个项目再存入项目视频库')
+      return
+    }
+    setSavingToLibrary(true)
+    try {
+      const res = await apiFetch(`/api/depth-capture/jobs/${encodeURIComponent(job.id)}/save-to-library`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectId: projectName, title: job.title }),
+      })
+      const data = await readJson(res)
+      if (data.ok === false) {
+        throw new Error(String(data.message || data.error || '存入项目视频库失败'))
+      }
+      const asset = data.asset as { kind?: string; title?: string; url?: string; note?: string } | undefined
+      if (asset?.url && onAddAssetCard) {
+        onAddAssetCard({
+          kind: 'video',
+          title: asset.title || job.title,
+          url: asset.url,
+          note: asset.note,
+        })
+      }
+      toast(`已存入项目视频库：${asset?.title || job.title}`)
+    } catch (e) {
+      toast((e as Error).message || '存入项目视频库失败')
+    } finally {
+      setSavingToLibrary(false)
+    }
+  }
 
   useEffect(() => {
     if (!anyModelDownloading) return
@@ -710,11 +818,15 @@ export default function DepthCapturePanel({
         const fd = new FormData()
         fd.append('file', localFile)
         fd.append('title', cleanTitle)
+        fd.append('engine', engine)
         fd.append('gradioUrl', effectiveGradioUrl)
         fd.append('maxLen', String(safeMaxLen))
         fd.append('targetFps', String(safeTargetFps))
         fd.append('grayscale', String(grayscale))
         fd.append('model', depthModel)
+        fd.append('drawBody', String(drawBody))
+        fd.append('drawHands', String(drawHands))
+        fd.append('drawFace', String(drawFace))
         if (projectName) {
           fd.append('projectId', projectName)
           fd.append('project', projectName)
@@ -731,6 +843,7 @@ export default function DepthCapturePanel({
             sourceVideoUrl: selectedProjectVideo.url,
             videoUrl: selectedProjectVideo.url,
             title: cleanTitle,
+            engine,
             projectId: projectName || undefined,
             project: projectName || undefined,
             gradioUrl: effectiveGradioUrl,
@@ -738,6 +851,9 @@ export default function DepthCapturePanel({
             targetFps: safeTargetFps,
             grayscale,
             model: depthModel,
+            drawBody,
+            drawHands,
+            drawFace,
           }),
         })
       } else {
@@ -776,7 +892,7 @@ export default function DepthCapturePanel({
         await loadJobs({ silent: true })
       }
       setJobTitle('')
-      toast('已提交深度捕捉任务，正在处理…')
+      toast(engine === 'dwpose' ? '已提交离线骨骼提取任务，正在处理…' : '已提交深度捕捉任务，正在处理…')
     } catch (e) {
       toast((e as Error).message || '提交深度捕捉任务失败')
     } finally {
@@ -867,24 +983,82 @@ export default function DepthCapturePanel({
       {/* 1. 36px 极细单行状态栏 */}
       <header className="dc-topbar">
         <div className="dc-topbar-left">
-          <span
-            className={`dc-dot ${
-              configLoading ? 'is-muted' : config?.reachable ? 'is-ok' : 'is-error'
-            }`}
-            title={config?.message || (config?.reachable ? 'Gradio 已连通' : 'Gradio 未连通')}
-          />
-          <span className="dc-title">深度捕捉</span>
-          <span className="dc-status-text dc-mono">
-            {configLoading
-              ? '检测中…'
-              : config?.reachable
-                ? config.gradioUrl === 'builtin://local'
-                  ? '内置离线就绪'
-                  : config.latencyMs != null
-                    ? `已连通 ${config.latencyMs}ms`
-                    : '已连通'
-                : '未连通'}
-          </span>
+          <div className="dc-seg" role="tablist" aria-label="捕捉引擎">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={engine === 'depth'}
+              className={`dc-seg-btn ${engine === 'depth' ? 'is-active' : ''}`}
+              onClick={() => setEngine('depth')}
+            >
+              深度图（Depth）
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={engine === 'dwpose'}
+              className={`dc-seg-btn ${engine === 'dwpose' ? 'is-active' : ''}`}
+              onClick={() => setEngine('dwpose')}
+            >
+              骨骼姿态（DWPose）
+            </button>
+          </div>
+          {engine === 'dwpose' ? (
+            <>
+              <span
+                className={`dc-dot ${
+                  configLoading
+                    ? 'is-muted'
+                    : dwposeState?.ready
+                      ? 'is-ok'
+                      : dwposeState?.ortReady
+                        ? 'is-warn'
+                        : 'is-error'
+                }`}
+                title={dwposeState?.error || (dwposeState?.ready ? '离线 DWPose 模型已就绪' : '首次运行自动按需下载模型')}
+              />
+              <span className="dc-status-text dc-mono">
+                {configLoading
+                  ? '检测中…'
+                  : dwposeState?.ready
+                    ? '离线就绪 · 0积分'
+                    : dwposeState?.downloading
+                      ? `下载中 ${dwposeState.progress}%`
+                      : dwposeState?.ortReady
+                        ? '按需自动下载'
+                        : '缺少 ONNX 运行时'}
+              </span>
+              {dwposeState && !dwposeState.ready && dwposeState.ortReady && !dwposeState.downloading ? (
+                <button
+                  type="button"
+                  className="dc-btn dc-btn-sm dc-btn-ghost"
+                  onClick={() => void handleDownloadDwpose()}
+                >
+                  <Download size={11} /> 预下载模型
+                </button>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <span
+                className={`dc-dot ${
+                  configLoading ? 'is-muted' : config?.reachable ? 'is-ok' : 'is-error'
+                }`}
+                title={config?.message || (config?.reachable ? 'Gradio 已连通' : 'Gradio 未连通')}
+              />
+              <span className="dc-status-text dc-mono">
+                {configLoading
+                  ? '检测中…'
+                  : config?.reachable
+                    ? config.gradioUrl === 'builtin://local'
+                      ? '内置离线就绪'
+                      : config.latencyMs != null
+                        ? `已连通 ${config.latencyMs}ms`
+                        : '已连通'
+                    : '未连通'}
+              </span>
+            </>
+          )}
           <button
             type="button"
             className="dc-icon-btn"
@@ -898,6 +1072,34 @@ export default function DepthCapturePanel({
         </div>
 
         <div className="dc-topbar-right">
+          {engine === 'dwpose' ? (
+            <div className="dc-seg" aria-label="骨架层开关">
+              <button
+                type="button"
+                className={`dc-seg-btn ${drawBody ? 'is-active' : ''}`}
+                aria-pressed={drawBody}
+                onClick={() => setDrawBody((v) => !v)}
+              >
+                身体
+              </button>
+              <button
+                type="button"
+                className={`dc-seg-btn ${drawHands ? 'is-active' : ''}`}
+                aria-pressed={drawHands}
+                onClick={() => setDrawHands((v) => !v)}
+              >
+                手部
+              </button>
+              <button
+                type="button"
+                className={`dc-seg-btn ${drawFace ? 'is-active' : ''}`}
+                aria-pressed={drawFace}
+                onClick={() => setDrawFace((v) => !v)}
+              >
+                面部
+              </button>
+            </div>
+          ) : null}
           <button
             type="button"
             className={`dc-settings-btn ${configOpen ? 'is-open' : ''}`}
@@ -1118,6 +1320,10 @@ export default function DepthCapturePanel({
                   <>
                     <Loader2 size={12} className="dc-spin" /> 提交中
                   </>
+                ) : engine === 'dwpose' ? (
+                  <>
+                    <Sparkles size={12} /> 提取骨骼姿态
+                  </>
                 ) : (
                   <>
                     <Layers size={12} /> 生成深度视频
@@ -1238,6 +1444,16 @@ export default function DepthCapturePanel({
                   >
                     <RotateCcw size={13} />
                   </button>
+                  <button
+                    type="button"
+                    className="dc-btn dc-btn-sm dc-btn-ghost"
+                    disabled={savingToLibrary || !projectName}
+                    title={projectName ? '存入当前项目视频库，供画布分镜直接引用' : '请先打开一个项目'}
+                    onClick={() => void handleSaveToLibrary(selectedJob)}
+                  >
+                    {savingToLibrary ? <Loader2 size={12} className="dc-spin" /> : <FolderPlus size={12} />}
+                    <span>存入视频库</span>
+                  </button>
                   <a
                     className="dc-btn dc-btn-sm dc-btn-accent"
                     href={selectedJob.depthVideoUrl}
@@ -1346,7 +1562,10 @@ export default function DepthCapturePanel({
                   title={`${job.title} · ${statusLabel(job.status)}`}
                 >
                   <span className={`dc-dot-sm ${statusBadgeClass(job.status)}`} />
-                  <span className="dc-history-pill-name">{job.title}</span>
+                  <span className="dc-history-pill-name">
+                    {job.engine === 'dwpose' ? '[骨骼] ' : ''}
+                    {job.title}
+                  </span>
                 </button>
               )
             })}

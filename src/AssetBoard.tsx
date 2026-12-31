@@ -1555,6 +1555,7 @@ export default function AssetBoard({
         <DepthCapturePanel
           projectName={projectName}
           projectVideos={projectVideos}
+          onAddAssetCard={onAddAssetCard}
           toast={toast}
         />
       ) : tab === 'studio3d' ? (
