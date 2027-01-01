@@ -6980,9 +6980,74 @@ button:not(:disabled),
   font-weight: 500;
 }
 
+.selbar-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--line-2);
+  flex-shrink: 0;
+}
+
+.selbar .btn-mini.is-danger {
+  color: var(--danger);
+}
+
+.selbar .btn-mini.is-danger:hover:not(:disabled) {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
 .selbusy {
   color: var(--muted);
   font-size: var(--fs-2xs);
+}
+
+.selbar-video-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-4);
+  background: var(--bg-overlay);
+  backdrop-filter: blur(6px);
+}
+
+.selbar-video-dialog {
+  width: min(860px, 92vw);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-pop);
+  color: var(--text);
+}
+
+.selbar-video-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
+.selbar-video-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.selbar-video-player {
+  width: 100%;
+  max-height: 74vh;
+  border-radius: var(--r-md);
+  background: var(--bg);
 }
 
 /* 候选并排缩略图：比小圆点更容易直接比出差异 */

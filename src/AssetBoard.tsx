@@ -128,6 +128,9 @@ type Props = {
   /** 侧栏「素材」徽标：设定卡条数 */
   projectAspect?: string
   onDesignCountChange?: (count: number) => void
+  /** 外部直达指定素材库子标签（如画布视频卡直达 depth 深度/DWPose 捕捉） */
+  initialTab?: MaterialTab | null
+  onConsumedInitialTab?: () => void
 } & Omit<
   CharacterBoardProps,
   'embedded' | 'settings' | 'projectName' | 'price' | 'toast' | 'missing' | 'onImageMissing'
@@ -163,11 +166,18 @@ export default function AssetBoard({
   missing,
   onImageMissing,
   onDesignCountChange,
+  initialTab,
+  onConsumedInitialTab,
   ...characterProps
 }: Props) {
   const [project, setProject] = useState<ProjectData | null>(null)
   const [designs, setDesigns] = useState<DesignSheet[]>([])
-  const [tab, setTab] = useState<MaterialTab>(readInitialMaterialTab)
+  const [tab, setTab] = useState<MaterialTab>(() => initialTab || readInitialMaterialTab())
+  useEffect(() => {
+    if (!initialTab) return
+    setTab(initialTab)
+    onConsumedInitialTab?.()
+  }, [initialTab, onConsumedInitialTab])
   const [designRes, setDesignResState] = useState<ImageResolution>(() =>
     readStoredImageResolution('storyboard-asset-design-res', '1K'),
   )

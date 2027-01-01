@@ -262,6 +262,25 @@ const LazyTimeline = lazy(() => import('./Timeline'))
 const LazyTransitionPanel = lazy(() => import('./TransitionPanel'))
 const LazyTaskCenter = lazy(() => import('./TaskCenter'))
 const LazyWhiteboxAnimaticModal = lazy(() => import('./WhiteboxAnimaticModal'))
+const LazyAssetRefineModal = lazy(() =>
+  import('./assetRefine').then((m) => ({ default: m.AssetRefineModal })),
+)
+type CanvasRefineTarget = {
+  nodeId: string
+  nodeType: 'shot' | 'asset' | 'char'
+  charName?: string
+  design: {
+    id: string
+    kind: 'scene' | 'prop' | 'costume'
+    name: string
+    keywords: string[]
+    refs: string[]
+    summaryCn: string
+    promptEn: string
+    image: string
+  }
+  sourceImageUrl: string
+}
 
 const VIEW_FALLBACK = <div className="wb-empty">加载中…</div>
 
@@ -2912,6 +2931,214 @@ function Shell() {
   /** 当前选中的卡片（⌘/Shift 点选 或 Shift 框选） */
   const selectedNodes = useMemo(() => shownNodes.filter((n) => n.selected), [shownNodes])
   const [selBusy, setSelBusy] = useState('')
+  const [pendingAssetTab, setPendingAssetTab] = useState<'depth' | null>(null)
+  const [canvasRefineTarget, setCanvasRefineTarget] = useState<CanvasRefineTarget | null>(null)
+  const [videoPreviewTarget, setVideoPreviewTarget] = useState<{ title: string; url: string } | null>(null)
+  const [previewingAudioId, setPreviewingAudioId] = useState<string | null>(null)
+  const audioPreviewRef = useRef<HTMLAudioElement | null>(null)
+
+  const stopAudioPreview = useCallback(() => {
+    const el = audioPreviewRef.current
+    if (el) {
+      el.pause()
+      el.currentTime = 0
+      audioPreviewRef.current = null
+    }
+    setPreviewingAudioId(null)
+  }, [])
+
+  useEffect(() => {
+    if (!previewingAudioId) return
+    const stillSelected = selectedNodes.some((n) => n.id === previewingAudioId)
+    if (!stillSelected) stopAudioPreview()
+  }, [previewingAudioId, selectedNodes, stopAudioPreview])
+
+  useEffect(() => stopAudioPreview, [stopAudioPreview])
+
+  type SelectionBarMode =
+    | 'empty'
+    | 'shot-single'
+    | 'shot-multi'
+    | 'image-asset'
+    | 'video-asset'
+    | 'audio-asset'
+    | 'mixed'
+
+  const selectionBarMode = useMemo<SelectionBarMode>(() => {
+    if (selectedNodes.length === 0) return 'empty'
+    const classify = (n: ShotNodeType): 'shot' | 'image-asset' | 'video-asset' | 'audio-asset' | 'other' => {
+      const nodeType = (n as unknown as { type?: string }).type
+      if (nodeType === 'char') return 'image-asset'
+      if (nodeType === 'asset') {
+        const kind = String((n.data as { kind?: string }).kind || 'image').toLowerCase()
+        if (kind === 'video' || kind === 'vfx' || kind === 'action') return 'video-asset'
+        if (kind === 'audio' || kind === 'music' || kind === 'voice') return 'audio-asset'
+        if (kind === 'subtitle') return 'other'
+        return 'image-asset'
+      }
+      return 'shot'
+    }
+    const cats = new Set(selectedNodes.map(classify))
+    if (cats.size !== 1) return 'mixed'
+    const only = cats.values().next().value
+    if (only === 'shot') return selectedNodes.length === 1 ? 'shot-single' : 'shot-multi'
+    if (only === 'image-asset' || only === 'video-asset' || only === 'audio-asset') return only
+    return 'mixed'
+  }, [selectedNodes])
+
+  const openCanvasRefine = useCallback(
+    (node: ShotNodeType) => {
+      const nodeType = (node as unknown as { type?: string }).type
+      const d = node.data as unknown as Record<string, unknown>
+      if (nodeType === 'char') {
+        const img = String(d.image || '').trim()
+        if (!img) {
+          setToast('该角色卡尚无底图，请先在素材库生成或上传角色图')
+          window.setTimeout(() => setToast(''), 2600)
+          return
+        }
+        const name = String(d.name || '角色')
+        setCanvasRefineTarget({
+          nodeId: node.id,
+          nodeType: 'char',
+          charName: name,
+          design: {
+            id: node.id,
+            kind: 'costume',
+            name,
+            keywords: [],
+            refs: [],
+            summaryCn: String(d.role || ''),
+            promptEn: String(d.prompt || d.role || name),
+            image: img,
+          },
+          sourceImageUrl: img,
+        })
+        return
+      }
+      if (nodeType === 'asset') {
+        const img = String(d.url || '').trim()
+        if (!img) {
+          setToast('该素材卡尚无底图，请先点击「重绘」或上传图片')
+          window.setTimeout(() => setToast(''), 2600)
+          return
+        }
+        const rawKind = String(d.kind || 'image').toLowerCase()
+        const refineKind: 'scene' | 'prop' | 'costume' =
+          rawKind === 'prop' ? 'prop' : rawKind === 'costume' || rawKind === 'character' ? 'costume' : 'scene'
+        setCanvasRefineTarget({
+          nodeId: node.id,
+          nodeType: 'asset',
+          design: {
+            id: node.id,
+            kind: refineKind,
+            name: String(d.title || '图片素材'),
+            keywords: [],
+            refs: [],
+            summaryCn: String(d.prompt || ''),
+            promptEn: String(d.prompt || d.title || ''),
+            image: img,
+          },
+          sourceImageUrl: img,
+        })
+        return
+      }
+      // 镜头分镜卡单选精修：有底图则直接唤起可视化精修弹窗，无底图则打开多宫格/单格出图工作台
+      const shotImg = String(d.image || '').trim()
+      if (!shotImg) {
+        setGridModalPlanId(null)
+        setGridModalOpen(true)
+        return
+      }
+      setCanvasRefineTarget({
+        nodeId: node.id,
+        nodeType: 'shot',
+        design: {
+          id: node.id,
+          kind: 'scene',
+          name: `镜 ${String(d.no || '')}`.trim() || '分镜画面',
+          keywords: [],
+          refs: [],
+          summaryCn: String(d.prompt || d.video_prompt || ''),
+          promptEn: String(d.prompt || d.video_prompt || ''),
+          image: shotImg,
+        },
+        sourceImageUrl: shotImg,
+      })
+    },
+    [],
+  )
+
+  const openVideoPreview = useCallback((node: ShotNodeType) => {
+    const d = node.data as unknown as { title?: string; url?: string }
+    const url = String(d.url || '').trim()
+    if (!url) {
+      setToast('该视频素材卡尚未绑定视频地址')
+      window.setTimeout(() => setToast(''), 2400)
+      return
+    }
+    setVideoPreviewTarget({ title: String(d.title || '视频素材预览'), url })
+  }, [])
+
+  const openDepthCapture = useCallback(() => {
+    setPendingAssetTab('depth')
+    changeView('assets')
+  }, [changeView])
+
+  const toggleAudioPreview = useCallback(
+    (node: ShotNodeType) => {
+      if (previewingAudioId === node.id) {
+        stopAudioPreview()
+        return
+      }
+      stopAudioPreview()
+      const d = node.data as unknown as { url?: string }
+      const url = String(d.url || '').trim()
+      if (!url) {
+        setToast('该音频素材卡尚未生成或绑定音频')
+        window.setTimeout(() => setToast(''), 2400)
+        return
+      }
+      const audio = new Audio(url)
+      audioPreviewRef.current = audio
+      setPreviewingAudioId(node.id)
+      audio.onended = () => {
+        if (audioPreviewRef.current === audio) {
+          audioPreviewRef.current = null
+          setPreviewingAudioId(null)
+        }
+      }
+      audio.onerror = () => {
+        if (audioPreviewRef.current === audio) {
+          audioPreviewRef.current = null
+          setPreviewingAudioId(null)
+        }
+        setToast('音频播放失败，请检查音频地址')
+        window.setTimeout(() => setToast(''), 2600)
+      }
+      void audio.play().catch(() => {
+        if (audioPreviewRef.current === audio) {
+          audioPreviewRef.current = null
+          setPreviewingAudioId(null)
+        }
+        setToast('音频播放被浏览器拦截或地址不可用')
+        window.setTimeout(() => setToast(''), 2600)
+      })
+    },
+    [previewingAudioId, stopAudioPreview],
+  )
+
+  const focusAudioInspector = useCallback((node: ShotNodeType) => {
+    setSelId(node.id)
+    window.requestAnimationFrame(() => {
+      const panel = document.querySelector<HTMLElement>('.inspector')
+      if (panel) {
+        panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+        panel.focus?.()
+      }
+    })
+  }, [])
+
   /** 运行中的出图请求：同一镜只允许一个在途请求 */
   const activeImgRef = useRef<Map<string, { token: number; controller: AbortController; taskId: string }>>(new Map())
   const imgTokenRef = useRef(0)
@@ -2922,8 +3149,8 @@ function Shell() {
     if (selBusy) return
     const list = nodesRef.current.filter((n) => {
       if (!n.selected || !isAssetCanvasNode(n)) return false
-      const kind = String((n.data as { kind?: string }).kind || '')
-      return kind === 'image' || kind === 'scene' || kind === 'prop'
+      const kind = String((n.data as { kind?: string }).kind || '').toLowerCase()
+      return kind === 'image' || kind === 'scene' || kind === 'prop' || kind === 'costume' || kind === 'character'
     })
     if (list.length === 0) return
     const ac = new AbortController()
@@ -5461,6 +5688,8 @@ function Shell() {
             <LazyAssetBoard
               projectName={projectName}
               settings={appSettings}
+              initialTab={pendingAssetTab}
+              onConsumedInitialTab={() => setPendingAssetTab(null)}
               onDesignCountChange={setDesignSheetCount}
               imageModelKey={modelPick.image}
               onPickImageModel={(key) => pickModelKey('image', key)}
@@ -5681,28 +5910,139 @@ function Shell() {
               </div>
             )}
             {selectedNodes.length > 0 && (
-              <div className="selbar">
+              <div className="selbar" data-selection-mode={selectionBarMode}>
                 <b>{selectedNodes.length} 张已选</b>
-                <button
-                  className="btn-mini"
-                  disabled={!readyProject || !!selBusy}
-                  onClick={() => {
-                    setGridModalPlanId(null)
-                    setGridModalOpen(true)
-                  }}
-                  title="用选中的连续分镜打开多宫格出图工作台"
-                >
-                  多宫格出图
-                </button>
-                <button className="btn-mini" onClick={() => void runOnSelected()} disabled={!!selBusy}>
-                  出图
-                </button>
+                {selectionBarMode === 'shot-single' && (
+                  <>
+                    <button
+                      className="btn-mini"
+                      disabled={!readyProject || !!selBusy}
+                      onClick={() => {
+                        setGridModalPlanId(null)
+                        setGridModalOpen(true)
+                      }}
+                      title="为当前分镜出图"
+                    >
+                      出图
+                    </button>
+                    <button
+                      className="btn-mini"
+                      disabled={!!selBusy}
+                      onClick={() => void generateVideoOne(selectedNodes[0].id)}
+                      title="为当前分镜生成视频"
+                    >
+                      生视频
+                    </button>
+                    <button
+                      className="btn-mini"
+                      disabled={!!selBusy}
+                      onClick={() => openCanvasRefine(selectedNodes[0])}
+                      title="对当前分镜画面进行可视化精修"
+                    >
+                      精修
+                    </button>
+                  </>
+                )}
+                {selectionBarMode === 'shot-multi' && (
+                  <>
+                    <button
+                      className="btn-mini"
+                      disabled={!readyProject || !!selBusy}
+                      onClick={() => {
+                        setGridModalPlanId(null)
+                        setGridModalOpen(true)
+                      }}
+                      title="用选中的连续分镜打开多宫格出图工作台"
+                    >
+                      多宫格出图
+                    </button>
+                    <button
+                      className="btn-mini"
+                      disabled={!readyProject || !!selBusy}
+                      onClick={() => {
+                        setGridModalPlanId(null)
+                        setGridModalOpen(true)
+                      }}
+                      title="对选中的多张分镜批量出图"
+                    >
+                      批量出图
+                    </button>
+                  </>
+                )}
+                {selectionBarMode === 'image-asset' && (
+                  <>
+                    <button
+                      className="btn-mini"
+                      disabled={!!selBusy}
+                      onClick={() => openCanvasRefine(selectedNodes[0])}
+                      title="打开可视化精修弹窗"
+                    >
+                      可视化精修
+                    </button>
+                    <button
+                      className="btn-mini"
+                      disabled={!!selBusy}
+                      onClick={() => {
+                        const first = selectedNodes[0]
+                        if ((first as unknown as { type?: string }).type === 'char') {
+                          changeView('assets')
+                          return
+                        }
+                        if (selectedNodes.length === 1) {
+                          void generateOne(first.id)
+                        } else {
+                          void runOnSelected()
+                        }
+                      }}
+                      title="重新生成选中素材卡图片"
+                    >
+                      重绘
+                    </button>
+                  </>
+                )}
+                {selectionBarMode === 'video-asset' && (
+                  <>
+                    <button
+                      className="btn-mini"
+                      onClick={() => openVideoPreview(selectedNodes[0])}
+                      title="弹窗播放预览该视频素材"
+                    >
+                      播放预览
+                    </button>
+                    <button
+                      className="btn-mini"
+                      onClick={openDepthCapture}
+                      title="直达素材库深度 / DWPose 骨骼捕捉"
+                    >
+                      提取深度/骨骼
+                    </button>
+                  </>
+                )}
+                {selectionBarMode === 'audio-asset' && (
+                  <>
+                    <button
+                      className="btn-mini"
+                      onClick={() => toggleAudioPreview(selectedNodes[0])}
+                      title={previewingAudioId === selectedNodes[0].id ? '暂停试听' : '试听该音频素材'}
+                    >
+                      {previewingAudioId === selectedNodes[0].id ? '暂停' : '试听'}
+                    </button>
+                    <button
+                      className="btn-mini"
+                      onClick={() => focusAudioInspector(selectedNodes[0])}
+                      title="聚焦右侧音频检查器进行配音设置"
+                    >
+                      配音设置
+                    </button>
+                  </>
+                )}
                 {selBusy && (
                   <button className="btn-mini" onClick={cancelBatch}>
                     取消出图
                   </button>
                 )}
-                <button className="btn-mini" onClick={deleteSelected} disabled={!!selBusy}>
+                <span className="selbar-sep" aria-hidden="true" />
+                <button className="btn-mini is-danger" onClick={deleteSelected} disabled={!!selBusy}>
                   删除
                 </button>
                 {selBusy && <span className="selbusy">{selBusy}</span>}
@@ -5999,6 +6339,62 @@ function Shell() {
         ) : null}
       </AppShell>
       )}
+
+        {canvasRefineTarget && readyProject ? (
+          <Suspense fallback={null}>
+            <LazyAssetRefineModal
+              open
+              design={canvasRefineTarget.design}
+              projectId={readyProject}
+              sourceImageUrl={canvasRefineTarget.sourceImageUrl}
+              settings={appSettings}
+              initialModelKey={modelPick.image}
+              onClose={() => setCanvasRefineTarget(null)}
+              onApply={(payload) => {
+                if (canvasRefineTarget.nodeType === 'asset') {
+                  patch(canvasRefineTarget.nodeId, { url: payload.imageUrl } as never)
+                } else if (canvasRefineTarget.nodeType === 'shot') {
+                  patch(canvasRefineTarget.nodeId, { image: payload.imageUrl } as never)
+                } else if (canvasRefineTarget.nodeType === 'char' && canvasRefineTarget.charName) {
+                  patchCharacter(canvasRefineTarget.charName, { image: payload.imageUrl })
+                }
+                setCanvasRefineTarget(null)
+                setToast('精修结果已应用到卡片')
+                window.setTimeout(() => setToast(''), 2400)
+              }}
+            />
+          </Suspense>
+        ) : null}
+
+        {videoPreviewTarget ? (
+          <div
+            className="selbar-video-overlay"
+            role="dialog"
+            aria-modal="true"
+            aria-label={videoPreviewTarget.title}
+            onClick={() => setVideoPreviewTarget(null)}
+          >
+            <div className="selbar-video-dialog" onClick={(e) => e.stopPropagation()}>
+              <div className="selbar-video-head">
+                <span className="selbar-video-title">{videoPreviewTarget.title}</span>
+                <button
+                  type="button"
+                  className="btn-mini"
+                  onClick={() => setVideoPreviewTarget(null)}
+                >
+                  关闭
+                </button>
+              </div>
+              <video
+                src={videoPreviewTarget.url}
+                controls
+                autoPlay
+                playsInline
+                className="selbar-video-player"
+              />
+            </div>
+          </div>
+        ) : null}
 
         {gridModalOpen && readyProject ? (
           <Suspense fallback={null}>
