@@ -175,13 +175,24 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  width: calc(100% - 32px);
+  box-sizing: border-box;
   min-height: 52px;
   padding: 8px 14px;
-  margin: 12px 20px 2px;
+  margin: 14px 16px 14px;
   border-radius: 14px;
   background: var(--panel);
   border: 1px solid var(--line);
   flex-wrap: wrap;
+}
+
+.ab-polish-board .board-list-strip {
+  max-width: none;
+  width: 100%;
+  padding: 0 16px;
+  margin-left: 0;
+  margin-right: 0;
+  box-sizing: border-box;
 }
 
 .asset-section-bar-left {
@@ -210,6 +221,8 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   flex-wrap: wrap;
 }
 
