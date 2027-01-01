@@ -26,7 +26,12 @@ import {
 import { syncApibPricingNow, getApibPricingSyncStatus } from './apib-pricing-sync.mjs'
 import { syncAdminChannelBalance } from './channel-balance-sync.mjs'
 import { getBillingSettings } from './settings.mjs'
-import { queryUserBillingDetails, resolveUsageProviderKind, settlePaymentOrderPaid } from './wallet.mjs'
+import {
+  adjustWalletBalance,
+  queryUserBillingDetails,
+  resolveUsageProviderKind,
+  settlePaymentOrderPaid,
+} from './wallet.mjs'
 import { queryPayment, xunhuConfigured } from './xunhupay.mjs'
 
 function json(res, status, body) {
@@ -876,6 +881,52 @@ export async function handleBillingAdminHttp(req, res, url, readJson) {
       const result = resetToRecommendedPricing({
         operatorEmail: String(admin.email || admin.userId || 'admin'),
         reason: body.reason || '',
+      })
+      json(res, 200, { ok: true, ...result })
+      return true
+    }
+
+    if (pathname === '/api/billing/admin/adjust-balance' && req.method === 'POST') {
+      const body = (await readJson(req)) || {}
+      const clientType =
+        String(req.headers?.['x-sb-client-type'] || '').trim().toLowerCase() === 'desktop'
+          ? 'desktop'
+          : 'web'
+      const targetUserId =
+        body.userId !== undefined && body.userId !== null && String(body.userId).trim() !== ''
+          ? Number(body.userId)
+          : body.user_id !== undefined && body.user_id !== null && String(body.user_id).trim() !== ''
+            ? Number(body.user_id)
+            : Number(admin.userId)
+
+      let deltaCredits
+      if (body.deltaCredits !== undefined && body.deltaCredits !== null && String(body.deltaCredits).trim() !== '') {
+        deltaCredits = Number(body.deltaCredits)
+      } else if (
+        body.delta_credits !== undefined &&
+        body.delta_credits !== null &&
+        String(body.delta_credits).trim() !== ''
+      ) {
+        deltaCredits = Number(body.delta_credits)
+      } else {
+        const rawAmount = Number(body.amount ?? body.credits)
+        if (!Number.isFinite(rawAmount) || rawAmount <= 0) {
+          json(res, 400, { ok: false, code: 'invalid_amount', message: '请输入大于 0 的调账积分' })
+          return true
+        }
+        const dir = String(body.direction || 'increase').trim().toLowerCase()
+        if (dir !== 'increase' && dir !== 'decrease') {
+          json(res, 400, { ok: false, code: 'invalid_direction', message: '调账方向必须为 increase 或 decrease' })
+          return true
+        }
+        deltaCredits = dir === 'decrease' ? -rawAmount : rawAmount
+      }
+
+      const result = adjustWalletBalance(targetUserId, deltaCredits, {
+        reason: body.reason,
+        operatorEmail: String(admin.email || ''),
+        operatorUserId: Number(admin.userId),
+        clientType,
       })
       json(res, 200, { ok: true, ...result })
       return true

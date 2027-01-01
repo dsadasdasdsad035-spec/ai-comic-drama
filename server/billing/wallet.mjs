@@ -162,6 +162,101 @@ export function syncWalletBalanceToTarget(userId, targetAvailableMicro, refId, m
 }
 
 /**
+ * 管理员手工调账：对指定账号（默认当前管理员）增加或减少积分，
+ * 校验金额合法且扣减后余额不为负，并在 ledger_entries 写入一条清晰的调账流水。
+ */
+export function adjustWalletBalance(targetUserId, deltaCredits, opts = {}) {
+  const uid = Number(targetUserId)
+  if (!Number.isInteger(uid) || uid <= 0) {
+    throw Object.assign(new Error('无效的目标用户 ID'), { status: 400, code: 'invalid_user_id' })
+  }
+  const numDelta = Number(deltaCredits)
+  if (!Number.isFinite(numDelta) || numDelta === 0) {
+    throw Object.assign(new Error('调账积分必须为非零数字'), { status: 400, code: 'invalid_amount' })
+  }
+  if (Math.abs(numDelta) > 1_000_000) {
+    throw Object.assign(new Error('单次调账积分不能超过 1,000,000'), { status: 400, code: 'amount_too_large' })
+  }
+  const deltaMicro = microFromCredits(numDelta)
+  if (deltaMicro === 0) {
+    throw Object.assign(new Error('调账积分过小'), { status: 400, code: 'invalid_amount' })
+  }
+
+  const direction = deltaMicro > 0 ? 'increase' : 'decrease'
+  const amountCredits = creditsFromMicro(Math.abs(deltaMicro))
+  const reason = String(opts.reason || '').trim() || '管理员手工调账'
+  const refId = String(opts.refId || `admin_adjust_${Date.now()}`)
+
+  return withBillingTxn((d) => {
+    const userRow = d.prepare('SELECT id, email FROM users WHERE id = ?').get(uid)
+    if (!userRow) {
+      throw Object.assign(new Error('目标用户不存在'), { status: 404, code: 'user_not_found' })
+    }
+    const w = reclaimStaleHold(d, uid, walletRow(uid))
+    const prevBalanceMicro = Number(w.balance_micro || 0)
+    const holdMicro = Math.max(0, Number(w.hold_micro || 0))
+    const prevAvailableMicro = Math.max(0, prevBalanceMicro - holdMicro)
+    const nextBalanceMicro = prevBalanceMicro + deltaMicro
+    const nextAvailableMicro = nextBalanceMicro - holdMicro
+
+    if (nextBalanceMicro < 0 || nextAvailableMicro < 0) {
+      throw Object.assign(
+        new Error(
+          `扣减后可用余额不能为负（当前可用 ${creditsFromMicro(prevAvailableMicro)} 积分，尝试扣减 ${amountCredits} 积分）`,
+        ),
+        { status: 400, code: 'insufficient_balance_for_adjust' },
+      )
+    }
+
+    d.prepare("UPDATE wallets SET balance_micro = ?, updated_at = datetime('now') WHERE user_id = ?").run(
+      nextBalanceMicro,
+      uid,
+    )
+
+    const entryMeta = {
+      direction,
+      amount_credits: amountCredits,
+      delta_credits: creditsFromMicro(deltaMicro),
+      previous_credits: creditsFromMicro(prevAvailableMicro),
+      balance_after_credits: creditsFromMicro(nextAvailableMicro),
+      reason,
+      operator_email: String(opts.operatorEmail || ''),
+      operator_user_id: Number(opts.operatorUserId || 0) || undefined,
+      target_email: String(userRow.email || ''),
+      client_type: normalizeClientType(opts.clientType),
+    }
+
+    const info = d
+      .prepare(
+        `INSERT INTO ledger_entries
+         (user_id, type, amount_micro, balance_after_micro, ref_type, ref_id, meta_json, client_type, trace_id)
+         VALUES (?, 'admin_adjust', ?, ?, 'admin_manual_adjust', ?, ?, ?, ?)`,
+      )
+      .run(
+        uid,
+        deltaMicro,
+        nextBalanceMicro,
+        refId,
+        JSON.stringify(entryMeta),
+        normalizeClientType(opts.clientType),
+        String(opts.traceId || ''),
+      )
+
+    return {
+      ledger_id: Number(info.lastInsertRowid),
+      user_id: uid,
+      direction,
+      amount_credits: amountCredits,
+      delta_credits: creditsFromMicro(deltaMicro),
+      previous_credits: creditsFromMicro(prevAvailableMicro),
+      balance_after_credits: creditsFromMicro(nextAvailableMicro),
+      reason,
+      wallet: getWalletSummary(uid),
+    }
+  })
+}
+
+/**
  * 原子幂等入账支付订单：在单一 IMMEDIATE 事务内更新 payment_orders 并增加钱包余额，
  * 避免异步回调与管理员主动对账并发导致重复入账。
  */

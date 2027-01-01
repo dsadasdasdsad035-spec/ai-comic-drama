@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertTriangle, Check, LogIn, ReceiptText, RefreshCw, Sparkles, Wallet } from 'lucide-react'
-import { syncAdminChannelBalance } from '../billingApi'
+import { AlertTriangle, Check, LogIn, Minus, Plus, ReceiptText, RefreshCw, SlidersHorizontal, Sparkles, Wallet } from 'lucide-react'
+import { adjustAdminBalance, type AdjustBalanceDirection } from '../billingApi'
 import './userBilling.css'
 
 export interface UserWalletSummary {
@@ -160,8 +160,12 @@ export const BalanceBadge: React.FC<BalanceBadgeProps> = ({
 }) => {
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
-  const [syncing, setSyncing] = useState(false)
-  const [syncMessage, setSyncMessage] = useState<string | null>(null)
+  const [adjustOpen, setAdjustOpen] = useState(false)
+  const [adjustDirection, setAdjustDirection] = useState<AdjustBalanceDirection>('increase')
+  const [adjustAmount, setAdjustAmount] = useState('')
+  const [adjustReason, setAdjustReason] = useState('')
+  const [adjusting, setAdjusting] = useState(false)
+  const [adjustMessage, setAdjustMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [internalLoggedIn, setInternalLoggedIn] = useState<boolean>(controlledLoggedIn ?? false)
   const [internalIsAdmin, setInternalIsAdmin] = useState<boolean>(controlledIsAdmin ?? false)
@@ -199,35 +203,48 @@ export const BalanceBadge: React.FC<BalanceBadgeProps> = ({
     }
   }, [onRefresh, controlledWallet])
 
-  const handleSyncChannelBalance = useCallback(async () => {
-    setSyncing(true)
+  const handleAdjustBalance = useCallback(async () => {
+    const parsed = Number(adjustAmount)
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setError('请输入大于 0 的调账积分')
+      return
+    }
+    setAdjusting(true)
     setError(null)
-    setSyncMessage(null)
+    setAdjustMessage(null)
     try {
-      const res = await syncAdminChannelBalance()
+      const res = await adjustAdminBalance({
+        direction: adjustDirection,
+        amount: parsed,
+        reason: adjustReason.trim() || '管理员手工调账',
+      })
       const nextWallet: UserWalletSummary = {
-        balance_micro: Number(res.wallet?.balance_micro ?? Math.round(res.synced_credits * MICRO_PER_UNIT)),
+        balance_micro: Number(res.wallet?.balance_micro ?? Math.round(res.balance_after_credits * MICRO_PER_UNIT)),
         hold_micro: Number(res.wallet?.hold_micro ?? 0),
-        available_micro: Number(res.wallet?.available_micro ?? Math.round(res.synced_credits * MICRO_PER_UNIT)),
-        credits: res.wallet?.credits ?? res.synced_credits,
-        available_credits: res.wallet?.available_credits ?? res.synced_credits,
+        available_micro: Number(res.wallet?.available_micro ?? Math.round(res.balance_after_credits * MICRO_PER_UNIT)),
+        credits: res.wallet?.credits ?? res.balance_after_credits,
+        available_credits: res.wallet?.available_credits ?? res.balance_after_credits,
       }
       if (controlledWallet === undefined) {
         setInternalWallet(nextWallet)
       }
-      setSyncMessage(
-        `已同步渠道余额 $${res.channel_balance_usd.toFixed(2)} → ${formatBillingAmount(res.synced_credits, { symbol: currencySymbol })}`,
+      const sign = res.direction === 'decrease' ? '-' : '+'
+      setAdjustMessage(
+        `已${res.direction === 'decrease' ? '扣减' : '增加'} ${sign}${res.amount_credits.toFixed(2)} 积分，当前可用 ${formatBillingAmount(res.balance_after_credits, { symbol: currencySymbol })}`,
       )
+      setAdjustAmount('')
+      setAdjustReason('')
+      setAdjustOpen(false)
       window.dispatchEvent(new CustomEvent('sb:billing-wallet-updated', { detail: nextWallet }))
       if (onRefresh) {
         await onRefresh()
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : '同步渠道余额失败')
+      setError(err instanceof Error ? err.message : '手工调账失败')
     } finally {
-      setSyncing(false)
+      setAdjusting(false)
     }
-  }, [controlledWallet, currencySymbol, onRefresh])
+  }, [adjustAmount, adjustDirection, adjustReason, controlledWallet, currencySymbol, onRefresh])
 
   useEffect(() => {
     if (controlledLoggedIn === undefined && controlledWallet === undefined) {
@@ -358,20 +375,85 @@ export const BalanceBadge: React.FC<BalanceBadgeProps> = ({
               <button
                 type="button"
                 className="ub-btn ub-btn-sync"
-                onClick={() => void handleSyncChannelBalance()}
-                disabled={syncing || loading}
-                title="将管理员可用积分一键对齐至上游渠道真实余额"
+                onClick={() => {
+                  setError(null)
+                  setAdjustMessage(null)
+                  setAdjustOpen((prev) => !prev)
+                }}
+                disabled={adjusting || loading}
+                title="管理员手工增加或减少积分（记入账单流水）"
               >
-                <RefreshCw size={12} className={syncing ? 'ub-spin' : ''} aria-hidden="true" />
-                <span>{syncing ? '同步中…' : '同步渠道余额'}</span>
+                <SlidersHorizontal size={12} aria-hidden="true" />
+                <span>手工调账</span>
               </button>
             )}
           </div>
 
-          {syncMessage && (
+          {isAdmin && adjustOpen && (
+            <div className="ub-adjust-form" role="region" aria-label="管理员手工调账">
+              <div className="ub-adjust-seg" role="group" aria-label="调账方向">
+                <button
+                  type="button"
+                  className={`ub-adjust-seg-btn ${adjustDirection === 'increase' ? 'is-active' : ''}`}
+                  onClick={() => setAdjustDirection('increase')}
+                  disabled={adjusting}
+                >
+                  <Plus size={12} aria-hidden="true" />
+                  <span>增加</span>
+                </button>
+                <button
+                  type="button"
+                  className={`ub-adjust-seg-btn ${adjustDirection === 'decrease' ? 'is-active' : ''}`}
+                  onClick={() => setAdjustDirection('decrease')}
+                  disabled={adjusting}
+                >
+                  <Minus size={12} aria-hidden="true" />
+                  <span>减少</span>
+                </button>
+              </div>
+              <input
+                type="number"
+                className="ub-adjust-input"
+                min="0.01"
+                step="any"
+                placeholder="输入积分数量（如 100）"
+                value={adjustAmount}
+                onChange={(e) => setAdjustAmount(e.target.value)}
+                disabled={adjusting}
+              />
+              <input
+                type="text"
+                className="ub-adjust-input"
+                placeholder="备注（默认：管理员手工调账）"
+                value={adjustReason}
+                onChange={(e) => setAdjustReason(e.target.value)}
+                disabled={adjusting}
+              />
+              <div className="ub-adjust-actions">
+                <button
+                  type="button"
+                  className="ub-btn ub-btn-ghost"
+                  onClick={() => setAdjustOpen(false)}
+                  disabled={adjusting}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="ub-btn ub-btn-primary"
+                  onClick={() => void handleAdjustBalance()}
+                  disabled={adjusting}
+                >
+                  {adjusting ? '提交中…' : '确认调账'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {adjustMessage && (
             <div className="ub-popover-success" role="status">
               <Check size={13} aria-hidden="true" />
-              <span>{syncMessage}</span>
+              <span>{adjustMessage}</span>
             </div>
           )}
 

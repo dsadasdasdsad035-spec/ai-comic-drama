@@ -239,6 +239,43 @@ export async function patchBillingSettingsAdmin(patch: Record<string, unknown>) 
   })
 }
 
+export type AdjustBalanceDirection = 'increase' | 'decrease'
+
+export type AdjustBalanceResult = {
+  ok: true
+  ledger_id: number
+  user_id: number
+  direction: AdjustBalanceDirection
+  amount_credits: number
+  delta_credits: number
+  previous_credits: number
+  balance_after_credits: number
+  reason: string
+  wallet: BillingWallet & {
+    balance_micro?: number
+    hold_micro?: number
+    available_micro?: number
+  }
+}
+
+export async function adjustAdminBalance(params: {
+  direction: AdjustBalanceDirection
+  amount: number
+  reason?: string
+  userId?: number
+}): Promise<AdjustBalanceResult> {
+  return billJson<AdjustBalanceResult>('/api/billing/admin/adjust-balance', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      direction: params.direction,
+      amount: params.amount,
+      reason: params.reason?.trim() || '管理员手工调账',
+      ...(params.userId ? { userId: params.userId } : {}),
+    }),
+  })
+}
+
 export type SyncChannelBalanceResult = {
   ok: true
   channel: string

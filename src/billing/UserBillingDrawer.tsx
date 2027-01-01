@@ -193,7 +193,7 @@ function inferCapability(entry: UserLedgerEntry, meta: Record<string, unknown>):
 function inferStatus(entry: UserLedgerEntry, meta: Record<string, unknown>): BillingLedgerStatus {
   if (entry.status) return entry.status
   const t = String(entry.type || '').toLowerCase()
-  if (t === 'recharge' || t === 'topup' || t === 'bonus') return 'recharge'
+  if (t === 'recharge' || t === 'topup' || t === 'bonus' || t === 'admin_adjust' || t === 'gift') return 'recharge'
   if (t === 'refund' || t === 'release' || meta.refunded === true || meta.status === 'refunded') {
     return 'refunded'
   }
@@ -202,6 +202,11 @@ function inferStatus(entry: UserLedgerEntry, meta: Record<string, unknown>): Bil
 
 function formatUsageDetail(entry: UserLedgerEntry, meta: Record<string, unknown>): string {
   if (entry.usage_summary) return entry.usage_summary
+  if (String(entry.type || '').toLowerCase() === 'admin_adjust') {
+    const dir = Number(entry.amount_micro || 0) < 0 ? '扣减' : '增加'
+    const reason = String(meta.reason || '管理员手工调账')
+    return `${dir} · ${reason}`
+  }
   const promptTokens = Number(meta.prompt_tokens ?? meta.input_tokens ?? 0)
   const completionTokens = Number(meta.completion_tokens ?? meta.output_tokens ?? 0)
   if (promptTokens > 0 || completionTokens > 0) {
@@ -221,7 +226,14 @@ function normalizeEntry(entry: UserLedgerEntry): NormalizedLedgerRow {
   const capability = inferCapability(entry, meta)
   const status = inferStatus(entry, meta)
   const modelName = String(
-    entry.model_key || meta.model || meta.model_key || (status === 'recharge' ? '账户充值' : '未知模型'),
+    entry.model_key ||
+      meta.model ||
+      meta.model_key ||
+      (String(entry.type || '').toLowerCase() === 'admin_adjust'
+        ? '管理员手工调账'
+        : status === 'recharge'
+          ? '账户充值'
+          : '未知模型'),
   )
   const projectLabel = String(
     entry.project_name || entry.task_label || meta.project || meta.project_name || entry.ref_id || '默认工作区',

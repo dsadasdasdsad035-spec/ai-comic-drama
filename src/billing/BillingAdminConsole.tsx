@@ -14,7 +14,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { AdminPricePanel } from './AdminPricePanel';
-import { syncAdminChannelBalance } from '../billingApi';
+import { adjustAdminBalance, type AdjustBalanceDirection } from '../billingApi';
 import {
   BillingApiError,
   listAdminOrders,
@@ -308,21 +308,36 @@ export const BillingAdminConsole: React.FC<BillingAdminConsoleProps> = ({
   const [userKeyword, setUserKeyword] = useState('');
   const [userRoleFilter, setUserRoleFilter] = useState<BillingUserRole | 'all'>('all');
   const [userPage, setUserPage] = useState(0);
-  const [syncingChannel, setSyncingChannel] = useState(false);
+  const [adjustModalOpen, setAdjustModalOpen] = useState(false);
+  const [adjustDirection, setAdjustDirection] = useState<AdjustBalanceDirection>('increase');
+  const [adjustAmount, setAdjustAmount] = useState('');
+  const [adjustReason, setAdjustReason] = useState('');
+  const [adjustingBalance, setAdjustingBalance] = useState(false);
 
-  const handleSyncChannelBalance = useCallback(async () => {
-    if (syncingChannel) return;
-    setSyncingChannel(true);
+  const handleAdjustBalance = useCallback(async () => {
+    if (adjustingBalance) return;
+    const parsed = Number(adjustAmount);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      showToast('danger', '请输入大于 0 的调账积分');
+      return;
+    }
+    setAdjustingBalance(true);
     try {
-      const res = await syncAdminChannelBalance();
+      const res = await adjustAdminBalance({
+        direction: adjustDirection,
+        amount: parsed,
+        reason: adjustReason.trim() || '管理员手工调账',
+      });
+      const sign = res.direction === 'decrease' ? '-' : '+';
       showToast(
         'ok',
-        `渠道余额同步成功：上游 $${res.channel_balance_usd.toFixed(2)}（约 ¥${res.channel_balance_cny.toFixed(2)}），管理员可用积分已对齐为 ${res.synced_credits.toFixed(2)} 积分`,
+        `手工调账成功：${sign}${res.amount_credits.toFixed(2)} 积分（${res.reason}），当前可用 ${res.balance_after_credits.toFixed(2)} 积分`,
       );
+      setAdjustAmount('');
+      setAdjustReason('');
+      setAdjustModalOpen(false);
       window.dispatchEvent(new CustomEvent('sb:billing-wallet-updated', { detail: res.wallet }));
       if (activeTab === 'users') {
-        setUserPage((p) => p);
-        // 触发刷新
         const fresh = await listAdminUsers({
           keyword: userKeyword.trim() || undefined,
           role: userRoleFilter === 'all' ? undefined : userRoleFilter,
@@ -334,11 +349,11 @@ export const BillingAdminConsole: React.FC<BillingAdminConsoleProps> = ({
         setUserSummary(fresh.summary);
       }
     } catch (err) {
-      showToast('danger', err instanceof Error ? err.message : '同步上游渠道余额失败');
+      showToast('danger', err instanceof Error ? err.message : '管理员手工调账失败');
     } finally {
-      setSyncingChannel(false);
+      setAdjustingBalance(false);
     }
-  }, [syncingChannel, showToast, activeTab, userKeyword, userRoleFilter, userPage]);
+  }, [adjustingBalance, adjustAmount, adjustDirection, adjustReason, showToast, activeTab, userKeyword, userRoleFilter, userPage]);
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -445,15 +460,66 @@ export const BillingAdminConsole: React.FC<BillingAdminConsoleProps> = ({
           <button
             type="button"
             className="bp-btn"
-            onClick={() => void handleSyncChannelBalance()}
-            disabled={syncingChannel}
-            title="查询上游渠道真实余额并将当前管理员可用积分对齐同步"
+            onClick={() => setAdjustModalOpen((prev) => !prev)}
+            disabled={adjustingBalance}
+            title="管理员手工增加或减少积分（记入账单流水）"
           >
-            <RefreshCw size={13} className={syncingChannel ? 'bp-spin' : ''} aria-hidden="true" />
-            <span>{syncingChannel ? '同步中…' : '同步渠道余额'}</span>
+            <SlidersHorizontal size={13} aria-hidden="true" />
+            <span>手工调账</span>
           </button>
         </div>
       </header>
+
+      {adjustModalOpen && (
+        <div className="bp-filter-bar" role="region" aria-label="管理员手工调账">
+          <div className="bp-filter-group">
+            <select
+              className="bp-input"
+              aria-label="调账方向"
+              value={adjustDirection}
+              onChange={(e) => setAdjustDirection(e.target.value as AdjustBalanceDirection)}
+              disabled={adjustingBalance}
+            >
+              <option value="increase">增加 (+)</option>
+              <option value="decrease">减少 (-)</option>
+            </select>
+            <input
+              type="number"
+              className="bp-input"
+              min="0.01"
+              step="any"
+              placeholder="积分数量（如 100）"
+              value={adjustAmount}
+              onChange={(e) => setAdjustAmount(e.target.value)}
+              disabled={adjustingBalance}
+            />
+            <input
+              type="text"
+              className="bp-input"
+              placeholder="备注（默认：管理员手工调账）"
+              value={adjustReason}
+              onChange={(e) => setAdjustReason(e.target.value)}
+              disabled={adjustingBalance}
+            />
+            <button
+              type="button"
+              className="bp-btn bp-btn-primary"
+              onClick={() => void handleAdjustBalance()}
+              disabled={adjustingBalance}
+            >
+              {adjustingBalance ? '提交中…' : '确认调账'}
+            </button>
+            <button
+              type="button"
+              className="bp-btn"
+              onClick={() => setAdjustModalOpen(false)}
+              disabled={adjustingBalance}
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="bp-console-body">
         {/* Tab 1: 计费定价设置（复用现有 AdminPricePanel） */}
