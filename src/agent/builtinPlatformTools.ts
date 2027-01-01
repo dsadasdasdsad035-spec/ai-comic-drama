@@ -35,6 +35,11 @@ import { createStageToolSet, createPiNativeToolSet, type StageToolSet } from './
 import type { CharacterExpressionSheet, CharacterSheet } from '../characters'
 import { readCharacters, type ProjectChar } from '../charMap'
 import { createMaterialTools } from './materialTools'
+import {
+  createAssetLibraryTools,
+  ASSET_LIBRARY_READ_TOOL_NAMES,
+  ASSET_LIBRARY_ACTION_TOOL_NAMES,
+} from './assetLibraryTools'
 import { createKnowledgeTools, KNOWLEDGE_TOOL_NAMES } from './knowledgeTools'
 import { createGridPlanTools } from './gridPlanTools'
 import { defineTool, type ToolDef } from './tool'
@@ -311,6 +316,7 @@ export const PLATFORM_ACTION_TOOL_NAMES = [
   'generate_project_asset',
   'save_grid_prompt_plan',
   'update_grid_prompt_plan',
+  ...ASSET_LIBRARY_ACTION_TOOL_NAMES,
 ] as const
 
 /** 确认通道缺失或用户取消时统一的失败形状 */
@@ -1121,6 +1127,16 @@ export function createBuiltinPlatformTools(input: BuiltinPlatformCtx): ToolDef[]
   })) {
     byName.set(t.name, t)
   }
+  for (const t of createAssetLibraryTools({
+    projectName: () => input.projectName,
+    epNo: () => resolveEpNo(input),
+    load: () => ensureProjectLoaded(input),
+    setSnapshot: (p) => draftCtx(input).setSnapshot(p),
+    onChanged: () => input.onProjectDataChanged?.(),
+    commitCharacters: input.commitCharacters,
+  })) {
+    byName.set(t.name, t)
+  }
   const tools = [...byName.values()] as ToolDef[] & { resetReadSnapshot?: () => void }
   tools.resetReadSnapshot = reads.resetSnapshot
   // 每次构造都校验：幽灵工具（名单有、注册无）必须当场暴露，不能带病启动
@@ -1150,6 +1166,7 @@ const PLATFORM_READ_TOOL_NAMES = [
   'list_experts',
   'list_projects',
   'list_grid_prompt_plans',
+  ...ASSET_LIBRARY_READ_TOOL_NAMES,
   ...KNOWLEDGE_TOOL_NAMES,
 ]
 

@@ -15,6 +15,7 @@ import { registerOrchestrationTools } from './dsh-plugins/bots-runtime/tool-regi
 
 export const BOT_TOOL_CATEGORY_ORDER = [
   '分镜与画布',
+  '素材库',
   '媒体生成',
   '知识库',
   '技能与扩展',
@@ -22,6 +23,24 @@ export const BOT_TOOL_CATEGORY_ORDER = [
   '记忆与跨会话',
   'Blender 专家',
 ]
+
+const ASSET_LIBRARY_TOOL_SET = new Set([
+  'list_costume_assets',
+  'generate_costume_asset',
+  'try_on_costume',
+  'list_music_assets',
+  'generate_music',
+  'generate_sfx',
+  'extract_depth_or_dwpose',
+  'search_vfx_action_packs',
+  'search_prompt_cases',
+  'analyze_video_prompt_lens',
+  'list_project_voices',
+  'bind_character_voice',
+  'render_whitebox_previs',
+  'generate_sculta_3d',
+  'fetch_hot_trends',
+])
 
 const KNOWLEDGE_TOOL_SET = new Set([
   'list_knowledge_bases',
@@ -110,6 +129,7 @@ export function categorizeBotTool(toolId = '') {
   const id = String(toolId || '').trim()
   if (!id) return '分镜与画布'
   if (id.startsWith('blender_')) return 'Blender 专家'
+  if (ASSET_LIBRARY_TOOL_SET.has(id)) return '素材库'
   if (id.startsWith('generate_')) return '媒体生成'
   if (KNOWLEDGE_TOOL_SET.has(id)) return '知识库'
   if (SKILL_EXT_TOOL_SET.has(id)) return '技能与扩展'

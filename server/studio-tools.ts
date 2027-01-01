@@ -18,4 +18,5 @@ export { modelFacingResult } from '../src/agent/agentToolResult'
  */
 export { createKnowledgeTools, KNOWLEDGE_TOOL_NAMES } from '../src/agent/knowledgeTools'
 export { createGridPlanTools, GRID_PLAN_TOOL_NAMES } from '../src/agent/gridPlanTools'
+export { ASSET_LIBRARY_ALL_TOOL_NAMES } from '../src/agent/assetLibraryTools'
 export type { ToolDef } from '../src/agent/tool'

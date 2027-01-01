@@ -45,6 +45,12 @@ const READ = new Set([
   'search_knowledge',
   'read_knowledge_doc',
   'list_grid_prompt_plans',
+  'list_costume_assets',
+  'list_music_assets',
+  'search_vfx_action_packs',
+  'search_prompt_cases',
+  'list_project_voices',
+  'fetch_hot_trends',
 ])
 
 const SKILL = new Set<string>(SKILL_READ_TOOL_NAMES)
@@ -75,6 +81,8 @@ const PROJECT = new Set([
   'set_shot_neighbor_refs',
   'publish_shot_clip_frame',
   'link_prev_shot_tail_frame',
+  'bind_character_voice',
+  'extract_depth_or_dwpose',
 ])
 const GENERATE = new Set([
   'generate_keyframe',
@@ -83,6 +91,13 @@ const GENERATE = new Set([
   'generate_character_views',
   'generate_expression_sheet',
   'generate_project_asset',
+  'generate_costume_asset',
+  'try_on_costume',
+  'generate_music',
+  'generate_sfx',
+  'analyze_video_prompt_lens',
+  'render_whitebox_previs',
+  'generate_sculta_3d',
 ])
 
 export function classifyExpertTool(name: string): keyof typeof EXPERT_TOOL_GROUP_LABEL {
@@ -163,5 +178,20 @@ export const DEFAULT_EXPERT_PLATFORM_TOOLS = [
   'generate_character_views',
   'generate_expression_sheet',
   'generate_project_asset',
+  'list_costume_assets',
+  'generate_costume_asset',
+  'try_on_costume',
+  'list_music_assets',
+  'generate_music',
+  'generate_sfx',
+  'extract_depth_or_dwpose',
+  'search_vfx_action_packs',
+  'search_prompt_cases',
+  'analyze_video_prompt_lens',
+  'list_project_voices',
+  'bind_character_voice',
+  'render_whitebox_previs',
+  'generate_sculta_3d',
+  'fetch_hot_trends',
   ...HOST_NATIVE_TOOLS,
 ]
