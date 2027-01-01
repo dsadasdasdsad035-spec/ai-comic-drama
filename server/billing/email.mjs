@@ -154,6 +154,38 @@ export async function sendVerificationEmail(email, verifyUrl) {
 }
 
 /**
+ * 发送系统通知/告警邮件（复用同一套 console / smtp 邮件通道）。
+ * @returns {Promise<{ ok: true, driver: string }>}
+ */
+export async function sendSystemEmail({ to, subject, text, html }) {
+  const target = String(to || '').trim()
+  if (!target || !target.includes('@')) {
+    throw new Error('收件邮箱格式不正确')
+  }
+  const cfg = resolveEmailConfig()
+
+  if (cfg.driver === 'console') {
+    console.log(`[billing] 系统邮件 → ${target} | ${subject}\n${text || ''}`)
+    return { ok: true, driver: cfg.driver }
+  }
+
+  if (cfg.driver === 'smtp') {
+    const problem = smtpConfigProblem(cfg)
+    if (problem) throw new Error(problem)
+    await getTransporter(cfg).sendMail({
+      from: fromAddress(cfg),
+      to: target,
+      subject: String(subject || '【蓝豆芽通知】'),
+      text: String(text || ''),
+      ...(html ? { html: String(html) } : {}),
+    })
+    return { ok: true, driver: cfg.driver }
+  }
+
+  throw new Error(`未配置的邮件驱动：${cfg.driver}（可用：console、smtp）`)
+}
+
+/**
  * 发送一封测试邮件，用于设置页自检。
  * 与验证邮件走同一条代码路径，因此能真实反映注册时会不会发得出去。
  */

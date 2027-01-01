@@ -11,14 +11,18 @@ import { requireAdmin } from './auth.mjs'
 import { CNY_PER_USD, CREDITS_PER_USD, creditsFromMicro } from './constants.mjs'
 import { getBillingSettings, patchBillingSettings } from './settings.mjs'
 import { fetchApimartChannelBalance, fetchApimartChannelUsage } from './channel-balance-sync.mjs'
+import { emailDriver, sendSystemEmail } from './email.mjs'
 
 const CHANNEL_CACHE_TTL_MS = 60_000
 const USAGE_CACHE_TTL_MS = 60_000
 const DEFAULT_ALERT_THRESHOLD_USD = 200
+const DEFAULT_ALERT_COOLDOWN_HOURS = 12
+const ALERT_POLL_INTERVAL_MS = 30 * 60_000
 const LARGE_USAGE_THRESHOLD_CREDITS = 50
 
 let cachedChannelBalance = null
 let cachedChannelAt = 0
+let alertMonitorTimer = null
 const usageCache = new Map()
 
 function sendJson(res, status, body) {
@@ -203,7 +207,7 @@ async function getChannelStatus(forceRefresh = false) {
       ? 'low'
       : 'healthy'
 
-  return {
+  const result = {
     channel: 'apimart',
     channel_name: 'APIMart 主渠道',
     currency: cachedChannelBalance?.currency || 'USD',
@@ -224,6 +228,11 @@ async function getChannelStatus(forceRefresh = false) {
     fetched_at: cachedChannelBalance?.fetched_at || new Date().toISOString(),
     error: cachedChannelBalance?.error || null,
   }
+
+  if (forceRefresh && isLowBalance) {
+    void evaluateChannelBalanceAlert(result).catch(() => {})
+  }
+  return result
 }
 
 async function getChannelUsage(range, forceRefresh = false) {
@@ -269,6 +278,108 @@ async function getChannelUsage(range, forceRefresh = false) {
     }
     usageCache.set(key, { at: now, value })
     return value
+  }
+}
+
+function resolveDefaultAdminEmail() {
+  try {
+    const db = getBillingDb()
+    const row = db.prepare("SELECT email FROM users WHERE role = 'admin' ORDER BY id ASC LIMIT 1").get()
+    return String(row?.email || '').trim()
+  } catch {
+    return ''
+  }
+}
+
+export function getChannelAlertConfig() {
+  let settings = {}
+  try {
+    settings = getBillingSettings() || {}
+  } catch {
+    settings = {}
+  }
+  const { fxUsdCny, alertThresholdUsd } = getFxAndRate()
+  const enabled = Boolean(settings.ops_alert_enabled)
+  const savedEmail = String(settings.ops_alert_email || '').trim()
+  const alertEmail = savedEmail || resolveDefaultAdminEmail()
+  const cooldownHours =
+    Number.isFinite(Number(settings.ops_alert_cooldown_hours)) && Number(settings.ops_alert_cooldown_hours) > 0
+      ? Number(settings.ops_alert_cooldown_hours)
+      : DEFAULT_ALERT_COOLDOWN_HOURS
+  const lastAlertAt = settings.ops_last_alert_at ? String(settings.ops_last_alert_at) : null
+
+  return {
+    enabled,
+    threshold_usd: alertThresholdUsd,
+    threshold_cny: round2(alertThresholdUsd * fxUsdCny),
+    alert_email: alertEmail,
+    cooldown_hours: cooldownHours,
+    last_alert_at: lastAlertAt,
+    email_driver: emailDriver(),
+  }
+}
+
+export async function evaluateChannelBalanceAlert(channelStatus, opts = {}) {
+  const cfg = opts.config || getChannelAlertConfig()
+  const nowMs = Number.isFinite(opts.nowMs) ? opts.nowMs : Date.now()
+  const sendImpl = opts.sendEmailImpl || sendSystemEmail
+
+  if (!cfg.enabled) {
+    return { triggered: false, reason: 'disabled' }
+  }
+  if (!cfg.alert_email || !cfg.alert_email.includes('@')) {
+    return { triggered: false, reason: 'missing_email' }
+  }
+  const balUsd = channelStatus?.balance_usd
+  if (balUsd == null || !Number.isFinite(Number(balUsd))) {
+    return { triggered: false, reason: 'balance_unavailable' }
+  }
+  if (Number(balUsd) >= Number(cfg.threshold_usd)) {
+    return { triggered: false, reason: 'above_threshold' }
+  }
+
+  const cooldownMs = Math.max(1, Number(cfg.cooldown_hours) || DEFAULT_ALERT_COOLDOWN_HOURS) * 3600_000
+  if (cfg.last_alert_at) {
+    const lastMs = Date.parse(cfg.last_alert_at)
+    if (Number.isFinite(lastMs) && nowMs - lastMs < cooldownMs) {
+      return { triggered: false, reason: 'cooldown', last_alert_at: cfg.last_alert_at }
+    }
+  }
+
+  const nowIso = new Date(nowMs).toISOString()
+  const subject = '【蓝豆芽告警】上游渠道余额低于预警线'
+  const text = [
+    `渠道：${channelStatus.channel_name || 'APIMart 主渠道'}`,
+    `当前剩余余额：$${Number(balUsd).toFixed(4)} USD（约 ¥${Number(channelStatus.balance_cny ?? 0).toFixed(2)} CNY）`,
+    `预警阈值：$${Number(cfg.threshold_usd).toFixed(2)} USD（约 ¥${Number(cfg.threshold_cny ?? 0).toFixed(2)} CNY）`,
+    `今日消耗估算：$${Number(channelStatus.today_cost_usd ?? 0).toFixed(2)} USD（约 ¥${Number(channelStatus.today_cost_cny ?? 0).toFixed(2)} CNY）`,
+    `巡检时间：${nowIso}`,
+    '',
+    '请及时前往上游渠道充值，避免影响平台 AI 生成服务。',
+  ].join('\n')
+
+  await sendImpl({ to: cfg.alert_email, subject, text })
+  if (!opts.skipPersist) {
+    try {
+      patchBillingSettings({ ops_last_alert_at: nowIso })
+    } catch {
+      /* ignore */
+    }
+  }
+  return { triggered: true, reason: 'sent', sent_at: nowIso, to: cfg.alert_email }
+}
+
+export function startChannelBalanceAlertMonitor() {
+  if (alertMonitorTimer) return
+  alertMonitorTimer = setInterval(() => {
+    const cfg = getChannelAlertConfig()
+    if (!cfg.enabled) return
+    void getChannelStatus(true)
+      .then((ch) => evaluateChannelBalanceAlert(ch))
+      .catch(() => {})
+  }, ALERT_POLL_INTERVAL_MS)
+  if (typeof alertMonitorTimer.unref === 'function') {
+    alertMonitorTimer.unref()
   }
 }
 
@@ -848,6 +959,69 @@ export async function handleAdminOpsHttp(req, res, url, readJson) {
       }
       patchBillingSettings({ ops_channel_alert_usd: round2(val) })
       sendJson(res, 200, { ok: true, alert_threshold_usd: round2(val) })
+      return true
+    }
+
+    if (pathname === '/api/admin/ops/alert-config' && req.method === 'GET') {
+      sendJson(res, 200, { ok: true, config: getChannelAlertConfig() })
+      return true
+    }
+
+    if (pathname === '/api/admin/ops/alert-config' && req.method === 'PUT') {
+      const body = await readJson(req)
+      const patch = {}
+      if (body?.enabled !== undefined) {
+        patch.ops_alert_enabled = Boolean(body.enabled)
+      }
+      if (body?.threshold_usd !== undefined) {
+        const val = Number(body.threshold_usd)
+        if (!Number.isFinite(val) || val < 0 || val > 1_000_000) {
+          sendJson(res, 400, { ok: false, message: '预警阈值必须为 0 ~ 1,000,000 之间的有效数字' })
+          return true
+        }
+        patch.ops_channel_alert_usd = round2(val)
+      }
+      if (body?.alert_email !== undefined) {
+        const mail = String(body.alert_email || '').trim()
+        if (mail && !mail.includes('@')) {
+          sendJson(res, 400, { ok: false, message: '接收邮箱格式不正确' })
+          return true
+        }
+        patch.ops_alert_email = mail
+      }
+      if (body?.cooldown_hours !== undefined) {
+        const hours = Number(body.cooldown_hours)
+        if (!Number.isFinite(hours) || hours < 1 || hours > 168) {
+          sendJson(res, 400, { ok: false, message: '冷却时间必须为 1 ~ 168 小时' })
+          return true
+        }
+        patch.ops_alert_cooldown_hours = Math.round(hours)
+      }
+      patchBillingSettings(patch)
+      sendJson(res, 200, { ok: true, config: getChannelAlertConfig() })
+      return true
+    }
+
+    if (pathname === '/api/admin/ops/alert-test' && req.method === 'POST') {
+      const body = await readJson(req).catch(() => ({}))
+      const cfg = getChannelAlertConfig()
+      const to = String(body?.alert_email || cfg.alert_email || admin.email || '').trim()
+      if (!to || !to.includes('@')) {
+        sendJson(res, 400, { ok: false, message: '请先填写有效的接收邮箱' })
+        return true
+      }
+      const ch = await getChannelStatus(false)
+      const nowIso = new Date().toISOString()
+      const subject = '【蓝豆芽告警测试】上游渠道余额预警通道验证'
+      const text = [
+        '这是一封来自蓝豆芽「财务对账中心」的测试告警邮件，用于验证 SMTP 告警通道。',
+        `渠道：${ch.channel_name || 'APIMart 主渠道'}`,
+        `当前余额：${ch.balance_usd != null ? `$${Number(ch.balance_usd).toFixed(4)} USD` : '暂不可用'}`,
+        `当前预警阈值：$${Number(cfg.threshold_usd).toFixed(2)} USD`,
+        `发送时间：${nowIso}`,
+      ].join('\n')
+      const out = await sendSystemEmail({ to, subject, text })
+      sendJson(res, 200, { ok: true, to, driver: out.driver, sent_at: nowIso })
       return true
     }
 

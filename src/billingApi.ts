@@ -494,6 +494,41 @@ export async function updateAdminOpsAlertThreshold(alertThresholdUsd: number) {
   })
 }
 
+export type AdminOpsAlertConfig = {
+  enabled: boolean
+  threshold_usd: number
+  threshold_cny: number
+  alert_email: string
+  cooldown_hours: number
+  last_alert_at: string | null
+  email_driver: string
+}
+
+export async function fetchAdminOpsAlertConfig(): Promise<{ ok: true; config: AdminOpsAlertConfig }> {
+  return billJson<{ ok: true; config: AdminOpsAlertConfig }>('/api/admin/ops/alert-config')
+}
+
+export async function updateAdminOpsAlertConfig(patch: {
+  enabled?: boolean
+  threshold_usd?: number
+  alert_email?: string
+  cooldown_hours?: number
+}): Promise<{ ok: true; config: AdminOpsAlertConfig }> {
+  return billJson<{ ok: true; config: AdminOpsAlertConfig }>('/api/admin/ops/alert-config', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  })
+}
+
+export async function sendAdminOpsAlertTest(alertEmail?: string) {
+  return billJson<{ ok: true; to: string; driver: string; sent_at: string }>('/api/admin/ops/alert-test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(alertEmail ? { alert_email: alertEmail } : {}),
+  })
+}
+
 export async function fetchAdminOpsReconcile(params?: {
   q?: string
   type?: string

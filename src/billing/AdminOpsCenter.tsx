@@ -10,11 +10,15 @@ import {
 import {
   adjustAdminBalance,
   buildAdminOpsLedgerCsvUrl,
+  fetchAdminOpsAlertConfig,
   fetchAdminOpsOverview,
   fetchAdminOpsReconcile,
   fetchAdminOpsUsers,
+  sendAdminOpsAlertTest,
+  updateAdminOpsAlertConfig,
   updateAdminOpsAlertThreshold,
   type AdjustBalanceDirection,
+  type AdminOpsAlertConfig,
   type AdminOpsOverviewResponse,
   type AdminOpsRange,
   type AdminOpsReconcileResponse,
@@ -420,10 +424,15 @@ export const AdminOpsCenter: React.FC<AdminOpsCenterProps> = ({
   const [ledgerAnomaly, setLedgerAnomaly] = useState('');
   const [ledgerPage, setLedgerPage] = useState(1);
 
-  // 预警阈值弹窗
+  // 预警阈值弹窗与邮箱告警配置
   const [thresholdOpen, setThresholdOpen] = useState(false);
   const [thresholdInput, setThresholdInput] = useState('200');
   const [savingThreshold, setSavingThreshold] = useState(false);
+  const [alertConfig, setAlertConfig] = useState<AdminOpsAlertConfig | null>(null);
+  const [alertEnabled, setAlertEnabled] = useState(false);
+  const [alertEmailInput, setAlertEmailInput] = useState('');
+  const [savingAlertCfg, setSavingAlertCfg] = useState(false);
+  const [sendingAlertTest, setSendingAlertTest] = useState(false);
 
   // 行内手工调账弹窗
   const [adjustTarget, setAdjustTarget] = useState<AdminOpsTopUser | null>(null);
@@ -436,7 +445,7 @@ export const AdminOpsCenter: React.FC<AdminOpsCenterProps> = ({
     async (opts?: { refreshChannel?: boolean }) => {
       setLoading(true);
       try {
-        const [ov, rec, usr] = await Promise.all([
+        const [ov, rec, usr, alertRes] = await Promise.all([
           fetchAdminOpsOverview(range, Boolean(opts?.refreshChannel)),
           fetchAdminOpsReconcile({
             q: ledgerQ.trim() || undefined,
@@ -446,11 +455,17 @@ export const AdminOpsCenter: React.FC<AdminOpsCenterProps> = ({
             pageSize: 15,
           }),
           fetchAdminOpsUsers({ range, limit: 20 }),
+          fetchAdminOpsAlertConfig().catch(() => null),
         ]);
         setOverview(ov);
         setReconcile(rec);
         setUsersData(usr);
         setThresholdInput(String(ov.channel.alert_threshold_usd));
+        if (alertRes?.config) {
+          setAlertConfig(alertRes.config);
+          setAlertEnabled(alertRes.config.enabled);
+          setAlertEmailInput(alertRes.config.alert_email || '');
+        }
       } catch (err) {
         onToast?.('danger', err instanceof Error ? err.message : '加载运营数据失败');
       } finally {
@@ -486,6 +501,41 @@ export const AdminOpsCenter: React.FC<AdminOpsCenterProps> = ({
       onToast?.('danger', err instanceof Error ? err.message : '更新阈值失败');
     } finally {
       setSavingThreshold(false);
+    }
+  };
+
+  const handleSaveAlertConfig = async () => {
+    const val = Number(thresholdInput);
+    if (!Number.isFinite(val) || val < 0) {
+      onToast?.('danger', '请输入有效的预警阈值（USD）');
+      return;
+    }
+    setSavingAlertCfg(true);
+    try {
+      const res = await updateAdminOpsAlertConfig({
+        enabled: alertEnabled,
+        threshold_usd: val,
+        alert_email: alertEmailInput.trim(),
+      });
+      setAlertConfig(res.config);
+      onToast?.('ok', '已保存低水位邮箱告警配置');
+      void loadAll();
+    } catch (err) {
+      onToast?.('danger', err instanceof Error ? err.message : '保存告警配置失败');
+    } finally {
+      setSavingAlertCfg(false);
+    }
+  };
+
+  const handleSendAlertTest = async () => {
+    setSendingAlertTest(true);
+    try {
+      const res = await sendAdminOpsAlertTest(alertEmailInput.trim() || undefined);
+      onToast?.('ok', `测试告警邮件已发送至 ${res.to}（驱动：${res.driver}）`);
+    } catch (err) {
+      onToast?.('danger', err instanceof Error ? err.message : '发送测试告警邮件失败');
+    } finally {
+      setSendingAlertTest(false);
     }
   };
 
@@ -644,6 +694,58 @@ export const AdminOpsCenter: React.FC<AdminOpsCenterProps> = ({
               <RefreshCw size={13} /> {refreshingChannel ? '同步中...' : '刷新余额'}
             </button>
           </div>
+        </div>
+
+        {/* 邮箱告警精简配置条 */}
+        <div className="ops-alert-bar">
+          <div className="ops-alert-controls">
+            <label className="ops-alert-toggle">
+              <input
+                type="checkbox"
+                checked={alertEnabled}
+                onChange={(e) => setAlertEnabled(e.target.checked)}
+              />
+              <span>低水位邮箱告警</span>
+            </label>
+            <span>预警线 (USD)</span>
+            <input
+              type="number"
+              min="0"
+              step="10"
+              className="ops-input ops-mono ops-alert-input-sm"
+              value={thresholdInput}
+              onChange={(e) => setThresholdInput(e.target.value)}
+            />
+            <span>接收邮箱</span>
+            <input
+              type="email"
+              className="ops-input ops-alert-input-email"
+              placeholder="admin@example.com"
+              value={alertEmailInput}
+              onChange={(e) => setAlertEmailInput(e.target.value)}
+            />
+            <button
+              type="button"
+              className="ops-btn ops-btn-primary"
+              onClick={() => void handleSaveAlertConfig()}
+              disabled={savingAlertCfg}
+            >
+              {savingAlertCfg ? '保存中...' : '保存'}
+            </button>
+            <button
+              type="button"
+              className="ops-btn"
+              onClick={() => void handleSendAlertTest()}
+              disabled={sendingAlertTest}
+            >
+              {sendingAlertTest ? '发送中...' : '发送测试邮件'}
+            </button>
+          </div>
+          <span className="ops-section-sub ops-mono">
+            {alertConfig?.last_alert_at
+              ? `上次告警：${alertConfig.last_alert_at.replace('T', ' ').slice(0, 19)}`
+              : `尚未触发告警（冷却 ${alertConfig?.cooldown_hours ?? 12}h）`}
+          </span>
         </div>
       </section>
       )}

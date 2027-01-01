@@ -35,7 +35,7 @@ import {
 import { buildReconciliationReport, simulatePaymentPaid } from './reconcile.mjs'
 import { sendTestEmail, resolveEmailConfig, resetEmailTransport } from './email.mjs'
 import { handleBillingAdminHttp, registerBillingAdminRoutes } from './admin-routes.mjs'
-import { handleAdminOpsHttp } from './admin-ops-routes.mjs'
+import { handleAdminOpsHttp, startChannelBalanceAlertMonitor } from './admin-ops-routes.mjs'
 
 export { handleBillingAdminHttp, registerBillingAdminRoutes, handleAdminOpsHttp }
 
@@ -45,6 +45,7 @@ export function initBilling(appRoot) {
   billingRoot = appRoot
   openBillingDb(appRoot)
   seedPriceCatalogIfEmpty()
+  startChannelBalanceAlertMonitor()
 }
 
 export function ensureBillingInit(appRoot) {

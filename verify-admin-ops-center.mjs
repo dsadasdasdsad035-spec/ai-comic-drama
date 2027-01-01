@@ -177,7 +177,14 @@ try {
   assert.equal(usr.growth.arppu_cny, 70)
   assert.equal(usr.top_users[0].email, 'member@ops.test')
 
-  // 5. 预警阈值更新
+  // 5. 预警阈值与邮箱告警配置（401/403 权限隔离、持久化、触发与冷却防重复）
+  const alert401 = await reqRaw('/api/admin/ops/alert-config')
+  assert.equal(alert401.status, 401)
+  const alert403 = await reqRaw('/api/admin/ops/alert-config', memberToken)
+  assert.equal(alert403.status, 403)
+  const test403 = await reqRaw('/api/admin/ops/alert-test', memberToken, { method: 'POST' })
+  assert.equal(test403.status, 403)
+
   const putRes = await reqRaw('/api/admin/ops/alert-threshold', adminToken, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
@@ -185,6 +192,59 @@ try {
   })
   assert.equal(putRes.status, 200)
   assert.equal(JSON.parse(putRes.text).alert_threshold_usd, 350)
+
+  const saveCfgRes = await reqRaw('/api/admin/ops/alert-config', adminToken, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      enabled: true,
+      threshold_usd: 100,
+      alert_email: 'boss@ops.test',
+      cooldown_hours: 12,
+    }),
+  })
+  assert.equal(saveCfgRes.status, 200)
+  const savedCfg = JSON.parse(saveCfgRes.text).config
+  assert.equal(savedCfg.enabled, true)
+  assert.equal(savedCfg.threshold_usd, 100)
+  assert.equal(savedCfg.alert_email, 'boss@ops.test')
+
+  const getCfgRes = await reqRaw('/api/admin/ops/alert-config', adminToken)
+  assert.equal(getCfgRes.status, 200)
+  assert.equal(JSON.parse(getCfgRes.text).config.alert_email, 'boss@ops.test')
+
+  const testMailRes = await reqRaw('/api/admin/ops/alert-test', adminToken, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ alert_email: 'boss@ops.test' }),
+  })
+  assert.equal(testMailRes.status, 200)
+  assert.equal(JSON.parse(testMailRes.text).to, 'boss@ops.test')
+
+  // 验证低于阈值触发 + 12h 冷却期内不重复触发
+  const { evaluateChannelBalanceAlert } = await import('./server/billing/admin-ops-routes.mjs')
+  const sentMails = []
+  const fakeSend = async (mail) => {
+    sentMails.push(mail)
+    return { ok: true, driver: 'console' }
+  }
+  const t0 = Date.now()
+  const trig1 = await evaluateChannelBalanceAlert(
+    { channel_name: 'APIMart 主渠道', balance_usd: 12.5, balance_cny: 87.5, today_cost_usd: 3.2, today_cost_cny: 22.4 },
+    { nowMs: t0, sendEmailImpl: fakeSend },
+  )
+  assert.equal(trig1.triggered, true)
+  assert.equal(sentMails.length, 1)
+  assert.ok(sentMails[0].subject.includes('蓝豆芽告警'))
+  assert.ok(!sentMails[0].text.includes(FAKE_SECRET_KEY), '告警邮件不得泄露 API Key')
+
+  const trig2 = await evaluateChannelBalanceAlert(
+    { channel_name: 'APIMart 主渠道', balance_usd: 12.5, balance_cny: 87.5, today_cost_usd: 3.2, today_cost_cny: 22.4 },
+    { nowMs: t0 + 3600_000, sendEmailImpl: fakeSend },
+  )
+  assert.equal(trig2.triggered, false)
+  assert.equal(trig2.reason, 'cooldown')
+  assert.equal(sentMails.length, 1)
 
   // 6. APIMart 真实余额与 account/usage 账单响应解析断言
   const { parseApimartBalancePayload, parseApimartUsagePayload } = await import(

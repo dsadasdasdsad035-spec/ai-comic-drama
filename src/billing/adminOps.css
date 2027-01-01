@@ -193,6 +193,44 @@
   gap: 8px;
 }
 
+/* 渠道低水位邮箱告警精简配置条 */
+.ops-alert-bar {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ops-alert-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+
+.ops-alert-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ops-alert-input-sm {
+  width: 96px;
+}
+
+.ops-alert-input-email {
+  width: 210px;
+}
+
 /* 状态胶囊 */
 .ops-pill {
   display: inline-flex;
