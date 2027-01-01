@@ -653,9 +653,19 @@ export const AdminOpsCenter: React.FC<AdminOpsCenterProps> = ({ onToast }) => {
         </div>
 
         <div className="ops-kpi-card">
-          <div className="ops-kpi-label">上游实际成本估算</div>
+          <div className="ops-kpi-label">
+            <span>上游实际成本</span>
+            <span
+              className={`ops-pill ${overview?.cost_source === 'channel_usage' ? 'is-ok' : 'is-warn'}`}
+              title={overview?.cost_source_error || undefined}
+            >
+              {overview?.cost_source === 'channel_usage' ? '渠道真实账单' : '本地估算'}
+            </span>
+          </div>
           <div className="ops-kpi-value ops-mono">{fmtCny(kpis?.upstream_cost_cny)}</div>
-          <div className="ops-kpi-sub ops-mono">折合 {fmtUsd(kpis?.upstream_cost_usd)}</div>
+          <div className="ops-kpi-sub ops-mono">
+            折合 {fmtUsd(kpis?.upstream_cost_usd, 4)} USD
+          </div>
         </div>
 
         <div className="ops-kpi-card">
@@ -666,7 +676,11 @@ export const AdminOpsCenter: React.FC<AdminOpsCenterProps> = ({ onToast }) => {
             </span>
           </div>
           <div className="ops-kpi-value ops-mono">{fmtCny(kpis?.gross_profit_cny)}</div>
-          <div className="ops-kpi-sub">消耗折算收入 - 上游估算成本</div>
+          <div className="ops-kpi-sub">
+            {overview?.cost_source === 'channel_usage'
+              ? '消耗折算收入 - 渠道真实账单成本'
+              : '消耗折算收入 - 本地估算成本（降级）'}
+          </div>
         </div>
       </section>
 
@@ -715,9 +729,21 @@ export const AdminOpsCenter: React.FC<AdminOpsCenterProps> = ({ onToast }) => {
             </span>
           </div>
           <div className="ops-reconcile-item">
-            <span className="ops-channel-label">上游渠道真实余额</span>
-            <span className="ops-growth-val ops-mono">{fmtUsd(rec?.upstream_balance_usd)}</span>
-            <span className="ops-section-sub ops-mono">折合 {fmtCny(rec?.upstream_balance_cny)}</span>
+            <span className="ops-channel-label">
+              上游渠道真实余额 ·{' '}
+              <span className={`ops-pill ${rec?.cost_source === 'channel_usage' ? 'is-ok' : 'is-warn'}`}>
+                {rec?.cost_source === 'channel_usage' ? '渠道真实账单' : '本地估算'}
+              </span>
+            </span>
+            <span className="ops-growth-val ops-mono">{fmtUsd(rec?.upstream_balance_usd, 4)} USD</span>
+            <span className="ops-section-sub ops-mono">
+              折合 {fmtCny(rec?.upstream_balance_cny)}
+              {rec?.channel_usage_30d_cny != null
+                ? ` · 30日实扣 ${fmtCny(rec.channel_usage_30d_cny)} vs 本地记账 ${fmtCny(rec.local_usage_30d_cny)}（差额 ${
+                    (rec.usage_diff_30d_cny ?? 0) >= 0 ? '+' : ''
+                  }${fmtCny(rec.usage_diff_30d_cny)}）`
+                : ' · 渠道账单降级中'}
+            </span>
           </div>
         </div>
 

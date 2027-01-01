@@ -186,8 +186,10 @@ try {
   assert.equal(putRes.status, 200)
   assert.equal(JSON.parse(putRes.text).alert_threshold_usd, 350)
 
-  // 6. APIMart 真实余额响应解析断言（USD 与 CNY 币种）
-  const { parseApimartBalancePayload } = await import('./server/billing/channel-balance-sync.mjs')
+  // 6. APIMart 真实余额与 account/usage 账单响应解析断言
+  const { parseApimartBalancePayload, parseApimartUsagePayload } = await import(
+    './server/billing/channel-balance-sync.mjs'
+  )
   const parsedReal = parseApimartBalancePayload({
     remain_balance: 2.972728,
     remain_credits: 29.72728,
@@ -209,6 +211,34 @@ try {
   assert.equal(parsedCny.currency, 'CNY')
   assert.equal(parsedCny.channel_balance_cny, 70)
   assert.equal(parsedCny.channel_balance_usd, 10)
+
+  const parsedUsage = parseApimartUsagePayload(
+    {
+      success: true,
+      data: {
+        scope: 'account',
+        tz: 'Asia/Shanghai',
+        group_by: 'model,date',
+        total: { amount_usd: 7.414076, credits: 74.14076, requests: 95, prompt_tokens: 14635, completion_tokens: 32191 },
+        items: [
+          { model: 'seedance-1-0-pro-fast', date: '2026-12-26', amount_usd: 2.4, credits: 24, requests: 24 },
+          { model: 'kling-v3', date: '2026-12-28', amount_usd: 1.6576, credits: 16.576, requests: 4 },
+          { model: 'seedance-1-0-pro-fast', date: '2026-12-28', amount_usd: 0.8, credits: 8, requests: 8 },
+        ],
+      },
+    },
+    7,
+  )
+  assert.equal(parsedUsage.total.amount_usd, 7.4141)
+  assert.equal(parsedUsage.total.amount_cny, 51.9)
+  assert.equal(parsedUsage.by_date['2026-12-28'].amount_usd, 2.4576)
+  assert.equal(parsedUsage.by_model[0].model, 'seedance-1-0-pro-fast')
+  assert.equal(parsedUsage.by_model[0].amount_usd, 3.2)
+
+  // 验证降级回退与对账差额字段完整性
+  assert.ok(ov.cost_source === 'channel_usage' || ov.cost_source === 'local_estimate')
+  assert.ok(ov.usage_reconcile && ov.usage_reconcile.local_usage_credits === 65)
+  assert.ok(rec.reconciliation.cost_source === 'channel_usage' || rec.reconciliation.cost_source === 'local_estimate')
 
   // 7. 零硬编码 CSS 色值检查
   const cssContent = fs.readFileSync(path.resolve('src/billing/adminOps.css'), 'utf8')

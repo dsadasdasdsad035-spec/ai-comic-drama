@@ -339,11 +339,26 @@ export type AdminOpsChannelStatus = {
   error: string | null
 }
 
+export type AdminOpsCostSource = 'channel_usage' | 'local_estimate'
+
 export type AdminOpsOverviewResponse = {
   ok: true
   range: AdminOpsRange
   fx_usd_cny: number
+  cost_source?: AdminOpsCostSource
+  cost_source_error?: string | null
   channel: AdminOpsChannelStatus
+  usage_reconcile?: {
+    cost_source: AdminOpsCostSource
+    cost_source_error?: string | null
+    local_usage_credits: number
+    local_usage_cny: number
+    channel_usage_credits: number | null
+    channel_usage_usd: number | null
+    channel_usage_cny: number | null
+    diff_credits: number | null
+    diff_cny: number | null
+  }
   kpis: {
     recharge_revenue_cny: number
     recharge_orders_count: number
@@ -407,6 +422,8 @@ export type AdminOpsReconcileResponse = {
   fx_usd_cny: number
   reconciliation: {
     status: 'balanced' | 'mismatch'
+    cost_source?: AdminOpsCostSource
+    cost_source_error?: string | null
     diff_credits: number
     total_inflow_credits: number
     total_inflow_cny: number
@@ -418,6 +435,13 @@ export type AdminOpsReconcileResponse = {
     upstream_balance_usd: number | null
     upstream_balance_cny: number | null
     upstream_status: 'healthy' | 'low' | 'unavailable'
+    local_usage_30d_credits?: number
+    local_usage_30d_cny?: number
+    channel_usage_30d_credits?: number | null
+    channel_usage_30d_usd?: number | null
+    channel_usage_30d_cny?: number | null
+    usage_diff_30d_credits?: number | null
+    usage_diff_30d_cny?: number | null
   }
   ledger: {
     page: number

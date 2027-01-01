@@ -10,14 +10,16 @@ import { getBillingDb } from './db.mjs'
 import { requireAdmin } from './auth.mjs'
 import { CNY_PER_USD, CREDITS_PER_USD, creditsFromMicro } from './constants.mjs'
 import { getBillingSettings, patchBillingSettings } from './settings.mjs'
-import { fetchApimartChannelBalance } from './channel-balance-sync.mjs'
+import { fetchApimartChannelBalance, fetchApimartChannelUsage } from './channel-balance-sync.mjs'
 
 const CHANNEL_CACHE_TTL_MS = 60_000
+const USAGE_CACHE_TTL_MS = 60_000
 const DEFAULT_ALERT_THRESHOLD_USD = 200
 const LARGE_USAGE_THRESHOLD_CREDITS = 50
 
 let cachedChannelBalance = null
 let cachedChannelAt = 0
+const usageCache = new Map()
 
 function sendJson(res, status, body) {
   res.statusCode = status
@@ -224,6 +226,52 @@ async function getChannelStatus(forceRefresh = false) {
   }
 }
 
+async function getChannelUsage(range, forceRefresh = false) {
+  const key = normalizeRange(range)
+  const now = Date.now()
+  const hit = usageCache.get(key)
+  if (!forceRefresh && hit && now - hit.at < USAGE_CACHE_TTL_MS) {
+    return hit.value
+  }
+
+  const nowSec = Math.floor(now / 1000)
+  let startSec
+  if (key === 'today') {
+    const d = new Date()
+    const shanghaiOffsetSec = 8 * 3600
+    const localDayStart = Math.floor((nowSec + shanghaiOffsetSec) / 86_400) * 86_400 - shanghaiOffsetSec
+    startSec = localDayStart
+  } else if (key === '7d') {
+    startSec = nowSec - 7 * 86_400
+  } else {
+    // 30d 或 all（上游单次最大 31 天，统一取近 30 天真实账单）
+    startSec = nowSec - 30 * 86_400
+  }
+
+  try {
+    const data = await fetchApimartChannelUsage({ startSec, endSec: nowSec })
+    const value = {
+      ok: true,
+      costSource: 'channel_usage',
+      data,
+      fetched_at: new Date().toISOString(),
+      error: null,
+    }
+    usageCache.set(key, { at: now, value })
+    return value
+  } catch (err) {
+    const value = {
+      ok: false,
+      costSource: 'local_estimate',
+      data: null,
+      fetched_at: new Date().toISOString(),
+      error: sanitizeErrorMessage(err),
+    }
+    usageCache.set(key, { at: now, value })
+    return value
+  }
+}
+
 function buildDateBuckets(days) {
   const list = []
   const now = new Date()
@@ -241,7 +289,10 @@ async function handleOverview(req, res, q) {
   const bounds = resolveRangeBounds(range)
   const db = getBillingDb()
 
-  const channel = await getChannelStatus(forceRefresh)
+  const [channel, channelUsage] = await Promise.all([
+    getChannelStatus(forceRefresh),
+    getChannelUsage(range, forceRefresh),
+  ])
 
   // 1. 充值营收（本期 + 上期环比）
   const rechargeSql = bounds.from
@@ -343,18 +394,43 @@ async function handleOverview(req, res, q) {
 
   const usageCredits = round3(creditsFromMicro(totalUsageRevenueMicro))
   const usageRevenueCny = round2(usageCredits * cnyPerCredit)
-  const upstreamCostCny = round2(creditsFromMicro(totalUpstreamCostMicro) * cnyPerCredit)
-  const upstreamCostUsd = round2(upstreamCostCny / fxUsdCny)
+  const localEstimateCostCny = round2(creditsFromMicro(totalUpstreamCostMicro) * cnyPerCredit)
+  const localEstimateCostUsd = round2(localEstimateCostCny / fxUsdCny)
+
+  const useChannelUsage = channelUsage.ok && channelUsage.data != null
+  const costSource = useChannelUsage ? 'channel_usage' : 'local_estimate'
+  const upstreamCostCny = useChannelUsage ? round2(channelUsage.data.total.amount_cny) : localEstimateCostCny
+  const upstreamCostUsd = useChannelUsage ? channelUsage.data.total.amount_usd : localEstimateCostUsd
   const grossProfitCny = round2(usageRevenueCny - upstreamCostCny)
   const grossMarginPct = usageRevenueCny > 0 ? round2((grossProfitCny / usageRevenueCny) * 100) : 0
 
-  const dailyTrend = Array.from(dailyTrendMap.values()).map((d) => ({
-    date: d.date,
-    revenue_cny: round2(d.revenue_cny),
-    cost_cny: round2(d.cost_cny),
-    profit_cny: round2(d.profit_cny),
-    recharge_cny: round2(d.recharge_cny),
-  }))
+  const channelByDate = useChannelUsage ? channelUsage.data.by_date || {} : {}
+  const dailyTrend = Array.from(dailyTrendMap.values()).map((d) => {
+    const dayCostCny = useChannelUsage
+      ? round2(channelByDate[d.date]?.amount_cny || 0)
+      : round2(d.cost_cny)
+    const dayRevCny = round2(d.revenue_cny)
+    return {
+      date: d.date,
+      revenue_cny: dayRevCny,
+      cost_cny: dayCostCny,
+      profit_cny: round2(dayRevCny - dayCostCny),
+      recharge_cny: round2(d.recharge_cny),
+    }
+  })
+
+  const channelUsageCredits = useChannelUsage ? round3(channelUsage.data.total.credits) : null
+  const usageReconcile = {
+    cost_source: costSource,
+    cost_source_error: channelUsage.error || null,
+    local_usage_credits: usageCredits,
+    local_usage_cny: usageRevenueCny,
+    channel_usage_credits: channelUsageCredits,
+    channel_usage_usd: useChannelUsage ? channelUsage.data.total.amount_usd : null,
+    channel_usage_cny: useChannelUsage ? round2(channelUsage.data.total.amount_cny) : null,
+    diff_credits: channelUsageCredits != null ? round3(usageCredits - channelUsageCredits) : null,
+    diff_cny: useChannelUsage ? round2(usageRevenueCny - channelUsage.data.total.amount_cny) : null,
+  }
 
   // 3. 5 大能力占比
   const totalCapCredits = Object.values(capMap).reduce((acc, item) => acc + item.credits, 0)
@@ -395,7 +471,10 @@ async function handleOverview(req, res, q) {
     ok: true,
     range,
     fx_usd_cny: fxUsdCny,
+    cost_source: costSource,
+    cost_source_error: channelUsage.error || null,
     channel,
+    usage_reconcile: usageReconcile,
     kpis: {
       recharge_revenue_cny: rechargeRevenueCny,
       recharge_orders_count: Number(rechargeRow?.cnt || 0),
@@ -496,7 +575,11 @@ function mapLedgerRow(r, cnyPerCredit) {
 async function handleReconcile(req, res, q) {
   const { fxUsdCny, cnyPerCredit } = getFxAndRate()
   const db = getBillingDb()
-  const channel = await getChannelStatus(false)
+  const forceRefresh = q.get('refresh') === '1' || q.get('refresh') === 'true'
+  const [channel, channelUsage30d] = await Promise.all([
+    getChannelStatus(forceRefresh),
+    getChannelUsage('30d', forceRefresh),
+  ])
 
   // 1. 总流入：累计充值 + 管理员调账净流入 + 新人赠金
   const rechargeRow = db
@@ -516,11 +599,22 @@ async function handleReconcile(req, res, q) {
   const totalLiabilityCny = round2(totalLiabilityCredits * cnyPerCredit)
   const totalHeldCredits = round3(creditsFromMicro(walletRow?.hold_micro || 0))
 
-  // 3. 累计净消耗与勾稽校验
+  // 3. 累计净消耗与勾稽校验 + 近 30 日平台记账 vs 渠道实扣对账
   const ledgerNetRow = db.prepare('SELECT COALESCE(SUM(amount_micro), 0) AS net_micro FROM ledger_entries').get()
   const ledgerNetCredits = round3(creditsFromMicro(ledgerNetRow?.net_micro || 0))
   const diffCredits = round3(totalLiabilityCredits - ledgerNetCredits)
   const isBalanced = Math.abs(diffCredits) < 0.01
+
+  const from30d = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 19).replace('T', ' ')
+  const local30dRow = db
+    .prepare('SELECT COALESCE(SUM(total_micro), 0) AS micro FROM usage_events WHERE created_at >= ?')
+    .get(from30d)
+  const local30dCredits = round3(creditsFromMicro(local30dRow?.micro || 0))
+  const local30dCny = round2(local30dCredits * cnyPerCredit)
+  const hasChannel30d = channelUsage30d.ok && channelUsage30d.data != null
+  const channel30dCredits = hasChannel30d ? round3(channelUsage30d.data.total.credits) : null
+  const channel30dUsd = hasChannel30d ? channelUsage30d.data.total.amount_usd : null
+  const channel30dCny = hasChannel30d ? round2(channelUsage30d.data.total.amount_cny) : null
 
   // 4. 分页全站流水
   const page = Math.max(1, Number.parseInt(q.get('page') || '1', 10) || 1)
@@ -547,6 +641,8 @@ async function handleReconcile(req, res, q) {
     fx_usd_cny: fxUsdCny,
     reconciliation: {
       status: isBalanced ? 'balanced' : 'mismatch',
+      cost_source: hasChannel30d ? 'channel_usage' : 'local_estimate',
+      cost_source_error: channelUsage30d.error || null,
       diff_credits: diffCredits,
       total_inflow_credits: totalInflowCredits,
       total_inflow_cny: totalInflowCny,
@@ -558,6 +654,13 @@ async function handleReconcile(req, res, q) {
       upstream_balance_usd: channel.balance_usd,
       upstream_balance_cny: channel.balance_cny,
       upstream_status: channel.status,
+      local_usage_30d_credits: local30dCredits,
+      local_usage_30d_cny: local30dCny,
+      channel_usage_30d_credits: channel30dCredits,
+      channel_usage_30d_usd: channel30dUsd,
+      channel_usage_30d_cny: channel30dCny,
+      usage_diff_30d_credits: channel30dCredits != null ? round3(local30dCredits - channel30dCredits) : null,
+      usage_diff_30d_cny: channel30dCny != null ? round2(local30dCny - channel30dCny) : null,
     },
     ledger: {
       page,

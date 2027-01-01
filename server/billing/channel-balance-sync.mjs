@@ -216,6 +216,191 @@ export async function fetchApimartChannelBalance(opts = {}) {
   return parseApimartBalancePayload(payload)
 }
 
+const MAX_USAGE_WINDOW_SEC = 30 * 86_400
+
+/**
+ * 纯函数：解析上游 APIMart GET /v1/usage 响应。
+ * 返回总计、按日聚合与按模型聚合结果。
+ */
+export function parseApimartUsagePayload(payload, fxOverride = null) {
+  if (!payload || typeof payload !== 'object') {
+    throw Object.assign(new Error('上游渠道账单响应格式无效'), { status: 502, code: 'upstream_invalid_payload' })
+  }
+  if (payload.success === false) {
+    const msg = String(payload.error?.message || payload.message || '上游渠道账单查询失败')
+    throw Object.assign(new Error(msg), { status: 502, code: 'upstream_usage_failed' })
+  }
+  const body =
+    payload.data && typeof payload.data === 'object' && !Array.isArray(payload.data)
+      ? payload.data
+      : payload
+
+  const settings = (() => {
+    try {
+      return getBillingSettings()
+    } catch {
+      return {}
+    }
+  })()
+  const fxUsdCny =
+    Number.isFinite(Number(fxOverride)) && Number(fxOverride) > 0
+      ? Number(fxOverride)
+      : Number.isFinite(Number(settings?.fx_usd_cny)) && Number(settings.fx_usd_cny) > 0
+        ? Number(settings.fx_usd_cny)
+        : CNY_PER_USD
+
+  const rawTotal = body.total && typeof body.total === 'object' ? body.total : {}
+  const items = Array.isArray(body.items) ? body.items : []
+
+  const totalUsd = Math.max(0, Math.round((Number(rawTotal.amount_usd) || 0) * 10000) / 10000)
+  const totalCredits = Math.max(
+    0,
+    Math.round((Number(rawTotal.credits ?? totalUsd * CREDITS_PER_USD) || 0) * 10000) / 10000,
+  )
+  const totalCny = Math.round(totalUsd * fxUsdCny * 100) / 100
+
+  const byDate = {}
+  const byModelMap = new Map()
+
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue
+    const usd = Math.max(0, Number(item.amount_usd) || 0)
+    const credits = Math.max(0, Number(item.credits ?? usd * CREDITS_PER_USD) || 0)
+    const reqs = Math.max(0, Number(item.requests) || 0)
+    const dateKey = String(item.date || '').slice(0, 10)
+    const modelKey = String(item.model || '').trim()
+
+    if (dateKey) {
+      if (!byDate[dateKey]) {
+        byDate[dateKey] = { date: dateKey, amount_usd: 0, amount_cny: 0, credits: 0, requests: 0 }
+      }
+      byDate[dateKey].amount_usd = Math.round((byDate[dateKey].amount_usd + usd) * 10000) / 10000
+      byDate[dateKey].credits = Math.round((byDate[dateKey].credits + credits) * 10000) / 10000
+      byDate[dateKey].requests += reqs
+      byDate[dateKey].amount_cny = Math.round(byDate[dateKey].amount_usd * fxUsdCny * 100) / 100
+    }
+
+    if (modelKey) {
+      if (!byModelMap.has(modelKey)) {
+        byModelMap.set(modelKey, { model: modelKey, amount_usd: 0, amount_cny: 0, credits: 0, requests: 0 })
+      }
+      const m = byModelMap.get(modelKey)
+      m.amount_usd = Math.round((m.amount_usd + usd) * 10000) / 10000
+      m.credits = Math.round((m.credits + credits) * 10000) / 10000
+      m.requests += reqs
+      m.amount_cny = Math.round(m.amount_usd * fxUsdCny * 100) / 100
+    }
+  }
+
+  const byModel = Array.from(byModelMap.values()).sort((a, b) => b.amount_usd - a.amount_usd)
+
+  return {
+    channel: 'apimart',
+    scope: String(body.scope || 'account'),
+    tz: String(body.tz || 'Asia/Shanghai'),
+    fx_usd_cny: fxUsdCny,
+    total: {
+      amount_usd: totalUsd,
+      amount_cny: totalCny,
+      credits: totalCredits,
+      requests: Math.max(0, Number(rawTotal.requests) || 0),
+      prompt_tokens: Math.max(0, Number(rawTotal.prompt_tokens) || 0),
+      completion_tokens: Math.max(0, Number(rawTotal.completion_tokens) || 0),
+    },
+    by_date: byDate,
+    by_model: byModel,
+  }
+}
+
+/**
+ * 查询上游 APIMart 真实消费账单（GET /v1/usage，绝不向外暴露 API Key）。
+ * 读取优先级：显式参数 > 设置库 providers(apimart) > .env / 环境变量。
+ */
+export async function fetchApimartChannelUsage(opts = {}) {
+  const fromSettings = resolveApimartProviderFromSettings()
+  const fromEnv = resolveProviderCredential({ kind: 'apimart' })
+  const apiKey = String(opts.apiKey || fromSettings?.apiKey || fromEnv?.apiKey || '').trim()
+
+  if (!apiKey) {
+    throw Object.assign(new Error('未配置上游 APIMart 渠道凭据，无法查询渠道账单'), {
+      status: 400,
+      code: 'upstream_credentials_missing',
+    })
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000)
+  const endSec = Number.isFinite(Number(opts.endSec)) ? Math.floor(Number(opts.endSec)) : nowSec
+  let startSec = Number.isFinite(Number(opts.startSec))
+    ? Math.floor(Number(opts.startSec))
+    : endSec - 7 * 86_400
+  if (endSec - startSec > MAX_USAGE_WINDOW_SEC) {
+    startSec = endSec - MAX_USAGE_WINDOW_SEC
+  }
+
+  const baseUrl = resolveBaseUrl(opts.baseUrl || fromSettings?.baseUrl || fromEnv?.baseUrl)
+  const qs = new URLSearchParams({
+    start: String(startSec),
+    end: String(endSec),
+    group_by: String(opts.groupBy || 'model,date'),
+    scope: String(opts.scope || 'account'),
+    tz: String(opts.tz || 'Asia/Shanghai'),
+  })
+  const endpoint = `${baseUrl}/usage?${qs.toString()}`
+  const fetchImpl = opts.fetchImpl || ((...args) => getApimartFetch()(...args))
+  const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : BALANCE_TIMEOUT_MS
+
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+  let res
+  let text = ''
+  try {
+    res = await fetchImpl(endpoint, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        Accept: 'application/json',
+      },
+      signal: ctrl.signal,
+    })
+    text = await res.text()
+  } catch (err) {
+    const isAbort = err?.name === 'AbortError'
+    throw Object.assign(
+      new Error(isAbort ? '查询上游渠道账单超时' : `无法连接上游渠道查询账单：${err?.message || '网络异常'}`),
+      { status: 502, code: isAbort ? 'upstream_timeout' : 'upstream_network_error' },
+    )
+  } finally {
+    clearTimeout(timer)
+  }
+
+  if (!res.ok) {
+    let errMsg = `上游渠道账单接口返回 HTTP ${res.status}`
+    try {
+      const parsed = JSON.parse(text)
+      const m = parsed?.error?.message || parsed?.message
+      if (m) errMsg = `上游渠道账单查询失败（HTTP ${res.status}）：${String(m).slice(0, 200)}`
+    } catch {
+      /* ignore */
+    }
+    throw Object.assign(new Error(errMsg), {
+      status: 502,
+      code: 'upstream_usage_http_error',
+    })
+  }
+
+  let payload
+  try {
+    payload = JSON.parse(text)
+  } catch {
+    throw Object.assign(new Error('上游渠道账单响应不是有效 JSON'), {
+      status: 502,
+      code: 'upstream_invalid_json',
+    })
+  }
+
+  return parseApimartUsagePayload(payload)
+}
+
 /**
  * 同步上游 APIMart 渠道余额至当前管理员账号，并落库一条管理员余额同步流水。
  */
