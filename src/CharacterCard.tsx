@@ -78,6 +78,7 @@ type Props = {
   viewModel?: string
   viewRes?: ImageResolution
   skillId?: string
+  skillModelKey?: string
   price?: Pricing
   projectName: string
   onPersist: (next: CharacterSheet[]) => void
@@ -118,6 +119,7 @@ export default function CharacterCard({
   viewModel,
   viewRes = '1K',
   skillId = '',
+  skillModelKey = '',
   price,
   projectName,
   onPersist,
@@ -381,6 +383,7 @@ export default function CharacterCard({
         prompt: basePrompt,
         appearance: c.lookCn.trim() || undefined,
         context: [c.name, c.role, c.age, c.palette].filter(Boolean).join(' · ') || undefined,
+        modelKey: skillModelKey || undefined,
       })
       setLastComposedPrompt(composed.prompt)
       const next = patch(c.id, { lookEn: composed.prompt, error: undefined })
@@ -414,6 +417,7 @@ export default function CharacterCard({
           prompt: finalPrompt,
           appearance: c.lookCn.trim() || undefined,
           context: [c.name, c.role, c.age, c.palette].filter(Boolean).join(' · ') || undefined,
+          modelKey: skillModelKey || undefined,
         })
         finalPrompt = composed.prompt
         setLastComposedPrompt(finalPrompt)

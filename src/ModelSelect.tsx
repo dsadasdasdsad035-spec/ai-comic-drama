@@ -115,9 +115,21 @@ export function resolveModelAvailability(
 /** 文本族：text / textPro 是同一种能力的两个档位，手选时一起列 */
 export const isTextCap = (cap: Cap) => cap === 'text' || cap === 'textPro'
 
+/** 非对话旧补全模型（如 babbage-002 / davinci-002 / text-davinci-* / curie / ada），从文本候选列表中过滤 */
+const LEGACY_COMPLETION_MODEL_RE =
+  /(?:^|[/:])(?:text-(?:davinci|curie|babbage|ada)(?:[-_.]\w+)?|(?:babbage|davinci|curie|ada)(?:-\d{3})?)$/i
+
+export function isLegacyCompletionModel(m: ModelEntry): boolean {
+  const name = String(m.model || '').trim()
+  if (name && LEGACY_COMPLETION_MODEL_RE.test(name)) return true
+  const key = String(m.key || '').trim()
+  if (!name && key && LEGACY_COMPLETION_MODEL_RE.test(key)) return true
+  return false
+}
+
 export function textModelEntries(settings: AppSettings | null): ModelEntry[] {
   return (settings?.models ?? []).filter(
-    (m) => (modelHasCap(m, 'text') || modelHasCap(m, 'textPro')) && isRunnableModel(m),
+    (m) => (modelHasCap(m, 'text') || modelHasCap(m, 'textPro')) && isRunnableModel(m) && !isLegacyCompletionModel(m),
   )
 }
 
@@ -217,8 +229,12 @@ export function capModelEntries(
 ): ModelEntry[] {
   const family = caps?.length ? caps : [cap]
   const normalizedCap = normalizeSelectCap(cap)
+  const isTextFamily = isTextCap(normalizedCap) || family.some((c) => c === 'text' || c === 'textPro')
   const matched = (settings?.models ?? []).filter(
-    (m) => family.some((c) => entryMatchesSelectCap(m, c)) && isRunnableModel(m),
+    (m) =>
+      family.some((c) => entryMatchesSelectCap(m, c)) &&
+      isRunnableModel(m) &&
+      (!isTextFamily || !isLegacyCompletionModel(m)),
   )
   const keep = String(preferKey || '').trim()
   /** 同名条目里谁该留下：已选键 > 能力匹配 > 先出现 */

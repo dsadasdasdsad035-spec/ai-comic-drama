@@ -11,7 +11,7 @@ import { SkillSelect, SKILL_STORAGE_KEYS, readStoredSkillId, writeStoredSkillId 
 import { composeSkillPrompt } from './skills/api'
 import type { CharacterSheet } from './characters'
 import CharacterCard from './CharacterCard'
-import { CapModelSelect } from './ModelSelect'
+import { CapModelSelect, readStoredModelKey, writeStoredModelKey } from './ModelSelect'
 import { IMAGE_CAPS } from './modelCaps'
 import { endTask, startTask } from './tasks'
 import WorkbenchBar from './WorkbenchBar'
@@ -74,6 +74,8 @@ export type CharacterBoardProps = {
   onChangeViewRes?: (v: ImageResolution) => void
   skillId?: string
   onChangeSkillId?: (skillId: string) => void
+  skillModelKey?: string
+  onChangeSkillModelKey?: (key: string) => void
   settings: AppSettings | null
   price?: Pricing
   projectName: string
@@ -103,6 +105,8 @@ export default function CharacterBoard({
   onChangeViewRes,
   skillId,
   onChangeSkillId,
+  skillModelKey,
+  onChangeSkillModelKey,
   settings,
   projectName,
   onPersist,
@@ -131,6 +135,20 @@ export default function CharacterBoard({
   )
   const [localSkillId, setLocalSkillId] = useState<string>(() =>
     readStoredSkillId(SKILL_STORAGE_KEYS.character, ''),
+  )
+  const [localSkillModelKey, setLocalSkillModelKey] = useState<string>(() =>
+    readStoredModelKey('storyboard-skill-text-model-character'),
+  )
+  const effectiveSkillModelKey = skillModelKey ?? localSkillModelKey
+  const handleSkillModelChange = useCallback(
+    (next: string) => {
+      if (onChangeSkillModelKey) onChangeSkillModelKey(next)
+      else {
+        setLocalSkillModelKey(next)
+        writeStoredModelKey('storyboard-skill-text-model-character', next)
+      }
+    },
+    [onChangeSkillModelKey],
   )
   const effectiveSkillId = skillId ?? localSkillId
   const handleSkillChange = useCallback(
@@ -238,6 +256,7 @@ export default function CharacterBoard({
             prompt: anchor,
             appearance: lookCn.trim() || undefined,
             context: [c.name, c.role, c.age].filter(Boolean).join(' · ') || undefined,
+            modelKey: effectiveSkillModelKey || undefined,
           })
           finalPrompt = composed.prompt
         }
@@ -421,6 +440,7 @@ export default function CharacterBoard({
               viewModel={viewModel}
               viewRes={effectiveViewRes}
               skillId={effectiveSkillId}
+              skillModelKey={effectiveSkillModelKey}
               projectName={projectName}
               onPersist={onPersist}
               onPublishSheet={() => onPublishSheet(c.id)}
@@ -508,6 +528,18 @@ export default function CharacterBoard({
               storageKey={SKILL_STORAGE_KEYS.character}
               className="wb-field"
             />
+            {effectiveSkillId ? (
+              <CapModelSelect
+                cap="text"
+                caps={['text', 'textPro']}
+                label="技能改写模型"
+                settings={settings}
+                value={effectiveSkillModelKey}
+                onChange={handleSkillModelChange}
+                storageKey="storyboard-skill-text-model-character"
+                className="wb-field"
+              />
+            ) : null}
           </>
         }
         actions={

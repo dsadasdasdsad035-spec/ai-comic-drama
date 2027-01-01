@@ -24,7 +24,7 @@ import {
   resolveDesignSubtype,
   subtypesForKind,
 } from './designViews'
-import { CapModelSelect } from './ModelSelect'
+import { CapModelSelect, readStoredModelKey, writeStoredModelKey } from './ModelSelect'
 import { IMAGE_CAPS, isRunnableModel, modelHasCap } from './modelCaps'
 import { CharacterImageCropModal } from './CharacterImageCropModal'
 import type { MaterialCropPlan } from './imageMaterialCrop'
@@ -212,6 +212,27 @@ export default function AssetBoard({
   const setPropSkillId = useCallback((v: string) => {
     setPropSkillIdState(v)
     writeStoredSkillId(SKILL_STORAGE_KEYS.prop, v)
+  }, [])
+  const [charSkillModelKey, setCharSkillModelKeyState] = useState<string>(() =>
+    readStoredModelKey('storyboard-skill-text-model-character'),
+  )
+  const setCharSkillModelKey = useCallback((v: string) => {
+    setCharSkillModelKeyState(v)
+    writeStoredModelKey('storyboard-skill-text-model-character', v)
+  }, [])
+  const [sceneSkillModelKey, setSceneSkillModelKeyState] = useState<string>(() =>
+    readStoredModelKey('storyboard-skill-text-model-scene'),
+  )
+  const setSceneSkillModelKey = useCallback((v: string) => {
+    setSceneSkillModelKeyState(v)
+    writeStoredModelKey('storyboard-skill-text-model-scene', v)
+  }, [])
+  const [propSkillModelKey, setPropSkillModelKeyState] = useState<string>(() =>
+    readStoredModelKey('storyboard-skill-text-model-prop'),
+  )
+  const setPropSkillModelKey = useCallback((v: string) => {
+    setPropSkillModelKeyState(v)
+    writeStoredModelKey('storyboard-skill-text-model-prop', v)
   }, [])
   const [polishing, setPolishing] = useState<Record<string, boolean>>({})
   const [composedPrompts, setComposedPrompts] = useState<Record<string, string>>({})
@@ -440,6 +461,7 @@ export default function AssetBoard({
     })
     try {
       const activeSkillId = d.kind === 'scene' ? sceneSkillId : propSkillId
+      const activeSkillModelKey = d.kind === 'scene' ? sceneSkillModelKey : propSkillModelKey
       let finalPrompt = d.promptEn.trim()
       if (activeSkillId) {
         const composed = await composeSkillPrompt({
@@ -449,6 +471,7 @@ export default function AssetBoard({
           context: [d.name, d.summaryCn, project?.style ? `画风：${project.style}` : '']
             .filter(Boolean)
             .join('；') || undefined,
+          modelKey: activeSkillModelKey || undefined,
         })
         finalPrompt = composed.prompt
         setComposedPrompts((x) => ({ ...x, [d.id]: finalPrompt }))
@@ -503,6 +526,7 @@ export default function AssetBoard({
 
   const polishDesignWithSkill = async (d: DesignSheet) => {
     const activeSkillId = d.kind === 'scene' ? sceneSkillId : propSkillId
+    const activeSkillModelKey = d.kind === 'scene' ? sceneSkillModelKey : propSkillModelKey
     if (!activeSkillId) return
     const basePrompt = d.promptEn.trim() || d.summaryCn.trim() || d.name
     if (!basePrompt) {
@@ -523,6 +547,7 @@ export default function AssetBoard({
         context: [d.name, d.summaryCn, project?.style ? `画风：${project.style}` : '']
           .filter(Boolean)
           .join('；') || undefined,
+        modelKey: activeSkillModelKey || undefined,
       })
       setComposedPrompts((x) => ({ ...x, [d.id]: composed.prompt }))
       updateDesign(d.id, { promptEn: composed.prompt })
@@ -1095,6 +1120,18 @@ export default function AssetBoard({
                 storageKey={SKILL_STORAGE_KEYS.character}
                 className="wb-field"
               />
+              {charSkillId ? (
+                <CapModelSelect
+                  cap="text"
+                  caps={['text', 'textPro']}
+                  label="技能改写模型"
+                  settings={settings}
+                  value={charSkillModelKey}
+                  onChange={setCharSkillModelKey}
+                  storageKey="storyboard-skill-text-model-character"
+                  className="wb-field"
+                />
+              ) : null}
             </>
           ) : (
           <>
@@ -1126,6 +1163,22 @@ export default function AssetBoard({
               storageKey={tab === 'prop' ? SKILL_STORAGE_KEYS.prop : SKILL_STORAGE_KEYS.scene}
               className="wb-field"
             />
+            {(tab === 'prop' ? propSkillId : sceneSkillId) ? (
+              <CapModelSelect
+                cap="text"
+                caps={['text', 'textPro']}
+                label="技能改写模型"
+                settings={settings}
+                value={tab === 'prop' ? propSkillModelKey : sceneSkillModelKey}
+                onChange={tab === 'prop' ? setPropSkillModelKey : setSceneSkillModelKey}
+                storageKey={
+                  tab === 'prop'
+                    ? 'storyboard-skill-text-model-prop'
+                    : 'storyboard-skill-text-model-scene'
+                }
+                className="wb-field"
+              />
+            ) : null}
             <span className="board-hint wb-bar-optional">默认 2 张候选</span>
           </>
           )
@@ -1482,6 +1535,8 @@ export default function AssetBoard({
           onChangeViewRes={setCharViewRes}
           skillId={charSkillId}
           onChangeSkillId={setCharSkillId}
+          skillModelKey={charSkillModelKey}
+          onChangeSkillModelKey={setCharSkillModelKey}
           settings={settings}
           projectName={projectName}
           price={price}

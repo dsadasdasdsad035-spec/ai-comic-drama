@@ -1883,6 +1883,58 @@ function providerBaseUrl(provider?: Provider): string {
 const isTextCap = (cap: Cap) => cap === 'text' || cap === 'textPro'
 const hasTextCap = (m: ModelEntry) => modelHasCap(m, 'text') || modelHasCap(m, 'textPro')
 
+/** 非对话旧补全模型（如 babbage-002 / davinci-002 / text-davinci-* / curie / ada），绝不作为文本对话兜底 */
+const LEGACY_COMPLETION_MODEL_RE =
+  /(?:^|[/:])(?:text-(?:davinci|curie|babbage|ada)(?:[-_.]\w+)?|(?:babbage|davinci|curie|ada)(?:-\d{3})?)$/i
+
+function isLegacyCompletionModel(m: ModelEntry): boolean {
+  const name = String(m.model || '').trim()
+  if (name && LEGACY_COMPLETION_MODEL_RE.test(name)) return true
+  const key = String(m.key || '').trim()
+  if (!name && key && LEGACY_COMPLETION_MODEL_RE.test(key)) return true
+  return false
+}
+
+const isUsableChatTextModel = (m: ModelEntry) =>
+  hasTextCap(m) && isRunnableModel(m) && !isLegacyCompletionModel(m)
+
+const PREFERRED_TEXT_FALLBACK_PATTERNS: RegExp[] = [
+  /gemini[-_.]?2\.5[-_.]?flash/i,
+  /gemini[-_.]?2(?:\.\d+)?/i,
+  /gemini/i,
+  /gpt[-_.]?4o[-_.]?mini/i,
+  /gpt[-_.]?4o/i,
+  /gpt[-_.]?5/i,
+  /gpt[-_.]?4/i,
+  /claude/i,
+  /deepseek/i,
+  /qwen/i,
+  /doubao/i,
+]
+
+function preferredTextFallbackRank(m: ModelEntry): number {
+  const name = String(m.model || m.key || '').trim()
+  for (let i = 0; i < PREFERRED_TEXT_FALLBACK_PATTERNS.length; i++) {
+    if (PREFERRED_TEXT_FALLBACK_PATTERNS[i].test(name)) return i
+  }
+  return PREFERRED_TEXT_FALLBACK_PATTERNS.length
+}
+
+function pickPreferredFallbackTextModel(models: ModelEntry[], preferredCap?: Cap): ModelEntry | undefined {
+  const pool = models.filter((m) => isUsableChatTextModel(m) && (!preferredCap || modelHasCap(m, preferredCap)))
+  if (!pool.length) return undefined
+  let best = pool[0]
+  let bestRank = preferredTextFallbackRank(best)
+  for (let i = 1; i < pool.length; i++) {
+    const r = preferredTextFallbackRank(pool[i])
+    if (r < bestRank) {
+      best = pool[i]
+      bestRank = r
+    }
+  }
+  return best
+}
+
 type TextPick = {
   entry?: ModelEntry
   provider?: Provider
@@ -1891,13 +1943,13 @@ type TextPick = {
 
 /**
  * 文本模型解析。
- * 显式 modelKey 必须是 text/textPro 里真实存在的键，找不到就报错 —— 不静默换成别的模型。
- * 不带 modelKey 时保留旧档位：defaults.text / defaults.textPro，再退到族内第一条。
+ * 显式 modelKey 必须是 text/textPro 里真实存在的可用对话模型键，找不到就报错 —— 不静默换成别的模型。
+ * 不带 modelKey 时保留旧档位：defaults.text / defaults.textPro，再按现代对话模型优先级安全回落。
  */
 function pickTextModel(keyOverride?: string, tier: 'lite' | 'pro' = 'lite'): TextPick {
   const s = getAppSettings()
   const key = String(keyOverride || '').trim()
-  const usable = (m: ModelEntry) => hasTextCap(m) && isRunnableModel(m)
+  const usable = isUsableChatTextModel
   if (key) {
     const normalizedKey = key.startsWith('sb/') ? key.slice(3) : key
     const entry = s.models.find((m) => (m.key === key || m.key === normalizedKey) && usable(m))
@@ -1907,8 +1959,8 @@ function pickTextModel(keyOverride?: string, tier: 'lite' | 'pro' = 'lite'): Tex
   const cap: Cap = tier === 'pro' ? 'textPro' : 'text'
   const entry =
     s.models.find((m) => m.key === s.defaults[cap] && usable(m)) ||
-    s.models.find((m) => modelHasCap(m, cap) && usable(m)) ||
-    s.models.find(usable)
+    pickPreferredFallbackTextModel(s.models, cap) ||
+    pickPreferredFallbackTextModel(s.models)
   if (!entry) return { error: 'no-text-model' }
   return { entry, provider: s.providers.find((p) => p.id === entry.provider) }
 }
@@ -1925,7 +1977,7 @@ function pickTextModelByRequest(modelKey?: unknown, model?: unknown, tierHint?: 
   const rawModel = String(model || '').trim()
   if (rawModel && rawModel !== 'lite' && rawModel !== 'pro') {
     const s = getAppSettings()
-    const usable = (m: ModelEntry) => hasTextCap(m) && isRunnableModel(m)
+    const usable = isUsableChatTextModel
     const stripped = rawModel.startsWith('sb/') ? rawModel.slice(3) : rawModel
     const byKey = s.models.find((m) => (m.key === rawModel || m.key === stripped) && usable(m))
     if (byKey) return { entry: byKey, provider: s.providers.find((p) => p.id === byKey.provider) }
@@ -3699,13 +3751,13 @@ export function studioDefaultModel(): string {
   const usable = (key: string | undefined) => {
     if (!key) return false
     const m = s.models.find((x) => x.key === key)
-    return Boolean(m && hasTextCap(m) && isRunnableModel(m))
+    return Boolean(m && isUsableChatTextModel(m))
   }
   const creative = String(s.stageModels?.creative || '').trim()
   if (usable(creative)) return `sb/${creative}`
   const textDefault = String(s.defaults?.text || '').trim()
   if (usable(textDefault)) return `sb/${textDefault}`
-  const first = s.models.find((m) => hasTextCap(m) && isRunnableModel(m))
+  const first = pickPreferredFallbackTextModel(s.models)
   return first ? `sb/${first.key}` : 'sb/default'
 }
 
@@ -7400,8 +7452,10 @@ export function createAppHandler({ root }: { root: string }) {
             dbPath(rootDir)
             const s = await getAppSettingsWithCatalog()
             const providers = s.providers || []
-            const runnableText = (s.models || []).filter((m) => hasTextCap(m) && isRunnableModel(m))
-            const candidates = runnableText.length ? runnableText : (s.models || []).filter((m) => hasTextCap(m))
+            const runnableText = (s.models || []).filter((m) => isUsableChatTextModel(m))
+            const candidates = runnableText.length
+              ? runnableText
+              : (s.models || []).filter((m) => hasTextCap(m) && !isLegacyCompletionModel(m))
             const candidateKeys = new Set(candidates.map((m) => m.key))
             const creativeKey = String(s.stageModels?.creative || '').trim()
             const defaultTextKey = String(s.defaults?.text || '').trim()
@@ -7409,7 +7463,7 @@ export function createAppHandler({ root }: { root: string }) {
               ? creativeKey
               : candidateKeys.has(defaultTextKey)
                 ? defaultTextKey
-                : candidates[0]?.key || ''
+                : pickPreferredFallbackTextModel(candidates)?.key || candidates[0]?.key || ''
             models = candidates.map((m) => {
               const enriched = enrichModelEntry(m, providers)
               return {
@@ -7975,7 +8029,7 @@ export function createAppHandler({ root }: { root: string }) {
               let raw = (await rv.text()).slice(0, 800)
               let endpointUsed = endpoint
               if (rv.status === 404) {
-                const m = s.models.find((x) => x.provider === p.id && hasTextCap(x) && isRunnableModel(x))?.model
+                const m = pickPreferredFallbackTextModel(s.models.filter((x) => x.provider === p.id))?.model
                 if (!m) {
                   res.end(
                     JSON.stringify({
