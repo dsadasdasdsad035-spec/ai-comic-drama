@@ -1260,3 +1260,13 @@
   align-items: center;
   gap: 8px;
 }
+
+.ms-voices-panel {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  padding: 16px 0 28px;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+}

@@ -1121,65 +1121,69 @@ export default function MusicSfxStudio({
         </div>
 
         <div className="ms-topbar-right">
-          <span className="ms-mastering-dot">
-            <i className="ms-dot-live" />
-            <span>24-bit Mastering</span>
-          </span>
-
-          {studioTab === 'music' ? (
+          {studioTab !== 'voices' ? (
             <>
-              <div className="ms-model-pill">
+              <span className="ms-mastering-dot">
+                <i className="ms-dot-live" />
+                <span>24-bit Mastering</span>
+              </span>
+
+              {studioTab === 'music' ? (
+                <>
+                  <div className="ms-model-pill">
+                    <select
+                      className="ms-top-select"
+                      aria-label="选择生成模型"
+                      value={engineChoice}
+                      onChange={(e) => setEngineChoice(e.target.value as EngineChoice)}
+                    >
+                      {ENGINE_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="ms-model-sep">·</span>
+                    <span className="ms-model-rate">48kHz</span>
+                  </div>
+                  <span className="ms-credit" data-ms-music-price>
+                    {musicEstimate.label}
+                  </span>
+                </>
+              ) : studioTab === 'sfx' ? (
+                <span className="ms-credit" data-ms-sfx-price>
+                  {sfxEstimate.label}
+                </span>
+              ) : null}
+
+              {episodeNumbers.length > 1 ? (
                 <select
-                  className="ms-top-select"
-                  aria-label="选择生成模型"
-                  value={engineChoice}
-                  onChange={(e) => setEngineChoice(e.target.value as EngineChoice)}
+                  className="ms-top-select ms-ep-select"
+                  aria-label="当前绑定分集"
+                  value={activeEpisodeNo}
+                  onChange={(e) => setActiveEpisodeNo(Number(e.target.value) || 1)}
                 >
-                  {ENGINE_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
+                  {episodeNumbers.map((ep) => (
+                    <option key={ep} value={ep}>
+                      第 {ep} 集
                     </option>
                   ))}
                 </select>
-                <span className="ms-model-sep">·</span>
-                <span className="ms-model-rate">48kHz</span>
-              </div>
-              <span className="ms-credit" data-ms-music-price>
-                {musicEstimate.label}
-              </span>
+              ) : null}
+
+              {currentEpisodeBgm ? (
+                <span className="ms-bgm-tag" title={`第 ${activeEpisodeNo} 集 BGM：${currentEpisodeBgm.title}`}>
+                  <Volume2 size={12} />
+                  <span>{currentEpisodeBgm.title}</span>
+                </span>
+              ) : null}
             </>
-          ) : studioTab === 'sfx' ? (
-            <span className="ms-credit" data-ms-sfx-price>
-              {sfxEstimate.label}
-            </span>
-          ) : null}
-
-          {episodeNumbers.length > 1 ? (
-            <select
-              className="ms-top-select ms-ep-select"
-              aria-label="当前绑定分集"
-              value={activeEpisodeNo}
-              onChange={(e) => setActiveEpisodeNo(Number(e.target.value) || 1)}
-            >
-              {episodeNumbers.map((ep) => (
-                <option key={ep} value={ep}>
-                  第 {ep} 集
-                </option>
-              ))}
-            </select>
-          ) : null}
-
-          {currentEpisodeBgm ? (
-            <span className="ms-bgm-tag" title={`第 ${activeEpisodeNo} 集 BGM：${currentEpisodeBgm.title}`}>
-              <Volume2 size={12} />
-              <span>{currentEpisodeBgm.title}</span>
-            </span>
           ) : null}
         </div>
       </header>
 
       {/* Tab 1 & Tab 2：暗黑母带双栏工作区 */}
-      {studioTab !== 'library' ? (
+      {studioTab === 'music' || studioTab === 'sfx' ? (
         <div className="ms-workspace">
           {studioTab === 'music' ? (
             <section className="ms-left" aria-label="剧情配乐创作">
@@ -1606,7 +1610,7 @@ export default function MusicSfxStudio({
             )}
           </section>
         </div>
-      ) : (
+      ) : studioTab === 'library' ? (
         /* Tab 3：我的音轨库 */
         <section className="ms-library" aria-label="我的音轨库">
           {monitoredAsset ? (
@@ -1686,10 +1690,9 @@ export default function MusicSfxStudio({
             </div>
           )}
         </section>
-      )}
-
-      {studioTab === 'voices' && (
-        <section className="ms-voices-panel" data-ms-voices-panel>
+      ) : (
+        /* Tab 4：角色音色库 */
+        <section className="ms-voices-panel" data-ms-voices-panel aria-label="角色音色库">
           <VoiceLibraryTab projectName={projectName} settings={settings} toast={toast} />
         </section>
       )}
