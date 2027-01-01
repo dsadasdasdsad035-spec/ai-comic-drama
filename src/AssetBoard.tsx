@@ -1252,18 +1252,6 @@ export default function AssetBoard({
         </button>
         <button
           type="button"
-          className={!lexiconOpen && tab === 'studio3d' ? 'on' : ''}
-          data-asset-studio3d-tab
-          onClick={() => {
-            setLexiconOpen(false)
-            setTab('studio3d')
-          }}
-        >
-          <Box size={14} aria-hidden="true" />
-          场景三维 <span>{studio3dCount}</span>
-        </button>
-        <button
-          type="button"
           className={!lexiconOpen && tab === 'audio' ? 'on' : ''}
           data-audio-studio-tab
           onClick={() => {
@@ -1274,6 +1262,18 @@ export default function AssetBoard({
         >
           <Music2 size={14} aria-hidden="true" />
           音频{musicAudioCount !== null ? <span>{musicAudioCount}</span> : null}
+        </button>
+        <button
+          type="button"
+          className={!lexiconOpen && tab === 'studio3d' ? 'on' : ''}
+          data-asset-studio3d-tab
+          onClick={() => {
+            setLexiconOpen(false)
+            setTab('studio3d')
+          }}
+        >
+          <Box size={14} aria-hidden="true" />
+          场景三维 <span>{studio3dCount}</span>
         </button>
         <span className="asset-tabs-hint">
           {lexiconOpen
