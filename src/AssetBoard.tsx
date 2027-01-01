@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Box, ChevronDown, ChevronUp, Eye, Film, Flame, Layers, Mic, MoreHorizontal, Mountain, Music2, Package, ScanEye, Shirt, Sparkles, Swords, Users, Wand2 } from 'lucide-react'
+import { Box, ChevronDown, ChevronUp, Eye, Film, MoreHorizontal, Mountain, Music2, Package, Shirt, Sparkles, Swords, Users, Wand2 } from 'lucide-react'
 import './assetsBoardPolish.css'
 import {
   generateImage,
@@ -52,8 +52,7 @@ import { BoardListToolbar } from './BoardListToolbar'
 import { BOARD_LIST_PAGE_SIZE, designListMatch, useBoardListFilter } from './boardListFilter'
 import CharacterBoard, { type CharacterBoardProps } from './CharacterBoard'
 import { MATERIAL_TAB_CHARACTER_KEY } from './shell/route'
-import VoiceLibraryTab from './voices/VoiceLibraryTab'
-import MusicSfxStudio from './music/MusicSfxStudio'
+import MusicSfxStudio, { type AudioStudioSubTab } from './music/MusicSfxStudio'
 import type { DepthCaptureProjectVideo } from './assets/DepthCapturePanel'
 import VfxStuntsPanel from './assets/VfxStuntsPanel'
 import ActionMartialPanel from './assets/ActionMartialPanel'
@@ -90,10 +89,17 @@ type MaterialTab =
   | 'video'
   | 'character'
   | 'studio3d'
+  | 'audio'
+
+type ExternalMaterialTab =
+  | MaterialTab
+  | 'depth'
+  | 'depthCapture'
+  | 'prompt-lens'
+  | 'promptLens'
+  | 'hotspot'
   | 'voices'
   | 'music'
-
-type ExternalMaterialTab = MaterialTab | 'depth' | 'depthCapture' | 'prompt-lens' | 'promptLens' | 'hotspot'
 
 function isLegacyDepthTab(t: ExternalMaterialTab | null | undefined): boolean {
   return t === 'depth' || t === 'depthCapture'
@@ -105,6 +111,12 @@ function isLegacyPromptLensTab(t: ExternalMaterialTab | null | undefined): boole
 
 function isLegacyHotspotTab(t: ExternalMaterialTab | null | undefined): boolean {
   return t === 'hotspot'
+}
+
+function legacyAudioSubTab(t: ExternalMaterialTab | null | undefined): AudioStudioSubTab | null {
+  if (t === 'voices') return 'voices'
+  if (t === 'music') return 'music'
+  return null
 }
 
 function readInitialMaterialTab(): MaterialTab {
@@ -189,14 +201,17 @@ export default function AssetBoard({
     if (isLegacyDepthTab(initialTab) || isLegacyPromptLensTab(initialTab) || isLegacyHotspotTab(initialTab)) {
       return 'video'
     }
+    if (legacyAudioSubTab(initialTab)) return 'audio'
     return initialTab as MaterialTab
   })
+  const [audioSubTab, setAudioSubTab] = useState<AudioStudioSubTab>(() => legacyAudioSubTab(initialTab) || 'music')
   const [videoDepthOpen, setVideoDepthOpen] = useState(() => isLegacyDepthTab(initialTab))
   const [videoPromptLensOpen, setVideoPromptLensOpen] = useState(() => isLegacyPromptLensTab(initialTab))
   const [videoHotspotOpen, setVideoHotspotOpen] = useState(() => isLegacyHotspotTab(initialTab))
   useEffect(() => {
     if (!initialTab) return
     setLexiconOpen(false)
+    const audioTarget = legacyAudioSubTab(initialTab)
     if (isLegacyDepthTab(initialTab)) {
       setTab('video')
       setVideoPromptLensOpen(false)
@@ -212,6 +227,9 @@ export default function AssetBoard({
       setVideoDepthOpen(false)
       setVideoPromptLensOpen(false)
       setVideoHotspotOpen(true)
+    } else if (audioTarget) {
+      setTab('audio')
+      setAudioSubTab(audioTarget)
     } else {
       setTab(initialTab as MaterialTab)
     }
@@ -1074,7 +1092,7 @@ export default function AssetBoard({
   const shown = useMemo(
     () =>
       tab === 'costume' || tab === 'vfx' || tab === 'action' || tab === 'video' || tab === 'character' || tab === 'studio3d' ||
-      tab === 'voices' || tab === 'music'
+      tab === 'audio'
         ? []
         : designs.filter((d) => d.kind === tab),
     [designs, tab],
@@ -1084,7 +1102,7 @@ export default function AssetBoard({
     designListMatch,
     BOARD_LIST_PAGE_SIZE,
     tab === 'costume' || tab === 'vfx' || tab === 'action' || tab === 'character' || tab === 'video' || tab === 'studio3d' ||
-    tab === 'voices' || tab === 'music' ? 'scene' : tab,
+    tab === 'audio' ? 'scene' : tab,
   )
   const sceneCount = designs.filter((d) => d.kind === 'scene').length
   const propCount = designs.filter((d) => d.kind === 'prop').length
@@ -1118,10 +1136,10 @@ export default function AssetBoard({
                 ? projectName
                   ? `场景三维 ${studio3dCount} 个`
                   : '场景三维 · 先选择项目'
-              : tab === 'music'
+              : tab === 'audio'
                 ? projectName
-                  ? `音乐与音效工坊${musicAudioCount !== null ? ` · ${musicAudioCount} 条音轨` : ''}`
-                  : '音乐与音效工坊 · 先选择项目'
+                  ? `音频工坊${musicAudioCount !== null ? ` · ${musicAudioCount} 条音轨` : ''}`
+                  : '音频工坊 · 先选择项目'
               : tab === 'costume'
                 ? projectName
                   ? `服装资产库${costumeCount !== null ? ` · ${costumeCount} 套` : ''}`
@@ -1149,49 +1167,6 @@ export default function AssetBoard({
             >
               返回素材分类
             </button>
-          ) : tab === 'video' ? (
-            <div className="ab-video-actions">
-              <button
-                type="button"
-                className="ab-btn-ghost-sm"
-                data-asset-video-depth-open
-                onClick={() => setVideoDepthOpen(true)}
-                title="上传本地视频或挑选项目视频，进行深度图 / DWPose 骨骼提取"
-              >
-                <Layers size={13} aria-hidden="true" />
-                <span>深度 / 骨骼</span>
-              </button>
-              <button
-                type="button"
-                className="ab-btn-ghost-sm"
-                data-asset-video-promptlens-open
-                onClick={() => setVideoPromptLensOpen(true)}
-                title="拉片：参考视频分镜拆解、视频剪辑与音频分析"
-              >
-                <ScanEye size={13} aria-hidden="true" />
-                <span>拉片</span>
-              </button>
-              <button
-                type="button"
-                className="ab-btn-ghost-sm"
-                data-asset-video-hotspot-open
-                onClick={() => setVideoHotspotOpen(true)}
-                title="热点发现：按平台与关键词抓取热门视频与文案"
-              >
-                <Flame size={13} aria-hidden="true" />
-                <span>热点发现</span>
-              </button>
-              <button
-                type="button"
-                className="ab-btn-primary-sm"
-                data-asset-video-add
-                disabled={!projectName || ready !== projectName}
-                onClick={() => setVideoAddOpen(true)}
-                title="链接下载或上传本地 MP4 进视频库"
-              >
-                + 添加视频
-              </button>
-            </div>
           ) : null
         }
       />
@@ -1289,29 +1264,16 @@ export default function AssetBoard({
         </button>
         <button
           type="button"
-          className={!lexiconOpen && tab === 'voices' ? 'on' : ''}
-          data-voices-tab
+          className={!lexiconOpen && tab === 'audio' ? 'on' : ''}
+          data-audio-studio-tab
           onClick={() => {
             setLexiconOpen(false)
-            setTab('voices')
+            setTab('audio')
           }}
-          title="音色库：管理项目固定音色样本，供角色卡与音频生成参考"
-        >
-          <Mic size={14} aria-hidden="true" />
-          音色库
-        </button>
-        <button
-          type="button"
-          className={!lexiconOpen && tab === 'music' ? 'on' : ''}
-          data-music-studio-tab
-          onClick={() => {
-            setLexiconOpen(false)
-            setTab('music')
-          }}
-          title="音乐与音效工坊：Flow Music + Suno 配乐、主题曲、环境音、动作 SFX 与项目音轨库"
+          title="音频：剧情配乐 & 主题曲、环境音 & 动作音效、角色音色库"
         >
           <Music2 size={14} aria-hidden="true" />
-          音乐/音效{musicAudioCount !== null ? <span>{musicAudioCount}</span> : null}
+          音频{musicAudioCount !== null ? <span>{musicAudioCount}</span> : null}
         </button>
         <span className="asset-tabs-hint">
           {lexiconOpen
@@ -1322,10 +1284,8 @@ export default function AssetBoard({
               ? '参考片与平台下载统一进视频库，支持深度/骨骼、拉片与热点发现'
               : tab === 'studio3d'
                 ? '场景三维：立板/CC0 道具/Poly Haven · 成片仍在 Blender 专家'
-              : tab === 'voices'
-                ? '音色库：项目固定音色样本，供角色卡与画布音频生成共用'
-              : tab === 'music'
-                ? '音乐与音效工坊：剧情配乐 · 主题曲 · 环境底噪 · 动作 SFX · 画布一键联动'
+              : tab === 'audio'
+                ? '音频：剧情配乐 · 主题曲 · 环境底噪 · 动作 SFX · 角色音色库'
               : tab === 'costume'
                 ? projectName
                   ? `服装资产库${costumeCount !== null ? ` · ${costumeCount} 套` : ''}`
@@ -1381,15 +1341,14 @@ export default function AssetBoard({
           onAddAssetCard={onAddAssetCard}
           toast={toast}
         />
-      ) : tab === 'voices' ? (
-        <VoiceLibraryTab projectName={projectName} settings={settings} toast={toast} />
-      ) : tab === 'music' ? (
+      ) : tab === 'audio' ? (
         <MusicSfxStudio
           projectName={projectName}
           projectLogline={project?.logline}
           episodes={project?.episodes || []}
           shots={project?.shots || []}
           settings={settings}
+          initialSubTab={audioSubTab}
           onAddAssetCard={onAddAssetCard}
           onAudioCountChange={setMusicAudioCount}
           onProjectShotsMutated={() => {

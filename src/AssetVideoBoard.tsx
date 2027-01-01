@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Download, Flame, Layers, MoreHorizontal, Play, Plus, ScanEye, Trash2, Upload, X } from 'lucide-react'
+import { Download, Film, Flame, Layers, MoreHorizontal, Play, Plus, ScanEye, Trash2, Upload, X } from 'lucide-react'
 import type { AppSettings, ProjectAsset } from './api'
 import { getProject, ingestShot3dReference, patchProject } from './api'
 import { assetMediaType } from './mediaPick'
@@ -197,7 +197,7 @@ function VideoCard({
             onClick={onOpenDepth}
           >
             <Layers size={12} aria-hidden="true" />
-            <span>深度 / 骨骼</span>
+            <span>深度/骨骼</span>
           </button>
           <button
             type="button"
@@ -609,6 +609,60 @@ export default function AssetVideoBoard({
 
   return (
     <div className="asset-video-board" data-asset-video-board>
+      <div className="asset-section-bar" data-video-section-bar>
+        <div className="asset-section-bar-left">
+          <Film size={15} aria-hidden="true" />
+          <span className="asset-section-bar-title">视频资产库</span>
+          <span className="asset-section-bar-count">{videos.length} 条</span>
+        </div>
+        <div className="asset-section-bar-right">
+          <div className="avb-tool-capsule" role="group" aria-label="视频工具">
+            <button
+              type="button"
+              className="avb-tool-capsule-btn"
+              data-asset-video-depth-open
+              onClick={() => setDepthOpen(true)}
+              title="上传本地视频或挑选项目视频，进行深度图 / DWPose 骨骼提取"
+            >
+              <Layers size={13} aria-hidden="true" />
+              <span>深度/骨骼</span>
+            </button>
+            <span className="avb-tool-capsule-sep" aria-hidden="true" />
+            <button
+              type="button"
+              className="avb-tool-capsule-btn"
+              data-asset-video-promptlens-open
+              onClick={() => setPromptLensOpen(true)}
+              title="拉片：参考视频分镜拆解、视频剪辑与音频分析"
+            >
+              <ScanEye size={13} aria-hidden="true" />
+              <span>拉片</span>
+            </button>
+            <span className="avb-tool-capsule-sep" aria-hidden="true" />
+            <button
+              type="button"
+              className="avb-tool-capsule-btn"
+              data-asset-video-hotspot-open
+              onClick={() => setHotspotOpen(true)}
+              title="热点发现：按平台与关键词抓取热门视频与文案"
+            >
+              <Flame size={13} aria-hidden="true" />
+              <span>热点发现</span>
+            </button>
+          </div>
+          <button
+            type="button"
+            className="ab-btn-primary-sm"
+            data-asset-video-add
+            disabled={disabled}
+            onClick={() => setIngestOpen(true)}
+            title="链接下载或上传本地 MP4 进视频库"
+          >
+            + 添加视频
+          </button>
+        </div>
+      </div>
+
       <input
         ref={fileRef}
         type="file"

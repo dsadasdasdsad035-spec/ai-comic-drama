@@ -633,42 +633,46 @@
 }
 
 /* ==========================================================================
-   视频库收口弹窗（深度 / 骨骼提取 · 拉片）
+   视频库收口工具胶囊与弹窗（深度/骨骼 · 拉片 · 热点发现）
    100% 语义 Token，零硬编码色值。
    ========================================================================== */
-.ab-video-actions {
+.avb-tool-capsule {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  height: 30px;
+  padding: 0 3px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel);
 }
 
-.ab-btn-ghost-sm {
+.avb-tool-capsule-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 30px;
-  padding: 0 11px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
+  height: 24px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 999px;
   background: transparent;
   color: var(--text-2);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+  transition: color 0.15s ease, background 0.15s ease;
 }
 
-.ab-btn-ghost-sm:hover:not(:disabled) {
+.avb-tool-capsule-btn:hover {
   color: var(--text);
-  border-color: var(--line-2);
-  background: var(--panel);
+  background: var(--bg-2);
 }
 
-.ab-btn-ghost-sm:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
+.avb-tool-capsule-sep {
+  width: 1px;
+  height: 12px;
+  background: var(--line);
+  flex-shrink: 0;
 }
 
 .avb-card-tools {

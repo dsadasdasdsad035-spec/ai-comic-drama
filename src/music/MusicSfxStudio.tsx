@@ -39,9 +39,11 @@ import {
 } from '../api'
 import { estimateMusicActionCreditsFromSettings, formatCreditNumber } from '../pricing'
 import { endTask, startTask } from '../tasks'
+import VoiceLibraryTab from '../voices/VoiceLibraryTab'
 import './musicStudio.css'
 
-type StudioTab = 'music' | 'sfx' | 'library'
+export type AudioStudioSubTab = 'music' | 'sfx' | 'library' | 'voices'
+type StudioTab = AudioStudioSubTab
 type EngineChoice = 'suno-v6.1' | 'suno-v6' | 'flow-lyria-4' | 'flow-lyria-3.5' | 'flow-lyria-3-pro'
 
 const ENGINE_OPTIONS: {
@@ -547,6 +549,7 @@ type Props = {
   episodes?: ProjectEpisode[]
   shots?: ProjectShot[]
   settings: AppSettings | null
+  initialSubTab?: AudioStudioSubTab
   onAddAssetCard?: (input: { title: string; kind: string; url: string }) => void
   onAudioCountChange?: (count: number) => void
   onProjectShotsMutated?: () => void
@@ -559,12 +562,16 @@ export default function MusicSfxStudio({
   episodes = [],
   shots = [],
   settings,
+  initialSubTab,
   onAddAssetCard,
   onAudioCountChange,
   onProjectShotsMutated,
   toast,
 }: Props) {
-  const [studioTab, setStudioTab] = useState<StudioTab>('music')
+  const [studioTab, setStudioTab] = useState<StudioTab>(() => initialSubTab || 'music')
+  useEffect(() => {
+    if (initialSubTab) setStudioTab(initialSubTab)
+  }, [initialSubTab])
   const [activeEpisodeNo, setActiveEpisodeNo] = useState<number>(1)
 
   // ---- 音轨库与母带监听状态 ----
@@ -1099,6 +1106,16 @@ export default function MusicSfxStudio({
             >
               我的音轨库
               <span className="ms-count">{counts.all}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={studioTab === 'voices'}
+              className={`ms-tab ${studioTab === 'voices' ? 'active' : ''}`}
+              data-ms-tab="voices"
+              onClick={() => setStudioTab('voices')}
+            >
+              角色音色库
             </button>
           </div>
         </div>
@@ -1668,6 +1685,12 @@ export default function MusicSfxStudio({
               ))}
             </div>
           )}
+        </section>
+      )}
+
+      {studioTab === 'voices' && (
+        <section className="ms-voices-panel" data-ms-voices-panel>
+          <VoiceLibraryTab projectName={projectName} settings={settings} toast={toast} />
         </section>
       )}
     </div>
