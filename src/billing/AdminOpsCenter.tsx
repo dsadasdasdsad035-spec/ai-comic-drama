@@ -24,6 +24,7 @@ import {
 import './adminOps.css';
 
 interface AdminOpsCenterProps {
+  mode?: 'dashboard' | 'reconcile' | 'all';
   onToast?: (type: 'ok' | 'danger', message: string) => void;
 }
 
@@ -399,7 +400,12 @@ const TopModelsBarChart: React.FC<{
   );
 };
 
-export const AdminOpsCenter: React.FC<AdminOpsCenterProps> = ({ onToast }) => {
+export const AdminOpsCenter: React.FC<AdminOpsCenterProps> = ({
+  mode = 'all',
+  onToast,
+}) => {
+  const showDashboard = mode === 'all' || mode === 'dashboard';
+  const showReconcile = mode === 'all' || mode === 'reconcile';
   const [range, setRange] = useState<AdminOpsRange>('7d');
   const [loading, setLoading] = useState(false);
   const [refreshingChannel, setRefreshingChannel] = useState(false);
@@ -526,25 +532,35 @@ export const AdminOpsCenter: React.FC<AdminOpsCenterProps> = ({ onToast }) => {
 
   return (
     <div className="ops-root">
-      {/* 顶栏：时间范围胶囊 + 刷新 */}
+      {/* 顶栏：标题 + 时间范围胶囊 + 刷新 */}
       <div className="ops-toolbar">
         <div className="ops-toolbar-left">
-          <h3 className="ops-section-title">运营与对账中心</h3>
-          <span className="ops-section-sub">管理员专属 · 渠道水位 / 实时毛利 / 三方对账</span>
+          <h3 className="ops-section-title">
+            {mode === 'dashboard' ? '运营大屏' : mode === 'reconcile' ? '财务对账' : '运营与对账中心'}
+          </h3>
+          <span className="ops-section-sub">
+            {mode === 'dashboard'
+              ? '管理员专属 · 营收毛利 / 4 类可视化图表 / 用户增长与大客户运营'
+              : mode === 'reconcile'
+                ? '管理员专属 · 渠道资金水位 / 三方账本对账 / 全站流水审计'
+                : '管理员专属 · 渠道水位 / 实时毛利 / 三方对账'}
+          </span>
         </div>
         <div className="ops-toolbar-right">
-          <div className="ops-range-group" role="tablist" aria-label="统计时间范围">
-            {RANGE_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                className={`ops-range-btn ${range === opt.id ? 'is-active' : ''}`}
-                onClick={() => setRange(opt.id)}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+          {showDashboard && (
+            <div className="ops-range-group" role="tablist" aria-label="统计时间范围">
+              {RANGE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`ops-range-btn ${range === opt.id ? 'is-active' : ''}`}
+                  onClick={() => setRange(opt.id)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
           <button type="button" className="ops-btn" onClick={() => void loadAll()} disabled={loading}>
             <RefreshCw size={13} />
             {loading ? '刷新中...' : '刷新'}
@@ -552,7 +568,8 @@ export const AdminOpsCenter: React.FC<AdminOpsCenterProps> = ({ onToast }) => {
         </div>
       </div>
 
-      {/* 板块一：渠道资金水位卡 */}
+      {/* 财务对账 · 渠道资金水位卡 */}
+      {showReconcile && (
       <section className={`ops-card ${ch?.is_low_balance ? 'is-warn' : ''}`}>
         <div className="ops-channel-bar">
           <div className="ops-channel-main">
@@ -629,8 +646,11 @@ export const AdminOpsCenter: React.FC<AdminOpsCenterProps> = ({ onToast }) => {
           </div>
         </div>
       </section>
+      )}
 
-      {/* 板块二：4 项毛利 KPI 卡片 */}
+      {/* 运营大屏 · 4 项毛利 KPI 卡片 + 4 类可视化图表 */}
+      {showDashboard && (
+      <>
       <section className="ops-kpi-grid">
         <div className="ops-kpi-card">
           <div className="ops-kpi-label">
@@ -694,8 +714,11 @@ export const AdminOpsCenter: React.FC<AdminOpsCenterProps> = ({ onToast }) => {
         <DailyUsersBarChart data={overview?.daily_users || []} />
         <TopModelsBarChart data={overview?.top_models || []} />
       </section>
+      </>
+      )}
 
-      {/* 板块三：三方对账平衡卡片 + 全站流水表 */}
+      {/* 财务对账 · 三方对账平衡卡片 + 全站流水表 */}
+      {showReconcile && (
       <section className="ops-card">
         <div className="ops-chart-head">
           <div>
@@ -879,8 +902,10 @@ export const AdminOpsCenter: React.FC<AdminOpsCenterProps> = ({ onToast }) => {
           </div>
         </div>
       </section>
+      )}
 
-      {/* 板块四：用户增长指标 + Top 消耗大客户榜 */}
+      {/* 运营大屏 · 用户增长指标 + Top 消耗大客户榜 */}
+      {showDashboard && (
       <section className="ops-card">
         <div className="ops-chart-head" style={{ marginBottom: 12 }}>
           <h4 className="ops-chart-title">用户增长与 Top 消耗大客户榜</h4>
@@ -964,6 +989,7 @@ export const AdminOpsCenter: React.FC<AdminOpsCenterProps> = ({ onToast }) => {
           </table>
         </div>
       </section>
+      )}
 
       {/* 预警阈值弹窗 */}
       {thresholdOpen && (
