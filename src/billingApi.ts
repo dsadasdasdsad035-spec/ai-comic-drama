@@ -239,6 +239,33 @@ export async function patchBillingSettingsAdmin(patch: Record<string, unknown>) 
   })
 }
 
+export type SyncChannelBalanceResult = {
+  ok: true
+  channel: string
+  channel_balance_usd: number
+  channel_balance_cny: number
+  credits_per_usd: number
+  fx_usd_cny: number
+  previous_credits: number
+  synced_credits: number
+  delta_credits: number
+  ledger_id: number
+  synced_at: string
+  wallet: BillingWallet & {
+    balance_micro?: number
+    hold_micro?: number
+    available_micro?: number
+  }
+}
+
+export async function syncAdminChannelBalance(): Promise<SyncChannelBalanceResult> {
+  return billJson<SyncChannelBalanceResult>('/api/billing/admin/sync-channel-balance', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  })
+}
+
 export type ReconcileReport = {
   ok: boolean
   issues: string[]

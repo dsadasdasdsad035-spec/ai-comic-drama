@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertTriangle, LogIn, ReceiptText, RefreshCw, Sparkles, Wallet } from 'lucide-react'
+import { AlertTriangle, Check, LogIn, ReceiptText, RefreshCw, Sparkles, Wallet } from 'lucide-react'
+import { syncAdminChannelBalance } from '../billingApi'
 import './userBilling.css'
 
 export interface UserWalletSummary {
@@ -88,28 +89,40 @@ export async function fetchAuthWallet(): Promise<{
   loggedIn: boolean
   wallet: UserWalletSummary | null
   userEmail?: string
+  isAdmin: boolean
 }> {
   const res = await fetch('/api/auth/me', { credentials: 'include' })
   if (res.status === 401 || res.status === 403) {
-    return { loggedIn: false, wallet: null }
+    return { loggedIn: false, wallet: null, isAdmin: false }
   }
   if (!res.ok) {
-    return fetchUserWallet()
+    const fallback = await fetchUserWallet()
+    return { ...fallback, isAdmin: false }
   }
   const data = (await res.json()) as AuthMeResponse
   if (!data.user) {
-    return { loggedIn: false, wallet: null }
+    return { loggedIn: false, wallet: null, isAdmin: false }
   }
+  const isAdmin = Boolean(
+    data.user.role === 'admin' ||
+      data.user.isAdmin === true ||
+      data.user.is_admin === true ||
+      data.isAdmin === true ||
+      data.is_admin === true,
+  )
   return {
     loggedIn: true,
     wallet: data.wallet ?? null,
     userEmail: data.user.email,
+    isAdmin,
   }
 }
 
 export interface BalanceBadgeProps {
   /** 受控：是否已登录；不传则组件内部自动探测 /api/auth/me */
   isLoggedIn?: boolean
+  /** 受控：是否管理员；不传则自动从 /api/auth/me 探测 */
+  isAdmin?: boolean
   /** 受控：钱包汇总数据 */
   wallet?: UserWalletSummary | null
   /** 受控：用户邮箱/账号展示 */
@@ -133,6 +146,7 @@ export interface BalanceBadgeProps {
 
 export const BalanceBadge: React.FC<BalanceBadgeProps> = ({
   isLoggedIn: controlledLoggedIn,
+  isAdmin: controlledIsAdmin,
   wallet: controlledWallet,
   userEmail: controlledEmail,
   todaySpent: controlledTodaySpent,
@@ -146,14 +160,18 @@ export const BalanceBadge: React.FC<BalanceBadgeProps> = ({
 }) => {
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [syncing, setSyncing] = useState(false)
+  const [syncMessage, setSyncMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [internalLoggedIn, setInternalLoggedIn] = useState<boolean>(controlledLoggedIn ?? false)
+  const [internalIsAdmin, setInternalIsAdmin] = useState<boolean>(controlledIsAdmin ?? false)
   const [internalWallet, setInternalWallet] = useState<UserWalletSummary | null>(controlledWallet ?? null)
   const [internalEmail, setInternalEmail] = useState<string | undefined>(controlledEmail)
 
   const wrapRef = useRef<HTMLDivElement>(null)
 
   const loggedIn = controlledLoggedIn !== undefined ? controlledLoggedIn : internalLoggedIn
+  const isAdmin = controlledIsAdmin !== undefined ? controlledIsAdmin : internalIsAdmin
   const wallet = controlledWallet !== undefined ? controlledWallet : internalWallet
   const userEmail = controlledEmail !== undefined ? controlledEmail : internalEmail
 
@@ -171,6 +189,7 @@ export const BalanceBadge: React.FC<BalanceBadgeProps> = ({
       }
       const result = await fetchAuthWallet()
       setInternalLoggedIn(result.loggedIn)
+      setInternalIsAdmin(result.isAdmin)
       setInternalWallet(result.wallet)
       if (result.userEmail) setInternalEmail(result.userEmail)
     } catch (err) {
@@ -180,11 +199,63 @@ export const BalanceBadge: React.FC<BalanceBadgeProps> = ({
     }
   }, [onRefresh, controlledWallet])
 
+  const handleSyncChannelBalance = useCallback(async () => {
+    setSyncing(true)
+    setError(null)
+    setSyncMessage(null)
+    try {
+      const res = await syncAdminChannelBalance()
+      const nextWallet: UserWalletSummary = {
+        balance_micro: Number(res.wallet?.balance_micro ?? Math.round(res.synced_credits * MICRO_PER_UNIT)),
+        hold_micro: Number(res.wallet?.hold_micro ?? 0),
+        available_micro: Number(res.wallet?.available_micro ?? Math.round(res.synced_credits * MICRO_PER_UNIT)),
+        credits: res.wallet?.credits ?? res.synced_credits,
+        available_credits: res.wallet?.available_credits ?? res.synced_credits,
+      }
+      if (controlledWallet === undefined) {
+        setInternalWallet(nextWallet)
+      }
+      setSyncMessage(
+        `已同步渠道余额 $${res.channel_balance_usd.toFixed(2)} → ${formatBillingAmount(res.synced_credits, { symbol: currencySymbol })}`,
+      )
+      window.dispatchEvent(new CustomEvent('sb:billing-wallet-updated', { detail: nextWallet }))
+      if (onRefresh) {
+        await onRefresh()
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '同步渠道余额失败')
+    } finally {
+      setSyncing(false)
+    }
+  }, [controlledWallet, currencySymbol, onRefresh])
+
   useEffect(() => {
     if (controlledLoggedIn === undefined && controlledWallet === undefined) {
       void loadWallet()
+    } else if (controlledLoggedIn && controlledIsAdmin === undefined) {
+      void fetchAuthWallet()
+        .then((result) => {
+          setInternalIsAdmin(result.isAdmin)
+          if (controlledWallet === undefined && result.wallet) {
+            setInternalWallet(result.wallet)
+          }
+        })
+        .catch(() => {})
     }
-  }, [controlledLoggedIn, controlledWallet, loadWallet])
+  }, [controlledLoggedIn, controlledIsAdmin, controlledWallet, loadWallet])
+
+  useEffect(() => {
+    const onWalletUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<UserWalletSummary | undefined>).detail
+      if (detail && controlledWallet === undefined) {
+        setInternalWallet(detail)
+      } else {
+        void loadWallet()
+      }
+    }
+    window.addEventListener('sb:billing-wallet-updated', onWalletUpdated)
+    return () => window.removeEventListener('sb:billing-wallet-updated', onWalletUpdated)
+  }, [controlledWallet, loadWallet])
 
   useEffect(() => {
     if (!open) return
@@ -276,12 +347,33 @@ export const BalanceBadge: React.FC<BalanceBadgeProps> = ({
             </button>
           </div>
 
-          <div
-            className={`ub-popover-balance ${isLow ? 'is-low' : ''}`}
-            title={`精确余额：${exactAvailable}`}
-          >
-            {formattedAvailable}
+          <div className="ub-popover-balance-row">
+            <div
+              className={`ub-popover-balance ${isLow ? 'is-low' : ''}`}
+              title={`精确余额：${exactAvailable}`}
+            >
+              {formattedAvailable}
+            </div>
+            {isAdmin && (
+              <button
+                type="button"
+                className="ub-btn ub-btn-sync"
+                onClick={() => void handleSyncChannelBalance()}
+                disabled={syncing || loading}
+                title="将管理员可用积分一键对齐至上游渠道真实余额"
+              >
+                <RefreshCw size={12} className={syncing ? 'ub-spin' : ''} aria-hidden="true" />
+                <span>{syncing ? '同步中…' : '同步渠道余额'}</span>
+              </button>
+            )}
           </div>
+
+          {syncMessage && (
+            <div className="ub-popover-success" role="status">
+              <Check size={13} aria-hidden="true" />
+              <span>{syncMessage}</span>
+            </div>
+          )}
 
           {held > 0 && (
             <div className="ub-popover-meta">

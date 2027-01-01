@@ -216,6 +216,35 @@
   letter-spacing: -0.01em;
 }
 
+.ub-popover-balance-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ub-btn-sync {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 11px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ub-popover-success {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-radius: var(--r-sm, 5px);
+  border: 1px solid var(--ok, var(--accent));
+  background: var(--panel-2);
+  color: var(--ok, var(--text));
+  font-size: var(--fs-xs, 11px);
+  line-height: 1.4;
+}
+
 .ub-popover-balance.is-low {
   color: var(--warn);
 }

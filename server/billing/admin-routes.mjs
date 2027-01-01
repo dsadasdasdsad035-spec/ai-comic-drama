@@ -24,6 +24,7 @@ import {
   resetToRecommendedPricing,
 } from './price-catalog.mjs'
 import { syncApibPricingNow, getApibPricingSyncStatus } from './apib-pricing-sync.mjs'
+import { syncAdminChannelBalance } from './channel-balance-sync.mjs'
 import { getBillingSettings } from './settings.mjs'
 import { queryUserBillingDetails, resolveUsageProviderKind, settlePaymentOrderPaid } from './wallet.mjs'
 import { queryPayment, xunhuConfigured } from './xunhupay.mjs'
@@ -877,6 +878,15 @@ export async function handleBillingAdminHttp(req, res, url, readJson) {
         reason: body.reason || '',
       })
       json(res, 200, { ok: true, ...result })
+      return true
+    }
+
+    if (pathname === '/api/billing/admin/sync-channel-balance' && req.method === 'POST') {
+      const clientType = String(req.headers?.['x-sb-client-type'] || '').trim().toLowerCase() === 'desktop'
+        ? 'desktop'
+        : 'web'
+      const result = await syncAdminChannelBalance(admin, { clientType })
+      json(res, 200, result)
       return true
     }
 

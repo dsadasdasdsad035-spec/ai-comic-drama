@@ -14,6 +14,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { AdminPricePanel } from './AdminPricePanel';
+import { syncAdminChannelBalance } from '../billingApi';
 import {
   BillingApiError,
   listAdminOrders,
@@ -307,6 +308,37 @@ export const BillingAdminConsole: React.FC<BillingAdminConsoleProps> = ({
   const [userKeyword, setUserKeyword] = useState('');
   const [userRoleFilter, setUserRoleFilter] = useState<BillingUserRole | 'all'>('all');
   const [userPage, setUserPage] = useState(0);
+  const [syncingChannel, setSyncingChannel] = useState(false);
+
+  const handleSyncChannelBalance = useCallback(async () => {
+    if (syncingChannel) return;
+    setSyncingChannel(true);
+    try {
+      const res = await syncAdminChannelBalance();
+      showToast(
+        'ok',
+        `渠道余额同步成功：上游 $${res.channel_balance_usd.toFixed(2)}（约 ¥${res.channel_balance_cny.toFixed(2)}），管理员可用积分已对齐为 ${res.synced_credits.toFixed(2)} 积分`,
+      );
+      window.dispatchEvent(new CustomEvent('sb:billing-wallet-updated', { detail: res.wallet }));
+      if (activeTab === 'users') {
+        setUserPage((p) => p);
+        // 触发刷新
+        const fresh = await listAdminUsers({
+          keyword: userKeyword.trim() || undefined,
+          role: userRoleFilter === 'all' ? undefined : userRoleFilter,
+          limit: PAGE_SIZE,
+          offset: userPage * PAGE_SIZE,
+        });
+        setUserItems(fresh.items);
+        setUserTotal(fresh.total);
+        setUserSummary(fresh.summary);
+      }
+    } catch (err) {
+      showToast('danger', err instanceof Error ? err.message : '同步上游渠道余额失败');
+    } finally {
+      setSyncingChannel(false);
+    }
+  }, [syncingChannel, showToast, activeTab, userKeyword, userRoleFilter, userPage]);
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -408,6 +440,18 @@ export const BillingAdminConsole: React.FC<BillingAdminConsoleProps> = ({
               );
             })}
           </div>
+        </div>
+        <div className="bp-console-head-right">
+          <button
+            type="button"
+            className="bp-btn"
+            onClick={() => void handleSyncChannelBalance()}
+            disabled={syncingChannel}
+            title="查询上游渠道真实余额并将当前管理员可用积分对齐同步"
+          >
+            <RefreshCw size={13} className={syncingChannel ? 'bp-spin' : ''} aria-hidden="true" />
+            <span>{syncingChannel ? '同步中…' : '同步渠道余额'}</span>
+          </button>
         </div>
       </header>
 

@@ -102,6 +102,66 @@ export function creditWallet(userId, credits, type, refType, refId, meta) {
 }
 
 /**
+ * 管理员余额对齐：将指定管理员账号的可用积分精确对齐至目标值，并记录一条清晰的余额同步流水。
+ * 仅修改目标管理员的钱包与流水，不影响普通用户计费与扣费守卫。
+ */
+export function syncWalletBalanceToTarget(userId, targetAvailableMicro, refId, meta = {}) {
+  const targetMicro = Math.max(0, Math.round(Number(targetAvailableMicro) || 0))
+  return withBillingTxn((d) => {
+    const w = reclaimStaleHold(d, userId, walletRow(userId))
+    const prevBalanceMicro = Number(w.balance_micro || 0)
+    const holdMicro = Math.max(0, Number(w.hold_micro || 0))
+    const prevAvailableMicro = Math.max(0, prevBalanceMicro - holdMicro)
+    const nextBalanceMicro = targetMicro + holdMicro
+    const deltaMicro = nextBalanceMicro - prevBalanceMicro
+
+    d.prepare("UPDATE wallets SET balance_micro = ?, updated_at = datetime('now') WHERE user_id = ?").run(
+      nextBalanceMicro,
+      userId,
+    )
+
+    const entryMeta = {
+      ...meta,
+      previous_balance_micro: prevBalanceMicro,
+      previous_available_micro: prevAvailableMicro,
+      target_available_micro: targetMicro,
+      delta_micro: deltaMicro,
+      previous_credits: creditsFromMicro(prevAvailableMicro),
+      target_credits: creditsFromMicro(targetMicro),
+      delta_credits: creditsFromMicro(deltaMicro),
+    }
+
+    const info = d
+      .prepare(
+        `INSERT INTO ledger_entries
+         (user_id, type, amount_micro, balance_after_micro, ref_type, ref_id, meta_json, client_type, trace_id)
+         VALUES (?, 'admin_channel_sync', ?, ?, 'channel_balance_sync', ?, ?, ?, ?)`,
+      )
+      .run(
+        userId,
+        deltaMicro,
+        nextBalanceMicro,
+        String(refId || `sync_${Date.now()}`),
+        JSON.stringify(entryMeta),
+        normalizeClientType(meta?.client_type),
+        String(meta?.trace_id || ''),
+      )
+
+    return {
+      ledger_id: Number(info.lastInsertRowid),
+      previous_balance_micro: prevBalanceMicro,
+      previous_available_micro: prevAvailableMicro,
+      next_balance_micro: nextBalanceMicro,
+      next_available_micro: targetMicro,
+      delta_micro: deltaMicro,
+      previous_credits: creditsFromMicro(prevAvailableMicro),
+      target_credits: creditsFromMicro(targetMicro),
+      delta_credits: creditsFromMicro(deltaMicro),
+    }
+  })
+}
+
+/**
  * 原子幂等入账支付订单：在单一 IMMEDIATE 事务内更新 payment_orders 并增加钱包余额，
  * 避免异步回调与管理员主动对账并发导致重复入账。
  */
