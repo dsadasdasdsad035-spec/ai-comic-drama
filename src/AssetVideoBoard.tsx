@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Download, MoreHorizontal, Play, Plus, Trash2, Upload } from 'lucide-react'
-import type { ProjectAsset } from './api'
+import { createPortal } from 'react-dom'
+import { Download, Flame, Layers, MoreHorizontal, Play, Plus, ScanEye, Trash2, Upload, X } from 'lucide-react'
+import type { AppSettings, ProjectAsset } from './api'
 import { getProject, ingestShot3dReference, patchProject } from './api'
 import { assetMediaType } from './mediaPick'
 import type { AssetKind } from './data'
@@ -9,13 +10,24 @@ import { extractIngestUrl, isPlatformMediaUrl } from './ingestUrl'
 import { listCreativeAdapters, type AdapterInfo } from './creative/mediaApi'
 import { BoardListToolbar } from './BoardListToolbar'
 import { BOARD_LIST_PAGE_SIZE, useBoardListFilter, videoAssetListMatch } from './boardListFilter'
+import DepthCapturePanel, { type DepthCaptureProjectVideo } from './assets/DepthCapturePanel'
+import PromptLensTab from './promptLens/PromptLensTab'
+import HotspotTab from './hotspot/HotspotTab'
 
 type Props = {
   projectName: string
+  settings?: AppSettings | null
   disabled?: boolean
   assets: ProjectAsset[]
+  projectVideos?: DepthCaptureProjectVideo[]
   ingestOpen?: boolean
   onIngestOpenChange?: (open: boolean) => void
+  depthModalOpen?: boolean
+  onDepthModalOpenChange?: (open: boolean) => void
+  promptLensModalOpen?: boolean
+  onPromptLensModalOpenChange?: (open: boolean) => void
+  hotspotModalOpen?: boolean
+  onHotspotModalOpenChange?: (open: boolean) => void
   onAssetsChange: (next: ProjectAsset[]) => void | Promise<void>
   onAddAssetCard?: (input: { title: string; kind: string; url: string }) => void
   toast: (msg: string) => void
@@ -34,10 +46,14 @@ function fileNameOf(url: string): string {
 function VideoCard({
   item,
   onPublish,
+  onOpenDepth,
+  onOpenPromptLens,
   onRemove,
 }: {
   item: ProjectAsset
   onPublish: () => void
+  onOpenDepth: () => void
+  onOpenPromptLens: () => void
   onRemove: () => void
 }) {
   const poster = useVideoFirstFrame(item.url)
@@ -172,6 +188,28 @@ function VideoCard({
             {fileNameOf(item.url)}
           </p>
         )}
+        <div className="avb-card-tools">
+          <button
+            type="button"
+            className="avb-card-tool-btn"
+            data-asset-video-depth-btn
+            title="深度图 / DWPose 骨骼提取"
+            onClick={onOpenDepth}
+          >
+            <Layers size={12} aria-hidden="true" />
+            <span>深度 / 骨骼</span>
+          </button>
+          <button
+            type="button"
+            className="avb-card-tool-btn"
+            data-asset-video-promptlens-btn
+            title="拉片：参考视频拆解、剪辑与音频分析"
+            onClick={onOpenPromptLens}
+          >
+            <ScanEye size={12} aria-hidden="true" />
+            <span>拉片</span>
+          </button>
+        </div>
       </div>
     </article>
   )
@@ -330,12 +368,85 @@ function VideoIngestDialog({
   )
 }
 
+function VideoToolModal({
+  open,
+  title,
+  subtitle,
+  icon,
+  testAttr,
+  onClose,
+  children,
+}: {
+  open: boolean
+  title: string
+  subtitle?: string
+  icon: React.ReactNode
+  testAttr: string
+  onClose: () => void
+  children: React.ReactNode
+}) {
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [open, onClose])
+
+  if (!open || typeof document === 'undefined') return null
+
+  return createPortal(
+    <div
+      className="avb-tool-modal-backdrop"
+      data-video-tool-modal={testAttr}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
+    >
+      <div
+        className="avb-tool-modal-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <header className="avb-tool-modal-head">
+          <div className="avb-tool-modal-title-wrap">
+            {icon}
+            <h2>{title}</h2>
+            {subtitle ? <span className="avb-tool-modal-sub">{subtitle}</span> : null}
+          </div>
+          <button
+            type="button"
+            className="avb-ingest-close"
+            aria-label="关闭"
+            onClick={onClose}
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        </header>
+        <div className="avb-tool-modal-body">{children}</div>
+      </div>
+    </div>,
+    document.body,
+  )
+}
+
 export default function AssetVideoBoard({
   projectName,
+  settings = null,
   disabled,
   assets,
+  projectVideos: projectVideosProp,
   ingestOpen: ingestOpenProp,
   onIngestOpenChange,
+  depthModalOpen: depthModalOpenProp,
+  onDepthModalOpenChange,
+  promptLensModalOpen: promptLensModalOpenProp,
+  onPromptLensModalOpenChange,
+  hotspotModalOpen: hotspotModalOpenProp,
+  onHotspotModalOpenChange,
   onAssetsChange,
   onAddAssetCard,
   toast,
@@ -344,6 +455,11 @@ export default function AssetVideoBoard({
   const [busy, setBusy] = useState(false)
   const [adapters, setAdapters] = useState<AdapterInfo[]>([])
   const [ingestOpenLocal, setIngestOpenLocal] = useState(false)
+  const [depthOpenLocal, setDepthOpenLocal] = useState(false)
+  const [depthInitialUrl, setDepthInitialUrl] = useState('')
+  const [promptLensOpenLocal, setPromptLensOpenLocal] = useState(false)
+  const [promptLensInitialUrl, setPromptLensInitialUrl] = useState('')
+  const [hotspotOpenLocal, setHotspotOpenLocal] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
   const ingestOpen = ingestOpenProp ?? ingestOpenLocal
@@ -354,6 +470,35 @@ export default function AssetVideoBoard({
       if (!open) setLinkUrl('')
     },
     [onIngestOpenChange],
+  )
+
+  const depthOpen = depthModalOpenProp ?? depthOpenLocal
+  const setDepthOpen = useCallback(
+    (open: boolean, initialUrl = '') => {
+      setDepthInitialUrl(open ? initialUrl : '')
+      onDepthModalOpenChange?.(open)
+      setDepthOpenLocal(open)
+    },
+    [onDepthModalOpenChange],
+  )
+
+  const promptLensOpen = promptLensModalOpenProp ?? promptLensOpenLocal
+  const setPromptLensOpen = useCallback(
+    (open: boolean, initialUrl = '') => {
+      setPromptLensInitialUrl(open ? initialUrl : '')
+      onPromptLensModalOpenChange?.(open)
+      setPromptLensOpenLocal(open)
+    },
+    [onPromptLensModalOpenChange],
+  )
+
+  const hotspotOpen = hotspotModalOpenProp ?? hotspotOpenLocal
+  const setHotspotOpen = useCallback(
+    (open: boolean) => {
+      onHotspotModalOpenChange?.(open)
+      setHotspotOpenLocal(open)
+    },
+    [onHotspotModalOpenChange],
   )
 
   useEffect(() => {
@@ -375,6 +520,25 @@ export default function AssetVideoBoard({
       assets.filter((a) => assetMediaType(String(a.kind) as AssetKind, a.url) === 'video'),
     [assets],
   )
+  const resolvedProjectVideos = useMemo<DepthCaptureProjectVideo[]>(() => {
+    if (projectVideosProp) return projectVideosProp
+    return videos.map((v, i) => ({
+      id: `asset-${i}-${v.url}`,
+      title: v.title?.trim() || fileNameOf(v.url) || '项目视频',
+      url: v.url,
+      source: 'asset',
+      note: v.note,
+    }))
+  }, [projectVideosProp, videos])
+  const refreshProjectAssets = useCallback(async () => {
+    if (!projectName) return
+    try {
+      const p = await getProject(projectName)
+      await onAssetsChange(p.assets || [])
+    } catch {
+      /* ignore transient refresh failure */
+    }
+  }, [projectName, onAssetsChange])
   const videoList = useBoardListFilter(videos, videoAssetListMatch)
 
   const ingest = useCallback(
@@ -517,11 +681,58 @@ export default function AssetVideoBoard({
                 })
                 toast('已发布视频素材卡到画布')
               }}
+              onOpenDepth={() => setDepthOpen(true, v.url)}
+              onOpenPromptLens={() => setPromptLensOpen(true, v.url)}
               onRemove={() => void remove(v.url)}
             />
           ))
         )}
       </div>
+
+      <VideoToolModal
+        open={depthOpen}
+        title="深度 / 骨骼提取"
+        subtitle="Depth Anything V2 · DWPose 骨骼双模式 · 双屏对比与一键入库"
+        icon={<Layers size={15} aria-hidden="true" />}
+        testAttr="depth-capture"
+        onClose={() => setDepthOpen(false)}
+      >
+        <DepthCapturePanel
+          projectName={projectName}
+          projectVideos={resolvedProjectVideos}
+          initialVideoUrl={depthInitialUrl}
+          onLibrarySaved={refreshProjectAssets}
+          onAddAssetCard={onAddAssetCard}
+          toast={toast}
+        />
+      </VideoToolModal>
+
+      <VideoToolModal
+        open={promptLensOpen}
+        title="拉片"
+        subtitle="参考视频分镜拆解 · 视频剪辑 · 音频分析"
+        icon={<ScanEye size={15} aria-hidden="true" />}
+        testAttr="prompt-lens"
+        onClose={() => setPromptLensOpen(false)}
+      >
+        <PromptLensTab
+          projectName={projectName}
+          settings={settings}
+          initialVideoUrl={promptLensInitialUrl}
+          toast={toast}
+        />
+      </VideoToolModal>
+
+      <VideoToolModal
+        open={hotspotOpen}
+        title="热点发现"
+        subtitle="基于 MediaCrawler 按平台与关键词抓取热门视频与文案"
+        icon={<Flame size={15} aria-hidden="true" />}
+        testAttr="hotspot"
+        onClose={() => setHotspotOpen(false)}
+      >
+        <HotspotTab projectName={projectName} toast={toast} />
+      </VideoToolModal>
     </div>
   )
 }

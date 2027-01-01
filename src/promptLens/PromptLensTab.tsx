@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { AppSettings } from '../api'
 import ReferenceVideoPanel from './ReferenceVideoPanel'
 import VideoEditPanel from './VideoEditPanel'
@@ -10,6 +10,7 @@ type SubTab = 'reference' | 'edit' | 'audio'
 type Props = {
   projectName: string
   settings?: AppSettings | null
+  initialVideoUrl?: string
   toast: (msg: string) => void
 }
 
@@ -19,8 +20,17 @@ const SUB_TABS: { id: SubTab; label: string }[] = [
   { id: 'audio', label: '音频分析' },
 ]
 
-export default function PromptLensTab({ projectName, settings = null, toast }: Props) {
+export default function PromptLensTab({
+  projectName,
+  settings = null,
+  initialVideoUrl = '',
+  toast,
+}: Props) {
   const [subTab, setSubTab] = useState<SubTab>('reference')
+
+  useEffect(() => {
+    if (initialVideoUrl) setSubTab('reference')
+  }, [initialVideoUrl])
 
   return (
     <div className="pl-root">
@@ -40,7 +50,12 @@ export default function PromptLensTab({ projectName, settings = null, toast }: P
       </div>
 
       {subTab === 'reference' && (
-        <ReferenceVideoPanel projectName={projectName} settings={settings} toast={toast} />
+        <ReferenceVideoPanel
+          projectName={projectName}
+          settings={settings}
+          initialVideoUrl={initialVideoUrl}
+          toast={toast}
+        />
       )}
       {subTab === 'edit' && <VideoEditPanel projectName={projectName} toast={toast} />}
       {subTab === 'audio' && <AudioAnalyzePanel toast={toast} />}

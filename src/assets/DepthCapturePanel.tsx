@@ -39,6 +39,8 @@ export type DepthCaptureProjectVideo = {
 type Props = {
   projectName?: string
   projectVideos?: DepthCaptureProjectVideo[]
+  initialVideoUrl?: string
+  onLibrarySaved?: () => void | Promise<void>
   onAddAssetCard?: (asset: { kind: 'video'; title: string; url: string; note?: string }) => void
   toast: (msg: string) => void
 }
@@ -409,6 +411,8 @@ async function readJson(res: Response): Promise<Record<string, unknown>> {
 export default function DepthCapturePanel({
   projectName = '',
   projectVideos = [],
+  initialVideoUrl = '',
+  onLibrarySaved,
   onAddAssetCard,
   toast,
 }: Props) {
@@ -433,10 +437,10 @@ export default function DepthCapturePanel({
   const [jobTitle, setJobTitle] = useState('')
 
   // ---- 输入区 ----
-  const [inputMode, setInputMode] = useState<InputMode>('upload')
+  const [inputMode, setInputMode] = useState<InputMode>(() => (initialVideoUrl ? 'project' : 'upload'))
   const [localFile, setLocalFile] = useState<File | null>(null)
   const [localPreviewUrl, setLocalPreviewUrl] = useState('')
-  const [selectedProjectUrl, setSelectedProjectUrl] = useState('')
+  const [selectedProjectUrl, setSelectedProjectUrl] = useState(() => initialVideoUrl || '')
   const [dragging, setDragging] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -495,6 +499,13 @@ export default function DepthCapturePanel({
       URL.revokeObjectURL(url)
     }
   }, [localFile])
+
+  useEffect(() => {
+    if (!initialVideoUrl) return
+    setInputMode('project')
+    setSelectedProjectUrl(initialVideoUrl)
+    setJobTitle('')
+  }, [initialVideoUrl])
 
   useEffect(() => {
     if (!pickerVideos.length) {
@@ -650,6 +661,7 @@ export default function DepthCapturePanel({
           note: asset.note,
         })
       }
+      await onLibrarySaved?.()
       toast(`已存入项目视频库：${asset?.title || job.title}`)
     } catch (e) {
       toast((e as Error).message || '存入项目视频库失败')

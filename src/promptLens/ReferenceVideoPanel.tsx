@@ -15,6 +15,7 @@ import ProjectVideoPicker, { filterProjectVideos } from './ProjectVideoPicker'
 type Props = {
   projectName: string
   settings?: AppSettings | null
+  initialVideoUrl?: string
   toast: (msg: string) => void
 }
 
@@ -81,9 +82,14 @@ function parseShotsFromVlm(rawText: string, rawJson?: unknown): ParsedShot[] {
   ]
 }
 
-export default function ReferenceVideoPanel({ projectName, settings = null, toast }: Props) {
+export default function ReferenceVideoPanel({
+  projectName,
+  settings = null,
+  initialVideoUrl = '',
+  toast,
+}: Props) {
   const [videos, setVideos] = useState<MediaItem[]>([])
-  const [selectedUrl, setSelectedUrl] = useState('')
+  const [selectedUrl, setSelectedUrl] = useState(() => initialVideoUrl || '')
   const [vlmModelKey, setVlmModelKey] = useState(() => readStoredModelKey(PROMPT_LENS_VLM_STORAGE_KEY))
   const [styleNote, setStyleNote] = useState('电影级光影，写实质感，保持主体连贯')
   const [analyzing, setAnalyzing] = useState(false)
@@ -93,15 +99,36 @@ export default function ReferenceVideoPanel({ projectName, settings = null, toas
   const [paramsOpen, setParamsOpen] = useState(false)
 
   useEffect(() => {
+    if (!initialVideoUrl) return
+    setSelectedUrl(initialVideoUrl)
+  }, [initialVideoUrl])
+
+  useEffect(() => {
     if (!projectName) return
     listMedia(projectName)
       .then((b) => {
         const clean = filterProjectVideos(b.videos || [])
-        setVideos(clean)
-        if (clean.length && !selectedUrl) setSelectedUrl(clean[0].url)
+        const merged =
+          initialVideoUrl && !clean.some((v) => v.url === initialVideoUrl)
+            ? [
+                {
+                  name: decodeURIComponent(initialVideoUrl.split('?')[0].split('/').pop() || '当前视频'),
+                  url: initialVideoUrl,
+                  size: 0,
+                  mtime: Date.now(),
+                },
+                ...clean,
+              ]
+            : clean
+        setVideos(merged)
+        setSelectedUrl((prev) => {
+          if (initialVideoUrl) return initialVideoUrl
+          if (prev && merged.some((v) => v.url === prev)) return prev
+          return merged[0]?.url || ''
+        })
       })
       .catch(() => {})
-  }, [projectName])
+  }, [projectName, initialVideoUrl])
 
   const selectedModelEntry = useMemo(
     () => (vlmModelKey ? settings?.models?.find((m) => m.key === vlmModelKey) : undefined),

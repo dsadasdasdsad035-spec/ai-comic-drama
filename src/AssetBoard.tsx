@@ -52,11 +52,9 @@ import { BoardListToolbar } from './BoardListToolbar'
 import { BOARD_LIST_PAGE_SIZE, designListMatch, useBoardListFilter } from './boardListFilter'
 import CharacterBoard, { type CharacterBoardProps } from './CharacterBoard'
 import { MATERIAL_TAB_CHARACTER_KEY } from './shell/route'
-import PromptLensTab from './promptLens/PromptLensTab'
-import HotspotTab from './hotspot/HotspotTab'
 import VoiceLibraryTab from './voices/VoiceLibraryTab'
 import MusicSfxStudio from './music/MusicSfxStudio'
-import DepthCapturePanel, { type DepthCaptureProjectVideo } from './assets/DepthCapturePanel'
+import type { DepthCaptureProjectVideo } from './assets/DepthCapturePanel'
 import VfxStuntsPanel from './assets/VfxStuntsPanel'
 import ActionMartialPanel from './assets/ActionMartialPanel'
 import CostumeAssetsPanel from './assets/CostumeAssetsPanel'
@@ -92,11 +90,22 @@ type MaterialTab =
   | 'video'
   | 'character'
   | 'studio3d'
-  | 'prompt-lens'
-  | 'hotspot'
   | 'voices'
   | 'music'
-  | 'depth'
+
+type ExternalMaterialTab = MaterialTab | 'depth' | 'depthCapture' | 'prompt-lens' | 'promptLens' | 'hotspot'
+
+function isLegacyDepthTab(t: ExternalMaterialTab | null | undefined): boolean {
+  return t === 'depth' || t === 'depthCapture'
+}
+
+function isLegacyPromptLensTab(t: ExternalMaterialTab | null | undefined): boolean {
+  return t === 'prompt-lens' || t === 'promptLens'
+}
+
+function isLegacyHotspotTab(t: ExternalMaterialTab | null | undefined): boolean {
+  return t === 'hotspot'
+}
 
 function readInitialMaterialTab(): MaterialTab {
   try {
@@ -131,8 +140,8 @@ type Props = {
   /** 侧栏「素材」徽标：设定卡条数 */
   projectAspect?: string
   onDesignCountChange?: (count: number) => void
-  /** 外部直达指定素材库子标签（如画布视频卡直达 depth 深度/DWPose 捕捉） */
-  initialTab?: MaterialTab | null
+  /** 外部直达指定素材库子标签（兼容历史 depth / depthCapture / promptLens 深链，自动切至视频库并弹出对应弹窗） */
+  initialTab?: ExternalMaterialTab | null
   onConsumedInitialTab?: () => void
 } & Omit<
   CharacterBoardProps,
@@ -175,10 +184,37 @@ export default function AssetBoard({
 }: Props) {
   const [project, setProject] = useState<ProjectData | null>(null)
   const [designs, setDesigns] = useState<DesignSheet[]>([])
-  const [tab, setTab] = useState<MaterialTab>(() => initialTab || readInitialMaterialTab())
+  const [tab, setTab] = useState<MaterialTab>(() => {
+    if (!initialTab) return readInitialMaterialTab()
+    if (isLegacyDepthTab(initialTab) || isLegacyPromptLensTab(initialTab) || isLegacyHotspotTab(initialTab)) {
+      return 'video'
+    }
+    return initialTab as MaterialTab
+  })
+  const [videoDepthOpen, setVideoDepthOpen] = useState(() => isLegacyDepthTab(initialTab))
+  const [videoPromptLensOpen, setVideoPromptLensOpen] = useState(() => isLegacyPromptLensTab(initialTab))
+  const [videoHotspotOpen, setVideoHotspotOpen] = useState(() => isLegacyHotspotTab(initialTab))
   useEffect(() => {
     if (!initialTab) return
-    setTab(initialTab)
+    setLexiconOpen(false)
+    if (isLegacyDepthTab(initialTab)) {
+      setTab('video')
+      setVideoPromptLensOpen(false)
+      setVideoHotspotOpen(false)
+      setVideoDepthOpen(true)
+    } else if (isLegacyPromptLensTab(initialTab)) {
+      setTab('video')
+      setVideoDepthOpen(false)
+      setVideoHotspotOpen(false)
+      setVideoPromptLensOpen(true)
+    } else if (isLegacyHotspotTab(initialTab)) {
+      setTab('video')
+      setVideoDepthOpen(false)
+      setVideoPromptLensOpen(false)
+      setVideoHotspotOpen(true)
+    } else {
+      setTab(initialTab as MaterialTab)
+    }
     onConsumedInitialTab?.()
   }, [initialTab, onConsumedInitialTab])
   const [designRes, setDesignResState] = useState<ImageResolution>(() =>
@@ -248,7 +284,12 @@ export default function AssetBoard({
   const [stockOpen, setStockOpen] = useState(false)
   const [videoAddOpen, setVideoAddOpen] = useState(false)
   useEffect(() => {
-    if (tab !== 'video') setVideoAddOpen(false)
+    if (tab !== 'video') {
+      setVideoAddOpen(false)
+      setVideoDepthOpen(false)
+      setVideoPromptLensOpen(false)
+      setVideoHotspotOpen(false)
+    }
   }, [tab])
   const [ready, setReady] = useState('')
   const [running, setRunning] = useState<Record<string, boolean>>({})
@@ -1033,7 +1074,7 @@ export default function AssetBoard({
   const shown = useMemo(
     () =>
       tab === 'costume' || tab === 'vfx' || tab === 'action' || tab === 'video' || tab === 'character' || tab === 'studio3d' ||
-      tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'music' || tab === 'depth'
+      tab === 'voices' || tab === 'music'
         ? []
         : designs.filter((d) => d.kind === tab),
     [designs, tab],
@@ -1043,7 +1084,7 @@ export default function AssetBoard({
     designListMatch,
     BOARD_LIST_PAGE_SIZE,
     tab === 'costume' || tab === 'vfx' || tab === 'action' || tab === 'character' || tab === 'video' || tab === 'studio3d' ||
-    tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'music' || tab === 'depth' ? 'scene' : tab,
+    tab === 'voices' || tab === 'music' ? 'scene' : tab,
   )
   const sceneCount = designs.filter((d) => d.kind === 'scene').length
   const propCount = designs.filter((d) => d.kind === 'prop').length
@@ -1093,10 +1134,6 @@ export default function AssetBoard({
                 ? projectName
                   ? `动作与武术${actionCount !== null ? ` · ${actionCount} 条招式` : ''}`
                   : '动作与武术 · 先选择项目'
-              : tab === 'depth'
-                ? projectVideos.length > 0
-                  ? `深度捕捉 · ${projectVideos.length} 条项目视频可选`
-                  : '深度捕捉 · 输入 MP4 生成深度动作视频'
               : projectName
                 ? `场景 ${sceneCount} · 道具 ${propCount} · 项目级设定`
                 : '先选择项目'}
@@ -1113,16 +1150,48 @@ export default function AssetBoard({
               返回素材分类
             </button>
           ) : tab === 'video' ? (
-            <button
-              type="button"
-              className="ab-btn-primary-sm"
-              data-asset-video-add
-              disabled={!projectName || ready !== projectName}
-              onClick={() => setVideoAddOpen(true)}
-              title="链接下载或上传本地 MP4 进视频库"
-            >
-              + 添加视频
-            </button>
+            <div className="ab-video-actions">
+              <button
+                type="button"
+                className="ab-btn-ghost-sm"
+                data-asset-video-depth-open
+                onClick={() => setVideoDepthOpen(true)}
+                title="上传本地视频或挑选项目视频，进行深度图 / DWPose 骨骼提取"
+              >
+                <Layers size={13} aria-hidden="true" />
+                <span>深度 / 骨骼</span>
+              </button>
+              <button
+                type="button"
+                className="ab-btn-ghost-sm"
+                data-asset-video-promptlens-open
+                onClick={() => setVideoPromptLensOpen(true)}
+                title="拉片：参考视频分镜拆解、视频剪辑与音频分析"
+              >
+                <ScanEye size={13} aria-hidden="true" />
+                <span>拉片</span>
+              </button>
+              <button
+                type="button"
+                className="ab-btn-ghost-sm"
+                data-asset-video-hotspot-open
+                onClick={() => setVideoHotspotOpen(true)}
+                title="热点发现：按平台与关键词抓取热门视频与文案"
+              >
+                <Flame size={13} aria-hidden="true" />
+                <span>热点发现</span>
+              </button>
+              <button
+                type="button"
+                className="ab-btn-primary-sm"
+                data-asset-video-add
+                disabled={!projectName || ready !== projectName}
+                onClick={() => setVideoAddOpen(true)}
+                title="链接下载或上传本地 MP4 进视频库"
+              >
+                + 添加视频
+              </button>
+            </div>
           ) : null
         }
       />
@@ -1220,32 +1289,6 @@ export default function AssetBoard({
         </button>
         <button
           type="button"
-          className={!lexiconOpen && tab === 'prompt-lens' ? 'on' : ''}
-          data-prompt-lens-tab
-          onClick={() => {
-            setLexiconOpen(false)
-            setTab('prompt-lens')
-          }}
-          title="提示词透视：参考视频拆解、视频剪辑、音频分析"
-        >
-          <ScanEye size={14} aria-hidden="true" />
-          拉片
-        </button>
-        <button
-          type="button"
-          className={!lexiconOpen && tab === 'hotspot' ? 'on' : ''}
-          data-hotspot-tab
-          onClick={() => {
-            setLexiconOpen(false)
-            setTab('hotspot')
-          }}
-          title="热点发现：按平台与关键词抓取热门视频与文案"
-        >
-          <Flame size={14} aria-hidden="true" />
-          热点发现
-        </button>
-        <button
-          type="button"
           className={!lexiconOpen && tab === 'voices' ? 'on' : ''}
           data-voices-tab
           onClick={() => {
@@ -1270,32 +1313,15 @@ export default function AssetBoard({
           <Music2 size={14} aria-hidden="true" />
           音乐/音效{musicAudioCount !== null ? <span>{musicAudioCount}</span> : null}
         </button>
-        <button
-          type="button"
-          className={!lexiconOpen && tab === 'depth' ? 'on' : ''}
-          data-depth-capture-tab
-          onClick={() => {
-            setLexiconOpen(false)
-            setTab('depth')
-          }}
-          title="深度捕捉：基于 Depth Anything V2 / Gradio，输入 MP4 生成深度动作视频"
-        >
-          <Layers size={14} aria-hidden="true" />
-          深度捕捉
-        </button>
         <span className="asset-tabs-hint">
           {lexiconOpen
             ? '镜头语言：运镜参照与白模 · 浏览器编排请用「场景三维」Tab；成片 MP4 用创意 Blender 三维专家'
             : tab === 'character'
               ? '角色为项目级设定；在画布选中镜头后可在角色卡上注入 lookEn'
               : tab === 'video'
-              ? '参考片与平台下载统一进视频库'
+              ? '参考片与平台下载统一进视频库，支持深度/骨骼、拉片与热点发现'
               : tab === 'studio3d'
                 ? '场景三维：立板/CC0 道具/Poly Haven · 成片仍在 Blender 专家'
-              : tab === 'prompt-lens'
-                ? '提示词透视：参考视频拆解 · 视频剪辑 · 音频分析'
-              : tab === 'hotspot'
-                ? '热点发现：基于 MediaCrawler 抓取多平台热门视频与文案'
               : tab === 'voices'
                 ? '音色库：项目固定音色样本，供角色卡与画布音频生成共用'
               : tab === 'music'
@@ -1308,8 +1334,6 @@ export default function AssetBoard({
                 ? '特效与特技：从案例库一键收编或上传本地参考，画布生视频一键引用'
               : tab === 'action'
                 ? '动作与武术：定调全剧武术流派，管理三段式拆解与深度/白模动作参考'
-              : tab === 'depth'
-                ? '深度捕捉：上传 MP4 或选用项目视频，生成深度动作视频并双屏对比'
               : `${withImage} 张有图 · ${designs.filter((d) => onCanvasDesignIds.has(d.id)).length} 张已在画布`}
         </span>
       </div>
@@ -1336,10 +1360,18 @@ export default function AssetBoard({
       ) : tab === 'video' ? (
         <AssetVideoBoard
           projectName={projectName}
+          settings={settings}
           disabled={!projectName || ready !== projectName}
           assets={project?.assets || []}
+          projectVideos={projectVideos}
           ingestOpen={videoAddOpen}
           onIngestOpenChange={setVideoAddOpen}
+          depthModalOpen={videoDepthOpen}
+          onDepthModalOpenChange={setVideoDepthOpen}
+          promptLensModalOpen={videoPromptLensOpen}
+          onPromptLensModalOpenChange={setVideoPromptLensOpen}
+          hotspotModalOpen={videoHotspotOpen}
+          onHotspotModalOpenChange={setVideoHotspotOpen}
           onAssetsChange={async (next) => {
             setProject((p) => (p ? { ...p, assets: next } : p))
             if (!projectName) return
@@ -1349,10 +1381,6 @@ export default function AssetBoard({
           onAddAssetCard={onAddAssetCard}
           toast={toast}
         />
-      ) : tab === 'prompt-lens' ? (
-        <PromptLensTab projectName={projectName} settings={settings} toast={toast} />
-      ) : tab === 'hotspot' ? (
-        <HotspotTab projectName={projectName} toast={toast} />
       ) : tab === 'voices' ? (
         <VoiceLibraryTab projectName={projectName} settings={settings} toast={toast} />
       ) : tab === 'music' ? (
@@ -1404,13 +1432,6 @@ export default function AssetBoard({
             window.location.hash = '#/cases'
           }}
           onAddAssetCard={onAddAssetCard}
-        />
-      ) : tab === 'depth' ? (
-        <DepthCapturePanel
-          projectName={projectName}
-          projectVideos={projectVideos}
-          onAddAssetCard={onAddAssetCard}
-          toast={toast}
         />
       ) : tab === 'studio3d' ? (
         <Suspense fallback={<div className="char-empty-board">正在加载三维引擎…</div>}>
