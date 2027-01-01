@@ -4,12 +4,18 @@
    ========================================================================== */
 
 .ops-root {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
   gap: 18px;
   padding: 18px 20px 36px;
   color: var(--text);
   font-family: var(--font-sans);
+  box-sizing: border-box;
 }
 
 .ops-mono {
