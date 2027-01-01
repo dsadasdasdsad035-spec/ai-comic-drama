@@ -35,8 +35,9 @@ import {
 import { buildReconciliationReport, simulatePaymentPaid } from './reconcile.mjs'
 import { sendTestEmail, resolveEmailConfig, resetEmailTransport } from './email.mjs'
 import { handleBillingAdminHttp, registerBillingAdminRoutes } from './admin-routes.mjs'
+import { handleAdminOpsHttp } from './admin-ops-routes.mjs'
 
-export { handleBillingAdminHttp, registerBillingAdminRoutes }
+export { handleBillingAdminHttp, registerBillingAdminRoutes, handleAdminOpsHttp }
 
 let billingRoot = ''
 
@@ -167,10 +168,21 @@ function publicBase(req) {
 }
 
 export async function handleBillingHttp(req, res, url, readJson, appRoot) {
-  if (!url.startsWith('/api/auth/') && !url.startsWith('/api/billing/')) return false
+  if (
+    !url.startsWith('/api/auth/') &&
+    !url.startsWith('/api/billing/') &&
+    !url.startsWith('/api/admin/ops')
+  ) {
+    return false
+  }
 
   try {
     initBilling(appRoot || billingRoot || process.cwd())
+
+    // 管理员专属「运营与对账中心」路由
+    if (await handleAdminOpsHttp(req, res, url, readJson)) {
+      return true
+    }
 
     // 管理员费率管理与用户账单明细路由
     if (await handleBillingAdminHttp(req, res, url, readJson)) {

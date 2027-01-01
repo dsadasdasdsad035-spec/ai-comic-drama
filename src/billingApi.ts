@@ -314,3 +314,198 @@ export type ReconcileReport = {
 export async function fetchReconciliationReport() {
   return billJson<{ report: ReconcileReport }>('/api/billing/reconcile')
 }
+
+export type AdminOpsRange = 'today' | '7d' | '30d' | 'all'
+
+export type AdminOpsChannelStatus = {
+  channel: string
+  channel_name: string
+  status: 'healthy' | 'low' | 'unavailable'
+  balance_usd: number | null
+  balance_cny: number | null
+  today_cost_usd: number
+  today_cost_cny: number
+  avg_daily_cost_usd: number
+  estimated_days_left: number | null
+  alert_threshold_usd: number
+  alert_threshold_cny: number
+  is_low_balance: boolean
+  fetched_at: string
+  error: string | null
+}
+
+export type AdminOpsOverviewResponse = {
+  ok: true
+  range: AdminOpsRange
+  fx_usd_cny: number
+  channel: AdminOpsChannelStatus
+  kpis: {
+    recharge_revenue_cny: number
+    recharge_orders_count: number
+    recharge_growth_pct: number | null
+    usage_revenue_cny: number
+    usage_credits: number
+    upstream_cost_cny: number
+    upstream_cost_usd: number
+    gross_profit_cny: number
+    gross_margin_pct: number
+  }
+  daily_trend: Array<{
+    date: string
+    revenue_cny: number
+    cost_cny: number
+    profit_cny: number
+    recharge_cny: number
+  }>
+  capability_breakdown: Array<{
+    key: 'video' | 'image' | 'audio' | 'music' | 'text'
+    label: string
+    credits: number
+    calls: number
+    share_pct: number
+  }>
+  daily_users: Array<{
+    date: string
+    new_users: number
+    active_users: number
+  }>
+  top_models: Array<{
+    model: string
+    capability: string
+    capability_label: string
+    credits: number
+    calls: number
+    share_pct: number
+  }>
+}
+
+export type AdminOpsLedgerItem = {
+  id: number
+  user_id: number
+  user_email: string
+  type: string
+  model: string
+  capability: string
+  amount_credits: number
+  balance_after_credits: number
+  upstream_cost_cny: number | null
+  ref_type: string
+  ref_id: string
+  reason: string
+  is_large: boolean
+  is_refund: boolean
+  created_at: string
+}
+
+export type AdminOpsReconcileResponse = {
+  ok: true
+  fx_usd_cny: number
+  reconciliation: {
+    status: 'balanced' | 'mismatch'
+    diff_credits: number
+    total_inflow_credits: number
+    total_inflow_cny: number
+    total_recharge_cny: number
+    total_adjust_credits: number
+    total_liability_credits: number
+    total_liability_cny: number
+    total_held_credits: number
+    upstream_balance_usd: number | null
+    upstream_balance_cny: number | null
+    upstream_status: 'healthy' | 'low' | 'unavailable'
+  }
+  ledger: {
+    page: number
+    pageSize: number
+    total: number
+    items: AdminOpsLedgerItem[]
+  }
+}
+
+export type AdminOpsTopUser = {
+  user_id: number
+  email: string
+  role: string
+  balance_credits: number
+  total_recharged_cny: number
+  period_spent_credits: number
+  total_spent_credits: number
+  last_active_at: string
+  created_at: string
+}
+
+export type AdminOpsUsersResponse = {
+  ok: true
+  range: AdminOpsRange
+  growth: {
+    total_users: number
+    today_new_users: number
+    active_creators: number
+    paying_users: number
+    paid_conversion_pct: number
+    arppu_cny: number
+  }
+  top_users: AdminOpsTopUser[]
+}
+
+export async function fetchAdminOpsOverview(
+  range: AdminOpsRange = '7d',
+  refresh = false,
+): Promise<AdminOpsOverviewResponse> {
+  const qs = new URLSearchParams({ range })
+  if (refresh) qs.set('refresh', '1')
+  return billJson<AdminOpsOverviewResponse>(`/api/admin/ops/overview?${qs.toString()}`)
+}
+
+export async function updateAdminOpsAlertThreshold(alertThresholdUsd: number) {
+  return billJson<{ ok: true; alert_threshold_usd: number }>('/api/admin/ops/alert-threshold', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ alert_threshold_usd: alertThresholdUsd }),
+  })
+}
+
+export async function fetchAdminOpsReconcile(params?: {
+  q?: string
+  type?: string
+  model?: string
+  onlyAnomaly?: string
+  page?: number
+  pageSize?: number
+}): Promise<AdminOpsReconcileResponse> {
+  const qs = new URLSearchParams()
+  if (params?.q) qs.set('q', params.q)
+  if (params?.type && params.type !== 'all') qs.set('type', params.type)
+  if (params?.model) qs.set('model', params.model)
+  if (params?.onlyAnomaly) qs.set('onlyAnomaly', params.onlyAnomaly)
+  if (params?.page) qs.set('page', String(params.page))
+  if (params?.pageSize) qs.set('pageSize', String(params.pageSize))
+  return billJson<AdminOpsReconcileResponse>(`/api/admin/ops/reconcile?${qs.toString()}`)
+}
+
+export function buildAdminOpsLedgerCsvUrl(params?: {
+  q?: string
+  type?: string
+  model?: string
+  onlyAnomaly?: string
+}): string {
+  const qs = new URLSearchParams()
+  if (params?.q) qs.set('q', params.q)
+  if (params?.type && params.type !== 'all') qs.set('type', params.type)
+  if (params?.model) qs.set('model', params.model)
+  if (params?.onlyAnomaly) qs.set('onlyAnomaly', params.onlyAnomaly)
+  const suffix = qs.toString()
+  return suffix ? `/api/admin/ops/ledger.csv?${suffix}` : '/api/admin/ops/ledger.csv'
+}
+
+export async function fetchAdminOpsUsers(params?: {
+  range?: AdminOpsRange
+  q?: string
+  limit?: number
+}): Promise<AdminOpsUsersResponse> {
+  const qs = new URLSearchParams()
+  if (params?.range) qs.set('range', params.range)
+  if (params?.q) qs.set('q', params.q)
+  if (params?.limit) qs.set('limit', String(params.limit))
+  return billJson<AdminOpsUsersResponse>(`/api/admin/ops/users?${qs.toString()}`)
+}

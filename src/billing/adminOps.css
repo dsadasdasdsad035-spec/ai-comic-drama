@@ -1,0 +1,761 @@
+/* ==========================================================================
+   管理员专属「运营与对账中心」样式
+   100% 沿用全站 ChatGPT Dark / Light 语义 Token，零硬编码色值
+   ========================================================================== */
+
+.ops-root {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 18px 20px 36px;
+  color: var(--text);
+  font-family: var(--font-sans);
+}
+
+.ops-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 顶部控制栏 */
+.ops-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ops-toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ops-section-title {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+
+.ops-section-sub {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.ops-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ops-range-group {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: var(--r-full);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  gap: 2px;
+}
+
+.ops-range-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  padding: 5px 12px;
+  border-radius: var(--r-full);
+  cursor: pointer;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+
+.ops-range-btn:hover {
+  color: var(--text);
+}
+
+.ops-range-btn.is-active {
+  background: var(--panel-2);
+  color: var(--text);
+  box-shadow: 0 1px 2px var(--line);
+}
+
+.ops-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--dur-fast), background var(--dur-fast);
+}
+
+.ops-btn:hover:not(:disabled) {
+  border-color: var(--line-2);
+  background: var(--panel-2);
+}
+
+.ops-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ops-btn-primary {
+  background: var(--text);
+  color: var(--bg);
+  border-color: var(--text);
+}
+
+.ops-btn-primary:hover:not(:disabled) {
+  opacity: 0.9;
+  background: var(--text);
+}
+
+/* 卡片基础 */
+.ops-card {
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 18px 20px;
+}
+
+.ops-card.is-warn {
+  border-color: var(--warn);
+}
+
+/* 板块一：渠道资金水位条 */
+.ops-channel-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.ops-channel-main {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.ops-channel-label {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.ops-channel-balance {
+  font-size: 26px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.15;
+}
+
+.ops-channel-cny {
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  margin-left: 8px;
+}
+
+.ops-channel-metrics {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+
+.ops-channel-metric-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ops-channel-metric-val {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ops-channel-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 状态胶囊 */
+.ops-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--r-full);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.ops-pill.is-ok {
+  background: var(--ok-dim);
+  color: var(--ok);
+}
+
+.ops-pill.is-warn {
+  background: var(--warn-dim);
+  color: var(--warn);
+}
+
+.ops-pill.is-danger {
+  background: var(--danger-dim);
+  color: var(--danger);
+}
+
+.ops-pill.is-accent {
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+.ops-pill.is-muted {
+  background: var(--panel-2);
+  color: var(--text-2);
+}
+
+/* 板块二：4 项毛利 KPI 卡片 */
+.ops-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.ops-kpi-card {
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ops-kpi-label {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ops-kpi-value {
+  font-size: 24px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.2;
+}
+
+.ops-kpi-sub {
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 4 类图表网格 */
+.ops-charts-row-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  gap: 14px;
+}
+
+.ops-charts-row-sub {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.ops-chart-card {
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: relative;
+}
+
+.ops-chart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ops-chart-title {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ops-legend {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.ops-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ops-legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.ops-legend-dot.is-revenue {
+  background: var(--text);
+}
+
+.ops-legend-dot.is-profit {
+  background: var(--ok);
+}
+
+.ops-legend-dot.is-cost {
+  background: var(--accent);
+}
+
+.ops-legend-dot.is-new {
+  background: var(--accent);
+}
+
+.ops-legend-dot.is-active {
+  background: var(--ok);
+}
+
+.ops-svg-wrap {
+  width: 100%;
+  position: relative;
+}
+
+.ops-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  overflow: visible;
+}
+
+.ops-grid-line {
+  stroke: var(--line);
+  stroke-dasharray: 3 4;
+  stroke-width: 1;
+}
+
+.ops-axis-text {
+  fill: var(--muted);
+  font-size: 10px;
+  font-family: var(--font-mono);
+}
+
+.ops-line-revenue {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 2;
+}
+
+.ops-line-profit {
+  fill: none;
+  stroke: var(--ok);
+  stroke-width: 2;
+}
+
+.ops-line-cost {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.75;
+  stroke-dasharray: 4 3;
+}
+
+.ops-area-profit {
+  fill: var(--ok-dim);
+  opacity: 0.45;
+}
+
+.ops-bar-new {
+  fill: var(--accent);
+  rx: 3;
+}
+
+.ops-bar-active {
+  fill: var(--ok);
+  rx: 3;
+}
+
+.ops-tooltip {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 11px;
+  color: var(--text);
+  pointer-events: none;
+  z-index: 5;
+  min-width: 150px;
+  box-shadow: 0 6px 20px var(--bg);
+}
+
+.ops-tooltip-title {
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 4px;
+}
+
+.ops-tooltip-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+
+/* 环形图布局 */
+.ops-donut-layout {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.ops-donut-svg {
+  width: 164px;
+  height: 164px;
+  flex-shrink: 0;
+}
+
+.ops-donut-list {
+  flex: 1;
+  min-width: 160px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ops-donut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: var(--fs-xs);
+  padding: 4px 6px;
+  border-radius: 8px;
+  transition: background var(--dur-fast);
+}
+
+.ops-donut-row:hover {
+  background: var(--panel-2);
+}
+
+.ops-donut-row-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ops-cap-video {
+  stroke: var(--accent);
+  background: var(--accent);
+}
+
+.ops-cap-image {
+  stroke: var(--ok);
+  background: var(--ok);
+}
+
+.ops-cap-audio {
+  stroke: var(--warn);
+  background: var(--warn);
+}
+
+.ops-cap-music {
+  stroke: var(--danger);
+  background: var(--danger);
+}
+
+.ops-cap-text {
+  stroke: var(--muted);
+  background: var(--muted);
+}
+
+/* 热门模型横向条形图 */
+.ops-hbar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ops-hbar-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ops-hbar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-xs);
+}
+
+.ops-hbar-name {
+  color: var(--text);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ops-hbar-track {
+  height: 8px;
+  border-radius: var(--r-full);
+  background: var(--panel-2);
+  overflow: hidden;
+}
+
+.ops-hbar-fill {
+  height: 100%;
+  border-radius: var(--r-full);
+  background: var(--accent);
+  transition: width var(--dur-base);
+}
+
+/* 板块三：三方对账平衡卡片 */
+.ops-reconcile-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.ops-reconcile-item {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 全站流水筛选与表格 */
+.ops-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.ops-filter-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ops-input,
+.ops-select {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  outline: none;
+}
+
+.ops-input:focus,
+.ops-select:focus {
+  border-color: var(--accent);
+}
+
+.ops-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.ops-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-xs);
+}
+
+.ops-table th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--muted);
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.ops-table td {
+  padding: 10px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+  vertical-align: middle;
+}
+
+.ops-table tr.is-anomaly-large {
+  background: var(--warn-dim);
+}
+
+.ops-table tr.is-anomaly-refund {
+  background: var(--danger-dim);
+}
+
+.ops-table td.is-right,
+.ops-table th.is-right {
+  text-align: right;
+}
+
+.ops-amount-pos {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.ops-amount-neg {
+  color: var(--text);
+}
+
+.ops-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+/* 板块四：用户增长指标条 */
+.ops-growth-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.ops-growth-cell {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ops-growth-val {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* 弹窗 */
+.ops-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--bg);
+  opacity: 0.85;
+  z-index: 60;
+}
+
+.ops-modal {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(440px, calc(100vw - 32px));
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
+  padding: 20px;
+  z-index: 61;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ops-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ops-modal-title {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ops-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+
+.ops-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.ops-empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+@media (max-width: 1100px) {
+  .ops-kpi-grid,
+  .ops-growth-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ops-charts-row-main,
+  .ops-charts-row-sub,
+  .ops-reconcile-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

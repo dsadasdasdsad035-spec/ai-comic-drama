@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   ChevronLeft,
   ChevronRight,
   CreditCard,
@@ -14,6 +15,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { AdminPricePanel } from './AdminPricePanel';
+import { AdminOpsCenter } from './AdminOpsCenter';
 import { adjustAdminBalance, type AdjustBalanceDirection } from '../billingApi';
 import {
   BillingApiError,
@@ -39,7 +41,7 @@ import {
 } from './billingTypes';
 import './billing.css';
 
-type ConsoleTab = 'pricing' | 'usage' | 'orders' | 'users';
+type ConsoleTab = 'ops' | 'pricing' | 'usage' | 'orders' | 'users';
 type TimeRange = 'all' | 'today' | '7d' | '30d';
 
 interface ToastState {
@@ -50,6 +52,7 @@ interface ToastState {
 const PAGE_SIZE = 20;
 
 const CONSOLE_TABS: Array<{ id: ConsoleTab; label: string; icon: LucideIcon }> = [
+  { id: 'ops', label: '运营与对账', icon: Activity },
   { id: 'pricing', label: '计费定价设置', icon: SlidersHorizontal },
   { id: 'usage', label: '全平台消费账单', icon: ReceiptText },
   { id: 'orders', label: '全平台支付订单', icon: CreditCard },
@@ -146,7 +149,7 @@ export interface BillingAdminConsoleProps {
 }
 
 export const BillingAdminConsole: React.FC<BillingAdminConsoleProps> = ({
-  initialTab = 'pricing',
+  initialTab = 'ops',
 }) => {
   const [activeTab, setActiveTab] = useState<ConsoleTab>(initialTab);
   const [forbidden, setForbidden] = useState(false);
@@ -523,6 +526,7 @@ export const BillingAdminConsole: React.FC<BillingAdminConsoleProps> = ({
 
       <div className="bp-console-body">
         {/* Tab 1: 计费定价设置（复用现有 AdminPricePanel） */}
+        {activeTab === 'ops' && <AdminOpsCenter onToast={showToast} />}
         {activeTab === 'pricing' && <AdminPricePanel embedded />}
 
         {/* Tab 2: 全平台消费账单 */}
