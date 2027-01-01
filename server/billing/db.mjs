@@ -125,6 +125,8 @@ CREATE TABLE IF NOT EXISTS async_billing_jobs (
   local_job_id TEXT NOT NULL DEFAULT '',
   user_id INTEGER NOT NULL,
   provider_kind TEXT NOT NULL DEFAULT '*',
+  kind TEXT NOT NULL DEFAULT 'video',
+  poll_endpoint TEXT NOT NULL DEFAULT '/v1/tasks/',
   model TEXT NOT NULL DEFAULT '',
   seconds REAL NOT NULL DEFAULT 5,
   res TEXT NOT NULL DEFAULT '480p',
@@ -133,6 +135,10 @@ CREATE TABLE IF NOT EXISTS async_billing_jobs (
   trace_id TEXT NOT NULL DEFAULT '',
   client_type TEXT NOT NULL DEFAULT 'web',
   project_id TEXT NOT NULL DEFAULT '',
+  target_meta_json TEXT NOT NULL DEFAULT '{}',
+  result_url TEXT NOT NULL DEFAULT '',
+  result_meta_json TEXT NOT NULL DEFAULT '{}',
+  error_message TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
   FOREIGN KEY (user_id) REFERENCES users(id)
@@ -415,6 +421,15 @@ function migrateSchema(d) {
   ensureColumn(d, 'academy_enrollments', 'created_at', "created_at TEXT NOT NULL DEFAULT (datetime('now'))")
 
   ensureColumn(d, 'academy_chapter_progress', 'course_id', "course_id TEXT NOT NULL DEFAULT ''")
+
+  // async_billing_jobs 统一异步任务扩展列（平滑兼容老库）
+  ensureColumn(d, 'async_billing_jobs', 'kind', "kind TEXT NOT NULL DEFAULT 'video'")
+  ensureColumn(d, 'async_billing_jobs', 'poll_endpoint', "poll_endpoint TEXT NOT NULL DEFAULT '/v1/tasks/'")
+  ensureColumn(d, 'async_billing_jobs', 'target_meta_json', "target_meta_json TEXT NOT NULL DEFAULT '{}'")
+  ensureColumn(d, 'async_billing_jobs', 'result_url', "result_url TEXT NOT NULL DEFAULT ''")
+  ensureColumn(d, 'async_billing_jobs', 'result_meta_json', "result_meta_json TEXT NOT NULL DEFAULT '{}'")
+  ensureColumn(d, 'async_billing_jobs', 'error_message', "error_message TEXT NOT NULL DEFAULT ''")
+  d.exec('CREATE INDEX IF NOT EXISTS idx_async_billing_status ON async_billing_jobs(status, created_at DESC)')
 }
 
 export function billingDbPath(appRoot) {

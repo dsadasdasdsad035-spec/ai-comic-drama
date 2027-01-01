@@ -151,7 +151,11 @@ export function recordAsyncBillingJob(args: {
   projectId?: string
 }): Record<string, unknown> | null
 export function getAsyncBillingJob(upstreamTaskId: string): Record<string, unknown> | null
-export function markAsyncBillingJobStatus(upstreamTaskId: string, status: 'held' | 'settled' | 'released'): boolean
+export function markAsyncBillingJobStatus(
+  upstreamTaskId: string,
+  status: 'held' | 'settled' | 'released',
+  extra?: { resultUrl?: string; resultMeta?: Record<string, unknown>; errorMessage?: string } | null,
+): boolean
 
 export function guardApimartLipsync(args: {
   provider?: BillingProviderLike
@@ -203,3 +207,21 @@ export function finalizeApimartMusic(
 
 export function releaseApimartHold(ctx: ApimartBillingCtx | null | undefined, reason?: string): void
 export function upstreamApimartBillingMessage(err: Error): BillingGuardError & { kind: string }
+export function isRecoverablePollingError(err: unknown, aborted?: boolean): boolean
+export function recordPendingAsyncTask(
+  ctx: ApimartBillingCtx | null | undefined,
+  opts: {
+    upstreamTaskId: string
+    localJobId?: string
+    kind?: string
+    pollEndpoint?: string
+    model?: string
+    seconds?: number
+    res?: string
+    projectId?: string
+    targetMeta?: Record<string, unknown> | null
+  },
+): unknown
+export function prepareRecoverTaskBilling(args: { req: IncomingMessage; upstreamTaskId: string }): any
+export function settleRecoverTaskBilling(job: any, opts?: any): any
+export function releaseRecoverTaskHold(job: any, reason?: string): { released: boolean; status?: string }

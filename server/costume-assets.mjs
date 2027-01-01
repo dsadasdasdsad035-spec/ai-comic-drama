@@ -9,6 +9,8 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { recordPendingAsyncTask, isRecoverablePollingError } from './billing/guard.mjs'
+import { markAsyncBillingJobStatus } from './billing/wallet.mjs'
 import { openDb } from './db.mjs'
 import { safeProjectName as safeProjectNameDefault } from './data.mjs'
 import {
@@ -603,6 +605,18 @@ export function registerCostumeAssetRoutes(app, deps = {}) {
       })
       const submitted = await deps.submitApimartImage({ apiKey, baseUrl, httpsProxy, payload })
       const taskId = submitted?.taskId || submitted?.task_id || submitted?.id || submitted?.data?.task_id
+      const submittedTaskId = String(taskId || '').trim()
+      if (submittedTaskId && billCtx && !billCtx.skipBilling) {
+        recordPendingAsyncTask(billCtx, {
+          upstreamTaskId: submittedTaskId,
+          kind: 'costume',
+          pollEndpoint: '/v1/tasks/',
+          model: effModel,
+          res: spec?.billingSpecKey || effResolution,
+          projectId,
+          targetMeta: { purpose, prefix: purpose === 'costume-tryon' ? 'costume-tryon' : 'costume' },
+        })
+      }
       const done = submitted?.url
         ? { result: { images: [{ url: [submitted.url] }] } }
         : await deps.pollApimartTask({
@@ -629,13 +643,34 @@ export function registerCostumeAssetRoutes(app, deps = {}) {
       if (billCtx && typeof deps.finalizeImage === 'function') {
         deps.finalizeImage(billCtx, { count: 1, taskData: done })
       }
-      return { imageUrl: saved.url || saved, model: effModel, resolution: effResolution }
+      if (submittedTaskId) {
+        try {
+          markAsyncBillingJobStatus(submittedTaskId, 'settled', { resultUrl: saved.url || saved })
+        } catch {
+          /* ignore */
+        }
+      }
+      return {
+        imageUrl: saved.url || saved,
+        model: effModel,
+        resolution: effResolution,
+        ...(submittedTaskId ? { upstreamTaskId: submittedTaskId, taskId: submittedTaskId } : {}),
+      }
     } catch (err) {
-      if (billCtx && typeof deps.releaseHold === 'function') {
+      const errTaskId = String(err?.taskId || err?.upstreamTaskId || '').trim()
+      const recoverable = Boolean(errTaskId) && isRecoverablePollingError(err, false)
+      if (!recoverable && billCtx && typeof deps.releaseHold === 'function') {
         try {
           deps.releaseHold(billCtx, err?.message || 'costume-gen-failed')
         } catch {
           /* ignore release error */
+        }
+        if (errTaskId) {
+          try {
+            markAsyncBillingJobStatus(errTaskId, 'released', { errorMessage: err?.message || 'costume-gen-failed' })
+          } catch {
+            /* ignore */
+          }
         }
       }
       throw err

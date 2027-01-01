@@ -11,6 +11,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { recordPendingAsyncTask, isRecoverablePollingError } from './billing/guard.mjs'
+import { markAsyncBillingJobStatus } from './billing/wallet.mjs'
 import {
   MAX_REF_BYTES,
   localFileForRef as localFileForRefDefault,
@@ -1431,6 +1433,13 @@ async function runDefaultUpstreamEdit({
       signal,
       ...apimartFetchOpt,
     })
+    if (submitted?.taskId && typeof deps.onTaskSubmitted === 'function') {
+      try {
+        deps.onTaskSubmitted(submitted.taskId)
+      } catch {
+        /* ignore persistence hook error */
+      }
+    }
     const taskData = submitted.url
       ? { result: { images: [{ url: [submitted.url] }] } }
       : await pollApimartTask({
@@ -1453,7 +1462,7 @@ async function runDefaultUpstreamEdit({
       : /webp/i.test(dl.contentType || '')
         ? 'webp'
         : 'png'
-    return { bytes: dl.bytes, ext, taskData }
+    return { bytes: dl.bytes, ext, taskData, upstreamTaskId: submitted?.taskId || '' }
   }
 
   // Ark / OpenAI-compatible images/generations
@@ -1728,6 +1737,7 @@ export function registerAssetRefineRoutes(app, deps = {}) {
 
       const t0 = Date.now()
       let generatedBytes
+      let submittedTaskId = ''
       let generatedExt = 'png'
       let taskDataForBilling = null
 
@@ -1752,7 +1762,28 @@ export function registerAssetRefineRoutes(app, deps = {}) {
         taskDataForBilling = out.taskData ?? null
       } else {
         const out = await runDefaultUpstreamEdit({
-          deps,
+          deps: {
+            ...deps,
+            onTaskSubmitted: (tid) => {
+              submittedTaskId = String(tid || '').trim()
+              if (submittedTaskId && billCtx && !billCtx.skipBilling) {
+                recordPendingAsyncTask(billCtx, {
+                  upstreamTaskId: submittedTaskId,
+                  kind: 'refine',
+                  pollEndpoint: '/v1/tasks/',
+                  model: imgEntry?.model || validated.modelKey || '',
+                  res: imgSpec.billingSpecKey,
+                  projectId: mediaProject,
+                  targetMeta: {
+                    assetKind: validated.assetKind,
+                    assetId: validated.assetId || '',
+                    mode: validated.mode,
+                    prefix: sanitizeAssetPrefix(validated.assetId, validated.assetKind),
+                  },
+                })
+              }
+            },
+          },
           imgEntry,
           imgProvider,
           imgKey,
@@ -1766,14 +1797,20 @@ export function registerAssetRefineRoutes(app, deps = {}) {
         generatedBytes = out.bytes
         generatedExt = out.ext || 'png'
         taskDataForBilling = out.taskData ?? null
+        if (out.upstreamTaskId) submittedTaskId = out.upstreamTaskId
       }
 
       if (routeAbort.signal.aborted) {
-        if (billCtx && typeof deps.releaseHold === 'function') {
+        if (!submittedTaskId && billCtx && typeof deps.releaseHold === 'function') {
           deps.releaseHold(billCtx, 'client_aborted')
           billCtx = null
         }
-        sendJson(res, 499, { ok: false, kind: 'aborted', message: '请求已取消' })
+        sendJson(res, 499, {
+          ok: false,
+          kind: 'aborted',
+          message: submittedTaskId ? '请求已取消，上游任务仍在执行，可通过恢复接口取回产物' : '请求已取消',
+          ...(submittedTaskId ? { upstreamTaskId: submittedTaskId, taskId: submittedTaskId } : {}),
+        })
         return
       }
 
@@ -1830,9 +1867,18 @@ export function registerAssetRefineRoutes(app, deps = {}) {
         imageUrl = `/generated/${name}`
       }
 
+      if (submittedTaskId) {
+        try {
+          markAsyncBillingJobStatus(submittedTaskId, 'settled', { resultUrl: imageUrl })
+        } catch {
+          /* ignore */
+        }
+      }
+
       sendJson(res, 200, {
         ok: true,
         imageUrl,
+        ...(submittedTaskId ? { upstreamTaskId: submittedTaskId, taskId: submittedTaskId } : {}),
         appliedPrompt,
         summaryNotes,
         mode: validated.mode,
@@ -1848,11 +1894,20 @@ export function registerAssetRefineRoutes(app, deps = {}) {
         elapsed: Date.now() - t0,
       })
     } catch (e) {
-      if (billCtx && typeof deps.releaseHold === 'function') {
+      const errTaskId = String(e?.taskId || e?.upstreamTaskId || '').trim()
+      const recoverable = Boolean(errTaskId) && isRecoverablePollingError(e, routeAbort.signal.aborted)
+      if (!recoverable && billCtx && typeof deps.releaseHold === 'function') {
         try {
           deps.releaseHold(billCtx, 'asset_refine_failed')
         } catch {
           /* ignore */
+        }
+        if (errTaskId) {
+          try {
+            markAsyncBillingJobStatus(errTaskId, 'released', { errorMessage: e?.message || 'asset_refine_failed' })
+          } catch {
+            /* ignore */
+          }
         }
         billCtx = null
       }

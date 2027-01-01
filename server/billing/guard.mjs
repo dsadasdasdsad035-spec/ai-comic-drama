@@ -1005,3 +1005,212 @@ export function microEstimateSummary(ctx) {
   if (!ctx?.estimateCredits) return null
   return { credits: ctx.estimateCredits, micro: creditsToMicro(ctx.estimateCredits) }
 }
+
+/** 判断轮询/下载失败是否属于可恢复（超时/客户端断线/网络瞬断，而非上游明确失败） */
+export function isRecoverablePollingError(err, aborted = false) {
+  if (aborted) return true
+  const kind = String(err?.kind || '').toLowerCase()
+  if (kind === 'timeout' || kind === 'cancelled' || kind === 'aborted' || kind === 'network') return true
+  const msg = String(err?.message || err || '')
+  return /超时|timeout|aborted|cancelled|fetch failed|网络|ECONNRESET|ETIMEDOUT/i.test(msg)
+}
+
+/** 拿到上游 taskId 后立即落库到 async_billing_jobs（用于超时/断线/重启后恢复与防坏账） */
+export function recordPendingAsyncTask(
+  ctx,
+  {
+    upstreamTaskId,
+    localJobId = '',
+    kind = 'image',
+    pollEndpoint = '/v1/tasks/',
+    model = '',
+    seconds = 5,
+    res = 'default',
+    projectId = '',
+    targetMeta = null,
+  } = {},
+) {
+  const tid = String(upstreamTaskId || '').trim()
+  if (!tid || !ctx || ctx.skipBilling || !ctx.session?.userId) return null
+  return recordAsyncBillingJob({
+    upstreamTaskId: tid,
+    localJobId,
+    userId: ctx.session.userId,
+    providerKind: ctx.providerKind || 'apimart',
+    kind,
+    pollEndpoint,
+    model: model || ctx.model || '',
+    seconds,
+    res: res || ctx.specKey || 'default',
+    holdCreditsVal: ctx.holdCredits || 0,
+    status: 'held',
+    traceId: ctx.traceId || '',
+    clientType: ctx.clientType || 'web',
+    projectId: projectId || ctx.projectId || '',
+    targetMeta,
+  })
+}
+
+/** 统一恢复接口前置鉴权：必须登录且仅任务本人或管理员可恢复 */
+export function prepareRecoverTaskBilling({ req, upstreamTaskId }) {
+  const session = sessionFromRequest(req)
+  if (!session?.userId) {
+    return {
+      error: {
+        status: 401,
+        kind: 'auth',
+        code: 'login_required',
+        message: '请先登录后再恢复异步任务',
+      },
+    }
+  }
+  const tid = String(upstreamTaskId || '').trim()
+  if (!tid) {
+    return {
+      error: {
+        status: 400,
+        kind: 'bad-request',
+        code: 'missing_task_id',
+        message: '缺少 upstreamTaskId',
+      },
+    }
+  }
+  const job = getAsyncBillingJob(tid)
+  if (!job) {
+    return {
+      error: {
+        status: 404,
+        kind: 'not-found',
+        code: 'task_not_found',
+        message: `未找到任务记录：${tid}`,
+      },
+    }
+  }
+  const isAdmin = resolveUserRole(session) === 'admin'
+  if (job.user_id !== session.userId && !isAdmin) {
+    return {
+      error: {
+        status: 403,
+        kind: 'auth',
+        code: 'task_owner_mismatch',
+        message: '无权恢复其他用户的异步任务',
+      },
+    }
+  }
+  return { session, isAdmin, job, upstreamTaskId: tid }
+}
+
+/** 统一恢复任务原子结算（支持 video / image / grid / panel-refine / face-refine / refine / costume / music / sfx） */
+export function settleRecoverTaskBilling(job, { taskData = null, headers = null, resultUrl = '', resultMeta = null } = {}) {
+  if (!job?.upstream_task_id) return { charged: false, alreadySettled: false }
+  const fresh = getAsyncBillingJob(job.upstream_task_id) || job
+  if (fresh.status === 'settled') {
+    return { charged: false, alreadySettled: true, resultUrl: fresh.result_url || resultUrl }
+  }
+
+  const targetUserId = fresh.user_id
+  const providerKind = normalizeProviderKind(fresh.provider_kind, 'apimart')
+  const kind = String(fresh.kind || 'video').toLowerCase()
+  const effModel = fresh.model || 'unknown'
+  const effSpec = fresh.res || 'default'
+  const traceId = fresh.trace_id || `recover:${fresh.upstream_task_id}`
+  const isHeld = fresh.status === 'held' && Number(fresh.hold_micro || 0) > 0
+  const holdCreditsVal = isHeld ? fresh.hold_credits : 0
+
+  const isVideo = kind === 'video'
+  const isMusic = kind === 'music' || kind === 'sfx'
+  const cap = isVideo ? 'video' : isMusic ? 'music' : 'image'
+  const metric = isVideo ? 'video_second' : isMusic ? 'music_track' : 'image'
+  const qty = isVideo ? Number(fresh.seconds) || 5 : 1
+
+  const extracted = extractUpstreamActualCostCredits(
+    [taskData, taskData?.raw, taskData?.usage],
+    headers || null,
+  )
+  let actualBreak
+  if (extracted) {
+    actualBreak = settleUpstreamActualBreakdown(extracted.upstreamCostCredits, {
+      capability: cap,
+      model: effModel,
+      metric,
+      specKey: effSpec,
+      providerKind,
+    })
+  } else if (isVideo) {
+    actualBreak = estimateVideoBreakdown(effModel, qty, effSpec, {
+      providerKind,
+      hasVideoRef: String(effSpec).endsWith('-ref'),
+    })
+  } else if (isMusic) {
+    actualBreak = estimateMusicBreakdown(effModel, 1, effSpec, { providerKind })
+  } else {
+    actualBreak = estimateImageBreakdown(effModel, 1, effSpec, { providerKind })
+  }
+
+  const actual = actualBreak.total_charged
+  if (!isHeld) {
+    const wallet = getWalletSummary(targetUserId)
+    if (wallet.available_micro < actualBreak.total_charge_micro) {
+      return {
+        error: {
+          status: 402,
+          kind: 'billing',
+          code: 'user_insufficient_credits',
+          message: '该任务已退还预扣积分，当前可用积分不足以补扣领取产物，请先充值',
+        },
+      }
+    }
+  }
+
+  settleFromHold(targetUserId, holdCreditsVal, actual, {
+    cap,
+    model: effModel,
+    providerKind,
+    provider_kind: providerKind,
+    spec_key: effSpec,
+    qty,
+    trace_id: traceId,
+    client_type: fresh.client_type || 'web',
+    project_id: fresh.project_id || '',
+    pricingSource: extracted ? 'upstream_actual' : 'local_catalog',
+    recovered: true,
+    upstream_task_id: fresh.upstream_task_id,
+    ...(extracted ? { upstream_actual: formatUpstreamActualMeta(extracted, actualBreak) } : {}),
+    upstream_cost_micro: actualBreak.upstream_cost_micro,
+    platform_markup_micro: actualBreak.platform_markup_micro,
+    total_charge_micro: actualBreak.total_charge_micro,
+  })
+
+  markAsyncBillingJobStatus(fresh.upstream_task_id, 'settled', {
+    resultUrl: resultUrl || undefined,
+    resultMeta: resultMeta || undefined,
+  })
+  return { charged: true, alreadySettled: false, totalCharged: actual }
+}
+
+/** 上游确认失败或过期时，释放预扣积分并标记为 released */
+export function releaseRecoverTaskHold(job, reason = 'upstream_failed') {
+  if (!job?.upstream_task_id) return { released: false }
+  const fresh = getAsyncBillingJob(job.upstream_task_id) || job
+  if (fresh.status !== 'held') return { released: false, status: fresh.status }
+  if (Number(fresh.hold_micro || 0) > 0) {
+    const kind = String(fresh.kind || 'video').toLowerCase()
+    const cap = kind === 'video' ? 'video' : kind === 'music' || kind === 'sfx' ? 'music' : 'image'
+    const providerKind = normalizeProviderKind(fresh.provider_kind, 'apimart')
+    releaseHold(fresh.user_id, fresh.hold_credits, {
+      record_refund: true,
+      cap,
+      model: fresh.model || '',
+      providerKind,
+      provider_kind: providerKind,
+      spec_key: fresh.res || 'default',
+      qty: kind === 'video' ? Number(fresh.seconds) || 5 : 1,
+      client_type: fresh.client_type || 'web',
+      project_id: fresh.project_id || '',
+      trace_id: fresh.trace_id || '',
+      reason,
+    })
+  }
+  markAsyncBillingJobStatus(fresh.upstream_task_id, 'released', { errorMessage: String(reason || '') })
+  return { released: true }
+}

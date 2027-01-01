@@ -311,8 +311,14 @@ import {
   settleRecoverVideoBilling,
   recordAsyncBillingJob,
   markAsyncBillingJobStatus,
+  recordPendingAsyncTask,
+  isRecoverablePollingError,
   upstreamApimartBillingMessage,
 } from './billing/guard.mjs'
+import {
+  handleAsyncTaskRoutes,
+  startAsyncTaskReconciler,
+} from './async-task-recovery.mjs'
 import {
   envKeyFiles,
   readEnvKey,
@@ -4097,6 +4103,21 @@ export function createAppHandler({ root }: { root: string }) {
   try {
     initBilling(root)
     ensureAcademySeeded()
+    // P2：启动后台非阻塞异步任务对账与滞留冻结清理（定时器 unref，绝不阻塞启动/退出）
+    startAsyncTaskReconciler({
+      root,
+      resolveApimartConfig: () => {
+        const provider = (getAppSettings().providers || []).find((p: Provider) => p.kind === 'apimart')
+        if (!provider) return null
+        const apiKey = providerKey(provider)
+        if (!apiKey) return null
+        return {
+          baseUrl: resolveApimartBaseUrl(provider.baseUrl),
+          apiKey,
+          fetchImpl: getApimartFetch() as typeof fetch,
+        }
+      },
+    })
   } catch (e) {
     console.warn(`[billing] 本机账本初始化失败：${(e as Error)?.message || e}`)
   }
@@ -12278,11 +12299,29 @@ export function createAppHandler({ root }: { root: string }) {
               return
             }
 
+            let submittedMusicTaskId = ''
             try {
               const base = resolveApimartBaseUrl(provider.baseUrl)
               const fetchImpl = getApimartFetch() as typeof fetch
               const t0 = Date.now()
               const { taskId } = await submitApimartMusic({ baseUrl: base, apiKey, payload, fetchImpl })
+              submittedMusicTaskId = String(taskId || '').trim()
+              if (submittedMusicTaskId && apimartMusicBill && !apimartMusicBill.skipBilling) {
+                recordPendingAsyncTask(apimartMusicBill, {
+                  upstreamTaskId: submittedMusicTaskId,
+                  kind: 'music',
+                  pollEndpoint: '/v1/music/tasks/',
+                  model: billingModel,
+                  res: specKey,
+                  projectId: sampleProject,
+                  targetMeta: {
+                    title,
+                    category: body.category === 'song' || (!requestedInstrumental && Boolean(lyrics || !instrumental)) ? 'song' : 'bgm',
+                    instrumental: requestedInstrumental,
+                    prompt: sound || style,
+                  },
+                })
+              }
               const done = await pollApimartMusicTask({
                 baseUrl: base,
                 apiKey,
@@ -12355,6 +12394,9 @@ export function createAppHandler({ root }: { root: string }) {
 
               if (apimartMusicBill && !apimartMusicBill.skipBilling) {
                 billingGuard.finalizeApimartMusic(apimartMusicBill, { count: 1, taskData: done })
+                if (submittedMusicTaskId) {
+                  markAsyncBillingJobStatus(submittedMusicTaskId, 'settled', { resultUrl: savedTracks[0]?.localUrl || '' })
+                }
                 apimartMusicBill = null
               }
 
@@ -12396,9 +12438,15 @@ export function createAppHandler({ root }: { root: string }) {
                 }),
               )
             } catch (musicErr) {
-              if (apimartMusicBill && !apimartMusicBill.skipBilling) {
+              const recoverable = Boolean(submittedMusicTaskId) && isRecoverablePollingError(musicErr, false)
+              if (!recoverable && apimartMusicBill && !apimartMusicBill.skipBilling) {
                 try {
                   releaseApimartHold(apimartMusicBill, 'music_failed')
+                  if (submittedMusicTaskId) {
+                    markAsyncBillingJobStatus(submittedMusicTaskId, 'released', {
+                      errorMessage: (musicErr as Error)?.message || 'music_failed',
+                    })
+                  }
                   refunded = true
                 } catch {
                   /* 释放失败不掩盖原错误 */
@@ -12482,6 +12530,17 @@ export function createAppHandler({ root }: { root: string }) {
               const fetchImpl = getApimartFetch() as typeof fetch
               const t0 = Date.now()
               const { taskId } = await submitApimartSunoSounds({ baseUrl: base, apiKey, payload, fetchImpl })
+              if (taskId && sfxBill && !sfxBill.skipBilling) {
+                recordPendingAsyncTask(sfxBill, {
+                  upstreamTaskId: taskId,
+                  kind: 'sfx',
+                  pollEndpoint: '/v1/music/tasks/',
+                  model: 'suno',
+                  res: 'sounds',
+                  projectId,
+                  targetMeta: { title, category, prompt, instrumental: true },
+                })
+              }
               const done = await pollApimartMusicTask({
                 baseUrl: base,
                 apiKey,
@@ -13307,6 +13366,25 @@ export function createAppHandler({ root }: { root: string }) {
         }
 
         // ---- 凭上游 task_id 拉取已完成的成片（不重复提交）----
+        if (url.startsWith('/api/tasks/pending') || url === '/api/tasks/recover') {
+          const handled = await handleAsyncTaskRoutes(req, res, url, {
+            root,
+            readJson,
+            resolveApimartConfig: () => {
+              const provider = resolveApimartMusicTarget({}, { defaultEngine: 'flowmusic' })?.provider
+              if (!provider) return null
+              const apiKey = providerKey(provider)
+              if (!apiKey) return null
+              return {
+                baseUrl: resolveApimartBaseUrl(provider.baseUrl),
+                apiKey,
+                fetchImpl: getApimartFetch() as typeof fetch,
+              }
+            },
+          })
+          if (handled) return
+        }
+
         if (url === '/api/seedance/recover') {
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           if (req.method !== 'POST') {
@@ -14392,6 +14470,17 @@ export function createAppHandler({ root }: { root: string }) {
                 payload,
                 signal: routeAbort.signal,
               })
+              if (submitted.taskId && billCtx && !billCtx.skipBilling) {
+                recordPendingAsyncTask(billCtx, {
+                  upstreamTaskId: submitted.taskId,
+                  kind: 'face-refine',
+                  pollEndpoint: '/v1/tasks/',
+                  model,
+                  res: imgSpec.billingSpecKey,
+                  projectId: mediaProject,
+                  targetMeta: { prefix: 'face-refine' },
+                })
+              }
               const taskData = submitted.url
                 ? { result: { images: [{ url: [submitted.url] }] } }
                 : await pollApimartTask({
@@ -14931,6 +15020,7 @@ export function createAppHandler({ root }: { root: string }) {
                 return
               }
 
+              let panelTaskId = ''
               try {
                 const payload = buildApimartImagePayload({
                   model,
@@ -14947,6 +15037,18 @@ export function createAppHandler({ root }: { root: string }) {
                   payload,
                   signal: routeAbort.signal,
                 })
+                panelTaskId = String(submitted.taskId || '').trim()
+                if (panelTaskId && bill && !bill.skipBilling) {
+                  recordPendingAsyncTask(bill, {
+                    upstreamTaskId: panelTaskId,
+                    kind: 'panel-refine',
+                    pollEndpoint: '/v1/tasks/',
+                    model,
+                    res: panelSpec.billingSpecKey,
+                    projectId,
+                    targetMeta: { prefix: 'grid-panel-refine' },
+                  })
+                }
                 const taskData = submitted.url
                   ? { result: { images: [{ url: [submitted.url] }] } }
                   : await pollApimartTask({
@@ -14963,9 +15065,14 @@ export function createAppHandler({ root }: { root: string }) {
 
                 if (bill && !bill.skipBilling) {
                   finalizeApimartImage(bill, { produced: 1, taskDatas: [taskData] })
+                  if (panelTaskId) markAsyncBillingJobStatus(panelTaskId, 'settled')
                 }
               } catch (err) {
-                releaseApimartHold(bill || undefined, routeAbort.signal.aborted ? 'client_aborted' : 'grid_panel_refine_failed')
+                const recoverable = Boolean(panelTaskId) && isRecoverablePollingError(err, routeAbort.signal.aborted)
+                if (!recoverable) {
+                  releaseApimartHold(bill || undefined, routeAbort.signal.aborted ? 'client_aborted' : 'grid_panel_refine_failed')
+                  if (panelTaskId) markAsyncBillingJobStatus(panelTaskId, 'released', { errorMessage: (err as Error)?.message || 'grid_panel_refine_failed' })
+                }
                 throw err
               }
             } else {
@@ -15373,6 +15480,7 @@ export function createAppHandler({ root }: { root: string }) {
                 return
               }
 
+              let gridTaskId = ''
               try {
                 const payload = buildApimartImagePayload({
                   model,
@@ -15389,6 +15497,18 @@ export function createAppHandler({ root }: { root: string }) {
                   payload,
                   signal: routeAbort.signal,
                 })
+                gridTaskId = String(submitted.taskId || '').trim()
+                if (gridTaskId && bill && !bill.skipBilling) {
+                  recordPendingAsyncTask(bill, {
+                    upstreamTaskId: gridTaskId,
+                    kind: 'grid',
+                    pollEndpoint: '/v1/tasks/',
+                    model,
+                    res: gridImgSpec.billingSpecKey,
+                    projectId,
+                    targetMeta: { prefix: 'storyboard-grid' },
+                  })
+                }
                 const taskData = submitted.url
                   ? { result: { images: [{ url: [submitted.url] }] } }
                   : await pollApimartTask({
@@ -15405,9 +15525,14 @@ export function createAppHandler({ root }: { root: string }) {
 
                 if (bill && !bill.skipBilling) {
                   finalizeApimartImage(bill, { produced: 1, taskDatas: [taskData] })
+                  if (gridTaskId) markAsyncBillingJobStatus(gridTaskId, 'settled')
                 }
               } catch (err) {
-                releaseApimartHold(bill || undefined, routeAbort.signal.aborted ? 'client_aborted' : 'grid_generate_failed')
+                const recoverable = Boolean(gridTaskId) && isRecoverablePollingError(err, routeAbort.signal.aborted)
+                if (!recoverable) {
+                  releaseApimartHold(bill || undefined, routeAbort.signal.aborted ? 'client_aborted' : 'grid_generate_failed')
+                  if (gridTaskId) markAsyncBillingJobStatus(gridTaskId, 'released', { errorMessage: (err as Error)?.message || 'grid_generate_failed' })
+                }
                 throw err
               }
             } else {
@@ -15773,6 +15898,7 @@ export function createAppHandler({ root }: { root: string }) {
               return
             }
 
+            const submittedTaskIds: string[] = []
             const callApimart = async () => {
               const payload = buildApimartImagePayload({
                 model,
@@ -15789,12 +15915,27 @@ export function createAppHandler({ root }: { root: string }) {
                 payload,
                 signal: routeAbort.signal,
               })
+              const tid = String(submitted.taskId || '').trim()
+              if (tid) {
+                submittedTaskIds.push(tid)
+                if (apimartImgBill && !apimartImgBill.skipBilling) {
+                  recordPendingAsyncTask(apimartImgBill, {
+                    upstreamTaskId: tid,
+                    kind: 'image',
+                    pollEndpoint: '/v1/tasks/',
+                    model,
+                    res: imgSpec.billingSpecKey,
+                    projectId: mediaProject,
+                    targetMeta: { prefix: 'img', ratio },
+                  })
+                }
+              }
               const taskData = submitted.url
                 ? { result: { images: [{ url: [submitted.url] }] } }
                 : await pollApimartTask({
                     baseUrl: base,
                     apiKey: imgKey,
-                    taskId: submitted.taskId || '',
+                    taskId: tid,
                     signal: routeAbort.signal,
                   })
               const urls = imageUrlsFromTask(taskData)
@@ -15803,20 +15944,30 @@ export function createAppHandler({ root }: { root: string }) {
               for (const u of urls) {
                 files.push(await downloadApimartResult({ url: u, signal: routeAbort.signal }))
               }
-              return { files, taskData }
+              return { files, taskData, taskId: tid }
             }
 
             const settled = await Promise.allSettled(Array.from({ length: n }, () => callApimart()))
             if (routeAbort.signal.aborted) {
-              releaseApimartHold(apimartImgBill || undefined, 'client_aborted')
+              // 若已拿到上游 taskId，保留 held 状态供恢复接口/Reconciler 取回，不盲目退还导致坏账
+              if (submittedTaskIds.length === 0) {
+                releaseApimartHold(apimartImgBill || undefined, 'client_aborted')
+              }
               if (!res.writableEnded) {
                 res.statusCode = 499
-                res.end(JSON.stringify({ ok: false, message: '请求已取消', kind: 'aborted' }))
+                res.end(
+                  JSON.stringify({
+                    ok: false,
+                    message: submittedTaskIds.length ? '请求已取消，上游任务仍在执行，可通过恢复接口取回产物' : '请求已取消',
+                    kind: 'aborted',
+                    ...(submittedTaskIds.length ? { upstreamTaskId: submittedTaskIds[0], taskId: submittedTaskIds[0], taskIds: submittedTaskIds } : {}),
+                  }),
+                )
               }
               return
             }
             const fulfilled = settled.filter(
-              (s): s is PromiseFulfilledResult<{ files: { bytes: Buffer; contentType: string }[]; taskData: unknown }> =>
+              (s): s is PromiseFulfilledResult<{ files: { bytes: Buffer; contentType: string }[]; taskData: unknown; taskId: string }> =>
                 s.status === 'fulfilled',
             )
             const timedOut = settled.filter(
@@ -15824,16 +15975,23 @@ export function createAppHandler({ root }: { root: string }) {
             ).length
             const failed = settled.length - fulfilled.length - timedOut
             if (fulfilled.length === 0) {
-              releaseApimartHold(apimartImgBill || undefined)
               const first = settled.find((s) => s.status === 'rejected') as PromiseRejectedResult | undefined
-              const e = first?.reason as (Error & { kind?: string; status?: number }) | undefined
+              const e = first?.reason as (Error & { kind?: string; status?: number; taskId?: string }) | undefined
+              const recoverable = submittedTaskIds.length > 0 && (timedOut > 0 || isRecoverablePollingError(e, false))
+              if (!recoverable) {
+                releaseApimartHold(apimartImgBill || undefined)
+                for (const tid of submittedTaskIds) {
+                  markAsyncBillingJobStatus(tid, 'released', { errorMessage: e?.message || 'image_failed' })
+                }
+              }
               res.statusCode = timedOut > 0 ? 504 : e?.status || 500
               res.end(
                 JSON.stringify({
                   ok: false,
-                  message: timedOut > 0 ? '生成超时，可重试' : e?.message || '生成失败，可重试',
+                  message: timedOut > 0 ? '生成超时，可通过恢复接口取回产物' : e?.message || '生成失败，可重试',
                   kind: timedOut > 0 ? 'timeout' : e?.kind ?? 'api',
                   timedOut,
+                  ...(submittedTaskIds.length ? { upstreamTaskId: submittedTaskIds[0], taskId: submittedTaskIds[0], taskIds: submittedTaskIds } : {}),
                 }),
               )
               return
@@ -15844,6 +16002,9 @@ export function createAppHandler({ root }: { root: string }) {
               const taskDatas = fulfilled.map((s) => s.value?.taskData).filter(Boolean)
               if (apimartImgBill && !apimartImgBill.skipBilling) {
                 finalizeApimartImage(apimartImgBill, { produced: Math.max(1, produced), taskDatas })
+                for (const s of fulfilled) {
+                  if (s.value?.taskId) markAsyncBillingJobStatus(s.value.taskId, 'settled')
+                }
               }
             } catch (billErr: any) {
               res.statusCode = 402

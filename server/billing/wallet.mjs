@@ -500,6 +500,8 @@ export function recordAsyncBillingJob({
   localJobId = '',
   userId,
   providerKind = '*',
+  kind = 'video',
+  pollEndpoint = '/v1/tasks/',
   model = '',
   seconds = 5,
   res = '480p',
@@ -508,17 +510,31 @@ export function recordAsyncBillingJob({
   traceId = '',
   clientType = 'web',
   projectId = '',
+  targetMeta = null,
+  resultUrl = '',
+  resultMeta = null,
+  errorMessage = '',
 }) {
   const tid = String(upstreamTaskId || '').trim()
   if (!tid || !userId) return null
   const d = getBillingDb()
   const holdMicro = Math.max(0, microFromCredits(holdCreditsVal))
+  const targetMetaJson =
+    targetMeta && typeof targetMeta === 'object' ? JSON.stringify(targetMeta) : String(targetMeta || '{}')
+  const resultMetaJson =
+    resultMeta && typeof resultMeta === 'object' ? JSON.stringify(resultMeta) : String(resultMeta || '{}')
   d.prepare(
     `INSERT INTO async_billing_jobs
-     (upstream_task_id, local_job_id, user_id, provider_kind, model, seconds, res, hold_micro, status, trace_id, client_type, project_id, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+     (upstream_task_id, local_job_id, user_id, provider_kind, kind, poll_endpoint, model, seconds, res, hold_micro, status, trace_id, client_type, project_id, target_meta_json, result_url, result_meta_json, error_message, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
      ON CONFLICT(upstream_task_id) DO UPDATE SET
        local_job_id = CASE WHEN excluded.local_job_id != '' THEN excluded.local_job_id ELSE async_billing_jobs.local_job_id END,
+       kind = CASE WHEN excluded.kind != '' THEN excluded.kind ELSE async_billing_jobs.kind END,
+       poll_endpoint = CASE WHEN excluded.poll_endpoint != '' THEN excluded.poll_endpoint ELSE async_billing_jobs.poll_endpoint END,
+       target_meta_json = CASE WHEN excluded.target_meta_json != '{}' THEN excluded.target_meta_json ELSE async_billing_jobs.target_meta_json END,
+       result_url = CASE WHEN excluded.result_url != '' THEN excluded.result_url ELSE async_billing_jobs.result_url END,
+       result_meta_json = CASE WHEN excluded.result_meta_json != '{}' THEN excluded.result_meta_json ELSE async_billing_jobs.result_meta_json END,
+       error_message = CASE WHEN excluded.error_message != '' THEN excluded.error_message ELSE async_billing_jobs.error_message END,
        status = excluded.status,
        updated_at = datetime('now')`,
   ).run(
@@ -526,6 +542,8 @@ export function recordAsyncBillingJob({
     String(localJobId || ''),
     Number(userId),
     String(providerKind || '*'),
+    String(kind || 'video'),
+    String(pollEndpoint || '/v1/tasks/'),
     String(model || ''),
     Number(seconds) || 5,
     String(res || '480p'),
@@ -534,22 +552,23 @@ export function recordAsyncBillingJob({
     String(traceId || ''),
     normalizeClientType(clientType),
     String(projectId || ''),
+    targetMetaJson,
+    String(resultUrl || ''),
+    resultMetaJson,
+    String(errorMessage || ''),
   )
   return getAsyncBillingJob(tid)
 }
 
-export function getAsyncBillingJob(upstreamTaskId) {
-  const tid = String(upstreamTaskId || '').trim()
-  if (!tid) return null
-  const row = getBillingDb()
-    .prepare('SELECT * FROM async_billing_jobs WHERE upstream_task_id = ?')
-    .get(tid)
+function mapAsyncBillingJobRow(row) {
   if (!row) return null
   return {
     upstream_task_id: String(row.upstream_task_id),
     local_job_id: String(row.local_job_id || ''),
     user_id: Number(row.user_id),
     provider_kind: String(row.provider_kind || '*'),
+    kind: String(row.kind || 'video'),
+    poll_endpoint: String(row.poll_endpoint || '/v1/tasks/'),
     model: String(row.model || ''),
     seconds: Number(row.seconds) || 5,
     res: String(row.res || '480p'),
@@ -559,18 +578,59 @@ export function getAsyncBillingJob(upstreamTaskId) {
     trace_id: String(row.trace_id || ''),
     client_type: String(row.client_type || 'web'),
     project_id: String(row.project_id || ''),
+    target_meta: safeJson(row.target_meta_json),
+    result_url: String(row.result_url || ''),
+    result_meta: safeJson(row.result_meta_json),
+    error_message: String(row.error_message || ''),
     created_at: String(row.created_at || ''),
     updated_at: String(row.updated_at || ''),
   }
 }
 
-export function markAsyncBillingJobStatus(upstreamTaskId, status) {
+export function getAsyncBillingJob(upstreamTaskId) {
+  const tid = String(upstreamTaskId || '').trim()
+  if (!tid) return null
+  const row = getBillingDb()
+    .prepare('SELECT * FROM async_billing_jobs WHERE upstream_task_id = ?')
+    .get(tid)
+  return mapAsyncBillingJobRow(row)
+}
+
+export function listPendingAsyncBillingJobs({ userId = null, includeAll = false, limit = 100 } = {}) {
+  const d = getBillingDb()
+  const lim = Math.min(500, Math.max(1, Number(limit) || 100))
+  const rows =
+    includeAll || !userId
+      ? d
+          .prepare("SELECT * FROM async_billing_jobs WHERE status = 'held' ORDER BY created_at DESC LIMIT ?")
+          .all(lim)
+      : d
+          .prepare(
+            "SELECT * FROM async_billing_jobs WHERE status = 'held' AND user_id = ? ORDER BY created_at DESC LIMIT ?",
+          )
+          .all(Number(userId), lim)
+  return rows.map(mapAsyncBillingJobRow).filter(Boolean)
+}
+
+export function markAsyncBillingJobStatus(upstreamTaskId, status, extra = null) {
   const tid = String(upstreamTaskId || '').trim()
   if (!tid) return false
   if (!['held', 'settled', 'released'].includes(status)) return false
+  const resultUrl = extra && typeof extra.resultUrl === 'string' ? extra.resultUrl : null
+  const resultMetaJson =
+    extra && extra.resultMeta && typeof extra.resultMeta === 'object' ? JSON.stringify(extra.resultMeta) : null
+  const errorMessage = extra && typeof extra.errorMessage === 'string' ? extra.errorMessage : null
   const info = getBillingDb()
-    .prepare("UPDATE async_billing_jobs SET status = ?, updated_at = datetime('now') WHERE upstream_task_id = ?")
-    .run(status, tid)
+    .prepare(
+      `UPDATE async_billing_jobs
+       SET status = ?,
+           result_url = COALESCE(?, result_url),
+           result_meta_json = COALESCE(?, result_meta_json),
+           error_message = COALESCE(?, error_message),
+           updated_at = datetime('now')
+       WHERE upstream_task_id = ?`,
+    )
+    .run(status, resultUrl, resultMetaJson, errorMessage, tid)
   return Number(info?.changes || 0) > 0
 }
 
