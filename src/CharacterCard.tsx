@@ -377,6 +377,10 @@ export default function CharacterCard({
     setPolishing(true)
     patch(c.id, { error: undefined })
     try {
+      const refImageUrl =
+        (c.image && !missing.has(c.image) ? c.image : '') ||
+        (c.referenceImages ?? []).find((u) => Boolean(u) && !missing.has(u)) ||
+        undefined
       const composed = await composeSkillPrompt({
         skillId,
         kind: 'character',
@@ -384,6 +388,7 @@ export default function CharacterCard({
         appearance: c.lookCn.trim() || undefined,
         context: [c.name, c.role, c.age, c.palette].filter(Boolean).join(' · ') || undefined,
         modelKey: skillModelKey || undefined,
+        referenceImageUrl: refImageUrl,
       })
       setLastComposedPrompt(composed.prompt)
       const next = patch(c.id, { lookEn: composed.prompt, error: undefined })
@@ -411,6 +416,10 @@ export default function CharacterCard({
     try {
       let finalPrompt = c.lookEn.trim()
       if (skillId) {
+        const refImageUrl =
+          (c.image && !missing.has(c.image) ? c.image : '') ||
+          (c.referenceImages ?? []).find((u) => Boolean(u) && !missing.has(u)) ||
+          undefined
         const composed = await composeSkillPrompt({
           skillId,
           kind: 'character',
@@ -418,6 +427,7 @@ export default function CharacterCard({
           appearance: c.lookCn.trim() || undefined,
           context: [c.name, c.role, c.age, c.palette].filter(Boolean).join(' · ') || undefined,
           modelKey: skillModelKey || undefined,
+          referenceImageUrl: refImageUrl,
         })
         finalPrompt = composed.prompt
         setLastComposedPrompt(finalPrompt)

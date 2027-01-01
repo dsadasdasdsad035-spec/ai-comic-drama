@@ -5556,6 +5556,7 @@ export function createAppHandler({ root }: { root: string }) {
             const rawPrompt = String(body.prompt ?? body.input ?? '').trim()
             const context = String(body.context || '').trim()
             const appearance = String(body.appearance || '').trim()
+            const referenceImageUrl = String(body.referenceImageUrl || '').trim()
 
             if (!rawSkillId) {
               res.statusCode = 400
@@ -5697,12 +5698,63 @@ export function createAppHandler({ root }: { root: string }) {
             textProvider = provider
             textBase = base
 
+            // 动态识图路由：仅按模型真实 vision 能力决定是否携带原图，读取失败静默降级为纯文本
+            const canVision = modelHasCap(entry, 'vision')
+            let resolvedRefImageUrl = ''
+            if (canVision && referenceImageUrl) {
+              try {
+                if (/^data:image\/[a-z0-9.+-]+;base64,/i.test(referenceImageUrl)) {
+                  resolvedRefImageUrl = referenceImageUrl
+                } else if (/^https?:\/\//i.test(referenceImageUrl)) {
+                  resolvedRefImageUrl = referenceImageUrl
+                } else {
+                  let localFile = localFileForRef(referenceImageUrl, root)
+                  if (!localFile && referenceImageUrl.startsWith('/creative/')) {
+                    try {
+                      const candidate = resolveCreativeFile(root, decodeURIComponent(referenceImageUrl.split('?')[0]))
+                      if (fs.existsSync(candidate)) localFile = candidate
+                    } catch {
+                      /* 非法或越界路径，静默降级 */
+                    }
+                  }
+                  if (localFile && fs.existsSync(localFile)) {
+                    const st = fs.statSync(localFile)
+                    if (st.size > 0 && st.size <= MAX_REF_BYTES) {
+                      const bytes = fs.readFileSync(localFile)
+                      const probed = probeImageSize(bytes)
+                      const fileExt = path.extname(localFile).slice(1).toLowerCase()
+                      const ext =
+                        probed?.format === 'jpeg' || fileExt === 'jpg' || fileExt === 'jpeg'
+                          ? 'jpg'
+                          : probed?.format === 'webp' || fileExt === 'webp'
+                            ? 'webp'
+                            : 'png'
+                      const mime = ext === 'jpg' ? 'image/jpeg' : `image/${ext}`
+                      resolvedRefImageUrl = `data:${mime};base64,${bytes.toString('base64')}`
+                    }
+                  }
+                }
+              } catch {
+                resolvedRefImageUrl = ''
+              }
+            }
+            const usedVision = Boolean(canVision && resolvedRefImageUrl)
+            const finalUserPrompt = usedVision
+              ? `${userPrompt}\n\n已附带当前参考原图，请在保留原图优秀视觉特征（主体造型、构图、色彩与质感）的基础上，严格按技能规范与新要求改写最终生图 Prompt。`
+              : userPrompt
+            const userMessageContent: any = usedVision
+              ? [
+                  { type: 'image_url', image_url: { url: resolvedRefImageUrl } },
+                  { type: 'text', text: finalUserPrompt },
+                ]
+              : finalUserPrompt
+
             const messages = convertChatMessages(
               [
                 { role: 'system', content: systemPrompt },
-                { role: 'user', content: userPrompt },
+                { role: 'user', content: userMessageContent },
               ],
-              { providerKind, vision: modelHasCap(entry, 'vision') },
+              { providerKind, vision: usedVision },
             )
 
             const proxyMeta = {
@@ -5710,6 +5762,7 @@ export function createAppHandler({ root }: { root: string }) {
               modelKey: entry.key,
               modelLabel: entry.label,
               provider: provider?.label || providerKind,
+              usedVision,
             }
 
             if (isMockTextProvider(provider, entry)) {

@@ -472,6 +472,7 @@ export default function AssetBoard({
             .filter(Boolean)
             .join('；') || undefined,
           modelKey: activeSkillModelKey || undefined,
+          referenceImageUrl: d.image && !missing.has(d.image) ? d.image : undefined,
         })
         finalPrompt = composed.prompt
         setComposedPrompts((x) => ({ ...x, [d.id]: finalPrompt }))
@@ -548,6 +549,7 @@ export default function AssetBoard({
           .filter(Boolean)
           .join('；') || undefined,
         modelKey: activeSkillModelKey || undefined,
+        referenceImageUrl: d.image && !missing.has(d.image) ? d.image : undefined,
       })
       setComposedPrompts((x) => ({ ...x, [d.id]: composed.prompt }))
       updateDesign(d.id, { promptEn: composed.prompt })

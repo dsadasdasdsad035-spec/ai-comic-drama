@@ -257,6 +257,7 @@ export default function CharacterBoard({
             appearance: lookCn.trim() || undefined,
             context: [c.name, c.role, c.age].filter(Boolean).join(' · ') || undefined,
             modelKey: effectiveSkillModelKey || undefined,
+            referenceImageUrl: newFaceUrl || resolveCharacterSourceImage(c, missing) || undefined,
           })
           finalPrompt = composed.prompt
         }

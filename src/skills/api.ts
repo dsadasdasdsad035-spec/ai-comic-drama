@@ -65,6 +65,7 @@ export type ComposeSkillPromptRequest = {
   context?: string
   appearance?: string
   modelKey?: string
+  referenceImageUrl?: string
 }
 
 export type ComposeSkillPromptResponse = {
@@ -76,6 +77,7 @@ export type ComposeSkillPromptResponse = {
   modelKey?: string
   modelLabel?: string
   provider?: string
+  usedVision?: boolean
 }
 
 /** 调用服务端按所选技能规范扩写生图 Prompt（服务端走默认文本模型 + 统一计费） */
