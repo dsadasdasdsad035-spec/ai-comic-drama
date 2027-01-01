@@ -17,7 +17,6 @@ import {
 } from 'lucide-react';
 import { AdminPricePanel } from './AdminPricePanel';
 import { AdminOpsCenter } from './AdminOpsCenter';
-import { adjustAdminBalance, type AdjustBalanceDirection } from '../billingApi';
 import {
   BillingApiError,
   listAdminOrders,
@@ -313,52 +312,6 @@ export const BillingAdminConsole: React.FC<BillingAdminConsoleProps> = ({
   const [userKeyword, setUserKeyword] = useState('');
   const [userRoleFilter, setUserRoleFilter] = useState<BillingUserRole | 'all'>('all');
   const [userPage, setUserPage] = useState(0);
-  const [adjustModalOpen, setAdjustModalOpen] = useState(false);
-  const [adjustDirection, setAdjustDirection] = useState<AdjustBalanceDirection>('increase');
-  const [adjustAmount, setAdjustAmount] = useState('');
-  const [adjustReason, setAdjustReason] = useState('');
-  const [adjustingBalance, setAdjustingBalance] = useState(false);
-
-  const handleAdjustBalance = useCallback(async () => {
-    if (adjustingBalance) return;
-    const parsed = Number(adjustAmount);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      showToast('danger', '请输入大于 0 的调账积分');
-      return;
-    }
-    setAdjustingBalance(true);
-    try {
-      const res = await adjustAdminBalance({
-        direction: adjustDirection,
-        amount: parsed,
-        reason: adjustReason.trim() || '管理员手工调账',
-      });
-      const sign = res.direction === 'decrease' ? '-' : '+';
-      showToast(
-        'ok',
-        `手工调账成功：${sign}${res.amount_credits.toFixed(2)} 积分（${res.reason}），当前可用 ${res.balance_after_credits.toFixed(2)} 积分`,
-      );
-      setAdjustAmount('');
-      setAdjustReason('');
-      setAdjustModalOpen(false);
-      window.dispatchEvent(new CustomEvent('sb:billing-wallet-updated', { detail: res.wallet }));
-      if (activeTab === 'users') {
-        const fresh = await listAdminUsers({
-          keyword: userKeyword.trim() || undefined,
-          role: userRoleFilter === 'all' ? undefined : userRoleFilter,
-          limit: PAGE_SIZE,
-          offset: userPage * PAGE_SIZE,
-        });
-        setUserItems(fresh.items);
-        setUserTotal(fresh.total);
-        setUserSummary(fresh.summary);
-      }
-    } catch (err) {
-      showToast('danger', err instanceof Error ? err.message : '管理员手工调账失败');
-    } finally {
-      setAdjustingBalance(false);
-    }
-  }, [adjustingBalance, adjustAmount, adjustDirection, adjustReason, showToast, activeTab, userKeyword, userRoleFilter, userPage]);
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -461,70 +414,7 @@ export const BillingAdminConsole: React.FC<BillingAdminConsoleProps> = ({
             })}
           </div>
         </div>
-        <div className="bp-console-head-right">
-          <button
-            type="button"
-            className="bp-btn"
-            onClick={() => setAdjustModalOpen((prev) => !prev)}
-            disabled={adjustingBalance}
-            title="管理员手工增加或减少积分（记入账单流水）"
-          >
-            <SlidersHorizontal size={13} aria-hidden="true" />
-            <span>手工调账</span>
-          </button>
-        </div>
       </header>
-
-      {adjustModalOpen && (
-        <div className="bp-filter-bar" role="region" aria-label="管理员手工调账">
-          <div className="bp-filter-group">
-            <select
-              className="bp-input"
-              aria-label="调账方向"
-              value={adjustDirection}
-              onChange={(e) => setAdjustDirection(e.target.value as AdjustBalanceDirection)}
-              disabled={adjustingBalance}
-            >
-              <option value="increase">增加 (+)</option>
-              <option value="decrease">减少 (-)</option>
-            </select>
-            <input
-              type="number"
-              className="bp-input"
-              min="0.01"
-              step="any"
-              placeholder="积分数量（如 100）"
-              value={adjustAmount}
-              onChange={(e) => setAdjustAmount(e.target.value)}
-              disabled={adjustingBalance}
-            />
-            <input
-              type="text"
-              className="bp-input"
-              placeholder="备注（默认：管理员手工调账）"
-              value={adjustReason}
-              onChange={(e) => setAdjustReason(e.target.value)}
-              disabled={adjustingBalance}
-            />
-            <button
-              type="button"
-              className="bp-btn bp-btn-primary"
-              onClick={() => void handleAdjustBalance()}
-              disabled={adjustingBalance}
-            >
-              {adjustingBalance ? '提交中…' : '确认调账'}
-            </button>
-            <button
-              type="button"
-              className="bp-btn"
-              onClick={() => setAdjustModalOpen(false)}
-              disabled={adjustingBalance}
-            >
-              取消
-            </button>
-          </div>
-        </div>
-      )}
 
       <div className="bp-console-body">
         {/* Tab 1: 计费定价设置（复用现有 AdminPricePanel） */}
