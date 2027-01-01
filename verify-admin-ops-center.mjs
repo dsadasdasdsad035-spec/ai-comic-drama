@@ -186,7 +186,31 @@ try {
   assert.equal(putRes.status, 200)
   assert.equal(JSON.parse(putRes.text).alert_threshold_usd, 350)
 
-  // 6. 零硬编码 CSS 色值检查
+  // 6. APIMart 真实余额响应解析断言（USD 与 CNY 币种）
+  const { parseApimartBalancePayload } = await import('./server/billing/channel-balance-sync.mjs')
+  const parsedReal = parseApimartBalancePayload({
+    remain_balance: 2.972728,
+    remain_credits: 29.72728,
+    success: true,
+    used_balance: 35.027272,
+    used_credits: 350.27272,
+  })
+  assert.equal(parsedReal.currency, 'USD')
+  assert.equal(parsedReal.channel_balance_usd, 2.9727)
+  assert.equal(parsedReal.channel_balance_cny, 20.81)
+  assert.equal(parsedReal.upstream_remain_credits, 29.7273)
+  assert.equal(parsedReal.used_balance_usd, 35.0273)
+
+  const parsedCny = parseApimartBalancePayload({
+    remain_balance: 70,
+    currency: 'CNY',
+    success: true,
+  })
+  assert.equal(parsedCny.currency, 'CNY')
+  assert.equal(parsedCny.channel_balance_cny, 70)
+  assert.equal(parsedCny.channel_balance_usd, 10)
+
+  // 7. 零硬编码 CSS 色值检查
   const cssContent = fs.readFileSync(path.resolve('src/billing/adminOps.css'), 'utf8')
   const hardcodedHex = cssContent.match(/#[0-9a-fA-F]{3,8}\b/g) || []
   const hardcodedFunc = cssContent.match(/\b(?:rgb|rgba|hsl|hsla)\s*\(/gi) || []

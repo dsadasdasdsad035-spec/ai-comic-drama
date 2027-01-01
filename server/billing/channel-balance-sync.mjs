@@ -11,6 +11,7 @@
  */
 import { getApimartFetch } from '../apimart-network.mjs'
 import { resolveBaseUrl } from '../apimart.mjs'
+import { getSetting } from '../db.mjs'
 import { CNY_PER_USD, CREDITS_PER_USD, creditsFromMicro, microFromCredits } from './constants.mjs'
 import { resolveProviderCredential } from './credentials.mjs'
 import { getBillingSettings } from './settings.mjs'
@@ -27,6 +28,24 @@ function pickFiniteNumber(obj, keys) {
     if (Number.isFinite(num)) return num
   }
   return null
+}
+
+function resolveApimartProviderFromSettings() {
+  try {
+    const app = getSetting('app')
+    const providers = Array.isArray(app?.providers) ? app.providers : []
+    const candidates = providers.filter(
+      (p) => p && typeof p === 'object' && String(p.kind || '').toLowerCase() === 'apimart' && String(p.apiKey || '').trim(),
+    )
+    const picked = candidates.find((p) => p.enabled !== false) || candidates[0]
+    if (!picked) return null
+    return {
+      apiKey: String(picked.apiKey || '').trim(),
+      baseUrl: String(picked.baseUrl || '').trim() || undefined,
+    }
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -46,7 +65,10 @@ export function parseApimartBalancePayload(payload) {
       ? payload.data
       : payload
 
-  const remainUsd = pickFiniteNumber(body, [
+  const rawCurrency = String(body.currency || payload.currency || 'USD').trim().toUpperCase()
+  const isCnyCurrency = rawCurrency === 'CNY' || rawCurrency === 'RMB'
+
+  const remainBalanceRaw = pickFiniteNumber(body, [
     'remain_balance',
     'remaining_balance',
     'available_balance',
@@ -59,10 +81,10 @@ export function parseApimartBalancePayload(payload) {
     'available_credits',
     'credits',
   ])
-  const usedUsd = pickFiniteNumber(body, ['used_balance', 'used_usd'])
+  const usedBalanceRaw = pickFiniteNumber(body, ['used_balance', 'used_usd'])
   const usedCredits = pickFiniteNumber(body, ['used_credits'])
 
-  if (remainUsd === null && remainCredits === null) {
+  if (remainBalanceRaw === null && remainCredits === null) {
     throw Object.assign(new Error('上游渠道余额响应缺少可用余额字段'), {
       status: 502,
       code: 'upstream_missing_balance',
@@ -81,25 +103,39 @@ export function parseApimartBalancePayload(payload) {
       ? Number(settings.fx_usd_cny)
       : CNY_PER_USD
 
-  const channelBalanceUsd =
-    remainUsd !== null
-      ? Math.max(0, Math.round(remainUsd * 10000) / 10000)
-      : Math.max(0, Math.round((remainCredits / CREDITS_PER_USD) * 10000) / 10000)
+  let channelBalanceUsd
+  let channelBalanceCny
+  if (remainBalanceRaw !== null) {
+    if (isCnyCurrency) {
+      channelBalanceCny = Math.max(0, Math.round(remainBalanceRaw * 100) / 100)
+      channelBalanceUsd = Math.max(0, Math.round((remainBalanceRaw / fxUsdCny) * 10000) / 10000)
+    } else {
+      channelBalanceUsd = Math.max(0, Math.round(remainBalanceRaw * 10000) / 10000)
+      channelBalanceCny = Math.round(channelBalanceUsd * fxUsdCny * 100) / 100
+    }
+  } else {
+    channelBalanceUsd = Math.max(0, Math.round((remainCredits / CREDITS_PER_USD) * 10000) / 10000)
+    channelBalanceCny = Math.round(channelBalanceUsd * fxUsdCny * 100) / 100
+  }
 
   const targetCredits =
-    remainUsd !== null
-      ? Math.max(0, Math.round(channelBalanceUsd * CREDITS_PER_USD * 1000) / 1000)
-      : Math.max(0, Math.round(remainCredits * 1000) / 1000)
+    remainCredits !== null
+      ? Math.max(0, Math.round(remainCredits * 1000) / 1000)
+      : Math.max(0, Math.round(channelBalanceUsd * CREDITS_PER_USD * 1000) / 1000)
 
-  const channelBalanceCny = Math.round(channelBalanceUsd * fxUsdCny * 100) / 100
+  const usedBalanceUsd =
+    usedBalanceRaw !== null
+      ? Math.max(0, Math.round((isCnyCurrency ? usedBalanceRaw / fxUsdCny : usedBalanceRaw) * 10000) / 10000)
+      : null
 
   return {
     channel: 'apimart',
+    currency: isCnyCurrency ? 'CNY' : 'USD',
     channel_balance_usd: channelBalanceUsd,
     channel_balance_cny: channelBalanceCny,
-    upstream_remain_credits: remainCredits,
-    used_balance_usd: usedUsd,
-    used_credits: usedCredits,
+    upstream_remain_credits: remainCredits !== null ? Math.round(remainCredits * 10000) / 10000 : targetCredits,
+    used_balance_usd: usedBalanceUsd,
+    used_credits: usedCredits !== null ? Math.round(usedCredits * 10000) / 10000 : null,
     credits_per_usd: CREDITS_PER_USD,
     fx_usd_cny: fxUsdCny,
     target_credits: targetCredits,
@@ -109,13 +145,12 @@ export function parseApimartBalancePayload(payload) {
 
 /**
  * 查询上游 APIMart 渠道真实可用余额（绝不向外暴露 API Key）。
+ * 读取优先级：显式参数 > 设置库 providers(apimart) > .env / 环境变量。
  */
 export async function fetchApimartChannelBalance(opts = {}) {
-  const apiKey = String(
-    opts.apiKey ||
-      resolveProviderCredential({ kind: 'apimart' })?.apiKey ||
-      '',
-  ).trim()
+  const fromSettings = resolveApimartProviderFromSettings()
+  const fromEnv = resolveProviderCredential({ kind: 'apimart' })
+  const apiKey = String(opts.apiKey || fromSettings?.apiKey || fromEnv?.apiKey || '').trim()
 
   if (!apiKey) {
     throw Object.assign(new Error('未配置上游 APIMart 渠道凭据，无法查询渠道余额'), {
@@ -124,7 +159,7 @@ export async function fetchApimartChannelBalance(opts = {}) {
     })
   }
 
-  const baseUrl = resolveBaseUrl(opts.baseUrl)
+  const baseUrl = resolveBaseUrl(opts.baseUrl || fromSettings?.baseUrl || fromEnv?.baseUrl)
   const endpoint = `${baseUrl}/user/balance`
   const fetchImpl = opts.fetchImpl || ((...args) => getApimartFetch()(...args))
   const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : BALANCE_TIMEOUT_MS

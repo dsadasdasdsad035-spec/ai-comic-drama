@@ -320,9 +320,14 @@ export type AdminOpsRange = 'today' | '7d' | '30d' | 'all'
 export type AdminOpsChannelStatus = {
   channel: string
   channel_name: string
+  currency?: 'USD' | 'CNY'
   status: 'healthy' | 'low' | 'unavailable'
   balance_usd: number | null
   balance_cny: number | null
+  remain_credits?: number | null
+  used_balance_usd?: number | null
+  used_credits?: number | null
+  fx_usd_cny?: number
   today_cost_usd: number
   today_cost_cny: number
   avg_daily_cost_usd: number

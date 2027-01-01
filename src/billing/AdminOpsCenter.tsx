@@ -39,9 +39,9 @@ function fmtCny(v: number | null | undefined): string {
   return `¥${v.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-function fmtUsd(v: number | null | undefined): string {
+function fmtUsd(v: number | null | undefined, maxDigits = 2): string {
   if (v == null || !Number.isFinite(v)) return '--';
-  return `$${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return `$${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: maxDigits })}`;
 }
 
 function fmtCredits(v: number | null | undefined): string {
@@ -557,11 +557,22 @@ export const AdminOpsCenter: React.FC<AdminOpsCenterProps> = ({ onToast }) => {
         <div className="ops-channel-bar">
           <div className="ops-channel-main">
             <div>
-              <div className="ops-channel-label">{ch?.channel_name || 'APIMart 主渠道'} · 实时可用余额</div>
-              <div className="ops-channel-balance ops-mono">
-                {fmtUsd(ch?.balance_usd)}
-                <span className="ops-channel-cny">≈ {fmtCny(ch?.balance_cny)}</span>
+              <div className="ops-channel-label">
+                {ch?.channel_name || 'APIMart 主渠道'} · 实时可用余额（原币种 {ch?.currency || 'USD'}）
               </div>
+              <div className="ops-channel-balance ops-mono">
+                {fmtUsd(ch?.balance_usd, 4)} <span className="ops-channel-cny">USD</span>
+                <span className="ops-channel-cny">
+                  ≈ {fmtCny(ch?.balance_cny)} CNY
+                  {ch?.remain_credits != null ? ` · ${fmtCredits(ch.remain_credits)} Credits` : ''}
+                </span>
+              </div>
+              {ch?.used_balance_usd != null && (
+                <div className="ops-section-sub ops-mono" style={{ marginTop: 4 }}>
+                  渠道累计已消耗：{fmtUsd(ch.used_balance_usd, 4)} USD
+                  {ch.used_credits != null ? ` (${fmtCredits(ch.used_credits)} Credits)` : ''}
+                </div>
+              )}
             </div>
             {ch?.status === 'low' ? (
               <span className="ops-pill is-warn">
