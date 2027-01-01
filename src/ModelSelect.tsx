@@ -736,6 +736,7 @@ function ModelPickerPopover({
                 left: `${pos.left}px`,
                 width: `${pos.width}px`,
                 maxHeight: `${pos.maxHeight}px`,
+                zIndex: 1400,
               }}
               onMouseDown={(e) => e.stopPropagation()}
             >

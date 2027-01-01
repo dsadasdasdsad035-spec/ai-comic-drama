@@ -367,7 +367,7 @@ export function SkillSelect({
                   left: `${menuPos.left}px`,
                   minWidth: `${menuPos.minWidth}px`,
                   maxHeight: `${menuPos.maxHeight}px`,
-                  zIndex: 1200,
+                  zIndex: 1400,
                 }}
               >
             <div className="sks-menu-list">

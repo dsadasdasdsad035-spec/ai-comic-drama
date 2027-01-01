@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { ChevronDown, SlidersHorizontal, Sparkles } from 'lucide-react'
 import type { AppSettings, Cap } from '../api'
 import type { ImageResolution, Pricing } from '../pricing'
-import { CapModelSelect } from '../ModelSelect'
+import { CapModelSelect, isLegacyCompletionModel, textModelEntries } from '../ModelSelect'
 import { ImageResolutionSelect } from '../ImageResolutionSelect'
 import { SkillSelect, type SkillAssetKind } from '../SkillSelect'
 import { listSkillTexts } from '../skills/api'
@@ -39,22 +39,29 @@ function resolveModelDisplayName(
   fallbackCap: Cap,
   fallbackLabel: string,
 ): string {
-  const models = settings?.models ?? []
+  const isText = fallbackCap === 'text' || fallbackCap === 'textPro'
+  const models = isText ? textModelEntries(settings) : (settings?.models ?? [])
   const key = (modelKey || '').trim()
   if (key) {
     const found = models.find((m) => m.key === key)
     if (found) return (found.label || found.model || found.key).trim()
-    const idx = key.indexOf(':')
-    return idx >= 0 ? key.slice(idx + 1) : key
+    if (!isText) {
+      const idx = key.indexOf(':')
+      return idx >= 0 ? key.slice(idx + 1) : key
+    }
   }
-  const defKey = settings?.defaults?.[fallbackCap]
+  const defKey = settings?.defaults?.[fallbackCap] || (isText ? settings?.defaults?.textPro : undefined)
   if (defKey) {
     const found = models.find((m) => m.key === defKey)
     if (found) return (found.label || found.model || found.key).trim()
-    const idx = defKey.indexOf(':')
-    return idx >= 0 ? defKey.slice(idx + 1) : defKey
+    const rawFound = (settings?.models ?? []).find((m) => m.key === defKey)
+    if (rawFound && (!isText || !isLegacyCompletionModel(rawFound))) {
+      return (rawFound.label || rawFound.model || rawFound.key).trim()
+    }
   }
-  const firstByCap = models.find((m) => Array.isArray(m.caps) && m.caps.includes(fallbackCap))
+  const firstByCap = isText
+    ? models[0]
+    : models.find((m) => Array.isArray(m.caps) && m.caps.includes(fallbackCap))
   if (firstByCap) return (firstByCap.label || firstByCap.model || firstByCap.key).trim()
   return fallbackLabel
 }
@@ -154,10 +161,10 @@ export function AssetGenConfigBar({
       if (!target) return
       if (triggerRef.current?.contains(target)) return
       if (popRef.current?.contains(target)) return
-      // 浮层内部的 CapModelSelect / SkillSelect 自身下拉可能通过 portal 渲染在 body
+      // 浮层内部的 CapModelSelect / SkillSelect 自身下拉通过 portal 渲染在 body
       if (
         target.closest(
-          '.ms-pop, .ms-pop-portal, .sks-pop, .sks-pop-portal, [role="listbox"], [data-asset-gen-popover]',
+          '.ms-popover, .ms-pop, .ms-pop-portal, .skill-select-pop, .sks-pop, .sks-pop-portal, [role="listbox"], [data-asset-gen-popover]',
         )
       ) {
         return
@@ -235,7 +242,7 @@ export function AssetGenConfigBar({
                 top: `${pos.top}px`,
                 right: `${pos.right}px`,
                 maxHeight: `${pos.maxHeight}px`,
-                zIndex: 1300,
+                zIndex: 1100,
               }}
             >
               <div className="agc-pop-head">
