@@ -5,6 +5,7 @@ import { isMusicAudioModel, resolveMusicModelKey } from './assetCardGeneration'
 import { resolveShotsFromSourceIds, type ShotPromptField } from './assetShotPromptRef'
 import { CapModelSelect } from './ModelSelect'
 import { estimateMusicActionCreditsFromSettings } from './pricing'
+import { PromptPolishButton } from './assets/PromptPolishButton'
 
 type Props = {
   node: AssetNodeType
@@ -113,13 +114,22 @@ export default function MusicAssetPanel({
       </label>
       <label className="field">
         <span>风格 / 情绪描述</span>
-        <textarea
-          className="prompt-box"
-          value={d.prompt ?? ''}
-          onChange={(e) => set({ prompt: e.target.value })}
-          rows={4}
-          placeholder="BPM、乐器、情绪；可连线分镜合并进描述"
-        />
+        <div className="ppb-field-wrap">
+          <textarea
+            className="prompt-box"
+            value={d.prompt ?? ''}
+            onChange={(e) => set({ prompt: e.target.value })}
+            rows={4}
+            placeholder="BPM、乐器、情绪；可连线分镜合并进描述"
+          />
+          <PromptPolishButton
+            kind="music"
+            value={d.prompt ?? ''}
+            onApply={(next) => set({ prompt: next })}
+            modelKey={pick.text}
+            context={d.title}
+          />
+        </div>
       </label>
       <button
         type="button"

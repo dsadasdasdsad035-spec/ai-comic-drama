@@ -5558,14 +5558,15 @@ export function createAppHandler({ root }: { root: string }) {
             const appearance = String(body.appearance || '').trim()
             const referenceImageUrl = String(body.referenceImageUrl || '').trim()
 
-            if (!rawSkillId) {
+            const allowedKinds = new Set(['character', 'scene', 'prop', 'costume', 'music'])
+            if (!allowedKinds.has(assetKind)) {
               res.statusCode = 400
-              res.end(JSON.stringify({ ok: false, message: 'skillId 不能为空' }))
-              return
-            }
-            if (assetKind !== 'character' && assetKind !== 'scene' && assetKind !== 'prop') {
-              res.statusCode = 400
-              res.end(JSON.stringify({ ok: false, message: 'kind 必须是 character、scene 或 prop' }))
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  message: 'kind 必须是 character、scene、prop、costume 或 music',
+                }),
+              )
               return
             }
             if (!rawPrompt) {
@@ -5576,44 +5577,50 @@ export function createAppHandler({ root }: { root: string }) {
 
             const rootDir = resolveRoot(root)
             dbPath(rootDir)
-            const skillId = safeSkillId(rawSkillId)
-            const overrides = listSkillOverrides()
-            const installs = listSkillInstalls()
-            const disk = listSkillFiles(root)
-            const diskById = new Map(disk.skills.map((s) => [s.id, s]))
-            const catalog = mergeSkillCatalog(disk.skills, installs)
-            const matched = catalog.find((c: { id: string }) => c.id === skillId)
-            if (!matched) {
-              res.statusCode = 404
-              res.end(JSON.stringify({ ok: false, message: `技能「${skillId}」不存在` }))
-              return
-            }
 
-            const builtin = diskById.get(skillId)?.text || matched.text
-            const ov = overrides[skillId]
-            const skillText =
-              matched.source === 'skillhub' || matched.source === 'upload'
-                ? matched.text
-                : ov
-                  ? withBuiltinFrontmatter(builtin, ov.body)
-                  : builtin
-
-            // 附带读取最多 2 份 references/*.md 规范片段（总长度控制在 6000 字符内）
+            let skillId = ''
+            let skillText = ''
             const refSnippets: string[] = []
-            const attachments = diskById.get(skillId)?.attachments || []
-            let refBudget = 6000
-            for (const att of attachments) {
-              if (refSnippets.length >= 2 || refBudget <= 400) break
-              if (!/^references\/.+\.(md|txt)$/i.test(att.path)) continue
-              try {
-                const sub = readSkillSubFile(root, skillId, att.path)
-                const clipped = sub.text.slice(0, refBudget).trim()
-                if (clipped) {
-                  refSnippets.push(`### ${att.path}\n${clipped}`)
-                  refBudget -= clipped.length
+
+            if (rawSkillId) {
+              skillId = safeSkillId(rawSkillId)
+              const overrides = listSkillOverrides()
+              const installs = listSkillInstalls()
+              const disk = listSkillFiles(root)
+              const diskById = new Map(disk.skills.map((s) => [s.id, s]))
+              const catalog = mergeSkillCatalog(disk.skills, installs)
+              const matched = catalog.find((c: { id: string }) => c.id === skillId)
+              if (!matched) {
+                res.statusCode = 404
+                res.end(JSON.stringify({ ok: false, message: `技能「${skillId}」不存在` }))
+                return
+              }
+
+              const builtin = diskById.get(skillId)?.text || matched.text
+              const ov = overrides[skillId]
+              skillText =
+                matched.source === 'skillhub' || matched.source === 'upload'
+                  ? matched.text
+                  : ov
+                    ? withBuiltinFrontmatter(builtin, ov.body)
+                    : builtin
+
+              // 附带读取最多 2 份 references/*.md 规范片段（总长度控制在 6000 字符内）
+              const attachments = diskById.get(skillId)?.attachments || []
+              let refBudget = 6000
+              for (const att of attachments) {
+                if (refSnippets.length >= 2 || refBudget <= 400) break
+                if (!/^references\/.+\.(md|txt)$/i.test(att.path)) continue
+                try {
+                  const sub = readSkillSubFile(root, skillId, att.path)
+                  const clipped = sub.text.slice(0, refBudget).trim()
+                  if (clipped) {
+                    refSnippets.push(`### ${att.path}\n${clipped}`)
+                    refBudget -= clipped.length
+                  }
+                } catch {
+                  /* 忽略单个不可读附件 */
                 }
-              } catch {
-                /* 忽略单个不可读附件 */
               }
             }
 
@@ -5621,19 +5628,40 @@ export function createAppHandler({ root }: { root: string }) {
               character: '角色设定图（人物外观/服装/三视图或定妆）',
               scene: '场景设定图（环境构图/光影/氛围）',
               prop: '道具设定图（材质/结构/细节）',
+              costume: '服装设定图（版型/面料/剪裁/细节）',
+              music: '影视配乐/音效风格提示词（曲风/乐器编配/情绪起伏/节奏与氛围）',
             }
 
-            const systemPrompt = [
-              `你是一名专业的影视/漫剧 AI 生图提示词专家。请严格遵循下方技能规范（SKILL.md），将用户输入的${kindLabelMap[assetKind]}描述扩写为可直接提交给生图模型的最终提示词（Prompt）。`,
-              '要求：',
-              '1. 严格吸收技能规范中的构图、画风、镜头语言、材质光影与约束要求；',
-              '2. 保留用户原始主体、外貌、服装、道具或场景核心信息，不擅自更改核心设定；',
-              '3. 只输出最终可直接用于生图的纯文本 Prompt，不要输出解释、标题、Markdown 代码块或前后缀说明。',
-              '',
-              `=== 技能规范（${skillId}） ===`,
-              skillText.slice(0, 12000),
-              ...(refSnippets.length ? ['', '=== 技能参考规范 ===', refSnippets.join('\n\n')] : []),
-            ].join('\n')
+            const systemPrompt =
+              assetKind === 'music'
+                ? [
+                    '你是一名专业的影视配乐与 AI 音乐提示词专家。请将用户输入的简短描述扩写为专业、具体、可直接提交给 Suno / Flow Music 等音乐生成模型的风格提示词。',
+                    '要求：',
+                    '1. 补充清晰的音乐流派、核心乐器编配、情绪张力、节奏速度（BPM/律动）与空间混响氛围；',
+                    '2. 保留用户的核心情绪与剧情场景意图，不擅自跑题；',
+                    '3. 只输出最终可直接用于生成音乐的纯文本 Prompt，不要输出解释、标题、Markdown 代码块或前后缀说明。',
+                  ].join('\n')
+                : skillText
+                  ? [
+                      `你是一名专业的影视/漫剧 AI 生图提示词专家。请严格遵循下方技能规范（SKILL.md），将用户输入的${kindLabelMap[assetKind]}描述扩写为可直接提交给生图模型的最终提示词（Prompt）。`,
+                      '要求：',
+                      '1. 严格吸收技能规范中的构图、画风、镜头语言、材质光影与约束要求；',
+                      '2. 保留用户原始主体、外貌、服装、道具或场景核心信息，不擅自更改核心设定；',
+                      '3. 若提供了参考原图，请结合原图视觉细节进行针对性润色补全；',
+                      '4. 只输出最终可直接用于生图的纯文本 Prompt，不要输出解释、标题、Markdown 代码块或前后缀说明。',
+                      '',
+                      `=== 技能规范（${skillId}） ===`,
+                      skillText.slice(0, 12000),
+                      ...(refSnippets.length ? ['', '=== 技能参考规范 ===', refSnippets.join('\n\n')] : []),
+                    ].join('\n')
+                  : [
+                      `你是一名专业的影视/漫剧 AI 生图提示词专家。请将用户输入的${kindLabelMap[assetKind]}描述扩写润色为画面感强、细节丰富、可直接提交给生图模型的专业提示词（Prompt）。`,
+                      '要求：',
+                      '1. 补充主体外观细节、材质质感、光影氛围、构图景别与画质描述；',
+                      '2. 保留用户原始核心设定，不擅自更改关键特征；',
+                      '3. 若提供了参考原图，请结合原图视觉特征进行精准润色；',
+                      '4. 只输出最终可直接用于生图的纯文本 Prompt，不要输出解释、标题、Markdown 代码块或前后缀说明。',
+                    ].join('\n')
 
             const userParts = [
               `素材类型：${assetKind}（${kindLabelMap[assetKind]}）`,

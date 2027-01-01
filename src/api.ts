@@ -1303,6 +1303,8 @@ export type DesignSheet = {
   image?: string
   candidates?: string[]
   activeIdx?: number
+  /** 历史生成图片版本（v1/v2/v3...），重绘时自动追加，旧资产自动迁为 v1 */
+  imageTakes?: Array<{ id: string; url: string; createdAt?: string; label?: string }>
   /** 补充/进阶视图槽位（key 为视图标识） */
   views?: Record<string, DesignViewSlot>
 }

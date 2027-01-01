@@ -1,0 +1,88 @@
+/* 方案 1 · 描述框内置「✨ AI 润色」微按钮（100% 语义 Token 零硬编码色值） */
+
+.ppb-field-wrap {
+  position: relative;
+  display: block;
+  width: 100%;
+}
+
+.ppb-field-wrap > textarea {
+  width: 100%;
+  padding-bottom: 38px !important;
+}
+
+.ppb-anchor {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 20px);
+  z-index: 2;
+  pointer-events: auto;
+}
+
+.ppb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition:
+    background var(--dur-fast, 120ms) ease,
+    border-color var(--dur-fast, 120ms) ease,
+    color var(--dur-fast, 120ms) ease,
+    opacity var(--dur-fast, 120ms) ease;
+}
+
+.ppb-btn:hover:not(:disabled) {
+  background: var(--panel);
+  border-color: var(--line-2);
+}
+
+.ppb-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.ppb-undo {
+  color: var(--text-2);
+}
+
+.ppb-err {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  color: var(--danger);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 8px;
+}
+
+.ppb-spin {
+  animation: ppb-rotate 0.9s linear infinite;
+}
+
+@keyframes ppb-rotate {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}

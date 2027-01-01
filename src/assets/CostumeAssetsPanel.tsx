@@ -3,9 +3,11 @@ import { Shirt, SlidersHorizontal, Sparkles, Trash2, UserCheck } from 'lucide-re
 import type { AppSettings } from '../api'
 import type { ImageResolution } from '../pricing'
 import type { CharacterSheet } from '../characters'
-import { CapModelSelect } from '../ModelSelect'
-import { ImageResolutionSelect } from '../ImageResolutionSelect'
-import { SkillSelect, readStoredSkillId, SKILL_STORAGE_KEYS } from '../SkillSelect'
+import { readStoredModelKey, writeStoredModelKey } from '../ModelSelect'
+import { readStoredSkillId, SKILL_STORAGE_KEYS } from '../SkillSelect'
+import { AssetGenConfigBar } from './AssetGenConfigBar'
+import { PromptPolishButton } from './PromptPolishButton'
+import { ImageTakesPills, appendImageTake } from './ImageTakesPills'
 import { AssetRefineModal, type AssetRefineApplyPayload } from '../assetRefine'
 import {
   categoryLabel,
@@ -53,6 +55,13 @@ export default function CostumeAssetsPanel({
   const [skillId, setSkillId] = useState<string>(() =>
     readStoredSkillId(SKILL_STORAGE_KEYS.costume, 'costume-concept-sheet'),
   )
+  const [textModelKey, setTextModelKey] = useState<string>(() =>
+    readStoredModelKey('storyboard-skill-text-model-costume'),
+  )
+  const handlePickTextModel = useCallback((k: string) => {
+    setTextModelKey(k)
+    writeStoredModelKey('storyboard-skill-text-model-costume', k)
+  }, [])
 
   // 生成表单抽屉
   const [genOpen, setGenOpen] = useState(false)
@@ -144,14 +153,31 @@ export default function CostumeAssetsPanel({
   const handleRefineApply = async (payload: AssetRefineApplyPayload) => {
     if (!refineTarget) return
     try {
+      const nextTakes = appendImageTake(
+        refineTarget.imageUrl,
+        refineTarget.imageTakes,
+        payload.imageUrl,
+      )
       const updated = await updateCostumeAsset(projectId, refineTarget.id, {
         imageUrl: payload.imageUrl,
+        tuning: { ...(refineTarget.tuning || {}), imageTakes: nextTakes },
         ...(payload.writeBackSummary && payload.summaryNotes
           ? { prompt: `${refineTarget.prompt}\n[微调] ${payload.summaryNotes}`.trim() }
           : {}),
       })
       setAssets((prev) => prev.map((a) => (a.id === updated.id ? updated : a)))
       setRefineTarget(null)
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  const handleSelectTake = async (item: CostumeAssetItem, url: string) => {
+    try {
+      const updated = await updateCostumeAsset(projectId, item.id, {
+        imageUrl: url,
+      })
+      setAssets((prev) => prev.map((a) => (a.id === updated.id ? updated : a)))
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : String(e))
     }
@@ -168,28 +194,22 @@ export default function CostumeAssetsPanel({
         </div>
 
         <div className="cst-topbar-right">
-          <CapModelSelect
-            cap="image"
-            label="生图模型"
+          <AssetGenConfigBar
             settings={settings}
-            value={modelKey}
-            onChange={setModelKey}
-            compact
-          />
-          <ImageResolutionSelect
-            value={resolution}
-            onChange={setResolution}
-            settings={settings}
-            modelKey={modelKey}
-            compact
-          />
-          <SkillSelect
-            kind="costume"
-            value={skillId}
-            onChange={setSkillId}
-            label=""
-            compact
-            ariaLabel="选择服装出图技能"
+            imageCap="image"
+            imageModelLabel="生图模型"
+            imageModelKey={modelKey}
+            onPickImageModel={setModelKey}
+            resolution={resolution}
+            onResolutionChange={setResolution}
+            resolutionStorageKey="storyboard-costume-res"
+            skillKind="costume"
+            skillId={skillId}
+            onSkillChange={setSkillId}
+            skillStorageKey={SKILL_STORAGE_KEYS.costume}
+            textModelKey={textModelKey}
+            onPickTextModel={handlePickTextModel}
+            textModelStorageKey="storyboard-skill-text-model-costume"
           />
           <button
             type="button"
@@ -254,12 +274,22 @@ export default function CostumeAssetsPanel({
               ))}
             </select>
           </div>
-          <textarea
-            className="cst-textarea"
-            value={genPrompt}
-            onChange={(e) => setGenPrompt(e.target.value)}
-            placeholder="描述服装廓形、主辅配色、面料材质与工艺细节（如：暗黑哑光冲锋布长款机能风衣，高立领配银灰压胶拉链与磁吸卡扣）"
-          />
+          <div className="ppb-field-wrap">
+            <textarea
+              className="cst-textarea"
+              value={genPrompt}
+              onChange={(e) => setGenPrompt(e.target.value)}
+              placeholder="描述服装廓形、主辅配色、面料材质与工艺细节（如：暗黑哑光冲锋布长款机能风衣，高立领配银灰压胶拉链与磁吸卡扣）"
+            />
+            <PromptPolishButton
+              kind="costume"
+              value={genPrompt}
+              onApply={setGenPrompt}
+              skillId={skillId}
+              modelKey={textModelKey}
+              context={[genName, genStyle, categoryLabel(genCategory)].filter(Boolean).join(' · ')}
+            />
+          </div>
           <div className="cst-gen-row" style={{ justifyContent: 'flex-end' }}>
             <button type="button" className="cst-ghost-btn" onClick={() => setGenOpen(false)}>
               取消
@@ -343,6 +373,11 @@ export default function CostumeAssetsPanel({
                   </div>
                 )}
                 <span className="cst-format-badge">{formatShortLabel(item.format)}</span>
+                <ImageTakesPills
+                  currentUrl={item.imageUrl}
+                  takes={item.imageTakes}
+                  onSelect={(url) => void handleSelectTake(item, url)}
+                />
                 <button
                   type="button"
                   className="cst-card-del"

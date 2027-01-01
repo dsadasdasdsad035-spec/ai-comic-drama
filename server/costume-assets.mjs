@@ -154,6 +154,15 @@ function rowToCostumeAsset(row) {
   if (!row) return null
   const tuning = safeJsonParse(row.tuning_json, {})
   const tryOnRecords = safeJsonParse(row.tryon_records_json, [])
+  const safeTuning = tuning && typeof tuning === 'object' ? tuning : {}
+  const rawTakes = Array.isArray(safeTuning.imageTakes) ? safeTuning.imageTakes : []
+  const imageUrl = row.image_url || ''
+  const imageTakes =
+    rawTakes.length > 0
+      ? rawTakes
+      : imageUrl
+        ? [{ id: 'v1', url: imageUrl, createdAt: row.created_at }]
+        : []
   return {
     id: row.id,
     projectId: row.project_id,
@@ -163,9 +172,10 @@ function rowToCostumeAsset(row) {
     format: normalizeFormat(row.format),
     prompt: row.prompt || '',
     skillId: row.skill_id || 'costume-concept-sheet',
-    imageUrl: row.image_url || '',
+    imageUrl,
+    imageTakes,
     resolution: row.resolution || '2K',
-    tuning: tuning && typeof tuning === 'object' ? tuning : {},
+    tuning: safeTuning,
     tryOnRecords: Array.isArray(tryOnRecords) ? tryOnRecords : [],
     createdAt: row.created_at,
     updatedAt: row.updated_at,

@@ -15,6 +15,9 @@ import {
 } from './api'
 import { designRatio } from './designExtract'
 import { SkillSelect, SKILL_STORAGE_KEYS, readStoredSkillId, writeStoredSkillId } from './SkillSelect'
+import { AssetGenConfigBar } from './assets/AssetGenConfigBar'
+import { PromptPolishButton } from './assets/PromptPolishButton'
+import { ImageTakesPills, appendImageTake } from './assets/ImageTakesPills'
 import { composeSkillPrompt } from './skills/api'
 import {
   buildDesignViewPrompt,
@@ -501,7 +504,15 @@ export default function AssetBoard({
         return
       }
       const next = designsRef.current.map((x) =>
-        x.id === d.id ? { ...x, candidates: urls, activeIdx: 0, image: urls[0] } : x,
+        x.id === d.id
+          ? {
+              ...x,
+              candidates: urls,
+              activeIdx: 0,
+              image: urls[0],
+              imageTakes: appendImageTake(x.image, x.imageTakes, urls[0]),
+            }
+          : x,
       )
       designsRef.current = next
       setDesigns(next)
@@ -1093,96 +1104,48 @@ export default function AssetBoard({
         }
         settings={
           lexiconOpen || tab === 'costume' || tab === 'vfx' || tab === 'action' || tab === 'video' || tab === 'studio3d' || tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'music' || tab === 'depth' ? null : tab === 'character' ? (
-            <>
-              <CapModelSelect
-                cap="view"
-                caps={IMAGE_CAPS}
-                label="三视图模型"
-                settings={settings}
-                value={characterProps.viewModel}
-                activeSpec={charViewRes}
-                onChange={characterProps.onPickViewModel}
-                className="wb-field"
-              />
-              <ImageResolutionSelect
-                compact
-                cap="view"
-                settings={settings}
-                modelKey={characterProps.viewModel}
-                value={charViewRes}
-                onChange={setCharViewRes}
-                fallbackPricing={price}
-                storageKey="storyboard-char-view-res"
-              />
-              <SkillSelect
-                compact
-                kind="character"
-                value={charSkillId}
-                onChange={setCharSkillId}
-                storageKey={SKILL_STORAGE_KEYS.character}
-                className="wb-field"
-              />
-              {charSkillId ? (
-                <CapModelSelect
-                  cap="text"
-                  caps={['text', 'textPro']}
-                  label="技能改写模型"
-                  settings={settings}
-                  value={charSkillModelKey}
-                  onChange={setCharSkillModelKey}
-                  storageKey="storyboard-skill-text-model-character"
-                  className="wb-field"
-                />
-              ) : null}
-            </>
-          ) : (
-          <>
-            <CapModelSelect
-              cap="image"
-              caps={IMAGE_CAPS}
-              label="设定图模型"
+            <AssetGenConfigBar
               settings={settings}
-              value={imageModelKey}
-              activeSpec={designRes}
-              onChange={onPickImageModel}
-              className="wb-field"
-            />
-            <ImageResolutionSelect
-              compact
-              cap="image"
-              settings={settings}
-              modelKey={imageModelKey}
-              value={designRes}
-              onChange={setDesignRes}
+              imageCap="view"
+              imageModelLabel="三视图模型"
+              imageModelKey={characterProps.viewModel}
+              onPickImageModel={characterProps.onPickViewModel}
+              resolution={charViewRes}
+              onResolutionChange={setCharViewRes}
+              resolutionStorageKey="storyboard-char-view-res"
               fallbackPricing={price}
-              storageKey="storyboard-asset-design-res"
+              skillKind="character"
+              skillId={charSkillId}
+              onSkillChange={setCharSkillId}
+              skillStorageKey={SKILL_STORAGE_KEYS.character}
+              textModelKey={charSkillModelKey}
+              onPickTextModel={setCharSkillModelKey}
+              textModelStorageKey="storyboard-skill-text-model-character"
             />
-            <SkillSelect
-              compact
-              kind={tab === 'prop' ? 'prop' : 'scene'}
-              value={tab === 'prop' ? propSkillId : sceneSkillId}
-              onChange={tab === 'prop' ? setPropSkillId : setSceneSkillId}
-              storageKey={tab === 'prop' ? SKILL_STORAGE_KEYS.prop : SKILL_STORAGE_KEYS.scene}
-              className="wb-field"
+          ) : (
+            <AssetGenConfigBar
+              settings={settings}
+              imageCap="image"
+              imageModelLabel="设定图模型"
+              imageModelKey={imageModelKey}
+              onPickImageModel={onPickImageModel}
+              resolution={designRes}
+              onResolutionChange={setDesignRes}
+              resolutionStorageKey="storyboard-asset-design-res"
+              fallbackPricing={price}
+              skillKind={tab === 'prop' ? 'prop' : 'scene'}
+              skillId={tab === 'prop' ? propSkillId : sceneSkillId}
+              onSkillChange={tab === 'prop' ? setPropSkillId : setSceneSkillId}
+              skillStorageKey={tab === 'prop' ? SKILL_STORAGE_KEYS.prop : SKILL_STORAGE_KEYS.scene}
+              textModelKey={tab === 'prop' ? propSkillModelKey : sceneSkillModelKey}
+              onPickTextModel={tab === 'prop' ? setPropSkillModelKey : setSceneSkillModelKey}
+              textModelStorageKey={
+                tab === 'prop'
+                  ? 'storyboard-skill-text-model-prop'
+                  : 'storyboard-skill-text-model-scene'
+              }
+              hint="默认 2 张候选"
             />
-            {(tab === 'prop' ? propSkillId : sceneSkillId) ? (
-              <CapModelSelect
-                cap="text"
-                caps={['text', 'textPro']}
-                label="技能改写模型"
-                settings={settings}
-                value={tab === 'prop' ? propSkillModelKey : sceneSkillModelKey}
-                onChange={tab === 'prop' ? setPropSkillModelKey : setSceneSkillModelKey}
-                storageKey={
-                  tab === 'prop'
-                    ? 'storyboard-skill-text-model-prop'
-                    : 'storyboard-skill-text-model-scene'
-                }
-                className="wb-field"
-              />
-            ) : null}
-            <span className="board-hint wb-bar-optional">默认 2 张候选</span>
-          </>
           )
         }
         actions={
@@ -1938,6 +1901,12 @@ function DesignCard({
           ) : null}
         </div>
 
+        <ImageTakesPills
+          currentUrl={d.image}
+          takes={d.imageTakes}
+          onSelect={(url) => onUpdate(d.id, { image: url })}
+        />
+
         <div className="ab-card-hover-acts">
           <button
             type="button"
@@ -2123,19 +2092,50 @@ function DesignCard({
             </label>
             <label className="wide">
               <span>中文摘要</span>
-              <textarea
-                rows={2}
-                value={d.summaryCn}
-                onChange={(e) => onUpdate(d.id, { summaryCn: e.target.value })}
-              />
+              <div className="ppb-field-wrap">
+                <textarea
+                  rows={2}
+                  value={d.summaryCn}
+                  onChange={(e) => onUpdate(d.id, { summaryCn: e.target.value })}
+                />
+                <PromptPolishButton
+                  kind={d.kind === 'prop' ? 'prop' : 'scene'}
+                  value={d.summaryCn}
+                  onApply={(next) => onUpdate(d.id, { summaryCn: next })}
+                  skillId={skillId}
+                  modelKey={readStoredModelKey(
+                    d.kind === 'prop'
+                      ? 'storyboard-skill-text-model-prop'
+                      : 'storyboard-skill-text-model-scene',
+                  )}
+                  context={d.name}
+                  referenceImageUrl={d.image}
+                />
+              </div>
             </label>
             <label className="wide">
               <span>英文锚点（生图复用）</span>
-              <textarea
-                rows={4}
-                value={d.promptEn}
-                onChange={(e) => onUpdate(d.id, { promptEn: e.target.value })}
-              />
+              <div className="ppb-field-wrap">
+                <textarea
+                  rows={4}
+                  value={d.promptEn}
+                  onChange={(e) => onUpdate(d.id, { promptEn: e.target.value })}
+                />
+                <PromptPolishButton
+                  kind={d.kind === 'prop' ? 'prop' : 'scene'}
+                  value={d.promptEn}
+                  onApply={(next) => onUpdate(d.id, { promptEn: next })}
+                  skillId={skillId}
+                  modelKey={readStoredModelKey(
+                    d.kind === 'prop'
+                      ? 'storyboard-skill-text-model-prop'
+                      : 'storyboard-skill-text-model-scene',
+                  )}
+                  appearance={d.summaryCn}
+                  context={d.name}
+                  referenceImageUrl={d.image}
+                />
+              </div>
             </label>
             <label className="wide">
               <span>关键词（顿号/逗号分隔）</span>

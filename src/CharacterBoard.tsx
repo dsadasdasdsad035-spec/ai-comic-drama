@@ -8,6 +8,7 @@ import { generateImage, type AppSettings } from './api'
 import { estimateImageCreditsFromSettings, type ImageResolution, type Pricing } from './pricing'
 import { ImageResolutionSelect, readStoredImageResolution, writeStoredImageResolution } from './ImageResolutionSelect'
 import { SkillSelect, SKILL_STORAGE_KEYS, readStoredSkillId, writeStoredSkillId } from './SkillSelect'
+import { AssetGenConfigBar } from './assets/AssetGenConfigBar'
 import { composeSkillPrompt } from './skills/api'
 import type { CharacterSheet } from './characters'
 import CharacterCard from './CharacterCard'
@@ -500,48 +501,24 @@ export default function CharacterBoard({
         scope={<span className="wb-bar-title">角色</span>}
         scopeDetail={scopeDetail}
         settings={
-          <>
-            <CapModelSelect
-              cap="view"
-              caps={IMAGE_CAPS}
-              label="三视图模型"
-              settings={settings}
-              value={viewModel}
-              activeSpec={effectiveViewRes}
-              onChange={onPickViewModel}
-              className="wb-field"
-            />
-            <ImageResolutionSelect
-              compact
-              cap="view"
-              settings={settings}
-              modelKey={viewModel}
-              value={effectiveViewRes}
-              onChange={handleViewResChange}
-              fallbackPricing={price}
-              storageKey="storyboard-char-view-res"
-            />
-            <SkillSelect
-              compact
-              kind="character"
-              value={effectiveSkillId}
-              onChange={handleSkillChange}
-              storageKey={SKILL_STORAGE_KEYS.character}
-              className="wb-field"
-            />
-            {effectiveSkillId ? (
-              <CapModelSelect
-                cap="text"
-                caps={['text', 'textPro']}
-                label="技能改写模型"
-                settings={settings}
-                value={effectiveSkillModelKey}
-                onChange={handleSkillModelChange}
-                storageKey="storyboard-skill-text-model-character"
-                className="wb-field"
-              />
-            ) : null}
-          </>
+          <AssetGenConfigBar
+            settings={settings}
+            imageCap="view"
+            imageModelLabel="三视图模型"
+            imageModelKey={viewModel}
+            onPickImageModel={onPickViewModel}
+            resolution={effectiveViewRes}
+            onResolutionChange={handleViewResChange}
+            resolutionStorageKey="storyboard-char-view-res"
+            fallbackPricing={price}
+            skillKind="character"
+            skillId={effectiveSkillId}
+            onSkillChange={handleSkillChange}
+            skillStorageKey={SKILL_STORAGE_KEYS.character}
+            textModelKey={effectiveSkillModelKey}
+            onPickTextModel={handleSkillModelChange}
+            textModelStorageKey="storyboard-skill-text-model-character"
+          />
         }
         actions={
           <>

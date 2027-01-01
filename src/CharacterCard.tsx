@@ -3,6 +3,10 @@ import { ChevronDown, ChevronUp, Eye, MoreHorizontal, Sparkles } from 'lucide-re
 import './assetsBoardPolish.css'
 import { generateImage, generateVoice, listVoicesCached, type AppSettings, type VoiceOption } from './api'
 import { composeSkillPrompt } from './skills/api'
+import { PromptPolishButton } from './assets/PromptPolishButton'
+import { ImageTakesPills, appendImageTake } from './assets/ImageTakesPills'
+import { SKILL_STORAGE_KEYS, readStoredSkillId } from './SkillSelect'
+import { readStoredModelKey } from './ModelSelect'
 import { ACCEPT_ATTR, uploadImageFile } from './mediaUpload'
 import {
   DEFAULT_VOICE_SAMPLE_TEXT,
@@ -454,7 +458,8 @@ export default function CharacterCard({
         endTask(tid)
         return
       }
-      const next = patch(c.id, { candidates: urls, activeIdx: 0, image: urls[0], state: 'idle' })
+      const nextTakes = appendImageTake(c.image, c.imageTakes, urls[0])
+      const next = patch(c.id, { candidates: urls, activeIdx: 0, image: urls[0], imageTakes: nextTakes, state: 'idle' })
       onPersist(next)
       endTask(tid)
     } catch (e) {
@@ -1467,6 +1472,12 @@ export default function CharacterCard({
           ) : null}
         </div>
 
+        <ImageTakesPills
+          currentUrl={c.image}
+          takes={c.imageTakes}
+          onSelect={(url) => onPersist(patch(c.id, { image: url }))}
+        />
+
         <div className="ab-card-hover-acts">
           <button
             type="button"
@@ -1812,11 +1823,34 @@ export default function CharacterCard({
                 </label>
                 <label className="wide">
                   <span>中文外观</span>
-                  <textarea data-char-field="lookCn" rows={2} value={draft.lookCn} onChange={(e) => setDraft({ ...draft, lookCn: e.target.value })} />
+                  <div className="ppb-field-wrap">
+                    <textarea data-char-field="lookCn" rows={2} value={draft.lookCn} onChange={(e) => setDraft({ ...draft, lookCn: e.target.value })} />
+                    <PromptPolishButton
+                      kind="character"
+                      value={draft.lookCn}
+                      onApply={(next) => setDraft({ ...draft, lookCn: next })}
+                      skillId={skillId || readStoredSkillId(SKILL_STORAGE_KEYS.character)}
+                      modelKey={skillModelKey || readStoredModelKey('storyboard-skill-text-model-character')}
+                      context={draft.role ? `角色：${draft.name}（${draft.role}）` : draft.name}
+                      referenceImageUrl={c.image}
+                    />
+                  </div>
                 </label>
                 <label className="wide">
                   <span>英文锚点（lookEn，注入提示词）</span>
-                  <textarea data-char-field="lookEn" rows={3} value={draft.lookEn} onChange={(e) => setDraft({ ...draft, lookEn: e.target.value })} />
+                  <div className="ppb-field-wrap">
+                    <textarea data-char-field="lookEn" rows={3} value={draft.lookEn} onChange={(e) => setDraft({ ...draft, lookEn: e.target.value })} />
+                    <PromptPolishButton
+                      kind="character"
+                      value={draft.lookEn}
+                      onApply={(next) => setDraft({ ...draft, lookEn: next })}
+                      skillId={skillId || readStoredSkillId(SKILL_STORAGE_KEYS.character)}
+                      modelKey={skillModelKey || readStoredModelKey('storyboard-skill-text-model-character')}
+                      appearance={draft.lookCn}
+                      context={draft.role ? `角色：${draft.name}（${draft.role}）` : draft.name}
+                      referenceImageUrl={c.image}
+                    />
+                  </div>
                 </label>
                 <label>
                   <span>配色</span>

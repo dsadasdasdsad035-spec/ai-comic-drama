@@ -1,10 +1,13 @@
 import { shortHash } from './hash'
 import type { PerformanceEmotion } from './types'
+import type { AssetImageTake } from './assets/ImageTakesPills'
 
 export type CharacterExpression = {
   image?: string
   candidates?: string[]
   activeIdx?: number
+  /** 历史生成图片版本（v1/v2/v3...），重绘时自动追加，旧资产自动迁为 v1 */
+  imageTakes?: AssetImageTake[]
   source?: 'generated' | 'uploaded'
   /** 生成时的身份锚点指纹；lookEn 等变化后标 stale */
   fingerprint?: string
@@ -159,6 +162,8 @@ export type CharacterSheet = {
   image?: string
   candidates?: string[]
   activeIdx?: number
+  /** 历史生成图片版本（v1/v2/v3...），重绘时自动追加，旧资产自动迁为 v1 */
+  imageTakes?: AssetImageTake[]
   state?: 'idle' | 'running' | 'error'
   error?: string
   /** 可选旧表情参考：按情绪索引；只读兼容，不再新增 */

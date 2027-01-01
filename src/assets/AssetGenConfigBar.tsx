@@ -1,0 +1,314 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { ChevronDown, SlidersHorizontal, Sparkles } from 'lucide-react'
+import type { AppSettings, Cap } from '../api'
+import type { ImageResolution, Pricing } from '../pricing'
+import { CapModelSelect } from '../ModelSelect'
+import { ImageResolutionSelect } from '../ImageResolutionSelect'
+import { SkillSelect, type SkillAssetKind } from '../SkillSelect'
+import { listSkillTexts } from '../skills/api'
+import './assetGenConfigBar.css'
+
+const IMAGE_CAPS: Cap[] = ['image', 'view']
+const TEXT_CAPS: Cap[] = ['text', 'textPro']
+
+let cachedSkillNames: Map<string, string> | null = null
+let skillNamesPromise: Promise<Map<string, string>> | null = null
+
+function loadSkillNames(): Promise<Map<string, string>> {
+  if (cachedSkillNames) return Promise.resolve(cachedSkillNames)
+  if (!skillNamesPromise) {
+    skillNamesPromise = listSkillTexts()
+      .then((list) => {
+        const map = new Map<string, string>()
+        for (const s of list) {
+          const rec = s as { id: string; title?: string; name?: string }
+          map.set(rec.id, (rec.title || rec.name || rec.id).trim())
+        }
+        cachedSkillNames = map
+        return map
+      })
+      .catch(() => new Map<string, string>())
+  }
+  return skillNamesPromise
+}
+
+function resolveModelDisplayName(
+  settings: AppSettings | null,
+  modelKey: string | undefined,
+  fallbackCap: Cap,
+  fallbackLabel: string,
+): string {
+  const models = settings?.models ?? []
+  const key = (modelKey || '').trim()
+  if (key) {
+    const found = models.find((m) => m.key === key)
+    if (found) return (found.label || found.model || found.key).trim()
+    const idx = key.indexOf(':')
+    return idx >= 0 ? key.slice(idx + 1) : key
+  }
+  const defKey = settings?.defaults?.[fallbackCap]
+  if (defKey) {
+    const found = models.find((m) => m.key === defKey)
+    if (found) return (found.label || found.model || found.key).trim()
+    const idx = defKey.indexOf(':')
+    return idx >= 0 ? defKey.slice(idx + 1) : defKey
+  }
+  const firstByCap = models.find((m) => Array.isArray(m.caps) && m.caps.includes(fallbackCap))
+  if (firstByCap) return (firstByCap.label || firstByCap.model || firstByCap.key).trim()
+  return fallbackLabel
+}
+
+export type AssetGenConfigBarProps = {
+  settings: AppSettings | null
+  /** 生图能力类型：角色为 view，场景/道具/服装为 image */
+  imageCap: 'image' | 'view'
+  imageModelLabel?: string
+  imageModelKey?: string
+  onPickImageModel: (key: string) => void
+  resolution: ImageResolution
+  onResolutionChange: (res: ImageResolution) => void
+  resolutionStorageKey?: string
+  fallbackPricing?: Pricing
+  skillKind: SkillAssetKind
+  skillId: string
+  onSkillChange: (id: string) => void
+  skillStorageKey?: string
+  textModelKey?: string
+  onPickTextModel: (key: string) => void
+  textModelStorageKey?: string
+  /** 可选额外说明（如：默认 2 张候选） */
+  hint?: string
+}
+
+/**
+ * 素材库顶栏 v2.0（去套娃高级极简版）：
+ * - 顶栏收敛为 1 条无套娃组合摘要胶囊（模型 · 分辨率 | 技能 | 润色模型）
+ * - 点击展开 368px 磨砂配置浮层（createPortal 防裁切）
+ */
+export function AssetGenConfigBar({
+  settings,
+  imageCap,
+  imageModelLabel = '生图模型',
+  imageModelKey,
+  onPickImageModel,
+  resolution,
+  onResolutionChange,
+  resolutionStorageKey,
+  fallbackPricing,
+  skillKind,
+  skillId,
+  onSkillChange,
+  skillStorageKey,
+  textModelKey,
+  onPickTextModel,
+  textModelStorageKey,
+  hint,
+}: AssetGenConfigBarProps) {
+  const [open, setOpen] = useState(false)
+  const [skillNames, setSkillNames] = useState<Map<string, string>>(
+    () => cachedSkillNames ?? new Map(),
+  )
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const popRef = useRef<HTMLDivElement | null>(null)
+  const [pos, setPos] = useState<{ top: number; right: number; maxHeight: number } | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    loadSkillNames().then((map) => {
+      if (alive) setSkillNames(map)
+    })
+    return () => {
+      alive = false
+    }
+  }, [skillId])
+
+  useEffect(() => {
+    if (!open) return
+    const updatePos = () => {
+      const el = triggerRef.current
+      if (!el) return
+      const rect = el.getBoundingClientRect()
+      const vw = window.innerWidth
+      const vh = window.innerHeight
+      const popWidth = 368
+      const desiredRight = Math.max(12, vw - rect.right)
+      const right = vw - desiredRight - popWidth < 12 ? Math.max(12, vw - popWidth - 12) : desiredRight
+      const top = Math.min(vh - 120, rect.bottom + 8)
+      const maxHeight = Math.max(220, vh - top - 16)
+      setPos({ top, right, maxHeight })
+    }
+    updatePos()
+    window.addEventListener('resize', updatePos)
+    window.addEventListener('scroll', updatePos, true)
+    return () => {
+      window.removeEventListener('resize', updatePos)
+      window.removeEventListener('scroll', updatePos, true)
+    }
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null
+      if (!target) return
+      if (triggerRef.current?.contains(target)) return
+      if (popRef.current?.contains(target)) return
+      // 浮层内部的 CapModelSelect / SkillSelect 自身下拉可能通过 portal 渲染在 body
+      if (
+        target.closest(
+          '.ms-pop, .ms-pop-portal, .sks-pop, .sks-pop-portal, [role="listbox"], [data-asset-gen-popover]',
+        )
+      ) {
+        return
+      }
+      setOpen(false)
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open])
+
+  const imageModelName = useMemo(
+    () => resolveModelDisplayName(settings, imageModelKey, imageCap, '默认生图'),
+    [settings, imageModelKey, imageCap],
+  )
+  const textModelName = useMemo(
+    () => resolveModelDisplayName(settings, textModelKey, 'text', '默认文本'),
+    [settings, textModelKey],
+  )
+  const skillLabel = useMemo(() => {
+    if (!skillId) return '默认'
+    return skillNames.get(skillId) || skillId
+  }, [skillId, skillNames])
+
+  return (
+    <div className="agc-wrap" data-asset-gen-config-bar>
+      <button
+        ref={triggerRef}
+        type="button"
+        className={`agc-pill${open ? ' is-open' : ''}`}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        onClick={() => setOpen((v) => !v)}
+        title="点击展开生成与润色配置"
+        data-asset-gen-pill
+      >
+        <span className="agc-seg agc-seg-model">
+          <span className="agc-mono">{imageModelName}</span>
+          <span className="agc-dot" aria-hidden="true">·</span>
+          <span className="agc-mono agc-res">{resolution}</span>
+        </span>
+        <span className="agc-sep" aria-hidden="true" />
+        <span className="agc-seg">
+          <span className="agc-k">技能：</span>
+          <span className="agc-v">{skillLabel}</span>
+        </span>
+        <span className="agc-sep" aria-hidden="true" />
+        <span className="agc-seg">
+          <span className="agc-k">润色：</span>
+          <span className="agc-v agc-mono">{textModelName}</span>
+        </span>
+        <ChevronDown
+          size={13}
+          className={`agc-chev${open ? ' is-open' : ''}`}
+          aria-hidden="true"
+        />
+      </button>
+
+      {open && pos && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              ref={popRef}
+              className="agc-popover"
+              role="dialog"
+              aria-label="生成与润色配置"
+              data-asset-gen-popover
+              style={{
+                position: 'fixed',
+                top: `${pos.top}px`,
+                right: `${pos.right}px`,
+                maxHeight: `${pos.maxHeight}px`,
+                zIndex: 1300,
+              }}
+            >
+              <div className="agc-pop-head">
+                <span className="agc-pop-title">
+                  <SlidersHorizontal size={13} aria-hidden="true" />
+                  生成与润色配置
+                </span>
+                {hint ? <span className="agc-pop-hint">{hint}</span> : null}
+              </div>
+
+              <div className="agc-pop-section">
+                <div className="agc-pop-label">{imageModelLabel}</div>
+                <CapModelSelect
+                  cap={imageCap}
+                  caps={IMAGE_CAPS}
+                  label=""
+                  settings={settings}
+                  value={imageModelKey}
+                  activeSpec={resolution}
+                  onChange={onPickImageModel}
+                  className="agc-pop-select"
+                />
+                <div className="agc-pop-res">
+                  <ImageResolutionSelect
+                    block
+                    cap={imageCap}
+                    settings={settings}
+                    modelKey={imageModelKey}
+                    value={resolution}
+                    onChange={onResolutionChange}
+                    fallbackPricing={fallbackPricing}
+                    storageKey={resolutionStorageKey}
+                  />
+                </div>
+              </div>
+
+              <div className="agc-pop-divider" />
+
+              <div className="agc-pop-section">
+                <div className="agc-pop-label">出图技能</div>
+                <SkillSelect
+                  kind={skillKind}
+                  value={skillId}
+                  onChange={onSkillChange}
+                  storageKey={skillStorageKey}
+                  label=""
+                  className="agc-pop-select"
+                />
+              </div>
+
+              <div className="agc-pop-divider" />
+
+              <div className="agc-pop-section">
+                <div className="agc-pop-label">
+                  <Sparkles size={12} aria-hidden="true" />
+                  文本润色模型
+                  <span className="agc-pop-sub">用于「✨ AI 润色」与技能扩写</span>
+                </div>
+                <CapModelSelect
+                  cap="text"
+                  caps={TEXT_CAPS}
+                  label=""
+                  settings={settings}
+                  value={textModelKey}
+                  onChange={onPickTextModel}
+                  storageKey={textModelStorageKey}
+                  className="agc-pop-select"
+                />
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
+    </div>
+  )
+}

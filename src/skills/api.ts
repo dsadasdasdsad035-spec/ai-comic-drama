@@ -58,9 +58,11 @@ export async function resetSkillOverride(id: string): Promise<SkillTextRecord> {
   return j.skill
 }
 
+export type ComposeSkillPromptKind = 'character' | 'scene' | 'prop' | 'costume' | 'music'
+
 export type ComposeSkillPromptRequest = {
-  skillId: string
-  kind: 'character' | 'scene' | 'prop'
+  skillId?: string
+  kind: ComposeSkillPromptKind
   prompt: string
   context?: string
   appearance?: string
@@ -71,8 +73,8 @@ export type ComposeSkillPromptRequest = {
 export type ComposeSkillPromptResponse = {
   ok: true
   prompt: string
-  skillId: string
-  kind: 'character' | 'scene' | 'prop'
+  skillId?: string
+  kind: ComposeSkillPromptKind
   model?: string
   modelKey?: string
   modelLabel?: string

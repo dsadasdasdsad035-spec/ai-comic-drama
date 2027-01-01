@@ -1,0 +1,55 @@
+/* 方案 4 · 资产多版本历史胶囊（v1 / v2 / v3）· 100% 语义 Token 零硬编码色值 */
+
+.itp-bar {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: calc(100% - 16px);
+  padding: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-2) 84%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--line);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.itp-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.itp-pill {
+  height: 20px;
+  min-width: 26px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background var(--dur-fast, 120ms) ease,
+    color var(--dur-fast, 120ms) ease,
+    border-color var(--dur-fast, 120ms) ease;
+}
+
+.itp-pill:hover:not(.is-active) {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.itp-pill.is-active {
+  background: var(--text);
+  color: var(--bg);
+  font-weight: 600;
+}

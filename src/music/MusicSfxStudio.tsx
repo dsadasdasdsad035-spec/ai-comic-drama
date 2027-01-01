@@ -18,6 +18,7 @@ import {
   VolumeX,
   Wand2,
 } from 'lucide-react'
+import { PromptPolishButton } from '../assets/PromptPolishButton'
 import {
   bindProjectAudioAsset,
   deleteProjectAudioAssetApi,
@@ -1170,13 +1171,21 @@ export default function MusicSfxStudio({
                   <span className="ms-field-label">配乐画面描述 / 曲风提示词</span>
                 </div>
 
-                <textarea
-                  className="ms-prompt"
-                  rows={5}
-                  value={musicPrompt}
-                  onChange={(e) => setMusicPrompt(e.target.value)}
-                  placeholder="描述配乐情绪、乐器与节奏，如：赛博暴雨古巷，低频模拟合成器铺底搭配沧桑古筝拨弦，电影级母带混音空间感…"
-                />
+                <div className="ppb-field-wrap">
+                  <textarea
+                    className="ms-prompt"
+                    rows={5}
+                    value={musicPrompt}
+                    onChange={(e) => setMusicPrompt(e.target.value)}
+                    placeholder="描述配乐情绪、乐器与节奏，如：赛博暴雨古巷，低频模拟合成器铺底搭配沧桑古筝拨弦，电影级母带混音空间感…"
+                  />
+                  <PromptPolishButton
+                    kind="music"
+                    value={musicPrompt}
+                    onApply={setMusicPrompt}
+                    context={projectLogline}
+                  />
+                </div>
 
                 <div className="ms-field-group">
                   <span className="ms-field-label">情绪质感</span>
@@ -1402,13 +1411,21 @@ export default function MusicSfxStudio({
                   </button>
                 </div>
 
-                <textarea
-                  className="ms-prompt"
-                  rows={5}
-                  value={sfxPrompt}
-                  onChange={(e) => setSfxPrompt(e.target.value)}
-                  placeholder="描述声音细节、距离感与质感，或直接点选下方预设…"
-                />
+                <div className="ppb-field-wrap">
+                  <textarea
+                    className="ms-prompt"
+                    rows={5}
+                    value={sfxPrompt}
+                    onChange={(e) => setSfxPrompt(e.target.value)}
+                    placeholder="描述声音细节、距离感与质感，或直接点选下方预设…"
+                  />
+                  <PromptPolishButton
+                    kind="music"
+                    value={sfxPrompt}
+                    onApply={setSfxPrompt}
+                    context={projectLogline}
+                  />
+                </div>
 
                 <div className="ms-field-group">
                   <span className="ms-field-label">场景声学预设</span>

@@ -23,6 +23,8 @@ export type CostumeAssetItem = {
   prompt: string
   skillId: string
   imageUrl: string
+  /** 历史生成图片版本（v1/v2/v3...），旧资产自动迁为 v1 */
+  imageTakes?: Array<{ id: string; url: string; createdAt?: string; label?: string }>
   resolution: string
   tuning: Record<string, unknown>
   tryOnRecords: CostumeTryOnRecord[]
