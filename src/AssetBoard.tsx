@@ -1102,52 +1102,7 @@ export default function AssetBoard({
                 : '先选择项目'}
           </span>
         }
-        settings={
-          lexiconOpen || tab === 'costume' || tab === 'vfx' || tab === 'action' || tab === 'video' || tab === 'studio3d' || tab === 'prompt-lens' || tab === 'hotspot' || tab === 'voices' || tab === 'music' || tab === 'depth' ? null : tab === 'character' ? (
-            <AssetGenConfigBar
-              settings={settings}
-              imageCap="view"
-              imageModelLabel="三视图模型"
-              imageModelKey={characterProps.viewModel}
-              onPickImageModel={characterProps.onPickViewModel}
-              resolution={charViewRes}
-              onResolutionChange={setCharViewRes}
-              resolutionStorageKey="storyboard-char-view-res"
-              fallbackPricing={price}
-              skillKind="character"
-              skillId={charSkillId}
-              onSkillChange={setCharSkillId}
-              skillStorageKey={SKILL_STORAGE_KEYS.character}
-              textModelKey={charSkillModelKey}
-              onPickTextModel={setCharSkillModelKey}
-              textModelStorageKey="storyboard-skill-text-model-character"
-            />
-          ) : (
-            <AssetGenConfigBar
-              settings={settings}
-              imageCap="image"
-              imageModelLabel="设定图模型"
-              imageModelKey={imageModelKey}
-              onPickImageModel={onPickImageModel}
-              resolution={designRes}
-              onResolutionChange={setDesignRes}
-              resolutionStorageKey="storyboard-asset-design-res"
-              fallbackPricing={price}
-              skillKind={tab === 'prop' ? 'prop' : 'scene'}
-              skillId={tab === 'prop' ? propSkillId : sceneSkillId}
-              onSkillChange={tab === 'prop' ? setPropSkillId : setSceneSkillId}
-              skillStorageKey={tab === 'prop' ? SKILL_STORAGE_KEYS.prop : SKILL_STORAGE_KEYS.scene}
-              textModelKey={tab === 'prop' ? propSkillModelKey : sceneSkillModelKey}
-              onPickTextModel={tab === 'prop' ? setPropSkillModelKey : setSceneSkillModelKey}
-              textModelStorageKey={
-                tab === 'prop'
-                  ? 'storyboard-skill-text-model-prop'
-                  : 'storyboard-skill-text-model-scene'
-              }
-              hint="默认 2 张候选"
-            />
-          )
-        }
+        settings={null}
         actions={
           lexiconOpen ? (
             <button
@@ -1157,60 +1112,7 @@ export default function AssetBoard({
             >
               返回素材分类
             </button>
-          ) : tab === 'character' ? (
-            <>
-              <button
-                type="button"
-                className="ab-btn-primary-sm"
-                onClick={characterProps.onAdd}
-                title="新建一张角色卡"
-              >
-                + 新建角色
-              </button>
-              {characters.length > 0 ? (
-                <div className="ab-menu-wrap" ref={batchMenuRef}>
-                  <button
-                    type="button"
-                    className="ab-btn-icon-28"
-                    aria-label="批量操作"
-                    aria-expanded={batchMenuOpen}
-                    title="批量操作"
-                    onClick={() => setBatchMenuOpen((v) => !v)}
-                  >
-                    <MoreHorizontal size={15} />
-                  </button>
-                  {batchMenuOpen && batchMenuPos && typeof document !== 'undefined'
-                    ? createPortal(
-                        <div
-                          ref={batchMenuPopRef}
-                          className="ab-menu-pop ab-menu-pop-portal"
-                          role="menu"
-                          style={{
-                            position: 'fixed',
-                            top: `${batchMenuPos.top}px`,
-                            right: `${batchMenuPos.right}px`,
-                            maxHeight: `${batchMenuPos.maxHeight}px`,
-                            zIndex: 1200,
-                          }}
-                        >
-                          <button
-                            type="button"
-                            className="ab-menu-item"
-                            onClick={() => {
-                              setBatchMenuOpen(false)
-                              characterProps.onToggleChars()
-                            }}
-                          >
-                            <span>{characterProps.charsOn ? '角色已在画布（点击切换）' : '全部上画布'}</span>
-                          </button>
-                        </div>,
-                        document.body,
-                      )
-                    : null}
-                </div>
-              ) : null}
-            </>
-          ) : tab === 'costume' || tab === 'vfx' || tab === 'action' || tab === 'depth' || tab === 'music' ? null : tab === 'video' ? (
+          ) : tab === 'video' ? (
             <button
               type="button"
               className="ab-btn-primary-sm"
@@ -1221,85 +1123,7 @@ export default function AssetBoard({
             >
               + 添加视频
             </button>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="ab-btn-primary-sm"
-                disabled={!projectName || ready !== projectName}
-                onClick={() => addDesign(tab === 'prop' ? 'prop' : 'scene')}
-                title={`手工新建一张${tab === 'prop' ? '道具' : '场景'}卡`}
-                data-add-design={tab === 'prop' ? 'prop' : 'scene'}
-              >
-                + 新建{tab === 'prop' ? '道具' : '场景'}
-              </button>
-              <div className="ab-menu-wrap" ref={batchMenuRef}>
-                <button
-                  type="button"
-                  className="ab-btn-icon-28"
-                  aria-label="批量操作"
-                  aria-expanded={batchMenuOpen}
-                  title="批量操作与更多新建"
-                  onClick={() => setBatchMenuOpen((v) => !v)}
-                >
-                  <MoreHorizontal size={15} />
-                </button>
-                {batchMenuOpen && batchMenuPos && typeof document !== 'undefined'
-                  ? createPortal(
-                      <div
-                        ref={batchMenuPopRef}
-                        className="ab-menu-pop ab-menu-pop-portal"
-                        role="menu"
-                        style={{
-                          position: 'fixed',
-                          top: `${batchMenuPos.top}px`,
-                          right: `${batchMenuPos.right}px`,
-                          maxHeight: `${batchMenuPos.maxHeight}px`,
-                          zIndex: 1200,
-                        }}
-                      >
-                        <button
-                          type="button"
-                          className="ab-menu-item"
-                          disabled={!canPush}
-                          onClick={() => {
-                            setBatchMenuOpen(false)
-                            pushAll()
-                          }}
-                        >
-                          <span>全部加入画布</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="ab-menu-item"
-                          disabled={!projectName || ready !== projectName}
-                          onClick={() => {
-                            setBatchMenuOpen(false)
-                            setStockOpen(true)
-                          }}
-                        >
-                          <span>在线素材列表</span>
-                        </button>
-                        <div className="ab-menu-sep" />
-                        <button
-                          type="button"
-                          className="ab-menu-item"
-                          disabled={!projectName || ready !== projectName}
-                          data-add-design={tab === 'prop' ? 'scene' : 'prop'}
-                          onClick={() => {
-                            setBatchMenuOpen(false)
-                            addDesign(tab === 'prop' ? 'scene' : 'prop')
-                          }}
-                        >
-                          <span>+ 新建{tab === 'prop' ? '场景' : '道具'}卡</span>
-                        </button>
-                      </div>,
-                      document.body,
-                    )
-                  : null}
-              </div>
-            </>
-          )
+          ) : null
         }
       />
 
@@ -1601,6 +1425,117 @@ export default function AssetBoard({
         </Suspense>
       ) : (
       <>
+      <div className="asset-section-bar" data-design-section-bar={tab === 'prop' ? 'prop' : 'scene'}>
+        <div className="asset-section-bar-left">
+          {tab === 'prop' ? <Package size={15} aria-hidden="true" /> : <Mountain size={15} aria-hidden="true" />}
+          <span className="asset-section-bar-title">
+            {tab === 'prop' ? '道具资产库' : '场景资产库'}
+          </span>
+          <span className="asset-section-bar-count">
+            {shown.length} {tab === 'prop' ? '件' : '处'}
+          </span>
+        </div>
+        <div className="asset-section-bar-right">
+          <AssetGenConfigBar
+            settings={settings}
+            imageCap="image"
+            imageModelLabel="设定图模型"
+            imageModelKey={imageModelKey}
+            onPickImageModel={onPickImageModel}
+            resolution={designRes}
+            onResolutionChange={setDesignRes}
+            resolutionStorageKey="storyboard-asset-design-res"
+            fallbackPricing={price}
+            skillKind={tab === 'prop' ? 'prop' : 'scene'}
+            skillId={tab === 'prop' ? propSkillId : sceneSkillId}
+            onSkillChange={tab === 'prop' ? setPropSkillId : setSceneSkillId}
+            skillStorageKey={tab === 'prop' ? SKILL_STORAGE_KEYS.prop : SKILL_STORAGE_KEYS.scene}
+            textModelKey={tab === 'prop' ? propSkillModelKey : sceneSkillModelKey}
+            onPickTextModel={tab === 'prop' ? setPropSkillModelKey : setSceneSkillModelKey}
+            textModelStorageKey={
+              tab === 'prop'
+                ? 'storyboard-skill-text-model-prop'
+                : 'storyboard-skill-text-model-scene'
+            }
+            hint="默认 2 张候选"
+          />
+          <button
+            type="button"
+            className="ab-btn-primary-sm"
+            disabled={!projectName || ready !== projectName}
+            onClick={() => addDesign(tab === 'prop' ? 'prop' : 'scene')}
+            title={`手工新建一张${tab === 'prop' ? '道具' : '场景'}卡`}
+            data-add-design={tab === 'prop' ? 'prop' : 'scene'}
+          >
+            + 新建{tab === 'prop' ? '道具' : '场景'}
+          </button>
+          <div className="ab-menu-wrap" ref={batchMenuRef}>
+            <button
+              type="button"
+              className="ab-btn-icon-28"
+              aria-label="批量操作"
+              aria-expanded={batchMenuOpen}
+              title="批量操作与更多新建"
+              onClick={() => setBatchMenuOpen((v) => !v)}
+            >
+              <MoreHorizontal size={15} />
+            </button>
+            {batchMenuOpen && batchMenuPos && typeof document !== 'undefined'
+              ? createPortal(
+                  <div
+                    ref={batchMenuPopRef}
+                    className="ab-menu-pop ab-menu-pop-portal"
+                    role="menu"
+                    style={{
+                      position: 'fixed',
+                      top: `${batchMenuPos.top}px`,
+                      right: `${batchMenuPos.right}px`,
+                      maxHeight: `${batchMenuPos.maxHeight}px`,
+                      zIndex: 1200,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className="ab-menu-item"
+                      disabled={!canPush}
+                      onClick={() => {
+                        setBatchMenuOpen(false)
+                        pushAll()
+                      }}
+                    >
+                      <span>全部加入画布</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="ab-menu-item"
+                      disabled={!projectName || ready !== projectName}
+                      onClick={() => {
+                        setBatchMenuOpen(false)
+                        setStockOpen(true)
+                      }}
+                    >
+                      <span>在线素材列表</span>
+                    </button>
+                    <div className="ab-menu-sep" />
+                    <button
+                      type="button"
+                      className="ab-menu-item"
+                      disabled={!projectName || ready !== projectName}
+                      data-add-design={tab === 'prop' ? 'scene' : 'prop'}
+                      onClick={() => {
+                        setBatchMenuOpen(false)
+                        addDesign(tab === 'prop' ? 'scene' : 'prop')
+                      }}
+                    >
+                      <span>+ 新建{tab === 'prop' ? '场景' : '道具'}卡</span>
+                    </button>
+                  </div>,
+                  document.body,
+                )
+              : null}
+          </div>
+        </div>
+      </div>
       {shown.length > 0 ? (
         <BoardListToolbar
           query={designList.query}

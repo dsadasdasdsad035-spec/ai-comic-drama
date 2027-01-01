@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { MoreHorizontal } from 'lucide-react'
+import { MoreHorizontal, Users } from 'lucide-react'
 import './assetsBoardPolish.css'
 import { BoardListToolbar } from './BoardListToolbar'
 import { BOARD_LIST_PAGE_SIZE, characterListMatch, useBoardListFilter } from './boardListFilter'
@@ -491,8 +491,93 @@ export default function CharacterBoard({
     </>
   )
 
+  const sectionBar = (
+    <div className="asset-section-bar" data-character-section-bar>
+      <div className="asset-section-bar-left">
+        <Users size={15} aria-hidden="true" />
+        <span className="asset-section-bar-title">角色资产库</span>
+        <span className="asset-section-bar-count">{characters.length} 位</span>
+      </div>
+      <div className="asset-section-bar-right">
+        <AssetGenConfigBar
+          settings={settings}
+          imageCap="view"
+          imageModelLabel="三视图模型"
+          imageModelKey={viewModel}
+          onPickImageModel={onPickViewModel}
+          resolution={effectiveViewRes}
+          onResolutionChange={handleViewResChange}
+          resolutionStorageKey="storyboard-char-view-res"
+          fallbackPricing={price}
+          skillKind="character"
+          skillId={effectiveSkillId}
+          onSkillChange={handleSkillChange}
+          skillStorageKey={SKILL_STORAGE_KEYS.character}
+          textModelKey={effectiveSkillModelKey}
+          onPickTextModel={handleSkillModelChange}
+          textModelStorageKey="storyboard-skill-text-model-character"
+        />
+        <button
+          type="button"
+          className="ab-btn-primary-sm"
+          onClick={onAdd}
+          title="新建一张角色卡"
+        >
+          + 新建角色
+        </button>
+        {characters.length > 0 && (
+          <div className="ab-menu-wrap" ref={batchMenuRef}>
+            <button
+              type="button"
+              className="ab-btn-icon-28"
+              aria-label="批量操作"
+              aria-expanded={batchMenuOpen}
+              title="批量操作"
+              onClick={() => setBatchMenuOpen((v) => !v)}
+            >
+              <MoreHorizontal size={15} />
+            </button>
+            {batchMenuOpen && batchMenuPos && typeof document !== 'undefined'
+              ? createPortal(
+                  <div
+                    ref={batchMenuPopRef}
+                    className="ab-menu-pop ab-menu-pop-portal"
+                    role="menu"
+                    style={{
+                      position: 'fixed',
+                      top: `${batchMenuPos.top}px`,
+                      right: `${batchMenuPos.right}px`,
+                      maxHeight: `${batchMenuPos.maxHeight}px`,
+                      zIndex: 1200,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className="ab-menu-item"
+                      onClick={() => {
+                        setBatchMenuOpen(false)
+                        onToggleChars()
+                      }}
+                    >
+                      <span>{charsOn ? '角色已在画布（点击切换）' : '全部上画布'}</span>
+                    </button>
+                  </div>,
+                  document.body,
+                )
+              : null}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+
   if (embedded) {
-    return <div className="board-character-embedded">{body}</div>
+    return (
+      <div className="board-character-embedded">
+        {sectionBar}
+        {body}
+      </div>
+    )
   }
 
   return (
@@ -500,82 +585,11 @@ export default function CharacterBoard({
       <WorkbenchBar
         scope={<span className="wb-bar-title">角色</span>}
         scopeDetail={scopeDetail}
-        settings={
-          <AssetGenConfigBar
-            settings={settings}
-            imageCap="view"
-            imageModelLabel="三视图模型"
-            imageModelKey={viewModel}
-            onPickImageModel={onPickViewModel}
-            resolution={effectiveViewRes}
-            onResolutionChange={handleViewResChange}
-            resolutionStorageKey="storyboard-char-view-res"
-            fallbackPricing={price}
-            skillKind="character"
-            skillId={effectiveSkillId}
-            onSkillChange={handleSkillChange}
-            skillStorageKey={SKILL_STORAGE_KEYS.character}
-            textModelKey={effectiveSkillModelKey}
-            onPickTextModel={handleSkillModelChange}
-            textModelStorageKey="storyboard-skill-text-model-character"
-          />
-        }
-        actions={
-          <>
-            <button
-              type="button"
-              className="ab-btn-primary-sm"
-              onClick={onAdd}
-              title="新建一张角色卡"
-            >
-              + 新建角色
-            </button>
-            {characters.length > 0 && (
-              <div className="ab-menu-wrap" ref={batchMenuRef}>
-                <button
-                  type="button"
-                  className="ab-btn-icon-28"
-                  aria-label="批量操作"
-                  aria-expanded={batchMenuOpen}
-                  title="批量操作"
-                  onClick={() => setBatchMenuOpen((v) => !v)}
-                >
-                  <MoreHorizontal size={15} />
-                </button>
-                {batchMenuOpen && batchMenuPos && typeof document !== 'undefined'
-                  ? createPortal(
-                      <div
-                        ref={batchMenuPopRef}
-                        className="ab-menu-pop ab-menu-pop-portal"
-                        role="menu"
-                        style={{
-                          position: 'fixed',
-                          top: `${batchMenuPos.top}px`,
-                          right: `${batchMenuPos.right}px`,
-                          maxHeight: `${batchMenuPos.maxHeight}px`,
-                          zIndex: 1200,
-                        }}
-                      >
-                        <button
-                          type="button"
-                          className="ab-menu-item"
-                          onClick={() => {
-                            setBatchMenuOpen(false)
-                            onToggleChars()
-                          }}
-                        >
-                          <span>{charsOn ? '角色已在画布（点击切换）' : '全部上画布'}</span>
-                        </button>
-                      </div>,
-                      document.body,
-                    )
-                  : null}
-              </div>
-            )}
-          </>
-        }
+        settings={null}
+        actions={null}
       />
 
+      {sectionBar}
       {body}
     </div>
   )
