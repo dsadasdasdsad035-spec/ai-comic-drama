@@ -4263,7 +4263,11 @@ export function createAppHandler({ root }: { root: string }) {
           }
         }
 
-        if (url.startsWith('/api/auth/') || url.startsWith('/api/billing/')) {
+        if (
+          url.startsWith('/api/auth/') ||
+          url.startsWith('/api/billing/') ||
+          url.startsWith('/api/admin/ops')
+        ) {
           if (await handleBillingHttp(req, res, url, readJson, root)) return
         }
 
