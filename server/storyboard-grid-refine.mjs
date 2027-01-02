@@ -28,20 +28,54 @@ const CIRCLED_NUMBERS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧',
 export const SHOT_REFRAME_PRESETS = {
   extreme_closeup: { id: 'extreme_closeup', label: '大特写', prompt: '切换为电影级大特写景别（Extreme Close-Up），聚焦人物眼神/微表情或核心局部细节，浅景深背景虚化' },
   medium_closeup: { id: 'medium_closeup', label: '中近景', prompt: '切换为中近景景别（Medium Close-Up），胸部以上构图，清晰呈现人物表情与上半身肢体动作' },
+  cowboy_shot: { id: 'cowboy_shot', label: '牛仔镜七分身', prompt: '切换为牛仔镜七分身景别（Cowboy Shot / Medium Full Shot），大腿中部以上构图，兼顾人物神态、手部动作与腰间装备姿态张力' },
   wide_shot: { id: 'wide_shot', label: '全景', prompt: '切换为全景景别（Wide Shot），完整展现人物全身站位与周围环境空间纵深关系' },
+  extreme_wide_shot: { id: 'extreme_wide_shot', label: '大远景', prompt: '切换为电影级大远景景别（Extreme Wide Shot / Establishing Shot），主体在宏大环境中占比缩小，突出空间尺度、地理氛围与环境压迫感' },
+  // 向后兼容旧版景别/机位 ID
   low_angle: { id: 'low_angle', label: '低角仰拍', prompt: '切换为低机位仰拍视角（Low-Angle Shot），增强主体压迫感、气场与空间张力' },
   over_shoulder: { id: 'over_shoulder', label: '过肩镜头', prompt: '切换为过肩镜头构图（Over-the-Shoulder Shot），前景虚化带入对手肩部轮廓，聚焦主体反应与对话关系' },
   high_angle: { id: 'high_angle', label: '俯拍', prompt: '切换为高机位俯拍视角（High-Angle / Top-Down Shot），清晰交代人物空间站位与环境格局' },
 }
 
 export const COMPOSITION_ANGLE_PRESETS = {
+  // 1. 构图几何
+  frame_in_frame: { id: 'frame_in_frame', label: '框式构图 (Frame in Frame)', prompt: '采用框式构图（Frame in Frame Composition），利用门框、窗格、走廊拱门或前景结构自然框住主体人物，强化窥视感、聚焦度与画中画空间层次' },
+  leading_lines: { id: 'leading_lines', label: '引导线构图 (Leading Lines)', prompt: '采用引导线构图（Leading Lines Composition），利用道路、走廊透视线、栏杆、光束或建筑线条将视觉焦点强力汇聚至主体人物，增强纵深动势' },
+  diagonal_tension: { id: 'diagonal_tension', label: '对角线张力 (Diagonal Tension)', prompt: '采用对角线张力构图（Diagonal Dynamic Composition），让主体姿态、武器/动作轨迹或环境主结构沿画面对角线展开，制造强烈戏剧冲突与不稳定动感' },
+  negative_space: { id: 'negative_space', label: '负空间留白 (Negative Space)', prompt: '采用大面积负空间留白构图（Negative Space Composition），将主体置于画面一侧并保留大块干净克制的环境留白，凸显孤独感、压抑氛围与电影级呼吸感' },
+  looking_room: { id: 'looking_room', label: '视线留白 (Looking Room)', prompt: '采用视线留白构图（Looking Room / Lead Room），在主体人物面朝与视线延伸的方向预留充足画面空间，自然引导观众视线并暗示画外对手或目标' },
+  triangular: { id: 'triangular', label: '三角构图 (Triangular)', prompt: '采用稳定三角构图（Triangular Composition），将主体头肩、肢体或多名人物/道具排布为清晰几何三角形关系，赋予画面稳固权威或古典戏剧平衡感' },
   rule_of_thirds: { id: 'rule_of_thirds', label: '三分法构图', prompt: '采用经典三分法构图（Rule of Thirds），将主体人物眼睛与核心视觉焦点精准落于黄金三分线交点，留出呼吸空间与视线引导' },
   center_symmetry: { id: 'center_symmetry', label: '中心对称', prompt: '采用强仪式感中心对称构图（Centered Symmetrical Composition），主体居中对齐建筑或场景中轴线，左右构图平衡庄重' },
-  foreground_depth: { id: 'foreground_depth', label: '前景遮挡纵深', prompt: '采用前景遮挡纵深构图（Foreground Framing & Depth），前景加入适度虚化的门框/物体/肩影形成前中后三层空间纵深' },
-  ots: { id: 'ots', label: '过肩镜头 (OTS)', prompt: '采用标准过肩镜头（Over-the-Shoulder Shot），前景虚化保留对手肩部与后脑轮廓，精准锁定主体表情与双人对话关系' },
+
+  // 2. 景深层次
+  blurred_foreground: { id: 'blurred_foreground', label: '前景虚焦偷窥 (Blurred Foreground)', prompt: '采用前景虚焦偷窥构图（Blurred Foreground / Voyeuristic Framing），在镜头极近处加入大幅虚化的物体、门缝、枝叶或人群肩影遮挡边缘，营造隐蔽窥视感与前中后三层纵深' },
+  shallow_dof: { id: 'shallow_dof', label: '极浅景深 (Shallow DOF / Bokeh)', prompt: '采用极浅景深大光圈虚化（Ultra-Shallow Depth of Field, f/1.4 Creamy Bokeh），仅精准合焦于主体人物眼部与面部细节，前景与背景化为柔和电影级光斑虚化' },
+  deep_focus: { id: 'deep_focus', label: '深焦全景深 (Deep Focus)', prompt: '采用深焦全景深构图（Deep Focus Cinematography），前景人物、中景动作与远景环境细节全部锐利清晰，同一画面内同时承载多层叙事信息' },
+  selective_focus: { id: 'selective_focus', label: '局部聚焦 (Selective Focus)', prompt: '采用局部选择性聚焦（Selective Rack Focus），将焦平面精准锁定在关键局部元素（如眼神、手部道具或关键线索），其余区域自然虚化以强化叙事指向' },
+
+  // 3. 戏剧机位
+  worms_eye: { id: 'worms_eye', label: "贴地虫眼 (Worm's-Eye)", prompt: "采用极端贴地虫眼仰拍视角（Extreme Worm's-Eye View），机位紧贴地面大幅向上仰视，建筑与主体产生强烈垂直汇聚透视，赋予压倒性威严与震撼尺度" },
+  ultra_wide_16mm: { id: 'ultra_wide_16mm', label: '极广角强透视 (16mm Ultra-Wide)', prompt: '采用 16mm 极广角强透视镜头（16mm Ultra-Wide Lens Perspective），强化近大远小的空间夸张畸变与边缘张力，让前景主体贴近镜头且环境纵深极具冲击力' },
+  telephoto_135mm: { id: 'telephoto_135mm', label: '长焦压缩 (135mm Telephoto)', prompt: '采用 135mm 长焦空间压缩镜头（135mm Telephoto Lens Compression），大幅压缩前景与背景的视觉距离，使远景建筑/人群紧贴主体身后，营造紧凑压迫感与电影级质感' },
+  following_shot: { id: 'following_shot', label: '背影入画 (Following Shot)', prompt: '采用背影跟随入画视角（Following Shot from Behind），机位位于主体人物后方略偏侧，展现其背影、衣摆与前方展开的场景空间，增强代入感与前行悬念' },
   low_angle_up: { id: 'low_angle_up', label: '低角度仰拍', prompt: '采用低角度仰拍视角（Low-Angle Upward Shot），机位下沉向上仰视主体，强化压迫感、气场与空间纵深张力' },
   high_angle_down: { id: 'high_angle_down', label: '高角度俯拍', prompt: '采用高角度俯拍视角（High-Angle Downward Shot），机位抬高向下俯视主体与地面格局，清晰交代空间站位关系' },
-  dutch_angle: { id: 'dutch_angle', label: '荷兰斜角', prompt: '采用荷兰斜角倾斜构图（Dutch Angle / Tilted Horizon），地平线适度倾斜 12°–18°，强化悬疑不安、冲突爆发或情绪失衡张力' },
+  ots: { id: 'ots', label: '过肩镜头 (OTS)', prompt: '采用标准过肩镜头（Over-the-Shoulder Shot），前景虚化保留对手肩部与后脑轮廓，精准锁定主体表情与双人对话关系' },
+  dutch_angle: { id: 'dutch_angle', label: '荷兰斜角 (Dutch Angle)', prompt: '采用荷兰斜角倾斜构图（Dutch Angle / Tilted Horizon），地平线适度倾斜 12°–18°，强化悬疑不安、冲突爆发或情绪失衡张力' },
+
+  // 4. 光影构图
+  chiaroscuro: { id: 'chiaroscuro', label: '明暗分割 (Chiaroscuro)', prompt: '采用强明暗分割光影构图（Chiaroscuro High-Contrast Lighting），硬质侧光将人物面部与场景清晰切割为明亮高光区与深邃阴影区，凸显内心挣扎与黑色电影质感' },
+  silhouette_backlight: { id: 'silhouette_backlight', label: '逆光剪影 (Silhouette Backlight)', prompt: '采用强烈逆光剪影构图（Dramatic Silhouette Backlight），主体背对强光源形成高对比度暗部剪影与清晰轮廓光（Rim Light），营造神秘史诗感与视觉冲击' },
+  warm_cool_split: { id: 'warm_cool_split', label: '冷暖撞色纵深 (Warm-Cool Split)', prompt: '采用冷暖撞色纵深布光构图（Warm-Cool Color Contrast Split），前景与背景或左右两侧形成鲜明暖琥珀光与冷青蓝光对撞，显著拉开空间层次与情绪张力' },
+  spotlight_key: { id: 'spotlight_key', label: '主光聚焦 (Spotlight Key)', prompt: '采用舞台感主光聚焦构图（Focused Spotlight Key Light），一束集中顶光或侧主光精准打亮主体人物，周围环境自然压暗衰减，形成绝对视觉中心' },
+
+  // 5. 叙事反差
+  scale_contrast: { id: 'scale_contrast', label: '巨物反差 (Scale Contrast)', prompt: '采用巨物尺度反差构图（Monumental Scale Contrast），将渺小的主体人物与巍峨巨型建筑、怪兽、机械或自然奇观并置，形成强烈体量对比与史诗压迫感' },
+  tight_headroom: { id: 'tight_headroom', label: '压迫顶框 (Tight Headroom)', prompt: '采用压迫顶框构图（Tight Headroom / Claustrophobic Framing），画幅上缘紧贴甚至微切主体头顶，大幅压缩顶部呼吸空间，制造窒息感、紧张压迫与情绪逼近' },
+
+  // 向后兼容旧版构图 ID
+  foreground_depth: { id: 'foreground_depth', label: '前景遮挡纵深', prompt: '采用前景遮挡纵深构图（Foreground Framing & Depth），前景加入适度虚化的门框/物体/肩影形成前中后三层空间纵深' },
 }
 
 export const SPATIAL_AXIS_PRESETS = {

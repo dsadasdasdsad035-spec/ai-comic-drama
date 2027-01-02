@@ -80,21 +80,79 @@ const EMPTY_3D_SCENES: Material3dScene[] = []
 const SHOT_PRESETS: Array<{ id: string; label: string }> = [
   { id: 'extreme_closeup', label: '大特写' },
   { id: 'medium_closeup', label: '中近景' },
+  { id: 'cowboy_shot', label: '牛仔镜七分身' },
   { id: 'wide_shot', label: '全景' },
-  { id: 'low_angle', label: '低角仰拍' },
-  { id: 'over_shoulder', label: '过肩镜头' },
-  { id: 'high_angle', label: '俯拍' },
+  { id: 'extreme_wide_shot', label: '大远景' },
 ]
 
-const COMPOSITION_ANGLE_PRESETS: Array<{ id: string; label: string }> = [
-  { id: 'rule_of_thirds', label: '三分法构图' },
-  { id: 'center_symmetry', label: '中心对称' },
-  { id: 'foreground_depth', label: '前景遮挡纵深' },
-  { id: 'ots', label: '过肩镜头 (OTS)' },
-  { id: 'low_angle_up', label: '低角度仰拍' },
-  { id: 'high_angle_down', label: '高角度俯拍' },
-  { id: 'dutch_angle', label: '荷兰斜角' },
+type CompositionGroupId = 'geometry' | 'depth' | 'camera' | 'lighting' | 'narrative'
+
+const COMPOSITION_PRESET_GROUPS: Array<{
+  id: CompositionGroupId
+  label: string
+  items: Array<{ id: string; label: string }>
+}> = [
+  {
+    id: 'geometry',
+    label: '构图几何',
+    items: [
+      { id: 'frame_in_frame', label: '框式构图 (Frame in Frame)' },
+      { id: 'leading_lines', label: '引导线构图 (Leading Lines)' },
+      { id: 'diagonal_tension', label: '对角线张力 (Diagonal Tension)' },
+      { id: 'negative_space', label: '负空间留白 (Negative Space)' },
+      { id: 'looking_room', label: '视线留白 (Looking Room)' },
+      { id: 'triangular', label: '三角构图 (Triangular)' },
+      { id: 'rule_of_thirds', label: '三分法构图' },
+      { id: 'center_symmetry', label: '中心对称' },
+    ],
+  },
+  {
+    id: 'depth',
+    label: '景深层次',
+    items: [
+      { id: 'blurred_foreground', label: '前景虚焦偷窥 (Blurred Foreground)' },
+      { id: 'shallow_dof', label: '极浅景深 (Shallow DOF / Bokeh)' },
+      { id: 'deep_focus', label: '深焦全景深 (Deep Focus)' },
+      { id: 'selective_focus', label: '局部聚焦 (Selective Focus)' },
+    ],
+  },
+  {
+    id: 'camera',
+    label: '戏剧机位',
+    items: [
+      { id: 'worms_eye', label: "贴地虫眼 (Worm's-Eye)" },
+      { id: 'ultra_wide_16mm', label: '极广角强透视 (16mm Ultra-Wide)' },
+      { id: 'telephoto_135mm', label: '长焦压缩 (135mm Telephoto)' },
+      { id: 'following_shot', label: '背影入画 (Following Shot)' },
+      { id: 'low_angle_up', label: '低角度仰拍' },
+      { id: 'high_angle_down', label: '高角度俯拍' },
+      { id: 'ots', label: '过肩镜头 (OTS)' },
+      { id: 'dutch_angle', label: '荷兰斜角 (Dutch Angle)' },
+    ],
+  },
+  {
+    id: 'lighting',
+    label: '光影构图',
+    items: [
+      { id: 'chiaroscuro', label: '明暗分割 (Chiaroscuro)' },
+      { id: 'silhouette_backlight', label: '逆光剪影 (Silhouette Backlight)' },
+      { id: 'warm_cool_split', label: '冷暖撞色纵深 (Warm-Cool Split)' },
+      { id: 'spotlight_key', label: '主光聚焦 (Spotlight Key)' },
+    ],
+  },
+  {
+    id: 'narrative',
+    label: '叙事反差',
+    items: [
+      { id: 'scale_contrast', label: '巨物反差 (Scale Contrast)' },
+      { id: 'tight_headroom', label: '压迫顶框 (Tight Headroom)' },
+    ],
+  },
 ]
+
+const COMPOSITION_ANGLE_PRESETS: Array<{ id: string; label: string }> = COMPOSITION_PRESET_GROUPS.flatMap(
+  (g) => g.items,
+)
 
 const SPATIAL_AXIS_PRESETS: Array<{ id: string; label: string }> = [
   { id: 'keep_180_axis', label: '严守 180° 轴线不越轴' },
@@ -221,6 +279,7 @@ export function GridPanelRefineModal({
     () => new Set(neighborSlices.map((s) => s.index)),
   )
   const [shotSize, setShotSize] = useState<string>('')
+  const [compositionGroup, setCompositionGroup] = useState<CompositionGroupId>('geometry')
   const [compositionPreset, setCompositionPreset] = useState<string>('')
   const [axisPreset, setAxisPreset] = useState<string>('')
   const [scalePreset, setScalePreset] = useState<string>('')
@@ -414,6 +473,7 @@ export function GridPanelRefineModal({
     setMode('detail')
     setSelectedNeighborIndices(new Set(neighborSlices.map((s) => s.index)))
     setShotSize('')
+    setCompositionGroup('geometry')
     setCompositionPreset('')
     setAxisPreset('')
     setScalePreset('')
@@ -1876,19 +1936,19 @@ export function GridPanelRefineModal({
                     />
                   </div>
 
-                  {/* 模式 2：景别 / 构图视角 / 空间轴线 / 身高比例校正 一键预设胶囊 */}
+                  {/* 模式 2：景别快选 / 专业构图词库 / 空间轴线 / 身高比例校正 一键预设胶囊 */}
                   {mode === 'shot_reframe' && (
                     <>
                       <div className="gpr-section">
                         <div className="gpr-section-head">
-                          <span>景别 / 机位快选</span>
+                          <span>景别快选</span>
                         </div>
-                        <div className="gpr-shot-grid">
+                        <div className="gpr-chip-wrap">
                           {SHOT_PRESETS.map((p) => (
                             <button
                               key={p.id}
                               type="button"
-                              className={`gpr-chip ${shotSize === p.id ? 'is-active' : ''}`}
+                              className={`gpr-chip gpr-chip--pill ${shotSize === p.id ? 'is-active' : ''}`}
                               onClick={() => setShotSize(shotSize === p.id ? '' : p.id)}
                             >
                               {p.label}
@@ -1899,11 +1959,48 @@ export function GridPanelRefineModal({
 
                       <div className="gpr-section">
                         <div className="gpr-section-head">
-                          <span>构图视角</span>
-                          <span className="gpr-inherit-tag">1.7</span>
+                          <span>专业构图词库</span>
+                          {compositionPreset ? (
+                            <button
+                              type="button"
+                              className="gpr-comp-selected-tag"
+                              onClick={() => setCompositionPreset('')}
+                              title="点击清除已选构图"
+                            >
+                              <span>
+                                {COMPOSITION_ANGLE_PRESETS.find((p) => p.id === compositionPreset)?.label ||
+                                  compositionPreset}
+                              </span>
+                              <X size={10} />
+                            </button>
+                          ) : (
+                            <span className="gpr-inherit-tag">5 组电影级词库</span>
+                          )}
+                        </div>
+                        <div className="gpr-comp-tabs" role="tablist" aria-label="构图词库分组">
+                          {COMPOSITION_PRESET_GROUPS.map((grp) => {
+                            const isActive = compositionGroup === grp.id
+                            const hasSelected = grp.items.some((item) => item.id === compositionPreset)
+                            return (
+                              <button
+                                key={grp.id}
+                                type="button"
+                                role="tab"
+                                aria-selected={isActive}
+                                className={`gpr-comp-tab ${isActive ? 'is-active' : ''} ${hasSelected ? 'has-selected' : ''}`}
+                                onClick={() => setCompositionGroup(grp.id)}
+                              >
+                                <span>{grp.label}</span>
+                                {hasSelected && <span className="gpr-comp-tab-dot" aria-hidden="true" />}
+                              </button>
+                            )
+                          })}
                         </div>
                         <div className="gpr-chip-wrap">
-                          {COMPOSITION_ANGLE_PRESETS.map((p) => (
+                          {(
+                            COMPOSITION_PRESET_GROUPS.find((g) => g.id === compositionGroup) ||
+                            COMPOSITION_PRESET_GROUPS[0]
+                          ).items.map((p) => (
                             <button
                               key={p.id}
                               type="button"

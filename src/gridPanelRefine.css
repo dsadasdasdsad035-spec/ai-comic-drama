@@ -969,6 +969,87 @@
   white-space: nowrap;
 }
 
+/* 专业构图词库：5 组紧凑分组 Tab（100% 语义 Token，零硬编码色值） */
+.gpr-comp-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.gpr-comp-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.gpr-comp-tab {
+  position: relative;
+  flex: 1 0 auto;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur-fast, 150ms), color var(--dur-fast, 150ms);
+}
+
+.gpr-comp-tab:hover {
+  color: var(--text);
+}
+
+.gpr-comp-tab.is-active {
+  background: var(--panel-2);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.gpr-comp-tab-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--r-full, 999px);
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.gpr-comp-selected-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 210px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--r-full, 999px);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.gpr-comp-selected-tag span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gpr-comp-selected-tag:hover {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
 /* ---- 补充参考图与素材库 Portal 选择器（100% 语义 Token，零硬编码色值） ---- */
 .gpr-extra-ref-actions {
   display: flex;

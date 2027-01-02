@@ -74,16 +74,71 @@ check('shot_reframe 模式透传构图视角/空间轴线/身高比例校正三�
   assert.deepEqual(built.refImageUrls.slice(0, 3), ['/n1.png', '/n2.png', '/n3.png'])
 })
 
-check('GridPanelRefineModal.tsx 包含 1.7/1.8 三组预设胶囊且零硬编码色值', () => {
+check('shot_reframe 模式透传新版 5 组电影级构图词库及新增景别并拼入结构化提示词', () => {
+  const cases = [
+    { shotSize: 'cowboy_shot', compositionPreset: 'frame_in_frame', shotRe: /牛仔镜七分身/, compRe: /Frame in Frame/ },
+    { shotSize: 'extreme_wide_shot', compositionPreset: 'blurred_foreground', shotRe: /大远景/, compRe: /Blurred Foreground/ },
+    { shotSize: 'medium_closeup', compositionPreset: 'worms_eye', shotRe: /中近景/, compRe: /Worm's-Eye/ },
+    { shotSize: 'wide_shot', compositionPreset: 'chiaroscuro', shotRe: /全景/, compRe: /Chiaroscuro/ },
+    { shotSize: 'extreme_closeup', compositionPreset: 'scale_contrast', shotRe: /大特写/, compRe: /Scale Contrast/ },
+  ]
+  for (const c of cases) {
+    const r = validateGridPanelRefineInput({
+      mode: 'shot_reframe',
+      sourceImageUrl: '/a.png',
+      shotSize: c.shotSize,
+      compositionPreset: c.compositionPreset,
+    })
+    assert.equal(r.ok, true)
+    const built = buildGridPanelRefinePrompt(r.data)
+    assert.match(built.prompt, c.shotRe)
+    assert.match(built.prompt, c.compRe)
+  }
+})
+
+check('GridPanelRefineModal.tsx 包含去重后的景别快选、5 组电影级构图词库与 1.8 轴线/身高比例预设', () => {
   const tsx = fs.readFileSync('src/GridPanelRefineModal.tsx', 'utf8')
   for (const label of [
+    // 去重后 5 项景别快选
+    '大特写',
+    '中近景',
+    '牛仔镜七分身',
+    '全景',
+    '大远景',
+    // 5 组电影级构图词库分组名
+    '构图几何',
+    '景深层次',
+    '戏剧机位',
+    '光影构图',
+    '叙事反差',
+    // 26 项专业构图词
+    '框式构图 (Frame in Frame)',
+    '引导线构图 (Leading Lines)',
+    '对角线张力 (Diagonal Tension)',
+    '负空间留白 (Negative Space)',
+    '视线留白 (Looking Room)',
+    '三角构图 (Triangular)',
     '三分法构图',
     '中心对称',
-    '前景遮挡纵深',
-    '过肩镜头 (OTS)',
+    '前景虚焦偷窥 (Blurred Foreground)',
+    '极浅景深 (Shallow DOF / Bokeh)',
+    '深焦全景深 (Deep Focus)',
+    '局部聚焦 (Selective Focus)',
+    "贴地虫眼 (Worm's-Eye)",
+    '极广角强透视 (16mm Ultra-Wide)',
+    '长焦压缩 (135mm Telephoto)',
+    '背影入画 (Following Shot)',
     '低角度仰拍',
     '高角度俯拍',
-    '荷兰斜角',
+    '过肩镜头 (OTS)',
+    '荷兰斜角 (Dutch Angle)',
+    '明暗分割 (Chiaroscuro)',
+    '逆光剪影 (Silhouette Backlight)',
+    '冷暖撞色纵深 (Warm-Cool Split)',
+    '主光聚焦 (Spotlight Key)',
+    '巨物反差 (Scale Contrast)',
+    '压迫顶框 (Tight Headroom)',
+    // 保留 1.8 空间轴线与身高比例
     '严守 180° 轴线不越轴',
     '主体朝左',
     '主体朝右',
@@ -95,6 +150,9 @@ check('GridPanelRefineModal.tsx 包含 1.7/1.8 三组预设胶囊且零硬编码
   ]) {
     assert.ok(tsx.includes(label), `缺少预设胶囊：${label}`)
   }
+  assert.equal(tsx.includes("label: '低角仰拍'"), false, '不应残留重复的「低角仰拍」')
+  assert.equal(tsx.includes("label: '过肩镜头'"), false, '不应残留重复的「过肩镜头」')
+  assert.equal(tsx.includes("label: '俯拍'"), false, '不应残留重复的「俯拍」')
   assert.ok(tsx.includes('compositionPreset'), '需透传 compositionPreset')
   assert.ok(tsx.includes('axisPreset'), '需透传 axisPreset')
   assert.ok(tsx.includes('scalePreset'), '需透传 scalePreset')
