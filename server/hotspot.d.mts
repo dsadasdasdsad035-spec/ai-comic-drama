@@ -17,6 +17,8 @@ export function hotspotStatus(
   }
 }
 
+export function proxyHotspotCover(rawUrl: string, res: unknown): Promise<void>
+
 export function runHotspotSearch(
   root: string,
   opts?: { platform?: string; keyword?: string; cookie?: string; timeoutMs?: number },

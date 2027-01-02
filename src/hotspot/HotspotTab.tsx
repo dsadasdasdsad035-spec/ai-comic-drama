@@ -1,5 +1,17 @@
 import { useEffect, useState } from 'react'
-import { Flame, Search, Copy, ExternalLink, Download, KeyRound, ChevronDown, ChevronUp } from 'lucide-react'
+import {
+  Flame,
+  Search,
+  Copy,
+  ExternalLink,
+  Download,
+  KeyRound,
+  ChevronDown,
+  ChevronUp,
+  Play,
+  X,
+  Film,
+} from 'lucide-react'
 import './hotspot.css'
 
 type Platform = { id: string; label: string }
@@ -10,8 +22,93 @@ type HotspotItem = {
   author: string
   likes: number
   comments: number
+  plays?: number
   url: string
   coverUrl: string
+  durationSec?: number
+  bvid?: string
+  videoUrl?: string
+  platform?: string
+}
+
+function formatDuration(sec?: number): string {
+  const s = Math.max(0, Math.round(Number(sec) || 0))
+  if (!s) return ''
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const r = s % 60
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return h > 0 ? `${h}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`
+}
+
+function formatCount(n?: number): string {
+  const v = Number(n) || 0
+  if (v >= 10000) return `${(v / 10000).toFixed(1).replace(/\.0$/, '')}万`
+  return String(v)
+}
+
+function normalizeCoverSrc(raw?: string): string {
+  const s = String(raw || '').trim()
+  if (!s) return ''
+  if (s.startsWith('//')) return `https:${s}`
+  return s
+}
+
+function coverProxyUrl(raw: string): string {
+  return `/api/hotspot/cover?url=${encodeURIComponent(raw)}`
+}
+
+function HotspotCover({
+  item,
+  onPreview,
+}: {
+  item: HotspotItem
+  onPreview: (it: HotspotItem) => void
+}) {
+  const direct = normalizeCoverSrc(item.coverUrl)
+  const [stage, setStage] = useState<'direct' | 'proxy' | 'failed'>(direct ? 'direct' : 'failed')
+
+  useEffect(() => {
+    setStage(direct ? 'direct' : 'failed')
+  }, [direct])
+
+  const src = stage === 'direct' ? direct : stage === 'proxy' ? coverProxyUrl(direct) : ''
+  const dur = formatDuration(item.durationSec)
+  const canPlay = Boolean(item.videoUrl || item.bvid || item.coverUrl)
+
+  return (
+    <button
+      type="button"
+      className="hs-card-thumb"
+      onClick={() => onPreview(item)}
+      title={canPlay ? '点击预览视频' : item.title}
+      aria-label={`预览：${item.title}`}
+    >
+      {src ? (
+        <img
+          src={src}
+          alt={item.title}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          className="hs-card-img"
+          onError={() => {
+            if (stage === 'direct') setStage('proxy')
+            else setStage('failed')
+          }}
+        />
+      ) : (
+        <div className="hs-card-placeholder">
+          <Film size={24} aria-hidden="true" />
+        </div>
+      )}
+      <span className="hs-play-overlay" aria-hidden="true">
+        <span className="hs-play-circle">
+          <Play size={16} fill="currentColor" />
+        </span>
+      </span>
+      {dur ? <span className="hs-duration-badge">{dur}</span> : null}
+    </button>
+  )
 }
 
 type StatusInfo = {
@@ -61,6 +158,16 @@ export default function HotspotTab({ projectName, toast }: Props) {
   const [error, setError] = useState('')
   const [items, setItems] = useState<HotspotItem[]>([])
   const [cookieOpen, setCookieOpen] = useState(false)
+  const [previewItem, setPreviewItem] = useState<HotspotItem | null>(null)
+
+  useEffect(() => {
+    if (!previewItem) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPreviewItem(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [previewItem])
 
   useEffect(() => {
     fetch('/api/hotspot/status')
@@ -307,36 +414,140 @@ export default function HotspotTab({ projectName, toast }: Props) {
         <div className="hs-grid">
           {items.map((it) => (
             <div key={it.id} className="hs-card">
-              <div className="hs-card-title">{it.title}</div>
-              <div className="hs-card-meta">
-                <span>{it.author || '未知作者'}</span>
-                <span>👍 {it.likes} · 💬 {it.comments}</span>
+              <HotspotCover item={it} onPreview={setPreviewItem} />
+              <div className="hs-card-body">
+                <div className="hs-card-title" title={it.title}>
+                  {it.title}
+                </div>
+                <div className="hs-card-meta">
+                  <span className="hs-card-author">{it.author || '未知作者'}</span>
+                  <span className="hs-card-stats">
+                    👍 {formatCount(it.likes)} · 💬 {formatCount(it.comments)}
+                  </span>
+                </div>
+                <div className="hs-card-actions">
+                  <button
+                    type="button"
+                    className="hs-pill-btn"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(it.title)
+                      toast('已复制热点文案')
+                    }}
+                  >
+                    <Copy size={12} />
+                    复制
+                  </button>
+                  {it.url ? (
+                    <>
+                      <button
+                        type="button"
+                        className="hs-pill-btn"
+                        disabled={importingId === it.id}
+                        onClick={() => void handleImport(it)}
+                      >
+                        <Download size={12} />
+                        <span>{importingId === it.id ? '导入中…' : '导入'}</span>
+                      </button>
+                      <a
+                        href={it.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="hs-pill-btn"
+                      >
+                        <ExternalLink size={12} />
+                        原链接
+                      </a>
+                    </>
+                  ) : null}
+                </div>
               </div>
-              <div className="hs-card-actions">
-                <button
-                  type="button"
-                  className="hs-pill-btn"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(it.title)
-                    toast('已复制热点文案')
-                  }}
-                >
-                  <Copy size={12} />
-                  复制
-                </button>
-                {it.url ? (
+            </div>
+          ))}
+        </div>
+      )}
+
+      {previewItem ? (
+        <div
+          className="hs-preview-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={previewItem.title}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPreviewItem(null)
+          }}
+        >
+          <div className="hs-preview-modal">
+            <div className="hs-preview-head">
+              <div className="hs-preview-title" title={previewItem.title}>
+                {previewItem.title}
+              </div>
+              <button
+                type="button"
+                className="hs-preview-close"
+                aria-label="关闭预览"
+                onClick={() => setPreviewItem(null)}
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="hs-preview-stage">
+              {previewItem.videoUrl ? (
+                <video
+                  key={previewItem.videoUrl}
+                  src={previewItem.videoUrl}
+                  poster={normalizeCoverSrc(previewItem.coverUrl) || undefined}
+                  controls
+                  autoPlay
+                  playsInline
+                  className="hs-preview-video"
+                />
+              ) : previewItem.bvid ? (
+                <iframe
+                  key={previewItem.bvid}
+                  src={`https://player.bilibili.com/player.html?bvid=${encodeURIComponent(previewItem.bvid)}&autoplay=1&high_quality=1`}
+                  title={previewItem.title}
+                  allow="autoplay; fullscreen"
+                  allowFullScreen
+                  referrerPolicy="no-referrer"
+                  className="hs-preview-iframe"
+                />
+              ) : (
+                <div className="hs-preview-fallback">
+                  {previewItem.coverUrl ? (
+                    <img
+                      src={normalizeCoverSrc(previewItem.coverUrl)}
+                      alt={previewItem.title}
+                      referrerPolicy="no-referrer"
+                      className="hs-preview-fallback-img"
+                    />
+                  ) : null}
+                  <div className="hs-preview-fallback-tip">
+                    该热点暂无可直接内嵌播放的视频源，可点击下方「导入」或「原链接」查看。
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="hs-preview-foot">
+              <div className="hs-preview-meta">
+                <span>{previewItem.author || '未知作者'}</span>
+                <span>👍 {formatCount(previewItem.likes)}</span>
+                <span>💬 {formatCount(previewItem.comments)}</span>
+                {previewItem.durationSec ? <span>⏱ {formatDuration(previewItem.durationSec)}</span> : null}
+              </div>
+              <div className="hs-preview-actions">
+                {previewItem.url ? (
                   <>
                     <button
                       type="button"
-                      className="hs-pill-btn"
-                      disabled={importingId === it.id}
-                      onClick={() => void handleImport(it)}
+                      className="hs-pill-btn is-primary"
+                      disabled={importingId === previewItem.id}
+                      onClick={() => void handleImport(previewItem)}
                     >
                       <Download size={12} />
-                      <span>{importingId === it.id ? '导入中…' : '导入'}</span>
+                      <span>{importingId === previewItem.id ? '导入中…' : '导入项目'}</span>
                     </button>
                     <a
-                      href={it.url}
+                      href={previewItem.url}
                       target="_blank"
                       rel="noreferrer"
                       className="hs-pill-btn"
@@ -348,9 +559,9 @@ export default function HotspotTab({ projectName, toast }: Props) {
                 ) : null}
               </div>
             </div>
-          ))}
+          </div>
         </div>
-      )}
+      ) : null}
     </div>
   )
 }

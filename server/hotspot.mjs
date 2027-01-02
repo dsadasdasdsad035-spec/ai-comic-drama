@@ -158,6 +158,169 @@ function mapDtkPlatform(platform) {
   return ''
 }
 
+const ALLOWED_COVER_DOMAINS = [
+  'hdslb.com',
+  'biliimg.com',
+  'bilivideo.com',
+  'douyinpic.com',
+  'douyinvod.com',
+  'byteimg.com',
+  'bytedance.com',
+  'ibytedtos.com',
+  'snssdk.com',
+  'pstatp.com',
+  'zjcdn.com',
+  'tiktokcdn.com',
+  'tiktokcdn-us.com',
+  'tiktokcdn-eu.com',
+  'tiktokv.com',
+  'muscdn.com',
+  'xhscdn.com',
+  'kwimgs.com',
+  'yximgs.com',
+  'sinaimg.cn',
+  'zhimg.com',
+  'bdstatic.com',
+  'baidu.com',
+]
+
+export function normalizeMediaUrl(raw) {
+  const s = String(raw || '').trim()
+  if (!s) return ''
+  if (s.startsWith('//')) return `https:${s}`
+  if (s.startsWith('http://')) {
+    try {
+      const u = new URL(s)
+      if (u.hostname.endsWith('.hdslb.com') || u.hostname === 'hdslb.com') {
+        u.protocol = 'https:'
+        return u.toString()
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return s
+}
+
+export function isAllowedCoverUrl(raw) {
+  try {
+    const u = new URL(normalizeMediaUrl(raw))
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false
+    if (u.username || u.password) return false
+    const host = u.hostname.toLowerCase()
+    if (!host || /^[\d.]+$/.test(host) || host.includes(':')) return false
+    return ALLOWED_COVER_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`))
+  } catch {
+    return false
+  }
+}
+
+export async function proxyHotspotCover(rawUrl, res) {
+  const target = normalizeMediaUrl(rawUrl)
+  if (!target || !isAllowedCoverUrl(target)) {
+    res.statusCode = 400
+    res.setHeader('Content-Type', 'application/json; charset=utf-8')
+    res.end(JSON.stringify({ ok: false, error: '不支持的封面地址' }))
+    return
+  }
+  try {
+    const upstream = await fetch(target, {
+      redirect: 'follow',
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+      },
+      signal: AbortSignal.timeout(12_000),
+    })
+    if (!upstream.ok) {
+      res.statusCode = upstream.status === 404 ? 404 : 502
+      res.setHeader('Content-Type', 'application/json; charset=utf-8')
+      res.end(JSON.stringify({ ok: false, error: `上游封面返回 HTTP ${upstream.status}` }))
+      return
+    }
+    const contentType = String(upstream.headers.get('content-type') || 'image/jpeg').split(';')[0].trim()
+    if (!contentType.startsWith('image/')) {
+      res.statusCode = 415
+      res.setHeader('Content-Type', 'application/json; charset=utf-8')
+      res.end(JSON.stringify({ ok: false, error: '上游返回的不是图片' }))
+      return
+    }
+    const buf = Buffer.from(await upstream.arrayBuffer())
+    if (buf.length > 10 * 1024 * 1024) {
+      res.statusCode = 413
+      res.setHeader('Content-Type', 'application/json; charset=utf-8')
+      res.end(JSON.stringify({ ok: false, error: '封面体积超限' }))
+      return
+    }
+    res.statusCode = 200
+    res.setHeader('Content-Type', contentType)
+    res.setHeader('Cache-Control', 'public, max-age=3600')
+    res.setHeader('Content-Length', String(buf.length))
+    res.end(buf)
+  } catch (e) {
+    res.statusCode = 502
+    res.setHeader('Content-Type', 'application/json; charset=utf-8')
+    res.end(JSON.stringify({ ok: false, error: e?.message || '封面代理失败' }))
+  }
+}
+
+function parseDurationSec(it) {
+  const ms = Number(it?.duration_ms ?? it?.video?.duration_ms ?? 0)
+  if (Number.isFinite(ms) && ms > 0) return Math.round(ms / 1000)
+  const raw = it?.duration ?? it?.video?.duration ?? it?.length ?? 0
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return raw > 36000 ? Math.round(raw / 1000) : Math.round(raw)
+  }
+  const str = String(raw || '').trim()
+  if (/^\d+(?::\d{1,2}){1,2}$/.test(str)) {
+    const parts = str.split(':').map((n) => Number(n))
+    if (parts.length === 2) return parts[0] * 60 + parts[1]
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2]
+  }
+  const n = Number(str)
+  if (Number.isFinite(n) && n > 0) return n > 36000 ? Math.round(n / 1000) : Math.round(n)
+  return 0
+}
+
+function extractBvid(it, shareUrl) {
+  const direct = String(it?.bvid || it?.content_id || '').trim()
+  const m1 = direct.match(/BV[0-9A-Za-z]{10}/i)
+  if (m1) return m1[0]
+  const m2 = String(shareUrl || '').match(/BV[0-9A-Za-z]{10}/i)
+  return m2 ? m2[0] : ''
+}
+
+function extractCoverUrl(it) {
+  return normalizeMediaUrl(
+    it?.media?.covers?.[0]?.url ||
+      it?.media?.covers?.[0]?.urls?.[0] ||
+      it?.media?.images?.[0]?.url ||
+      it?.cover_url ||
+      it?.cover ||
+      it?.pic ||
+      it?.thumbnail_url ||
+      it?.thumbnail ||
+      it?.video?.cover?.url_list?.[0] ||
+      it?.video?.origin_cover?.url_list?.[0] ||
+      it?.video?.dynamic_cover?.url_list?.[0] ||
+      '',
+  )
+}
+
+function extractVideoUrl(it) {
+  return normalizeMediaUrl(
+    it?.media?.video?.url ||
+      it?.media?.video?.urls?.[0] ||
+      it?.media?.streams?.[0]?.url ||
+      it?.media?.streams?.[0]?.urls?.[0] ||
+      it?.video_url ||
+      it?.play_url ||
+      it?.video?.play_addr?.url_list?.[0] ||
+      '',
+  )
+}
+
 function normalizeDtkItems(raw, dtkPlatform) {
   const payload = raw?.data?.data || raw?.data
   const list = Array.isArray(payload?.items)
@@ -179,6 +342,9 @@ function normalizeDtkItems(raw, dtkPlatform) {
     const comments = Number(
       it.stats?.comment_count ?? it.statistics?.comment_count ?? it.stat?.reply ?? it.comments ?? 0,
     )
+    const plays = Number(
+      it.stats?.play_count ?? it.statistics?.play_count ?? it.stat?.view ?? it.play_count ?? 0,
+    )
     const shareUrl = String(
       it.web_url ||
         it.share_url ||
@@ -190,10 +356,12 @@ function normalizeDtkItems(raw, dtkPlatform) {
           ? `https://www.bilibili.com/video/${it.content_id || it.bvid}`
           : ''),
     )
-    const coverUrl = String(
-      it.media?.covers?.[0]?.url || it.cover || it.pic || it.video?.cover?.url_list?.[0] || '',
-    )
-    return { id, title, author, likes, comments, url: shareUrl, coverUrl }
+    const coverUrl = extractCoverUrl(it)
+    const durationSec = parseDurationSec(it)
+    const bvid = extractBvid(it, shareUrl)
+    const videoUrl = extractVideoUrl(it)
+    const platform = String(it.platform || dtkPlatform || '')
+    return { id, title, author, likes, comments, plays, url: shareUrl, coverUrl, durationSec, bvid, videoUrl, platform }
   })
 }
 
@@ -374,15 +542,23 @@ function collectLatestJsonItems(crawlerDir, platform) {
     if (!files.length) return []
     const raw = JSON.parse(fs.readFileSync(path.join(dataDir, files[0].f), 'utf8'))
     const arr = Array.isArray(raw) ? raw : []
-    return arr.slice(0, 30).map((it, idx) => ({
-      id: String(it.note_id || it.aweme_id || it.video_id || it.id || idx),
-      title: String(it.title || it.desc || it.content || '未命名热点').slice(0, 120),
-      author: String(it.nickname || it.author || it.user_name || ''),
-      likes: Number(it.liked_count || it.digg_count || it.like_count || 0),
-      comments: Number(it.comment_count || it.comments_count || 0),
-      url: String(it.note_url || it.video_url || it.aweme_url || it.url || ''),
-      coverUrl: String(it.cover_url || it.cover || ''),
-    }))
+    return arr.slice(0, 30).map((it, idx) => {
+      const shareUrl = String(it.note_url || it.video_url || it.aweme_url || it.url || '')
+      return {
+        id: String(it.note_id || it.aweme_id || it.video_id || it.bvid || it.id || idx),
+        title: String(it.title || it.desc || it.content || '未命名热点').slice(0, 120),
+        author: String(it.nickname || it.author || it.user_name || ''),
+        likes: Number(it.liked_count || it.digg_count || it.like_count || 0),
+        comments: Number(it.comment_count || it.comments_count || 0),
+        plays: Number(it.play_count || it.view_count || 0),
+        url: shareUrl,
+        coverUrl: extractCoverUrl(it),
+        durationSec: parseDurationSec(it),
+        bvid: extractBvid(it, shareUrl),
+        videoUrl: extractVideoUrl(it),
+        platform: String(platform || ''),
+      }
+    })
   } catch {
     return []
   }

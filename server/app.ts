@@ -25,7 +25,7 @@ import {
 import { toolThinkingMode } from '../src/agent/toolCapabilities'
 import { validateContract as validateSkillContract } from '../src/skills/contracts'
 import fs from 'node:fs'
-import { hotspotStatus, runDtkHotspotSearch, runHotspotSearch } from './hotspot.mjs'
+import { hotspotStatus, proxyHotspotCover, runDtkHotspotSearch, runHotspotSearch } from './hotspot.mjs'
 import {
   normalizeImageQuality,
   parseImageResolutionInput,
@@ -11139,6 +11139,11 @@ export function createAppHandler({ root }: { root: string }) {
         }
 
         // ---- 热点发现（MediaCrawler / DTK）----
+        if (url.startsWith('/api/hotspot/cover') && req.method === 'GET') {
+          const parsed = new URL(url, 'http://localhost')
+          await proxyHotspotCover(parsed.searchParams.get('url') || '', res)
+          return
+        }
         if (url === '/api/hotspot/status' && req.method === 'GET') {
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           dbPath(resolveRoot(root))
