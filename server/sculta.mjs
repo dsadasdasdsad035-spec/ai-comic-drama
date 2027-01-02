@@ -479,9 +479,12 @@ export function buildScultaCompileErrorHint(errorMessage) {
 
 /**
  * 从 LLM 回复中提取 Sculta-Pipe 代码块与自然语言说明。
+ * 会先剥离 <think>...</think> 思考标签，防止推理模型输出干扰代码提取。
  */
 export function extractScultaCodeBlock(text) {
-  const raw = String(text || '').trim()
+  const raw = String(text || '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .trim()
   const fenceRe = /```(?:sculta|pipe|text|)?\s*\n([\s\S]*?)```/i
   const match = raw.match(fenceRe)
   if (match) {

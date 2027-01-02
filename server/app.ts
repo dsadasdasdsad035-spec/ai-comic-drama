@@ -10085,8 +10085,8 @@ export function createAppHandler({ root }: { root: string }) {
                 '要求：',
                 '1. 单位为米（1 unit = 1m），尽量让结构比例写实、部件命名清晰。',
                 '2. 必须将完整可执行的 Sculta-Pipe 代码包裹在 ```sculta 代码块中，并在代码块外用 1-2 句中文简述建模结果。',
-                '3. 【严格语法约束】`mat(...)` 和 `color(...)` 是网格管道操作符，严禁在顶层或几何体之前单独声明材质变量（如 `mat("wood", color=...)` 或 `wood = mat(...)` 会直接报错 `mat(): expected mesh`）。必须紧跟在几何体表达式后用 `|` 连接，例如：`table = box(1.6, 0.8, 0.06) | move(0, 0.3, 0.75) | mat("wood", color=(0.52, 0.34, 0.20), roughness=0.6)`。',
-                '4. 多部件场景请确保最后一行用 `scene = part1 | add(part2) | ...` 合并导出全部部件。',
+                '3. 【严格语法约束】`mat(...)`、`color(...)`、`array(...)`、`radial(...)`、`move(...)`、`rot(...)`、`scale(...)` 都是网格管道操作符，严禁在顶层或几何体之前单独调用（如 `mat("wood", color=...)` 或 `wood = mat(...)` 或独立 `array(...)` 都会报错 `expected mesh`）。必须紧跟在几何体表达式后用 `|` 连接，例如：`table = box(1.6, 0.8, 0.06) | move(0, 0.3, 0.75) | mat("wood", color=(0.52, 0.34, 0.20), roughness=0.6)`。',
+                '4. 多部件场景请确保代码简洁（8~22 行），最后一行用 `scene = part1 | add(part2) | ...` 合并导出全部部件。',
                 '',
                 '## 可直接编译通过的 3D 场景 Few-shot 示例',
                 '```sculta',
@@ -10152,18 +10152,38 @@ export function createAppHandler({ root }: { root: string }) {
                 let raw = ''
                 let j: any = null
                 let reply = ''
+                // 根据模型家族抑制过长深度思考，避免 MiniMax / DeepSeek 推理模型把响应拖到超时
+                const modelLower = String(entry.model || '').toLowerCase()
+                const thinkingControl: Record<string, unknown> = /deepseek|qwen|glm/.test(modelLower)
+                  ? { enable_thinking: false, max_tokens: 3072 }
+                  : /minimax/.test(modelLower)
+                    ? { reasoning_effort: 'low', max_tokens: 4096 }
+                    : { max_tokens: 4096 }
+                const sendScultaChat = async (extra: Record<string, unknown>) =>
+                  doFetch(`${base}/chat/completions`, {
+                    method: 'POST',
+                    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      model: entry.model,
+                      temperature: 0.2,
+                      stream: true,
+                      ...extra,
+                      messages: convo,
+                    }),
+                    signal: AbortSignal.timeout(SCULTA_LLM_TIMEOUT_MS),
+                  })
                 try {
                   try {
-                    r = await doFetch(`${base}/chat/completions`, {
-                      method: 'POST',
-                      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-                      body: JSON.stringify({
-                        model: entry.model,
-                        temperature: 0.2,
-                        messages: convo,
-                      }),
-                      signal: AbortSignal.timeout(SCULTA_LLM_TIMEOUT_MS),
-                    })
+                    r = await sendScultaChat(thinkingControl)
+                    // 少数代理/渠道不接受 enable_thinking 或 reasoning_effort 时自动回退
+                    if (r.status === 400 && Object.keys(thinkingControl).length > 1) {
+                      const errProbe = await r.text().catch(() => '')
+                      if (/enable_thinking|reasoning_effort|unknown|unrecognized|extra_forbidden/i.test(errProbe)) {
+                        r = await sendScultaChat({ max_tokens: 4096 })
+                      } else {
+                        throw new Error(`模型请求失败 (400)：${errProbe.slice(0, 200)}`)
+                      }
+                    }
                   } catch (fetchErr: any) {
                     const friendly = formatScultaServerError(fetchErr)
                     if (friendly !== String(fetchErr?.message || fetchErr || '')) {
@@ -10185,9 +10205,41 @@ export function createAppHandler({ root }: { root: string }) {
                     }
                     throw new Error(`模型请求失败 (${r.status})：${errTxt.slice(0, 200)}`)
                   }
-                  raw = await r.text()
-                  j = parseChatBody(raw, r.headers.get('content-type') || '')
-                  reply = String((j as any)?.choices?.[0]?.message?.content ?? (j as any)?.reply ?? '').trim()
+                  const ct = (r.headers.get('content-type') || '').toLowerCase()
+                  if (ct.includes('text/event-stream') && r.body) {
+                    const reader = r.body.getReader()
+                    const decoder = new TextDecoder()
+                    let sseBuf = ''
+                    let accContent = ''
+                    let lastUsage: any = null
+                    while (true) {
+                      const { done, value } = await reader.read()
+                      if (done) break
+                      sseBuf += decoder.decode(value, { stream: true })
+                      const lines = sseBuf.split('\n')
+                      sseBuf = lines.pop() || ''
+                      for (const line of lines) {
+                        const s = line.trim()
+                        if (!s.startsWith('data:')) continue
+                        const payloadStr = s.slice(5).trim()
+                        if (!payloadStr || payloadStr === '[DONE]') continue
+                        try {
+                          const chunk = JSON.parse(payloadStr)
+                          const delta = chunk?.choices?.[0]?.delta
+                          if (typeof delta?.content === 'string') accContent += delta.content
+                          if (chunk?.usage) lastUsage = chunk.usage
+                        } catch {
+                          /* 忽略不完整的 SSE 分片 */
+                        }
+                      }
+                    }
+                    reply = accContent.trim()
+                    j = { usage: lastUsage, choices: [{ message: { content: reply } }] }
+                  } else {
+                    raw = await r.text()
+                    j = parseChatBody(raw, ct)
+                    reply = String((j as any)?.choices?.[0]?.message?.content ?? (j as any)?.reply ?? '').trim()
+                  }
                   if (!reply) throw new Error('模型未返回内容')
                   // 本次 LLM 已经实际产出并消耗 token，立刻结算（覆盖后续编译失败触发重试的消耗）
                   if (scultaBill) {
