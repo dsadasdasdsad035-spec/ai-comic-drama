@@ -51,7 +51,7 @@ export function AssetRefineModal({
   onClose,
   onApply,
 }: AssetRefineModalProps) {
-  const kindCn = design.kind === 'prop' ? '道具' : '场景'
+  const kindCn = design.kind === 'prop' ? '道具' : design.kind === 'costume' ? '服装' : '场景'
 
   // 当前工作底图（支持弹窗内连续多轮迭代精修与逐级撤回）
   const [workingSourceUrl, setWorkingSourceUrl] = useState(sourceImageUrl)
@@ -894,55 +894,59 @@ export function AssetRefineModal({
                     </span>
                   </div>
 
-                  {/* 下行：模型/1K/2K/4K 规格与实时积分价 + 纯白主胶囊「✦ 开始精修」 */}
-                  <div className="ar-v2-submit-row">
-                    <div className="ar-v2-spec-group">
-                      <CapModelSelect
-                        cap="image"
-                        label="生图模型"
-                        settings={settings}
-                        value={modelKey}
-                        activeSpec={resolution}
-                        onChange={setModelKey}
-                        storageKey={MODEL_STORAGE_KEY}
-                        compact
-                        disabled={submitting}
-                        className="ar-v2-model-select"
-                      />
-                      <ImageResolutionSelect
-                        compact
-                        cap="image"
-                        settings={settings}
-                        modelKey={modelKey || undefined}
-                        value={resolution}
-                        onChange={setResolution}
-                        disabled={submitting}
-                        storageKey={RES_STORAGE_KEY}
-                      />
-                      <span className="ar-v2-price-tag" title="预计本次精修消耗积分">
-                        {refinePriceEst.label}
-                      </span>
-                    </div>
+                  {/* 中行：生图模型下拉 + 1K/2K/4K 积分分段条 */}
+                  <div className="ar-v2-spec-row">
+                    <CapModelSelect
+                      cap="image"
+                      label="生图模型"
+                      settings={settings}
+                      value={modelKey}
+                      activeSpec={resolution}
+                      onChange={setModelKey}
+                      storageKey={MODEL_STORAGE_KEY}
+                      compact
+                      disabled={submitting}
+                      className="ar-v2-model-select"
+                    />
+                    <ImageResolutionSelect
+                      compact
+                      cap="image"
+                      settings={settings}
+                      modelKey={modelKey || undefined}
+                      value={resolution}
+                      onChange={setResolution}
+                      disabled={submitting}
+                      storageKey={RES_STORAGE_KEY}
+                    />
+                  </div>
 
-                    {canApply ? (
+                  {/* 下行：左侧积分摘要 + 右侧应用/主按钮「✨ 开始精修」 */}
+                  <div className="ar-v2-action-row">
+                    <span className="ar-v2-price-tag" title="预计本次精修消耗积分">
+                      {refinePriceEst.label}
+                    </span>
+
+                    <div className="ar-v2-action-btns">
+                      {canApply ? (
+                        <button
+                          type="button"
+                          className="ar-btn ar-v2-apply-btn"
+                          disabled={submitting}
+                          onClick={handleApplyFinal}
+                        >
+                          应用
+                        </button>
+                      ) : null}
+
                       <button
                         type="button"
-                        className="ar-btn"
+                        className="ar-v2-primary-btn"
                         disabled={submitting}
-                        onClick={handleApplyFinal}
+                        onClick={() => void handleGenerate()}
                       >
-                        应用
+                        {submitting ? '精修中…' : '✨ 开始精修'}
                       </button>
-                    ) : null}
-
-                    <button
-                      type="button"
-                      className="ar-v2-primary-btn"
-                      disabled={submitting}
-                      onClick={() => void handleGenerate()}
-                    >
-                      {submitting ? '精修中…' : '✦ 开始精修'}
-                    </button>
+                    </div>
                   </div>
                 </>
               )}

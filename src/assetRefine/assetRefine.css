@@ -1454,7 +1454,7 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 14px 16px;
+  padding: 14px 16px 28px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -1549,6 +1549,12 @@
   gap: 6px;
 }
 
+.ar-v2-orb-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
 .ar-v2-grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1570,6 +1576,7 @@
   font-family: var(--font-sans);
   font-size: var(--fs-2xs);
   cursor: pointer;
+  min-width: 0;
   transition:
     border-color var(--dur-fast) var(--ease),
     background var(--dur-fast) var(--ease),
@@ -1583,10 +1590,20 @@
 }
 
 .ar-v2-wire-card.is-active,
-.ar-v2-orb-card.is-active {
+.ar-v2-orb-card.is-active,
+.ar-v2-orb-card.is-on {
   border-color: var(--accent);
   background: var(--accent-dim);
   color: var(--text);
+}
+
+.ar-v2-orb-lbl {
+  line-height: 1.25;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }
 
 .ar-wire-icon {
@@ -1760,6 +1777,212 @@
 
 .ar-v2-orb.is-orb-emissive {
   background: radial-gradient(circle at 35% 35%, var(--text), var(--ok) 45%, var(--accent));
+}
+
+/* 服装：高定胶囊按钮组 & 6 种面料色球 & 配色色点 & 折叠部件 */
+.ar-v2-pill-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ar-v2-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 12px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text-2);
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fast) var(--ease),
+    background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.ar-v2-pill:hover:not(:disabled) {
+  border-color: var(--line-2);
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.ar-v2-pill.is-on {
+  border-color: var(--btn-primary-bg);
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+}
+
+.ar-v2-pill:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.ar-v2-pill:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ar-v2-orb.is-f-linen {
+  background: radial-gradient(circle at 32% 28%, var(--text), var(--text-2) 55%, var(--muted));
+}
+
+.ar-v2-orb.is-f-silk {
+  background: radial-gradient(circle at 28% 26%, var(--text), var(--warn) 48%, var(--accent));
+}
+
+.ar-v2-orb.is-f-denim {
+  background: radial-gradient(circle at 32% 28%, var(--text-2), var(--accent) 55%, var(--bg-2));
+}
+
+.ar-v2-orb.is-f-leather {
+  background: radial-gradient(circle at 30% 26%, var(--muted), var(--panel-2) 52%, var(--bg-2));
+}
+
+.ar-v2-orb.is-f-tech {
+  background: radial-gradient(circle at 32% 28%, var(--accent), var(--panel-2) 55%, var(--bg-2));
+}
+
+.ar-v2-orb.is-f-wool {
+  background: radial-gradient(circle at 32% 28%, var(--warn), var(--muted) 58%, var(--bg-2));
+}
+
+.ar-costume-swatch-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ar-costume-swatch-lbl {
+  flex: 0 0 auto;
+  font-size: var(--fs-2xs);
+  color: var(--muted);
+  min-width: 28px;
+}
+
+.ar-costume-swatches {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ar-costume-dot {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: var(--r-full);
+  border: 1.5px solid var(--line-2);
+  background: var(--panel);
+  cursor: pointer;
+  transition:
+    transform var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease);
+}
+
+.ar-costume-dot:hover:not(:disabled) {
+  transform: scale(1.1);
+  border-color: var(--text);
+}
+
+.ar-costume-dot.is-on {
+  border-color: var(--btn-primary-bg);
+  box-shadow: var(--focus-ring);
+  transform: scale(1.1);
+}
+
+.ar-costume-dot.is-c-obsidian {
+  background: radial-gradient(circle at 32% 30%, var(--panel-2), var(--bg-2));
+}
+
+.ar-costume-dot.is-c-ivory {
+  background: radial-gradient(circle at 32% 30%, var(--text), var(--text-2));
+}
+
+.ar-costume-dot.is-c-haze-blue {
+  background: radial-gradient(circle at 32% 30%, var(--text-2), var(--accent));
+}
+
+.ar-costume-dot.is-c-crimson {
+  background: radial-gradient(circle at 32% 30%, var(--danger), color-mix(in srgb, var(--danger) 55%, var(--bg-2)));
+}
+
+.ar-costume-dot.is-c-pine {
+  background: radial-gradient(circle at 32% 30%, var(--ok), color-mix(in srgb, var(--ok) 45%, var(--bg-2)));
+}
+
+.ar-costume-dot.is-c-gold {
+  background: radial-gradient(circle at 32% 30%, var(--text), var(--warn));
+}
+
+.ar-costume-dot.is-c-silver {
+  background: radial-gradient(circle at 32% 30%, var(--text), var(--muted));
+}
+
+.ar-costume-color-input {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+}
+
+.ar-costume-color-input::placeholder {
+  color: var(--muted);
+}
+
+.ar-costume-color-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+.ar-v2-fold-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text-2);
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fast) var(--ease),
+    background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.ar-v2-fold-btn:hover {
+  border-color: var(--line-2);
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.ar-costume-parts-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.ar-costume-part-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 /* 道具：5 阶品相做旧阶梯条 */
@@ -1943,29 +2166,49 @@
   white-space: nowrap;
 }
 
-.ar-v2-submit-row {
+.ar-v2-spec-row {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
-}
-
-.ar-v2-spec-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  flex-wrap: nowrap;
   min-width: 0;
-  flex: 1 1 auto;
 }
 
 .ar-v2-model-select {
-  max-width: 112px;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: none;
+}
+
+.ar-v2-action-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ar-v2-action-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ar-v2-apply-btn {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--r-full);
 }
 
 .ar-v2-price-tag {
   font-family: var(--font-mono);
-  font-size: var(--fs-2xs);
+  font-size: var(--fs-xs);
   color: var(--muted);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ar-v2-primary-btn {
