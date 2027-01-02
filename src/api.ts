@@ -2683,6 +2683,7 @@ export async function refineStoryboardGridPanel(
     sourceImageUrl: string
     neighborImageUrls?: string[]
     characterRefUrls?: string[]
+    extraRefImages?: string[]
     layout3dRefUrl?: string
     layout3dSource?: GridPanelLayout3dSource
     layout3dMeta?: {

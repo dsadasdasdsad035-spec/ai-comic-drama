@@ -90,6 +90,9 @@ export function validateGridPanelRefineInput(body = {}) {
   const characterRefUrls = Array.isArray(body.characterRefUrls)
     ? [...new Set(body.characterRefUrls.map((u) => String(u || '').trim()).filter(Boolean))].slice(0, 4)
     : []
+  const extraRefImages = Array.isArray(body.extraRefImages)
+    ? [...new Set(body.extraRefImages.map((u) => String(u || '').trim()).filter(Boolean))].slice(0, 4)
+    : []
   const skillId = String(body.skillId || 'storyboard-panel-refine').trim()
   const layout3dMeta =
     body.layout3dMeta && typeof body.layout3dMeta === 'object' && !Array.isArray(body.layout3dMeta)
@@ -114,6 +117,7 @@ export function validateGridPanelRefineInput(body = {}) {
       sourceImageUrl,
       neighborImageUrls,
       characterRefUrls,
+      extraRefImages,
       layout3dRefUrl,
       layout3dSource,
       layout3dMeta,
@@ -139,6 +143,7 @@ export function buildGridPanelRefinePrompt(input) {
     sourceImageUrl,
     neighborImageUrls = [],
     characterRefUrls = [],
+    extraRefImages = [],
     layout3dRefUrl = '',
     layout3dSource = 'scene3d',
     layout3dMeta = null,
@@ -169,10 +174,12 @@ export function buildGridPanelRefinePrompt(input) {
     refImageUrls.push(s)
   }
 
+  const mergedExtraRefs = [...new Set([...characterRefUrls, ...extraRefImages])].slice(0, 6)
+
   if (mode === 'detail') {
     pushRef(sourceImageUrl)
     for (const u of neighborImageUrls) pushRef(u)
-    for (const u of characterRefUrls) pushRef(u)
+    for (const u of mergedExtraRefs) pushRef(u)
     lines.push(
       `MODE: LOCAL DETAIL REFINE (Image 1 is the exact target panel to refine). Strictly preserve the original camera angle, framing, character pose, and background layout. Only modify the requested details.`,
     )
@@ -196,7 +203,7 @@ export function buildGridPanelRefinePrompt(input) {
     // 改景别：先传相邻格锁死角色/画风，再传本格原图作剧情参考
     for (const u of neighborImageUrls) pushRef(u)
     pushRef(sourceImageUrl)
-    for (const u of characterRefUrls) pushRef(u)
+    for (const u of mergedExtraRefs) pushRef(u)
     lines.push(
       `MODE: SHOT REFRAME / CAMERA ANGLE CHANGE. Recompose this panel with the requested shot size / camera angle while maintaining 100% character identity, costume, environment, and lighting continuity with the neighbor panels.`,
     )
@@ -225,10 +232,10 @@ export function buildGridPanelRefinePrompt(input) {
       lines.push(`HEIGHT & SCALE CORRECTION: ${scale ? scale.prompt : scalePreset}`)
     }
   } else if (mode === 'layout_3d') {
-    // 3D / 白模定构图：第一张图放 3D/白模构图底图，随后相邻格画风参考 + 角色锚点
+    // 3D / 白模定构图：第一张图放 3D/白模构图底图，随后相邻格画风参考 + 角色/补充参考锚点
     if (layout3dRefUrl) pushRef(layout3dRefUrl)
     for (const u of neighborImageUrls) pushRef(u)
-    for (const u of characterRefUrls) pushRef(u)
+    for (const u of mergedExtraRefs) pushRef(u)
     pushRef(sourceImageUrl)
     if (layout3dSource === 'whitebox') {
       lines.push(

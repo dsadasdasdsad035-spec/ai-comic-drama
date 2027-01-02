@@ -2,12 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   Check,
-  Columns2,
   Compass,
   ExternalLink,
+  ImagePlus,
   Loader2,
   MapPin,
-  Paintbrush,
   Pause,
   Play,
   RefreshCw,
@@ -15,7 +14,7 @@ import {
   Sparkles,
   Square,
   Star,
-  Undo2,
+  Upload,
   X,
 } from 'lucide-react'
 import {
@@ -204,6 +203,85 @@ export function GridPanelRefineModal({
     readStoredSkillId(SKILL_STORAGE_KEYS.grid_panel_refine, 'storyboard-panel-refine'),
   )
   const [prompt, setPrompt] = useState<string>(initialPrompt)
+  const [extraRefImages, setExtraRefImages] = useState<Array<{ id: string; url: string; label: string }>>([])
+  const [assetPickerOpen, setAssetPickerOpen] = useState(false)
+  const [projectAssets, setProjectAssets] = useState<Array<{ id: string; name: string; url: string; category: string }>>([])
+  const [assetsLoading, setAssetsLoading] = useState(false)
+  const localRefFileInputRef = useRef<HTMLInputElement | null>(null)
+
+  const openAssetPicker = useCallback(async () => {
+    setAssetPickerOpen(true)
+    if (!projectId) return
+    setAssetsLoading(true)
+    try {
+      const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}`, { credentials: 'include' })
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+      const data = await resp.json()
+      const proj = data?.project || data || {}
+      const list: Array<{ id: string; name: string; url: string; category: string }> = []
+      const seen = new Set<string>()
+      const pushAsset = (id: string, name: string, url: unknown, category: string) => {
+        const u = String(url || '').trim()
+        if (!u || seen.has(u) || u.startsWith('data:image/svg')) return
+        seen.add(u)
+        list.push({ id, name: name || category, url: u, category })
+      }
+      const collections: Array<[string, string]> = [
+        ['characters', '角色'],
+        ['scenes', '场景'],
+        ['props', '道具'],
+        ['costumes', '服装'],
+        ['assets', '素材'],
+      ]
+      for (const [field, cat] of collections) {
+        const arr = Array.isArray(proj?.[field]) ? proj[field] : []
+        for (const item of arr) {
+          if (!item || typeof item !== 'object') continue
+          const baseName = String(item.name || item.title || item.label || cat)
+          pushAsset(`${field}-${item.id || list.length}`, baseName, item.imageUrl || item.url || item.avatarUrl || item.sheetUrl, cat)
+          if (Array.isArray(item.images)) {
+            item.images.forEach((img: any, idx: number) => {
+              pushAsset(`${field}-${item.id || list.length}-img-${idx}`, `${baseName} #${idx + 1}`, typeof img === 'string' ? img : img?.url || img?.imageUrl, cat)
+            })
+          }
+        }
+      }
+      setProjectAssets(list)
+    } catch {
+      setProjectAssets([])
+    } finally {
+      setAssetsLoading(false)
+    }
+  }, [projectId])
+
+  const handleToggleExtraAsset = useCallback((asset: { id: string; name: string; url: string }) => {
+    setExtraRefImages((prev) => {
+      const exists = prev.some((x) => x.url === asset.url)
+      if (exists) return prev.filter((x) => x.url !== asset.url)
+      if (prev.length >= 4) return prev
+      return [...prev, { id: asset.id, url: asset.url, label: asset.name }]
+    })
+  }, [])
+
+  const handleUploadLocalRef = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || [])
+    e.target.value = ''
+    if (!files.length) return
+    const remain = Math.max(0, 4 - extraRefImages.length)
+    files.slice(0, remain).forEach((file) => {
+      if (!file.type.startsWith('image/')) return
+      const reader = new FileReader()
+      reader.onload = () => {
+        const dataUrl = String(reader.result || '')
+        if (!dataUrl.startsWith('data:image/')) return
+        setExtraRefImages((prev) => {
+          if (prev.length >= 4 || prev.some((x) => x.url === dataUrl)) return prev
+          return [...prev, { id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, url: dataUrl, label: file.name }]
+        })
+      }
+      reader.readAsDataURL(file)
+    })
+  }, [extraRefImages.length])
   const [modelKey, setModelKey] = useState<string>(initialModelKey)
   const [resolution, setResolutionState] = useState<ImageResolution>(() =>
     readStoredImageResolution(RES_STORAGE_KEY, '2K'),
@@ -847,6 +925,7 @@ export function GridPanelRefineModal({
           mode,
           sourceImageUrl: currentSlice.url,
           neighborImageUrls: selectedNeighborUrls,
+          extraRefImages: extraRefImages.map((item) => item.url),
           characterRefUrls,
           layout3dRefUrl: mode === 'layout_3d' ? effectiveLayout3dRefUrl || undefined : undefined,
           layout3dSource: mode === 'layout_3d' ? layout3dSource : undefined,
@@ -1239,123 +1318,62 @@ export function GridPanelRefineModal({
                 )}
               </>
             ) : (
-              <>
-                <div className="gpr-stage-toolbar">
-                  <button
-                    type="button"
-                    className={`gpr-tool-btn ${canvasMode === 'annotate' && annotationTool === 'pin' ? 'is-active' : ''}`}
-                    onClick={() => {
-                      setCanvasMode('annotate')
-                      setAnnotationTool('pin')
-                    }}
-                  >
-                    <MapPin size={13} />
-                    <span>图钉</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`gpr-tool-btn ${canvasMode === 'annotate' && annotationTool === 'box' ? 'is-active' : ''}`}
-                    onClick={() => {
-                      setCanvasMode('annotate')
-                      setAnnotationTool('box')
-                    }}
-                  >
-                    <Square size={13} />
-                    <span>框选</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`gpr-tool-btn ${canvasMode === 'inpaint' ? 'is-active' : ''}`}
-                    onClick={() => setCanvasMode('inpaint')}
-                  >
-                    <Paintbrush size={13} />
-                    <span>画笔</span>
-                  </button>
-                  {refinedUrl && (
-                    <button
-                      type="button"
-                      className={`gpr-tool-btn ${compareView === 'curtain' ? 'is-active' : ''}`}
-                      onClick={() => setCompareView(compareView === 'curtain' ? 'after' : 'curtain')}
-                    >
-                      <Columns2 size={13} />
-                      <span>对比</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="gpr-tool-btn"
-                    onClick={() => {
-                      if (canvasMode === 'inpaint') setStrokes((prev) => prev.slice(0, -1))
-                      else setAnnotations((prev) => prev.slice(0, -1))
-                    }}
-                    title="撤销上一笔或标注"
-                  >
-                    <Undo2 size={13} />
-                    <span>撤销</span>
-                  </button>
-                </div>
-
-                <div className="gpr-stage-canvas">
-                  <AssetRefineStage
-                    assetName={`第 ${String(cellIndex).padStart(2, '0')} 格`}
-                    sourceImageUrl={currentSlice.url}
-                    mode={canvasMode}
-                    submitting={submitting}
-                    elapsedSec={elapsedSec}
-                    onCancelGenerate={() => {
-                      abortRef.current?.abort()
-                      setSubmitting(false)
-                    }}
-                    annotationTool={annotationTool}
-                    onChangeAnnotationTool={setAnnotationTool}
-                    annotations={annotations}
-                    selectedAnnotationId={selectedAnnotationId}
-                    onSelectAnnotation={setSelectedAnnotationId}
-                    onAddAnnotation={(ann) => {
-                      setAnnotations((prev) => [...prev, ann])
-                      setSelectedAnnotationId(ann.id)
-                    }}
-                    onUpdateAnnotation={(id, patch) =>
-                      setAnnotations((prev) =>
-                        prev.map((a) => (a.id === id ? ({ ...a, ...patch } as AssetAnnotation) : a)),
-                      )
-                    }
-                    onUndoAnnotation={() => setAnnotations((prev) => prev.slice(0, -1))}
-                    onClearAnnotations={() => setAnnotations([])}
-                    brushTool={brushTool}
-                    onChangeBrushTool={setBrushTool}
-                    brushSize={brushSize}
-                    onChangeBrushSize={setBrushSize}
-                    strokes={strokes}
-                    onPushStroke={(st) => setStrokes((prev) => [...prev, st])}
-                    onUndoStroke={() => setStrokes((prev) => prev.slice(0, -1))}
-                    onClearStrokes={() => setStrokes([])}
-                    imgDim={imgDim}
-                    onImgDimChange={setImgDim}
-                    result={
-                      refinedUrl
-                        ? ({
-                            ok: true,
-                            imageUrl: refinedUrl,
-                            mode: 'annotate',
-                            appliedPrompt: prompt,
-                            summaryNotes: plainSummary,
-                          } as AssetRefineResponse)
-                        : null
-                    }
-                    compareView={refinedUrl ? compareView : 'before'}
-                    onChangeCompareView={setCompareView}
-                    splitPct={splitPct}
-                    onChangeSplitPct={setSplitPct}
-                    plainSummary={plainSummary}
-                    onActivateMode={setCanvasMode}
-                  />
-                </div>
-
-                <div className="gpr-summary-pill" title={plainSummary}>
-                  {plainSummary}
-                </div>
-              </>
+              <div className="gpr-stage-canvas">
+                <AssetRefineStage
+                  assetName={`第 ${String(cellIndex).padStart(2, '0')} 格`}
+                  sourceImageUrl={currentSlice.url}
+                  mode={canvasMode}
+                  submitting={submitting}
+                  elapsedSec={elapsedSec}
+                  onCancelGenerate={() => {
+                    abortRef.current?.abort()
+                    setSubmitting(false)
+                  }}
+                  annotationTool={annotationTool}
+                  onChangeAnnotationTool={setAnnotationTool}
+                  annotations={annotations}
+                  selectedAnnotationId={selectedAnnotationId}
+                  onSelectAnnotation={setSelectedAnnotationId}
+                  onAddAnnotation={(ann) => {
+                    setAnnotations((prev) => [...prev, ann])
+                    setSelectedAnnotationId(ann.id)
+                  }}
+                  onUpdateAnnotation={(id, patch) =>
+                    setAnnotations((prev) =>
+                      prev.map((a) => (a.id === id ? ({ ...a, ...patch } as AssetAnnotation) : a)),
+                    )
+                  }
+                  onUndoAnnotation={() => setAnnotations((prev) => prev.slice(0, -1))}
+                  onClearAnnotations={() => setAnnotations([])}
+                  brushTool={brushTool}
+                  onChangeBrushTool={setBrushTool}
+                  brushSize={brushSize}
+                  onChangeBrushSize={setBrushSize}
+                  strokes={strokes}
+                  onPushStroke={(st) => setStrokes((prev) => [...prev, st])}
+                  onUndoStroke={() => setStrokes((prev) => prev.slice(0, -1))}
+                  onClearStrokes={() => setStrokes([])}
+                  imgDim={imgDim}
+                  onImgDimChange={setImgDim}
+                  result={
+                    refinedUrl
+                      ? ({
+                          ok: true,
+                          imageUrl: refinedUrl,
+                          mode: 'annotate',
+                          appliedPrompt: prompt,
+                          summaryNotes: plainSummary,
+                        } as AssetRefineResponse)
+                      : null
+                  }
+                  compareView={refinedUrl ? compareView : 'before'}
+                  onChangeCompareView={setCompareView}
+                  splitPct={splitPct}
+                  onChangeSplitPct={setSplitPct}
+                  plainSummary={plainSummary}
+                  onActivateMode={setCanvasMode}
+                />
+              </div>
             )}
           </div>
 
@@ -1760,6 +1778,61 @@ export function GridPanelRefineModal({
                     </div>
                   )}
 
+                  {/* 补充参考图（全模式生效，最多 4 张） */}
+                  <div className="gpr-section">
+                    <div className="gpr-section-head">
+                      <span>补充参考图（角色/场景/道具/服装）</span>
+                      <span>已选 {extraRefImages.length}/4</span>
+                    </div>
+                    <div className="gpr-extra-ref-actions">
+                      <button
+                        type="button"
+                        className="gpr-extra-ref-btn"
+                        disabled={extraRefImages.length >= 4}
+                        onClick={openAssetPicker}
+                      >
+                        <ImagePlus size={13} />
+                        <span>+ 从素材库选择</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="gpr-extra-ref-btn"
+                        disabled={extraRefImages.length >= 4}
+                        onClick={() => localRefFileInputRef.current?.click()}
+                      >
+                        <Upload size={13} />
+                        <span>+ 上传本地图</span>
+                      </button>
+                      <input
+                        ref={localRefFileInputRef}
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        style={{ display: 'none' }}
+                        onChange={handleUploadLocalRef}
+                      />
+                    </div>
+                    {extraRefImages.length > 0 && (
+                      <div className="gpr-extra-ref-grid">
+                        {extraRefImages.map((item) => (
+                          <div key={item.id} className="gpr-extra-ref-item" title={item.label}>
+                            <img src={item.url} alt={item.label} />
+                            <button
+                              type="button"
+                              className="gpr-extra-ref-remove"
+                              aria-label={`移除参考图 ${item.label}`}
+                              onClick={() =>
+                                setExtraRefImages((prev) => prev.filter((x) => x.id !== item.id))
+                              }
+                            >
+                              <X size={11} />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
                   {/* SkillSelect 技能选择 */}
                   <div className="gpr-section">
                     <SkillSelect
@@ -1964,6 +2037,59 @@ export function GridPanelRefineModal({
           </aside>
         </div>
       </div>
+
+      {assetPickerOpen &&
+        createPortal(
+          <div
+            className="gpr-asset-picker-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label="从素材库选择补充参考图"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setAssetPickerOpen(false)
+            }}
+          >
+            <div className="gpr-asset-picker-dialog">
+              <div className="gpr-asset-picker-head">
+                <span>从当前项目素材库选择（已选 {extraRefImages.length}/4）</span>
+                <button
+                  type="button"
+                  className="gpr-close-btn"
+                  onClick={() => setAssetPickerOpen(false)}
+                  aria-label="关闭素材库选择"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+              <div className="gpr-asset-picker-body">
+                {assetsLoading ? (
+                  <div className="gpr-asset-picker-empty">正在加载项目素材…</div>
+                ) : projectAssets.length === 0 ? (
+                  <div className="gpr-asset-picker-empty">当前项目暂无可选图片素材，可直接点击「+ 上传本地图」</div>
+                ) : (
+                  projectAssets.map((asset) => {
+                    const picked = extraRefImages.some((x) => x.url === asset.url)
+                    return (
+                      <button
+                        key={asset.id}
+                        type="button"
+                        className={`gpr-asset-picker-card ${picked ? 'is-picked' : ''}`}
+                        onClick={() => handleToggleExtraAsset(asset)}
+                        title={`${asset.category} · ${asset.name}`}
+                      >
+                        <img src={asset.url} alt={asset.name} />
+                        <span className="gpr-asset-picker-meta">
+                          {asset.category} · {asset.name}
+                        </span>
+                      </button>
+                    )
+                  })
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>,
     document.body,
   )
