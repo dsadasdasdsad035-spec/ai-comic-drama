@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { AppSettings } from '../api'
 import { CapModelSelect, readStoredModelKey } from '../ModelSelect'
 import type { ScultaGeometryMeta } from '../scultaSceneContext'
+import { createScultaTimeoutSignal, formatScultaError } from '../scultaError'
 
 const SCULTA_MODEL_STORAGE_KEY = 'sculta-generate-model'
 
@@ -59,6 +60,7 @@ export default function Material3dScultaPanel({
       const resp = await fetch('/api/sculta/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: createScultaTimeoutSignal(),
         body: JSON.stringify({
           projectName,
           modelKey: modelKey || undefined,
@@ -68,13 +70,13 @@ export default function Material3dScultaPanel({
           name: name.trim() || 'Sculta 模型',
         }),
       })
-      const data = await resp.json()
+      const data = await resp.json().catch(() => ({ ok: false, message: `HTTP ${resp.status}` }))
       if (!resp.ok || !data?.ok) {
         if (data?.code) {
           setCode(String(data.code))
           setShowCode(true)
         }
-        throw new Error(data?.message || '生成失败')
+        throw new Error(formatScultaError(data?.message, '生成失败'))
       }
       const isUpdate = Boolean(assetId && assetId === data.assetId)
       setAssetId(data.assetId)
@@ -95,7 +97,7 @@ export default function Material3dScultaPanel({
       }
       toast?.(`Sculta 模型已编译（${data.engine}）并加入场景`)
     } catch (e: any) {
-      setError(e?.message || '生成失败')
+      setError(formatScultaError(e, '生成失败'))
     } finally {
       setBusy(false)
     }

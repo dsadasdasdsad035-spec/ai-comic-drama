@@ -61,7 +61,7 @@ function resolveProject(deps: AssetLibraryToolDeps, override?: string): string {
 
 async function apiJsonFetch<T = Record<string, unknown>>(
   url: string,
-  init: { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; body?: unknown } = {},
+  init: { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; body?: unknown; timeoutMs?: number } = {},
 ): Promise<{ ok: true; status: number; data: T } | { ok: false; status: number; error: string; code?: string }> {
   const method = init.method || 'GET'
   const headers: Record<string, string> = {}
@@ -70,12 +70,17 @@ async function apiJsonFetch<T = Record<string, unknown>>(
     headers['Content-Type'] = 'application/json'
     body = JSON.stringify(init.body)
   }
+  const signal =
+    init.timeoutMs && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? AbortSignal.timeout(init.timeoutMs)
+      : undefined
   let res: Response
   try {
     res = await fetch(url, {
       method,
       credentials: 'include',
       headers,
+      ...(signal ? { signal } : {}),
       ...(body !== undefined ? { body } : {}),
     })
   } catch (e) {
@@ -760,6 +765,7 @@ function createGenerateSculta3dTool(deps: AssetLibraryToolDeps): ToolDef {
       const projectId = resolveProject(deps, project)
       const res = await apiJsonFetch<Record<string, unknown>>('/api/sculta/generate', {
         method: 'POST',
+        timeoutMs: 180_000,
         body: {
           prompt,
           ...(projectId ? { projectName: projectId } : {}),
@@ -769,7 +775,12 @@ function createGenerateSculta3dTool(deps: AssetLibraryToolDeps): ToolDef {
           ...(modelKey ? { modelKey } : {}),
         },
       })
-      if (!res.ok) return res
+      if (!res.ok) {
+        if (/aborted due to timeout|TimeoutError|AbortError|timed?\s*out/i.test(res.error)) {
+          return { ...res, error: '3D 场景生成超时，建议切换更快的模型如 Flash 重试' }
+        }
+        return res
+      }
       deps.onChanged?.()
       return { ok: true, project: projectId, ...res.data }
     },

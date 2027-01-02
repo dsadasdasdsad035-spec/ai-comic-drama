@@ -3,6 +3,7 @@ import type { AppSettings } from './api'
 import { CapModelSelect, readStoredModelKey } from './ModelSelect'
 import { ScultaModelPreview } from './ScultaModelPreview'
 import type { ScultaGeometryMeta } from './scultaSceneContext'
+import { createScultaTimeoutSignal, formatScultaError } from './scultaError'
 
 const SCULTA_MODEL_STORAGE_KEY = 'sculta-generate-model'
 
@@ -68,6 +69,7 @@ export const ScultaModelEditor: React.FC<ScultaModelEditorProps> = ({
       const resp = await fetch('/api/sculta/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: createScultaTimeoutSignal(),
         body: JSON.stringify({
           projectName,
           modelKey: modelKey || undefined,
@@ -77,10 +79,10 @@ export const ScultaModelEditor: React.FC<ScultaModelEditorProps> = ({
           name: name.trim() || '静态模型',
         }),
       })
-      const data = await resp.json()
+      const data = await resp.json().catch(() => ({ ok: false, message: `HTTP ${resp.status}` }))
       if (!resp.ok || !data?.ok) {
         if (data?.code) setCode(String(data.code))
-        throw new Error(data?.message || 'AI 生成模型失败')
+        throw new Error(formatScultaError(data?.message, 'AI 生成模型失败'))
       }
       const nextId = data.assetId || assetId || `model-${Date.now().toString(36)}`
       const nextCode = String(data.code || code)
@@ -101,7 +103,7 @@ export const ScultaModelEditor: React.FC<ScultaModelEditorProps> = ({
         })
       }
     } catch (e: any) {
-      setError(e?.message || 'AI 生成模型失败')
+      setError(formatScultaError(e, 'AI 生成模型失败'))
     } finally {
       setGenerating(false)
     }

@@ -10087,6 +10087,22 @@ export function createAppHandler({ root }: { root: string }) {
               ]
 
               const MAX_RETRIES = 2
+              const SCULTA_LLM_TIMEOUT_MS = 180_000
+              const formatScultaServerError = (err: any): string => {
+                const name = String(err?.name || '')
+                const code = String(err?.code || err?.cause?.code || '')
+                const msg = String(err?.message || err || '')
+                if (
+                  name === 'TimeoutError' ||
+                  name === 'AbortError' ||
+                  code === 'UND_ERR_HEADERS_TIMEOUT' ||
+                  code === 'UND_ERR_BODY_TIMEOUT' ||
+                  /aborted due to timeout|TimeoutError|AbortError|headers timeout|body timeout|timed?\s*out/i.test(msg)
+                ) {
+                  return '3D 场景生成超时（超过 3 分钟），建议切换更快的模型如 Flash 重试'
+                }
+                return msg
+              }
               let lastCode = ''
               let lastExplanation = ''
               let lastError = ''
@@ -10120,9 +10136,13 @@ export function createAppHandler({ root }: { root: string }) {
                         temperature: 0.2,
                         messages: convo,
                       }),
-                      signal: AbortSignal.timeout(90_000),
+                      signal: AbortSignal.timeout(SCULTA_LLM_TIMEOUT_MS),
                     })
                   } catch (fetchErr: any) {
+                    const friendly = formatScultaServerError(fetchErr)
+                    if (friendly !== String(fetchErr?.message || fetchErr || '')) {
+                      throw new Error(friendly)
+                    }
                     throw new Error(explainTextFetchError(fetchErr, provider, base))
                   }
                   if (!r.ok) {
@@ -10208,8 +10228,22 @@ export function createAppHandler({ root }: { root: string }) {
             res.statusCode = 404
             res.end(JSON.stringify({ ok: false, message: '未知的 Sculta 接口' }))
           } catch (e: any) {
-            res.statusCode = 400
-            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+            const rawMsg = String(e?.message || e || '')
+            const isTimeout =
+              e?.name === 'TimeoutError' ||
+              e?.name === 'AbortError' ||
+              e?.code === 'UND_ERR_HEADERS_TIMEOUT' ||
+              e?.code === 'UND_ERR_BODY_TIMEOUT' ||
+              /aborted due to timeout|TimeoutError|AbortError|headers timeout|body timeout|timed?\s*out/i.test(rawMsg)
+            res.statusCode = isTimeout ? 504 : 400
+            res.end(
+              JSON.stringify({
+                ok: false,
+                message: isTimeout
+                  ? '3D 场景生成超时（超过 3 分钟），建议切换更快的模型如 Flash 重试'
+                  : rawMsg,
+              }),
+            )
           }
           return
         }

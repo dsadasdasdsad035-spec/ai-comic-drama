@@ -50,8 +50,8 @@ const apimartIpv4Agent = new Agent({
       dns.lookup(hostname, options, cb)
     },
   },
-  headersTimeout: 90_000,
-  bodyTimeout: 120_000,
+  headersTimeout: 180_000,
+  bodyTimeout: 180_000,
 })
 
 function isLoopbackUrl(url) {
@@ -69,7 +69,11 @@ function isLoopbackUrl(url) {
 export function getApimartFetch(overrideProxy = '') {
   const proxy = String(overrideProxy || resolveSystemHttpsProxy()).trim()
   if (proxy) {
-    const dispatcher = new ProxyAgent(proxy)
+    const dispatcher = new ProxyAgent({
+      uri: proxy,
+      headersTimeout: 180_000,
+      bodyTimeout: 180_000,
+    })
     return (url, init) => undiciFetch(url, { ...init, dispatcher: isLoopbackUrl(url) ? apimartIpv4Agent : dispatcher })
   }
   return (url, init) => undiciFetch(url, { ...init, dispatcher: apimartIpv4Agent })

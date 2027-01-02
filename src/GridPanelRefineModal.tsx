@@ -33,6 +33,7 @@ import { CapModelSelect, readStoredModelKey } from './ModelSelect'
 import { ImageResolutionSelect, readStoredImageResolution, writeStoredImageResolution } from './ImageResolutionSelect'
 import { estimateImageCreditsFromSettings, type ImageResolution } from './pricing'
 import { SkillSelect, SKILL_STORAGE_KEYS, readStoredSkillId, writeStoredSkillId } from './SkillSelect'
+import { createScultaTimeoutSignal, formatScultaError } from './scultaError'
 import { AssetRefineStage, renderStrokesToCanvas } from './assetRefine/AssetRefineStage'
 import type {
   AnnotationTool,
@@ -479,6 +480,7 @@ export function GridPanelRefineModal({
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
+        signal: createScultaTimeoutSignal(),
         body: JSON.stringify({
           projectName: projectId,
           modelKey: scultaModelKey || undefined,
@@ -490,7 +492,7 @@ export function GridPanelRefineModal({
       })
       const data = await resp.json().catch(() => ({ ok: false, message: `HTTP ${resp.status}` }))
       if (!resp.ok || !data?.ok) {
-        throw new Error(data?.message || 'Sculta 生成 3D 场景失败')
+        throw new Error(formatScultaError(data?.message, 'Sculta 生成 3D 场景失败'))
       }
       setScultaAssetId(String(data.assetId || scultaAssetId))
       setScultaCode(String(data.code || scultaCode))
@@ -499,7 +501,7 @@ export function GridPanelRefineModal({
       )
       onToast?.(`Sculta 3D 场景已${scultaCode ? '增量刷新' : '生成'}并更新构图底图`)
     } catch (e: any) {
-      setErrorMsg(e?.message || 'Sculta 生成 3D 场景失败')
+      setErrorMsg(formatScultaError(e, 'Sculta 生成 3D 场景失败'))
     } finally {
       setScultaGenerating(false)
     }
