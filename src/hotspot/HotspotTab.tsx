@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import QRCode from 'qrcode'
 import {
   Flame,
   Search,
@@ -11,6 +13,12 @@ import {
   Play,
   X,
   Film,
+  QrCode,
+  RefreshCw,
+  LogOut,
+  AlertTriangle,
+  CheckCircle2,
+  Monitor,
 } from 'lucide-react'
 import './hotspot.css'
 
@@ -111,19 +119,38 @@ function HotspotCover({
   )
 }
 
+type CookieState = {
+  hasCookie: boolean
+  status: 'none' | 'valid' | 'expired'
+  updatedAt: string | null
+}
+
 type StatusInfo = {
   ok: boolean
   hasEntry: boolean
   hasVenv: boolean
+  desktopQrSupported?: boolean
   python: string
   platforms: Platform[]
   savedPlatforms?: string[]
+  cookieStatus?: Record<string, CookieState>
   dtk?: {
     configured: boolean
     baseUrl: string
     hasKey: boolean
     platforms: Platform[]
   }
+}
+
+type QrModalState = {
+  open: boolean
+  platform: string
+  platformLabel: string
+  sessionId: string
+  mode: 'bili_http' | 'desktop_browser' | ''
+  qrDataUrl: string
+  status: 'loading' | 'pending' | 'scanned' | 'expired' | 'confirmed' | 'error' | 'degraded'
+  message: string
 }
 
 type Props = {
@@ -159,6 +186,18 @@ export default function HotspotTab({ projectName, toast }: Props) {
   const [items, setItems] = useState<HotspotItem[]>([])
   const [cookieOpen, setCookieOpen] = useState(false)
   const [previewItem, setPreviewItem] = useState<HotspotItem | null>(null)
+  const [clearingCookie, setClearingCookie] = useState(false)
+  const [qrModal, setQrModal] = useState<QrModalState>({
+    open: false,
+    platform: '',
+    platformLabel: '',
+    sessionId: '',
+    mode: '',
+    qrDataUrl: '',
+    status: 'loading',
+    message: '',
+  })
+  const qrSessionRef = useRef('')
 
   useEffect(() => {
     if (!previewItem) return
@@ -169,20 +208,176 @@ export default function HotspotTab({ projectName, toast }: Props) {
     return () => window.removeEventListener('keydown', onKey)
   }, [previewItem])
 
-  useEffect(() => {
-    fetch('/api/hotspot/status')
+  const refreshStatus = useCallback(() => {
+    return fetch('/api/hotspot/status')
       .then((r) => r.json())
       .then((j: StatusInfo) => {
         if (j?.ok !== undefined) {
           setStatus(j)
-          if (!j.dtk?.configured && j.hasEntry) {
-            setSource('mediacrawler')
-            setPlatform('bili')
-          }
+          return j
         }
+        return null
       })
-      .catch(() => {})
+      .catch(() => null)
   }, [])
+
+  useEffect(() => {
+    void refreshStatus().then((j) => {
+      if (j && !j.dtk?.configured && j.hasEntry) {
+        setSource('mediacrawler')
+        setPlatform('bili')
+      }
+    })
+  }, [refreshStatus])
+
+  const cancelQrSession = useCallback((sid?: string) => {
+    const target = sid ?? qrSessionRef.current
+    if (!target) return
+    qrSessionRef.current = ''
+    void fetch('/api/hotspot/qr/cancel', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: target }),
+    }).catch(() => {})
+  }, [])
+
+  const closeQrModal = useCallback(() => {
+    cancelQrSession()
+    setQrModal((prev) => ({ ...prev, open: false, sessionId: '', qrDataUrl: '' }))
+  }, [cancelQrSession])
+
+  const startQrLogin = useCallback(
+    async (targetPlatform: string) => {
+      cancelQrSession()
+      const label =
+        (status?.platforms?.length ? status.platforms : DEFAULT_PLATFORMS).find((p) => p.id === targetPlatform)
+          ?.label || targetPlatform
+      setQrModal({
+        open: true,
+        platform: targetPlatform,
+        platformLabel: label,
+        sessionId: '',
+        mode: '',
+        qrDataUrl: '',
+        status: 'loading',
+        message: '正在初始化扫码会话…',
+      })
+      try {
+        const r = await fetch('/api/hotspot/qr/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ platform: targetPlatform }),
+        })
+        const j = await r.json()
+        if (!j.ok) {
+          setQrModal((prev) => ({
+            ...prev,
+            status: j.degraded ? 'degraded' : 'error',
+            message: String(j.message || '启动扫码失败'),
+          }))
+          return
+        }
+        let dataUrl = ''
+        if (j.qrUrl) {
+          dataUrl = await QRCode.toDataURL(String(j.qrUrl), {
+            width: 220,
+            margin: 2,
+            errorCorrectionLevel: 'M',
+          })
+        }
+        qrSessionRef.current = String(j.sessionId || '')
+        setQrModal((prev) => ({
+          ...prev,
+          sessionId: String(j.sessionId || ''),
+          mode: j.mode === 'desktop_browser' ? 'desktop_browser' : 'bili_http',
+          qrDataUrl: dataUrl,
+          status: 'pending',
+          message: String(j.message || '请扫码登录'),
+        }))
+      } catch (e: unknown) {
+        setQrModal((prev) => ({
+          ...prev,
+          status: 'error',
+          message: e instanceof Error ? e.message : String(e),
+        }))
+      }
+    },
+    [cancelQrSession, status?.platforms],
+  )
+
+  useEffect(() => {
+    if (!qrModal.open || !qrModal.sessionId) return
+    if (qrModal.status !== 'pending' && qrModal.status !== 'scanned') return
+    let active = true
+    const intervalMs = qrModal.mode === 'desktop_browser' ? 1500 : 2000
+    const timer = window.setInterval(async () => {
+      try {
+        const r = await fetch(`/api/hotspot/qr/poll?sessionId=${encodeURIComponent(qrModal.sessionId)}`)
+        const j = await r.json()
+        if (!active) return
+        const st = String(j.status || 'pending')
+        if (st === 'confirmed') {
+          qrSessionRef.current = ''
+          setQrModal((prev) => ({
+            ...prev,
+            status: 'confirmed',
+            message: String(j.message || '登录成功，Cookie 已加密保存'),
+          }))
+          toast(`${qrModal.platformLabel} 登录成功`)
+          void refreshStatus()
+          window.setTimeout(() => {
+            setQrModal((prev) => (prev.status === 'confirmed' ? { ...prev, open: false } : prev))
+          }, 900)
+        } else if (st === 'scanned' || st === 'expired' || st === 'error' || st === 'pending') {
+          if (st === 'expired' || st === 'error') qrSessionRef.current = ''
+          setQrModal((prev) => ({
+            ...prev,
+            status: st as QrModalState['status'],
+            message: String(j.message || prev.message),
+          }))
+        }
+      } catch {
+        /* ignore transient poll error */
+      }
+    }, intervalMs)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [qrModal.open, qrModal.sessionId, qrModal.status, qrModal.mode, qrModal.platformLabel, refreshStatus, toast])
+
+  useEffect(() => {
+    if (!qrModal.open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeQrModal()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [qrModal.open, closeQrModal])
+
+  useEffect(() => {
+    return () => cancelQrSession()
+  }, [cancelQrSession])
+
+  const handleClearCookie = async (targetPlatform: string) => {
+    setClearingCookie(true)
+    try {
+      const r = await fetch(`/api/hotspot/cookie?platform=${encodeURIComponent(targetPlatform)}`, {
+        method: 'DELETE',
+      })
+      const j = await r.json()
+      if (j.ok) {
+        toast('已清除该平台登录态')
+        await refreshStatus()
+      } else {
+        toast(j.error || '清除失败')
+      }
+    } catch (e: unknown) {
+      toast(e instanceof Error ? e.message : String(e))
+    } finally {
+      setClearingCookie(false)
+    }
+  }
 
   const platforms =
     source === 'dtk'
@@ -224,9 +419,14 @@ export default function HotspotTab({ projectName, toast }: Props) {
       if (!j.ok) {
         setError(String(j.error || j.message || '抓取失败'))
         setItems([])
+        if (j.cookieExpired) void refreshStatus()
       } else {
         setItems(Array.isArray(j.items) ? j.items : [])
         toast(`已获取 ${Array.isArray(j.items) ? j.items.length : 0} 条热点`)
+        if (cookie.trim()) {
+          setCookie('')
+          void refreshStatus()
+        }
       }
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : String(e))
@@ -370,16 +570,57 @@ export default function HotspotTab({ projectName, toast }: Props) {
               </button>
             </>
           ) : (
-            <button
-              type="button"
-              className={`hs-pill-btn ${cookieOpen ? 'is-open' : ''}`}
-              aria-expanded={cookieOpen}
-              onClick={() => setCookieOpen((v) => !v)}
-            >
-              <KeyRound size={12} aria-hidden="true" />
-              <span>Cookie</span>
-              {cookieOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-            </button>
+            <>
+              <button
+                type="button"
+                className="hs-pill-btn is-primary"
+                onClick={() => void startQrLogin(platform)}
+              >
+                <QrCode size={12} aria-hidden="true" />
+                <span>扫码登录</span>
+              </button>
+              {(() => {
+                const cs = status?.cookieStatus?.[platform]
+                const st = cs?.status || (status?.savedPlatforms?.includes(platform) ? 'valid' : 'none')
+                const has = Boolean(cs?.hasCookie || status?.savedPlatforms?.includes(platform))
+                return (
+                  <>
+                    <span
+                      className={`hs-status ${
+                        st === 'valid' ? 'is-ok' : st === 'expired' ? 'is-warn' : 'is-muted'
+                      }`}
+                      style={{ marginLeft: 0 }}
+                      title={cs?.updatedAt ? `更新于 ${new Date(cs.updatedAt).toLocaleString()}` : undefined}
+                    >
+                      <span className="hs-status-dot" />
+                      {st === 'valid' ? '已登录' : st === 'expired' ? '已过期' : '未登录'}
+                    </span>
+                    {has ? (
+                      <button
+                        type="button"
+                        className="hs-pill-btn"
+                        disabled={clearingCookie}
+                        title="清除当前平台登录态"
+                        onClick={() => void handleClearCookie(platform)}
+                      >
+                        <LogOut size={12} aria-hidden="true" />
+                        <span>清除</span>
+                      </button>
+                    ) : null}
+                  </>
+                )
+              })()}
+              <button
+                type="button"
+                className={`hs-pill-btn ${cookieOpen ? 'is-open' : ''}`}
+                aria-expanded={cookieOpen}
+                onClick={() => setCookieOpen((v) => !v)}
+              >
+                <KeyRound size={12} aria-hidden="true" />
+                <span>手动粘贴 Cookie（备用）</span>
+                {cookieOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+              </button>
+            </>
           )}
 
           <span className={`hs-status ${isReady ? 'is-ok' : 'is-muted'}`} title={statusTitle}>
@@ -388,13 +629,30 @@ export default function HotspotTab({ projectName, toast }: Props) {
           </span>
         </div>
 
+        {source === 'mediacrawler' && status?.cookieStatus?.[platform]?.status === 'expired' ? (
+          <div className="hs-expired-banner">
+            <span className="hs-expired-text">
+              <AlertTriangle size={13} aria-hidden="true" />
+              登录已过期，请重新扫码
+            </span>
+            <button
+              type="button"
+              className="hs-pill-btn is-primary"
+              onClick={() => void startQrLogin(platform)}
+            >
+              <QrCode size={12} aria-hidden="true" />
+              <span>重新扫码</span>
+            </button>
+          </div>
+        ) : null}
+
         {source === 'mediacrawler' && cookieOpen ? (
           <div className="hs-cookie-drawer">
-            <span className="hs-cookie-label">平台 Cookie（可选）</span>
+            <span className="hs-cookie-label">手动粘贴 Cookie（备用）</span>
             <input
-              type="text"
+              type="password"
               className="hs-input"
-              placeholder="粘贴对应平台 Cookie 字符串"
+              placeholder="粘贴对应平台 Cookie 字符串（搜索时自动加密保存）"
               value={cookie}
               onChange={(e) => setCookie(e.target.value)}
             />
@@ -562,6 +820,104 @@ export default function HotspotTab({ projectName, toast }: Props) {
           </div>
         </div>
       ) : null}
+      {qrModal.open && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              className="hs-preview-backdrop"
+              role="dialog"
+              aria-modal="true"
+              aria-label={`${qrModal.platformLabel} 扫码登录`}
+              onClick={(e) => {
+                if (e.target === e.currentTarget) closeQrModal()
+              }}
+            >
+              <div className="hs-qr-modal">
+                <div className="hs-preview-head">
+                  <div className="hs-preview-title">{qrModal.platformLabel} · 扫码登录</div>
+                  <button
+                    type="button"
+                    className="hs-preview-close"
+                    aria-label="关闭扫码弹窗"
+                    onClick={closeQrModal}
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+
+                <div className="hs-qr-body">
+                  {qrModal.status === 'confirmed' ? (
+                    <div className="hs-qr-icon-stage is-ok">
+                      <CheckCircle2 size={32} />
+                    </div>
+                  ) : qrModal.status === 'degraded' || qrModal.status === 'error' ? (
+                    <div className="hs-qr-icon-stage is-warn">
+                      <AlertTriangle size={30} />
+                    </div>
+                  ) : qrModal.mode === 'desktop_browser' ? (
+                    <div className="hs-qr-icon-stage">
+                      <Monitor size={30} />
+                    </div>
+                  ) : qrModal.qrDataUrl ? (
+                    <div className="hs-qr-box">
+                      <img src={qrModal.qrDataUrl} alt="登录二维码" className="hs-qr-img" />
+                      {qrModal.status === 'expired' ? (
+                        <div className="hs-qr-mask">
+                          <span>二维码已过期</span>
+                          <button
+                            type="button"
+                            className="hs-pill-btn is-primary"
+                            onClick={() => void startQrLogin(qrModal.platform)}
+                          >
+                            <RefreshCw size={12} />
+                            <span>刷新二维码</span>
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <div className="hs-qr-icon-stage">
+                      <QrCode size={30} />
+                    </div>
+                  )}
+
+                  <div className="hs-qr-msg">{qrModal.message}</div>
+                  {qrModal.mode === 'bili_http' && qrModal.status === 'pending' ? (
+                    <div className="hs-qr-sub">登录态将使用 AES-256-GCM 加密保存在服务端，不会明文暴露。</div>
+                  ) : null}
+                </div>
+
+                <div className="hs-qr-foot">
+                  {qrModal.status === 'degraded' ? (
+                    <button
+                      type="button"
+                      className="hs-pill-btn is-primary"
+                      onClick={() => {
+                        closeQrModal()
+                        setCookieOpen(true)
+                      }}
+                    >
+                      <KeyRound size={12} />
+                      <span>去手动粘贴 Cookie</span>
+                    </button>
+                  ) : qrModal.status === 'expired' || qrModal.status === 'error' ? (
+                    <button
+                      type="button"
+                      className="hs-pill-btn is-primary"
+                      onClick={() => void startQrLogin(qrModal.platform)}
+                    >
+                      <RefreshCw size={12} />
+                      <span>重新发起</span>
+                    </button>
+                  ) : null}
+                  <button type="button" className="hs-pill-btn" onClick={closeQrModal}>
+                    关闭
+                  </button>
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   )
 }

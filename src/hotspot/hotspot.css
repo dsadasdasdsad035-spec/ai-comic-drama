@@ -193,6 +193,139 @@
   background: var(--muted);
 }
 
+.hs-status.is-warn {
+  color: var(--warn);
+  background: var(--warn-dim);
+}
+
+.hs-status.is-warn .hs-status-dot {
+  background: var(--warn);
+}
+
+/* ---- Cookie 过期提示条 ---- */
+.hs-expired-banner {
+  margin: 0 10px 8px;
+  padding: 7px 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--warn);
+  background: var(--warn-dim);
+  color: var(--warn);
+  font-size: var(--fs-xs);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hs-expired-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ---- 暗黑高定扫码登录弹窗 ---- */
+.hs-qr-modal {
+  width: min(400px, 100%);
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-pop);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.hs-qr-body {
+  padding: var(--sp-5) var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-3);
+  text-align: center;
+}
+
+.hs-qr-box {
+  position: relative;
+  width: 224px;
+  height: 224px;
+  border-radius: var(--r-lg);
+  background: var(--swatch-ring);
+  padding: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.hs-qr-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+}
+
+.hs-qr-mask {
+  position: absolute;
+  inset: 0;
+  background: var(--overlay-bg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px;
+  color: var(--accent-ink);
+  font-size: var(--fs-xs);
+}
+
+.hs-qr-icon-stage {
+  width: 72px;
+  height: 72px;
+  border-radius: var(--r-full);
+  background: var(--bg-2);
+  border: 1px solid var(--line-2);
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hs-qr-icon-stage.is-warn {
+  color: var(--warn);
+  background: var(--warn-dim);
+  border-color: var(--warn);
+}
+
+.hs-qr-icon-stage.is-ok {
+  color: var(--ok);
+  background: var(--ok-dim);
+  border-color: var(--ok);
+}
+
+.hs-qr-msg {
+  font-size: var(--fs-sm);
+  color: var(--text);
+  line-height: 1.5;
+  max-width: 320px;
+}
+
+.hs-qr-sub {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.hs-qr-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--panel-2);
+}
+
 /* ---- Cookie 低频折叠抽屉 ---- */
 .hs-cookie-drawer {
   padding: 8px 10px;

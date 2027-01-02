@@ -25,7 +25,16 @@ import {
 import { toolThinkingMode } from '../src/agent/toolCapabilities'
 import { validateContract as validateSkillContract } from '../src/skills/contracts'
 import fs from 'node:fs'
-import { hotspotStatus, proxyHotspotCover, runDtkHotspotSearch, runHotspotSearch } from './hotspot.mjs'
+import {
+  cancelHotspotQrLogin,
+  deleteHotspotCookie,
+  hotspotStatus,
+  pollHotspotQrLogin,
+  proxyHotspotCover,
+  runDtkHotspotSearch,
+  runHotspotSearch,
+  startHotspotQrLogin,
+} from './hotspot.mjs'
 import {
   normalizeImageQuality,
   parseImageResolutionInput,
@@ -11147,19 +11156,69 @@ export function createAppHandler({ root }: { root: string }) {
         if (url === '/api/hotspot/status' && req.method === 'GET') {
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           dbPath(resolveRoot(root))
+          const hsUser = getSessionFromRequest(req)
+          const hsUid = hsUser?.userId ? String(hsUser.userId) : 'local'
           const creative = applyCreativeEnvDefaults(normalizeCreativeSettings(getAppSettings().creative), process.env).settings
-          res.end(JSON.stringify(hotspotStatus(root, creative.ingest?.dtk || null)))
+          res.end(JSON.stringify(hotspotStatus(root, creative.ingest?.dtk || null, hsUid)))
+          return
+        }
+        if (url === '/api/hotspot/qr/start' && req.method === 'POST') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          dbPath(resolveRoot(root))
+          const body = (await readJson(req)) || {}
+          const hsUser = getSessionFromRequest(req)
+          const hsUid = hsUser?.userId ? String(hsUser.userId) : 'local'
+          const result = await startHotspotQrLogin(root, { platform: String(body.platform || 'bili'), userId: hsUid })
+          res.end(JSON.stringify(result))
+          return
+        }
+        if (url.startsWith('/api/hotspot/qr/poll') && req.method === 'GET') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          dbPath(resolveRoot(root))
+          const parsed = new URL(url, 'http://localhost')
+          const hsUser = getSessionFromRequest(req)
+          const hsUid = hsUser?.userId ? String(hsUser.userId) : 'local'
+          const result = await pollHotspotQrLogin(root, {
+            sessionId: parsed.searchParams.get('sessionId') || '',
+            userId: hsUid,
+          })
+          res.end(JSON.stringify(result))
+          return
+        }
+        if (url === '/api/hotspot/qr/cancel' && req.method === 'POST') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          const body = (await readJson(req)) || {}
+          const hsUser = getSessionFromRequest(req)
+          const hsUid = hsUser?.userId ? String(hsUser.userId) : 'local'
+          res.end(JSON.stringify(cancelHotspotQrLogin({ sessionId: String(body.sessionId || ''), userId: hsUid })))
+          return
+        }
+        if (url.startsWith('/api/hotspot/cookie') && req.method === 'DELETE') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          dbPath(resolveRoot(root))
+          const parsed = new URL(url, 'http://localhost')
+          const hsUser = getSessionFromRequest(req)
+          const hsUid = hsUser?.userId ? String(hsUser.userId) : 'local'
+          const plat = parsed.searchParams.get('platform') || ''
+          if (!plat) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ ok: false, error: '缺少 platform 参数' }))
+            return
+          }
+          res.end(JSON.stringify(deleteHotspotCookie(root, plat, hsUid)))
           return
         }
         if (url === '/api/hotspot/search' && req.method === 'POST') {
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
           dbPath(resolveRoot(root))
           const body = (await readJson(req)) || {}
+          const hsUser = getSessionFromRequest(req)
+          const hsUid = hsUser?.userId ? String(hsUser.userId) : 'local'
           const creative = applyCreativeEnvDefaults(normalizeCreativeSettings(getAppSettings().creative), process.env).settings
           const result =
             body.source === 'dtk'
               ? await runDtkHotspotSearch(root, { ...body, dtkConfig: creative.ingest?.dtk || null })
-              : await runHotspotSearch(root, body)
+              : await runHotspotSearch(root, { ...body, userId: hsUid })
           res.end(JSON.stringify(result))
           return
         }

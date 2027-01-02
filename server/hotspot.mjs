@@ -4,10 +4,11 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import crypto from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { resolveStateRoot } from './paths.mjs'
 import { dtkBaseCandidates } from './ingest.mjs'
-import { getSetting } from './db.mjs'
+import { getSetting, openDb, resolveRoot } from './db.mjs'
 
 export const DTK_PLATFORMS = [
   { id: 'bilibili', label: 'B站 (DTK · 搜索/热门/热榜)' },
@@ -40,6 +41,78 @@ export function hotspotCookiesPath(root) {
   return path.join(resolveStateRoot(root), 'hotspot-cookies.json')
 }
 
+function normalizeUserId(userId) {
+  const u = String(userId ?? '').trim()
+  return u || 'local'
+}
+
+function resolveCookieCipherKey(root) {
+  const envSecret = String(process.env.HOTSPOT_COOKIE_SECRET || process.env.SB_SESSION_SECRET || '').trim()
+  if (envSecret) {
+    return crypto.createHash('sha256').update(envSecret).digest()
+  }
+  const keyFile = path.join(resolveStateRoot(root), '.hotspot-cookie-key')
+  try {
+    if (fs.existsSync(keyFile)) {
+      const existing = fs.readFileSync(keyFile, 'utf8').trim()
+      if (existing) return crypto.createHash('sha256').update(existing).digest()
+    }
+    fs.mkdirSync(path.dirname(keyFile), { recursive: true })
+    const generated = crypto.randomBytes(32).toString('hex')
+    fs.writeFileSync(keyFile, generated, { encoding: 'utf8', mode: 0o600 })
+    try { fs.chmodSync(keyFile, 0o600) } catch { /* ignore */ }
+    return crypto.createHash('sha256').update(generated).digest()
+  } catch {
+    return crypto.createHash('sha256').update(`hotspot-fallback-${os.hostname()}`).digest()
+  }
+}
+
+function encryptCookieValue(root, plain) {
+  const key = resolveCookieCipherKey(root)
+  const iv = crypto.randomBytes(12)
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv)
+  const enc = Buffer.concat([cipher.update(String(plain), 'utf8'), cipher.final()])
+  const tag = cipher.getAuthTag()
+  return `v1:${iv.toString('hex')}:${tag.toString('hex')}:${enc.toString('hex')}`
+}
+
+function decryptCookieValue(root, payload) {
+  const s = String(payload || '').trim()
+  if (!s.startsWith('v1:')) return ''
+  const parts = s.split(':')
+  if (parts.length !== 4) return ''
+  try {
+    const key = resolveCookieCipherKey(root)
+    const iv = Buffer.from(parts[1], 'hex')
+    const tag = Buffer.from(parts[2], 'hex')
+    const enc = Buffer.from(parts[3], 'hex')
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv)
+    decipher.setAuthTag(tag)
+    return Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8')
+  } catch {
+    return ''
+  }
+}
+
+function ensureHotspotCookiesTable(root) {
+  try {
+    const db = openDb(resolveRoot(root))
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS hotspot_cookies (
+        user_id    TEXT NOT NULL,
+        platform   TEXT NOT NULL,
+        cookie_enc TEXT NOT NULL,
+        status     TEXT NOT NULL DEFAULT 'valid',
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, platform)
+      );
+    `)
+    return db
+  } catch {
+    return null
+  }
+}
+
 export function readHotspotCookies(root) {
   try {
     const p = hotspotCookiesPath(root)
@@ -51,14 +124,100 @@ export function readHotspotCookies(root) {
   }
 }
 
-export function saveHotspotCookie(root, platform, cookie) {
+export function saveHotspotCookie(root, platform, cookie, userId = 'local') {
   const val = String(cookie || '').trim()
   if (!val) return
-  const p = hotspotCookiesPath(root)
-  fs.mkdirSync(path.dirname(p), { recursive: true })
-  const cur = readHotspotCookies(root)
-  cur[String(platform || 'bili')] = val
-  fs.writeFileSync(p, JSON.stringify(cur, null, 2), 'utf8')
+  const plat = String(platform || 'bili').trim()
+  const uid = normalizeUserId(userId)
+  const now = new Date().toISOString()
+  const enc = encryptCookieValue(root, val)
+  const db = ensureHotspotCookiesTable(root)
+  if (db) {
+    db.prepare(
+      `INSERT INTO hotspot_cookies (user_id, platform, cookie_enc, status, updated_at)
+       VALUES (?, ?, ?, 'valid', ?)
+       ON CONFLICT(user_id, platform) DO UPDATE SET
+         cookie_enc = excluded.cookie_enc,
+         status = 'valid',
+         updated_at = excluded.updated_at`,
+    ).run(uid, plat, enc, now)
+  }
+  if (uid === 'local') {
+    try {
+      const p = hotspotCookiesPath(root)
+      fs.mkdirSync(path.dirname(p), { recursive: true })
+      const cur = readHotspotCookies(root)
+      cur[plat] = enc
+      fs.writeFileSync(p, JSON.stringify(cur, null, 2), { encoding: 'utf8', mode: 0o600 })
+      try { fs.chmodSync(p, 0o600) } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+export function markHotspotCookieExpired(root, platform, userId = 'local') {
+  const plat = String(platform || 'bili').trim()
+  const uid = normalizeUserId(userId)
+  const db = ensureHotspotCookiesTable(root)
+  if (!db) return
+  db.prepare(
+    `UPDATE hotspot_cookies SET status = 'expired', updated_at = ? WHERE user_id = ? AND platform = ?`,
+  ).run(new Date().toISOString(), uid, plat)
+}
+
+export function deleteHotspotCookie(root, platform, userId = 'local') {
+  const plat = String(platform || 'bili').trim()
+  const uid = normalizeUserId(userId)
+  const db = ensureHotspotCookiesTable(root)
+  if (db) {
+    db.prepare(`DELETE FROM hotspot_cookies WHERE user_id = ? AND platform = ?`).run(uid, plat)
+  }
+  if (uid === 'local') {
+    try {
+      const p = hotspotCookiesPath(root)
+      if (fs.existsSync(p)) {
+        const cur = readHotspotCookies(root)
+        if (plat in cur) {
+          delete cur[plat]
+          fs.writeFileSync(p, JSON.stringify(cur, null, 2), { encoding: 'utf8', mode: 0o600 })
+          try { fs.chmodSync(p, 0o600) } catch { /* ignore */ }
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return { ok: true, platform: plat }
+}
+
+export function getHotspotCookieStatus(root, userId = 'local') {
+  const uid = normalizeUserId(userId)
+  const map = {}
+  for (const p of HOTSPOT_PLATFORMS) {
+    map[p.id] = { hasCookie: false, status: 'none', updatedAt: null }
+  }
+  const db = ensureHotspotCookiesTable(root)
+  if (db) {
+    const rows = db
+      .prepare(`SELECT platform, status, updated_at FROM hotspot_cookies WHERE user_id = ?`)
+      .all(uid)
+    for (const r of rows) {
+      const plat = String(r.platform || '')
+      if (!plat) continue
+      map[plat] = {
+        hasCookie: true,
+        status: r.status === 'expired' ? 'expired' : 'valid',
+        updatedAt: r.updated_at || null,
+      }
+    }
+  }
+  for (const p of HOTSPOT_PLATFORMS) {
+    if (!map[p.id].hasCookie && resolveHotspotCookie(root, p.id, uid)) {
+      map[p.id] = { hasCookie: true, status: 'valid', updatedAt: null }
+    }
+  }
+  return map
 }
 
 function parseEnvCookie(filePath, keyName) {
@@ -76,10 +235,30 @@ function parseEnvCookie(filePath, keyName) {
   return ''
 }
 
-export function resolveHotspotCookie(root, platform) {
+export function resolveHotspotCookie(root, platform, userId = 'local') {
   const plat = String(platform || 'bili').trim()
-  const saved = String(readHotspotCookies(root)[plat] || '').trim()
-  if (saved) return saved
+  const uid = normalizeUserId(userId)
+  const db = ensureHotspotCookiesTable(root)
+  if (db) {
+    const row = db
+      .prepare(`SELECT cookie_enc FROM hotspot_cookies WHERE user_id = ? AND platform = ?`)
+      .get(uid, plat)
+    if (row?.cookie_enc) {
+      const dec = decryptCookieValue(root, row.cookie_enc)
+      if (dec) return dec
+    }
+  }
+  if (uid === 'local') {
+    const saved = String(readHotspotCookies(root)[plat] || '').trim()
+    if (saved) {
+      if (saved.startsWith('v1:')) {
+        const dec = decryptCookieValue(root, saved)
+        if (dec) return dec
+      } else {
+        return saved
+      }
+    }
+  }
   const envKey = `HOTSPOT_COOKIE_${plat.toUpperCase()}`
   const envFiles = [
     path.join(os.homedir(), '.canghe-skills', '.env'),
@@ -127,20 +306,41 @@ export function resolveDtkConfig(root, overrideCfg = null) {
   return { baseUrl, apiKey, configured: Boolean(baseUrl) }
 }
 
-export function hotspotStatus(root, dtkOverride = null) {
+function isHeadlessDockerEnv() {
+  if (fs.existsSync('/.dockerenv')) return true
+  if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+    return true
+  }
+  return false
+}
+
+export function canUseDesktopQrLogin(root) {
+  if (isHeadlessDockerEnv()) return false
+  const dir = mediaCrawlerDir(root)
+  const venvPy = path.join(dir, '.venv', 'bin', 'python')
+  const scriptPath = path.join(root, 'scripts', 'hotspot_qr_login.py')
+  return fs.existsSync(venvPy) && fs.existsSync(scriptPath)
+}
+
+export function hotspotStatus(root, dtkOverride = null, userId = 'local') {
   const dir = mediaCrawlerDir(root)
   const entry = path.join(dir, 'main.py')
   const venvPy = path.join(dir, '.venv', 'bin', 'python')
-  const savedPlatforms = HOTSPOT_PLATFORMS.map((p) => p.id).filter((id) => Boolean(resolveHotspotCookie(root, id)))
+  const cookieStatus = getHotspotCookieStatus(root, userId)
+  const savedPlatforms = HOTSPOT_PLATFORMS.map((p) => p.id).filter(
+    (id) => Boolean(cookieStatus[id]?.hasCookie),
+  )
   const dtk = resolveDtkConfig(root, dtkOverride)
   return {
     ok: fs.existsSync(entry) || dtk.configured,
     crawlerDir: dir,
     hasEntry: fs.existsSync(entry),
     hasVenv: fs.existsSync(venvPy),
+    desktopQrSupported: canUseDesktopQrLogin(root),
     python: resolveCrawlerPython(root),
     platforms: HOTSPOT_PLATFORMS,
     savedPlatforms,
+    cookieStatus,
     dtk: {
       configured: dtk.configured,
       baseUrl: dtk.baseUrl,
@@ -148,6 +348,282 @@ export function hotspotStatus(root, dtkOverride = null) {
       platforms: DTK_PLATFORMS,
     },
   }
+}
+
+const qrSessions = new Map()
+const QR_SESSION_TTL_MS = 5 * 60_000
+const BILI_UA =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
+
+function cleanupExpiredQrSessions() {
+  const now = Date.now()
+  for (const [id, sess] of qrSessions.entries()) {
+    if (now - sess.createdAt > QR_SESSION_TTL_MS) {
+      if (sess.child) {
+        try { sess.child.kill('SIGTERM') } catch { /* ignore */ }
+      }
+      qrSessions.delete(id)
+    }
+  }
+}
+
+function extractBiliCookieFromResponse(res, fallbackUrl = '') {
+  const pairs = new Map()
+  const setCookies = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : []
+  for (const raw of setCookies) {
+    const first = String(raw || '').split(';')[0].trim()
+    const eq = first.indexOf('=')
+    if (eq > 0) {
+      const k = first.slice(0, eq).trim()
+      const v = first.slice(eq + 1).trim()
+      if (k && v) pairs.set(k, v)
+    }
+  }
+  if (fallbackUrl) {
+    try {
+      const u = new URL(fallbackUrl)
+      for (const key of ['DedeUserID', 'DedeUserID__ckMd5', 'SESSDATA', 'bili_jct', 'sid']) {
+        const val = u.searchParams.get(key)
+        if (val && !pairs.has(key)) pairs.set(key, val)
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return Array.from(pairs.entries())
+    .map(([k, v]) => `${k}=${v}`)
+    .join('; ')
+}
+
+export async function startHotspotQrLogin(root, { platform = 'bili', userId = 'local' } = {}) {
+  cleanupExpiredQrSessions()
+  const plat = String(platform || 'bili').trim().toLowerCase()
+  const uid = normalizeUserId(userId)
+
+  if (plat === 'bili') {
+    try {
+      const r = await fetch('https://passport.bilibili.com/x/passport-login/web/qrcode/generate', {
+        headers: {
+          'User-Agent': BILI_UA,
+          Referer: 'https://www.bilibili.com/',
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(12_000),
+      })
+      const j = await r.json()
+      const qrUrl = String(j?.data?.url || '').trim()
+      const qrcodeKey = String(j?.data?.qrcode_key || '').trim()
+      if (j?.code !== 0 || !qrUrl || !qrcodeKey) {
+        return {
+          ok: false,
+          status: 'error',
+          message: j?.message || '获取 B站官方登录二维码失败',
+        }
+      }
+      const sessionId = `qr_${crypto.randomBytes(12).toString('hex')}`
+      qrSessions.set(sessionId, {
+        sessionId,
+        mode: 'bili_http',
+        platform: 'bili',
+        userId: uid,
+        qrcodeKey,
+        qrUrl,
+        status: 'pending',
+        message: '请使用哔哩哔哩 App 扫描二维码登录',
+        createdAt: Date.now(),
+      })
+      return {
+        ok: true,
+        sessionId,
+        mode: 'bili_http',
+        platform: 'bili',
+        qrUrl,
+        status: 'pending',
+        message: '请使用哔哩哔哩 App 扫描二维码登录',
+      }
+    } catch (e) {
+      return {
+        ok: false,
+        status: 'error',
+        message: `请求 B站二维码接口失败：${e?.message || String(e)}`,
+      }
+    }
+  }
+
+  const desktopSupported = ['dy', 'xhs', 'ks', 'wb', 'zhihu', 'tieba']
+  if (!desktopSupported.includes(plat)) {
+    return {
+      ok: false,
+      status: 'error',
+      message: `暂不支持平台 ${plat} 的扫码登录`,
+    }
+  }
+
+  if (!canUseDesktopQrLogin(root)) {
+    return {
+      ok: false,
+      degraded: true,
+      code: 'HEADLESS_UNSUPPORTED',
+      status: 'error',
+      message: '该平台在线上版受机房风控限制，请展开下方手动粘贴 Cookie 或使用本地桌面端扫码',
+    }
+  }
+
+  const py = resolveCrawlerPython(root)
+  const scriptPath = path.join(root, 'scripts', 'hotspot_qr_login.py')
+  const sessionId = `qr_${crypto.randomBytes(12).toString('hex')}`
+  const child = spawn(py, [scriptPath, '--platform', plat, '--timeout', '180'], {
+    cwd: root,
+    env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+
+  const sess = {
+    sessionId,
+    mode: 'desktop_browser',
+    platform: plat,
+    userId: uid,
+    status: 'pending',
+    message: '已在本地打开登录窗口，请扫码（如有滑块请顺手完成验证），登录成功后将自动保存并关闭窗口',
+    createdAt: Date.now(),
+    child,
+  }
+  qrSessions.set(sessionId, sess)
+
+  let buf = ''
+  child.stdout.on('data', (chunk) => {
+    buf += chunk.toString()
+    const lines = buf.split(/\r?\n/)
+    buf = lines.pop() || ''
+    for (const line of lines) {
+      const s = line.trim()
+      if (!s) continue
+      try {
+        const evt = JSON.parse(s)
+        if (evt.event === 'confirmed' && evt.cookie) {
+          saveHotspotCookie(root, plat, String(evt.cookie), uid)
+          sess.status = 'confirmed'
+          sess.message = '登录成功，Cookie 已加密保存'
+        } else if (evt.event === 'expired') {
+          sess.status = 'expired'
+          sess.message = '登录超时，请重新发起扫码'
+        } else if (evt.event === 'cancelled') {
+          sess.status = 'expired'
+          sess.message = '登录窗口已关闭'
+        } else if (evt.event === 'error') {
+          sess.status = 'error'
+          sess.message = String(evt.message || '桌面端扫码异常')
+        }
+      } catch {
+        /* ignore non-json stdout */
+      }
+    }
+  })
+
+  child.on('error', (err) => {
+    sess.status = 'error'
+    sess.message = `无法启动桌面端扫码进程：${err.message}`
+  })
+
+  child.on('close', () => {
+    sess.child = null
+    if (sess.status === 'pending') {
+      sess.status = 'expired'
+      sess.message = '登录窗口已关闭，未检测到有效登录态'
+    }
+  })
+
+  return {
+    ok: true,
+    sessionId,
+    mode: 'desktop_browser',
+    platform: plat,
+    status: 'pending',
+    message: sess.message,
+  }
+}
+
+export async function pollHotspotQrLogin(root, { sessionId = '', userId = 'local' } = {}) {
+  cleanupExpiredQrSessions()
+  const sid = String(sessionId || '').trim()
+  const uid = normalizeUserId(userId)
+  const sess = qrSessions.get(sid)
+  if (!sess || sess.userId !== uid) {
+    return { ok: false, status: 'expired', message: '扫码会话不存在或已过期，请重新刷新二维码' }
+  }
+
+  if (sess.mode === 'bili_http') {
+    if (sess.status === 'confirmed' || sess.status === 'expired' || sess.status === 'error') {
+      return { ok: sess.status === 'confirmed', status: sess.status, message: sess.message }
+    }
+    try {
+      const r = await fetch(
+        `https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key=${encodeURIComponent(sess.qrcodeKey)}`,
+        {
+          headers: {
+            'User-Agent': BILI_UA,
+            Referer: 'https://www.bilibili.com/',
+            Accept: 'application/json',
+          },
+          signal: AbortSignal.timeout(12_000),
+        },
+      )
+      const j = await r.json()
+      const code = Number(j?.data?.code ?? -1)
+      if (code === 86101) {
+        sess.status = 'pending'
+        sess.message = '等待扫描二维码…'
+      } else if (code === 86090) {
+        sess.status = 'scanned'
+        sess.message = '已扫码，请在哔哩哔哩 App 中点击确认登录'
+      } else if (code === 86038) {
+        sess.status = 'expired'
+        sess.message = '二维码已过期，请点击刷新'
+        qrSessions.delete(sid)
+      } else if (code === 0) {
+        const cookieStr = extractBiliCookieFromResponse(r, String(j?.data?.url || ''))
+        if (!cookieStr) {
+          sess.status = 'error'
+          sess.message = '登录已确认，但未提取到有效登录 Cookie'
+          qrSessions.delete(sid)
+        } else {
+          saveHotspotCookie(root, 'bili', cookieStr, uid)
+          sess.status = 'confirmed'
+          sess.message = '登录成功，Cookie 已加密保存'
+          qrSessions.delete(sid)
+        }
+      } else {
+        sess.status = 'error'
+        sess.message = j?.data?.message || j?.message || `B站扫码返回异常状态 (${code})`
+      }
+      return { ok: sess.status !== 'error', status: sess.status, message: sess.message }
+    } catch (e) {
+      return { ok: false, status: 'error', message: `轮询 B站扫码状态失败：${e?.message || String(e)}` }
+    }
+  }
+
+  const out = {
+    ok: sess.status !== 'error',
+    status: sess.status,
+    message: sess.message,
+  }
+  if (sess.status === 'confirmed' || sess.status === 'expired' || sess.status === 'error') {
+    qrSessions.delete(sid)
+  }
+  return out
+}
+
+export function cancelHotspotQrLogin({ sessionId = '', userId = 'local' } = {}) {
+  const sid = String(sessionId || '').trim()
+  const uid = normalizeUserId(userId)
+  const sess = qrSessions.get(sid)
+  if (sess && sess.userId === uid) {
+    if (sess.child) {
+      try { sess.child.kill('SIGTERM') } catch { /* ignore */ }
+    }
+    qrSessions.delete(sid)
+  }
+  return { ok: true }
 }
 
 function mapDtkPlatform(platform) {
@@ -461,7 +937,13 @@ export async function runDtkHotspotSearch(
  * 调用 MediaCrawler 执行关键词搜索。
  * 注意：MediaCrawler 需要对应平台的登录态（cookie）及 Playwright 浏览器。
  */
-export function runHotspotSearch(root, { platform = 'bili', keyword = '', cookie = '', timeoutMs = 90_000 }) {
+const LOGIN_EXPIRED_RE =
+  /未登录|请先登录|请登录|登录已过期|登录失效|cookie.*?(过期|失效|无效)|need\s*login|not\s*logged\s*in|account\s*not\s*login/i
+
+export function runHotspotSearch(
+  root,
+  { platform = 'bili', keyword = '', cookie = '', userId = 'local', timeoutMs = 90_000 },
+) {
   const dir = mediaCrawlerDir(root)
   const entry = path.join(dir, 'main.py')
   if (!fs.existsSync(entry)) {
@@ -472,9 +954,10 @@ export function runHotspotSearch(root, { platform = 'bili', keyword = '', cookie
     return Promise.resolve({ ok: false, error: '关键词不能为空', items: [] })
   }
   const plat = String(platform || 'bili')
+  const uid = normalizeUserId(userId)
   const explicitCookie = String(cookie || '').trim()
-  if (explicitCookie) saveHotspotCookie(root, plat, explicitCookie)
-  const effectiveCookie = explicitCookie || resolveHotspotCookie(root, plat)
+  if (explicitCookie) saveHotspotCookie(root, plat, explicitCookie, uid)
+  const effectiveCookie = explicitCookie || resolveHotspotCookie(root, plat, uid)
   const py = resolveCrawlerPython(root)
   const outDir = path.join(resolveStateRoot(root), 'hotspot', `${plat}-${Date.now()}`)
   fs.mkdirSync(outDir, { recursive: true })
@@ -517,10 +1000,18 @@ export function runHotspotSearch(root, { platform = 'bili', keyword = '', cookie
     child.on('close', (code) => {
       clearTimeout(timer)
       const items = collectLatestJsonItems(dir, platform)
+      const combined = `${stderr}\n${stdout}`
       if (code !== 0 && !items.length) {
+        const cookieExpired = Boolean(effectiveCookie) && LOGIN_EXPIRED_RE.test(combined)
+        if (cookieExpired) {
+          markHotspotCookieExpired(root, plat, uid)
+        }
         resolve({
           ok: false,
-          error: `MediaCrawler 退出码 ${code}：${(stderr || stdout).trim().slice(-400) || '请先在 vendor/MediaCrawler/.venv 安装依赖并配置 Cookie'}`,
+          cookieExpired,
+          error: cookieExpired
+            ? '登录已过期，请重新扫码'
+            : `MediaCrawler 退出码 ${code}：${(stderr || stdout).trim().slice(-400) || '请先在 vendor/MediaCrawler/.venv 安装依赖并配置 Cookie'}`,
           items: [],
         })
         return
