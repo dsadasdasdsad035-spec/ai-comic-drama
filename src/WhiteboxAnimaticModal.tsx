@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Box,
   Check,
+  ChevronDown,
+  ChevronRight,
   Clapperboard,
   Download,
+  Film,
   Loader2,
   Maximize2,
   Pause,
@@ -19,21 +23,31 @@ import { getSettings, type AppSettings } from './api'
 import type { ShotNodeType } from './data'
 import { CapModelSelect, readStoredModelKey } from './ModelSelect'
 import SkillSelect, { readStoredSkillId, SKILL_STORAGE_KEYS } from './SkillSelect'
+import WhiteboxBlockingViewport from './WhiteboxBlockingViewport'
 import {
-  applyPrevisControls,
   buildEpisodeWhiteboxAnimatic,
-  extractPrevisControls,
+  createDefaultPrevisJson,
   generateShotWhiteboxPrevis,
   PREVIS_ACTION_OPTIONS,
-  PREVIS_DURATION_OPTIONS,
+  PREVIS_ANGLE_OPTIONS,
+  PREVIS_DIRECTOR_CUE_GROUPS,
+  PREVIS_EASING_OPTIONS,
+  PREVIS_FOCAL_QUICK_STOPS,
+  PREVIS_LIGHTING_OPTIONS,
   PREVIS_MOVE_OPTIONS,
+  PREVIS_PROP_OPTIONS,
   PREVIS_SCENE_OPTIONS,
+  PREVIS_SHOT_SIZE_OPTIONS,
   previsMoveLabel,
   rerenderShotWhiteboxPrevis,
   type PrevisActionPose,
+  type PrevisAnglePreset,
   type PrevisCameraMove,
+  type PrevisEasing,
+  type PrevisJson,
+  type PrevisLightingPreset,
   type PrevisScenePreset,
-  type PrevisTweakControls,
+  type PrevisShotSize,
   type ShotWhiteboxPrevis,
   type WhiteboxAnimaticResult,
 } from './whiteboxPrevis'
@@ -120,7 +134,16 @@ export default function WhiteboxAnimaticModal({
 
   // 右侧单镜编辑状态：按 shotId 保留当前弹窗内改过的导演走位提示词草稿
   const [promptDrafts, setPromptDrafts] = useState<Record<string, string>>({})
-  const [controls, setControls] = useState<PrevisTweakControls>(() => extractPrevisControls(null))
+  const [draftPrevis, setDraftPrevis] = useState<PrevisJson>(() => createDefaultPrevisJson(aspect || '16:9', 5))
+  const [viewportMode, setViewportMode] = useState<'video' | '3d'>('video')
+  const [activeCueGroup, setActiveCueGroup] = useState<string>(PREVIS_DIRECTOR_CUE_GROUPS[0].id)
+  const [activeCharIdx, setActiveCharIdx] = useState(0)
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
+    lens: true,
+    camera: false,
+    motion: true,
+    staging: false,
+  })
   const [boundShotIds, setBoundShotIds] = useState<Record<string, boolean>>({})
 
   const videoRef = useRef<HTMLVideoElement | null>(null)
@@ -239,34 +262,45 @@ export default function WhiteboxAnimaticModal({
   const usingStitched = Boolean(animatic?.videoUrl)
   const activeItem = items[activeIndex] ?? items[0] ?? null
 
-  // 切换选中分镜时，同步右侧微调参数
+  // 切换选中分镜时，同步右侧结构化 PrevisJson 草稿
   useEffect(() => {
-    setControls(extractPrevisControls(activeItem?.previs?.previsJson))
-  }, [activeItem?.shotId, activeItem?.previs?.updatedAt, activeItem?.previs?.videoUrl])
+    const base = activeItem?.previs?.previsJson
+      ? (JSON.parse(JSON.stringify(activeItem.previs.previsJson)) as PrevisJson)
+      : createDefaultPrevisJson(aspect || '16:9', activeItem?.seconds || 5)
+    setDraftPrevis(base)
+    setActiveCharIdx(0)
+  }, [activeItem?.shotId, activeItem?.previs?.updatedAt, activeItem?.previs?.videoUrl, aspect])
 
   const activePrompt = activeItem
     ? promptDrafts[activeItem.shotId] ?? activeItem.defaultPrompt
     : ''
 
-  const savedControls = useMemo(
-    () => extractPrevisControls(activeItem?.previs?.previsJson),
-    [activeItem?.previs?.previsJson],
-  )
-
   const controlsDirty = useMemo(() => {
-    if (!activeItem?.previs) return false
-    return (
-      controls.scenePreset !== savedControls.scenePreset ||
-      controls.actionPose !== savedControls.actionPose ||
-      controls.cameraMove !== savedControls.cameraMove ||
-      controls.duration !== savedControls.duration
-    )
-  }, [activeItem?.previs, controls, savedControls])
+    if (!activeItem?.previs?.previsJson) return false
+    return JSON.stringify(draftPrevis) !== JSON.stringify(activeItem.previs.previsJson)
+  }, [activeItem?.previs?.previsJson, draftPrevis])
 
   const promptDirty = useMemo(() => {
     if (!activeItem) return false
     return activePrompt.trim() !== activeItem.defaultPrompt.trim()
   }, [activeItem, activePrompt])
+
+  const updateDraftPrevis = (updater: (prev: PrevisJson) => PrevisJson) => {
+    setDraftPrevis((prev) => updater(JSON.parse(JSON.stringify(prev)) as PrevisJson))
+  }
+
+  const toggleGroup = (key: string) => {
+    setOpenGroups((prev) => ({ ...prev, [key]: !prev[key] }))
+  }
+
+  const insertDirectorCue = (cue: string) => {
+    if (!activeItem) return
+    setPromptDrafts((prev) => {
+      const cur = (prev[activeItem.shotId] ?? activeItem.defaultPrompt).trim()
+      const next = cur ? (cur.includes(cue) ? cur : `${cur}，${cue}`) : cue
+      return { ...prev, [activeItem.shotId]: next }
+    })
+  }
 
   const syncVoiceForItem = useCallback(
     (item: TimelineItem | null) => {
@@ -446,20 +480,84 @@ export default function WhiteboxAnimaticModal({
 
   const handleRerenderActive = async () => {
     if (!activeItem || !projectName || busyShotId || busyAll) return
-    // 若尚未生成白模，或用户修改了导演走位提示词，则走 AI 编排 + Blender 渲染
+    // 若尚未生成白模，或用户修改了导演走位提示词，先走 AI 编排；若同时改了结构化参数，再合并覆写避免丢失
     if (!activeItem.previs?.previsJson || promptDirty) {
-      await handleGenerateOne(activeItem, activePrompt)
+      if (!controlsDirty) {
+        await handleGenerateOne(activeItem, activePrompt)
+        setViewportMode('video')
+        return
+      }
+      setBusyShotId(activeItem.shotId)
+      setError('')
+      try {
+        const node = shotNodes.find((n) => n.id === activeItem.nodeId)
+        const gen = await generateShotWhiteboxPrevis({
+          projectName,
+          shotId: activeItem.shotId,
+          aspect: draftPrevis.aspect || aspect || '16:9',
+          modelKey: modelKey || undefined,
+          skillId,
+          customPrompt: activePrompt.trim() || undefined,
+          shot: node
+            ? {
+                id: activeItem.shotId,
+                no: node.data.no,
+                seconds: draftPrevis.duration || node.data.seconds,
+                size: node.data.size,
+                move: node.data.move,
+                prompt: node.data.prompt,
+                video_prompt: node.data.videoPrompt,
+                dialogue: node.data.dialogue,
+                cast: node.data.cast,
+                performance: node.data.performance,
+                scene_slug: node.data.sceneSlug,
+                motion_note: node.data.motionNote,
+              }
+            : undefined,
+        })
+        // 保留用户手动调整过的结构化参数覆写
+        const merged: PrevisJson = {
+          ...gen.previsJson,
+          duration: draftPrevis.duration,
+          scene: { ...gen.previsJson.scene, ...draftPrevis.scene },
+          camera: { ...gen.previsJson.camera, ...draftPrevis.camera },
+          characters: draftPrevis.characters?.length ? draftPrevis.characters : gen.previsJson.characters,
+        }
+        const res = await rerenderShotWhiteboxPrevis({
+          projectName,
+          shotId: activeItem.shotId,
+          aspect: merged.aspect || aspect || '16:9',
+          previsJson: merged,
+        })
+        onShotPrevisUpdated(activeItem.nodeId, {
+          previsJson: res.previsJson,
+          videoUrl: res.videoUrl,
+          thumbUrl: res.thumbUrl,
+          duration: res.duration,
+          width: res.width,
+          height: res.height,
+          fps: res.fps,
+          source: res.source,
+          updatedAt: res.updatedAt,
+        })
+        setAnimatic(null)
+        setViewportMode('video')
+        toast?.(`已完成 ${activeItem.no} 提示词编排并应用结构化参数重渲`)
+      } catch (e) {
+        setError((e as Error).message || `重渲 ${activeItem.no} 失败`)
+      } finally {
+        setBusyShotId(null)
+      }
       return
     }
     setBusyShotId(activeItem.shotId)
     setError('')
     try {
-      const nextJson = applyPrevisControls(activeItem.previs.previsJson, controls)
       const res = await rerenderShotWhiteboxPrevis({
         projectName,
         shotId: activeItem.shotId,
-        aspect: nextJson.aspect || aspect || '16:9',
-        previsJson: nextJson,
+        aspect: draftPrevis.aspect || aspect || '16:9',
+        previsJson: draftPrevis,
       })
       onShotPrevisUpdated(activeItem.nodeId, {
         previsJson: res.previsJson,
@@ -473,6 +571,7 @@ export default function WhiteboxAnimaticModal({
         updatedAt: res.updatedAt,
       })
       setAnimatic(null)
+      setViewportMode('video')
       toast?.(`已 0 积分重渲 ${activeItem.no}`)
     } catch (e) {
       setError((e as Error).message || `重渲 ${activeItem.no} 失败`)
@@ -619,6 +718,35 @@ export default function WhiteboxAnimaticModal({
         {/* ---------- 主视口 (68%) + 杂志风精修栏 (356px) ---------- */}
         <div className="wba-body">
           <div className="wba-stage-col">
+            <div className="wba-stage-modebar">
+              <div className="wba-mode-seg" role="tablist" aria-label="主视口模式">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewportMode === 'video'}
+                  className={`wba-mode-btn ${viewportMode === 'video' ? 'is-active' : ''}`}
+                  onClick={() => setViewportMode('video')}
+                  data-wba-mode-video
+                >
+                  <Film size={12} aria-hidden="true" />
+                  成片预览
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewportMode === '3d'}
+                  className={`wba-mode-btn ${viewportMode === '3d' ? 'is-active' : ''}`}
+                  onClick={() => setViewportMode('3d')}
+                  data-wba-mode-3d
+                >
+                  <Box size={12} aria-hidden="true" />
+                  3D 交互摆位
+                </button>
+              </div>
+              {viewportMode === '3d' ? (
+                <span className="wba-mode-hint">拖拽角色调站位/朝向 · 旋转视口定起止机位 · 0 积分重渲</span>
+              ) : null}
+            </div>
             <div className="wba-stage">
               <div className="wba-player-wrap" ref={playerWrapRef}>
                 {/* 极微弱电影安全框四角标 */}
@@ -627,7 +755,15 @@ export default function WhiteboxAnimaticModal({
                 <span className="wba-safe-corner is-bl" aria-hidden="true" />
                 <span className="wba-safe-corner is-br" aria-hidden="true" />
 
-                {currentSrc ? (
+                {viewportMode === '3d' ? (
+                  <WhiteboxBlockingViewport
+                    previsJson={draftPrevis}
+                    activeCharIndex={Math.min(activeCharIdx, Math.max(0, draftPrevis.characters.length - 1))}
+                    onSelectCharIndex={setActiveCharIdx}
+                    onChangePrevisJson={setDraftPrevis}
+                    disabled={busyAll || isBusyActive}
+                  />
+                ) : currentSrc ? (
                   <>
                     <video
                       ref={videoRef}
@@ -811,7 +947,7 @@ export default function WhiteboxAnimaticModal({
                   <span className="wba-editor-label">导演走位提示词</span>
                   <textarea
                     className="wba-editor-textarea"
-                    rows={6}
+                    rows={4}
                     value={activePrompt}
                     disabled={busyAll || isBusyActive}
                     onChange={(e) =>
@@ -825,85 +961,525 @@ export default function WhiteboxAnimaticModal({
                   />
                 </label>
 
-                {/* 2×2 极简参数微调胶囊 */}
-                <div className="wba-tweaks-section">
-                  <div className="wba-tweaks-head">
-                    <span className="wba-editor-label">镜头参数微调</span>
-                    {controlsDirty ? <span className="wbp-dirty-dot" title="参数已修改" /> : null}
+                {/* P1：专业导演词汇快捷胶囊 */}
+                <div className="wba-cue-bar" data-wba-cue-bar>
+                  <div className="wba-cue-tabs">
+                    {PREVIS_DIRECTOR_CUE_GROUPS.map((g) => (
+                      <button
+                        key={g.id}
+                        type="button"
+                        className={`wba-cue-tab ${activeCueGroup === g.id ? 'is-active' : ''}`}
+                        onClick={() => setActiveCueGroup(g.id)}
+                      >
+                        {g.label}
+                      </button>
+                    ))}
                   </div>
-                  <div className="wba-tweaks-grid">
-                    <label className="wba-tweak-pill">
-                      <span className="wba-tweak-label">场景</span>
-                      <select
-                        aria-label="场景模板"
-                        value={controls.scenePreset}
+                  <div className="wba-cue-pills">
+                    {(PREVIS_DIRECTOR_CUE_GROUPS.find((g) => g.id === activeCueGroup)?.cues || []).map((cue) => (
+                      <button
+                        key={cue}
+                        type="button"
+                        className="wba-cue-pill"
                         disabled={busyAll || isBusyActive}
-                        onChange={(e) =>
-                          setControls((c) => ({ ...c, scenePreset: e.target.value as PrevisScenePreset }))
-                        }
+                        onClick={() => insertDirectorCue(cue)}
                       >
-                        {PREVIS_SCENE_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-
-                    <label className="wba-tweak-pill">
-                      <span className="wba-tweak-label">动作节奏</span>
-                      <select
-                        aria-label="核心动作"
-                        value={controls.actionPose}
-                        disabled={busyAll || isBusyActive}
-                        onChange={(e) =>
-                          setControls((c) => ({ ...c, actionPose: e.target.value as PrevisActionPose }))
-                        }
-                      >
-                        {PREVIS_ACTION_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-
-                    <label className="wba-tweak-pill">
-                      <span className="wba-tweak-label">运镜方式</span>
-                      <select
-                        aria-label="摄像机运镜"
-                        value={controls.cameraMove}
-                        disabled={busyAll || isBusyActive}
-                        onChange={(e) =>
-                          setControls((c) => ({ ...c, cameraMove: e.target.value as PrevisCameraMove }))
-                        }
-                      >
-                        {PREVIS_MOVE_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-
-                    <label className="wba-tweak-pill">
-                      <span className="wba-tweak-label">时长</span>
-                      <select
-                        aria-label="预演时长"
-                        value={controls.duration}
-                        disabled={busyAll || isBusyActive}
-                        onChange={(e) =>
-                          setControls((c) => ({ ...c, duration: Number(e.target.value) || 5 }))
-                        }
-                      >
-                        {PREVIS_DURATION_OPTIONS.map((sec) => (
-                          <option key={sec} value={sec}>
-                            {sec}s
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                        + {cue}
+                      </button>
+                    ))}
                   </div>
+                </div>
+
+                {/* P0：可折叠结构化镜头与调度参数 */}
+                <div className="wba-groups-scroll">
+                  {/* 1. 景别与焦段 */}
+                  <section className="wba-group">
+                    <button type="button" className="wba-group-head" onClick={() => toggleGroup('lens')}>
+                      <span>景别与焦段</span>
+                      <span className="wba-group-summary">
+                        {PREVIS_SHOT_SIZE_OPTIONS.find((o) => o.value === draftPrevis.camera.shotSize)?.short || 'MS'} ·{' '}
+                        {draftPrevis.camera.focalLengthMm}mm
+                        {openGroups.lens ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                      </span>
+                    </button>
+                    {openGroups.lens ? (
+                      <div className="wba-group-body">
+                        <div className="wba-chip-row">
+                          {PREVIS_SHOT_SIZE_OPTIONS.map((opt) => (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              className={`wba-chip ${draftPrevis.camera.shotSize === opt.value ? 'is-on' : ''}`}
+                              disabled={busyAll || isBusyActive}
+                              onClick={() =>
+                                updateDraftPrevis((p) => {
+                                  p.camera.shotSize = opt.value as PrevisShotSize
+                                  p.camera.focalLengthMm = opt.defaultLens
+                                  delete p.camera.startPos
+                                  delete p.camera.endPos
+                                  return p
+                                })
+                              }
+                            >
+                              {opt.short}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="wba-slider-row">
+                          <span className="wba-tweak-label">焦段</span>
+                          <input
+                            type="range"
+                            min={18}
+                            max={135}
+                            step={1}
+                            value={draftPrevis.camera.focalLengthMm || 35}
+                            disabled={busyAll || isBusyActive}
+                            onChange={(e) => {
+                              const v = Number(e.target.value)
+                              updateDraftPrevis((p) => {
+                                p.camera.focalLengthMm = v
+                                return p
+                              })
+                            }}
+                          />
+                          <span className="wba-slider-val">{draftPrevis.camera.focalLengthMm || 35}mm</span>
+                        </div>
+                        <div className="wba-chip-row">
+                          {PREVIS_FOCAL_QUICK_STOPS.map((mm) => (
+                            <button
+                              key={mm}
+                              type="button"
+                              className={`wba-chip ${draftPrevis.camera.focalLengthMm === mm ? 'is-on' : ''}`}
+                              disabled={busyAll || isBusyActive}
+                              onClick={() =>
+                                updateDraftPrevis((p) => {
+                                  p.camera.focalLengthMm = mm
+                                  return p
+                                })
+                              }
+                            >
+                              {mm}mm
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+                  </section>
+
+                  {/* 2. 机位与构图 */}
+                  <section className="wba-group">
+                    <button type="button" className="wba-group-head" onClick={() => toggleGroup('camera')}>
+                      <span>机位与构图</span>
+                      <span className="wba-group-summary">
+                        {PREVIS_ANGLE_OPTIONS.find((o) => o.value === (draftPrevis.camera.anglePreset || 'eye_level'))?.label} ·{' '}
+                        {draftPrevis.camera.rollDeg || 0}°
+                        {openGroups.camera ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                      </span>
+                    </button>
+                    {openGroups.camera ? (
+                      <div className="wba-group-body">
+                        <div className="wba-chip-row">
+                          {PREVIS_ANGLE_OPTIONS.map((opt) => (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              className={`wba-chip ${(draftPrevis.camera.anglePreset || 'eye_level') === opt.value ? 'is-on' : ''}`}
+                              disabled={busyAll || isBusyActive}
+                              onClick={() =>
+                                updateDraftPrevis((p) => {
+                                  p.camera.anglePreset = opt.value as PrevisAnglePreset
+                                  delete p.camera.startPos
+                                  delete p.camera.endPos
+                                  return p
+                                })
+                              }
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="wba-slider-row">
+                          <span className="wba-tweak-label">荷兰斜角</span>
+                          <input
+                            type="range"
+                            min={-30}
+                            max={30}
+                            step={1}
+                            value={draftPrevis.camera.rollDeg ?? 0}
+                            disabled={busyAll || isBusyActive}
+                            onChange={(e) => {
+                              const v = Number(e.target.value)
+                              updateDraftPrevis((p) => {
+                                p.camera.rollDeg = v
+                                return p
+                              })
+                            }}
+                          />
+                          <span className="wba-slider-val">{draftPrevis.camera.rollDeg ?? 0}°</span>
+                        </div>
+                      </div>
+                    ) : null}
+                  </section>
+
+                  {/* 3. 运镜与节奏 */}
+                  <section className="wba-group">
+                    <button type="button" className="wba-group-head" onClick={() => toggleGroup('motion')}>
+                      <span>运镜与节奏</span>
+                      <span className="wba-group-summary">
+                        {previsMoveLabel(draftPrevis.camera.moveType)} · {draftPrevis.duration}s
+                        {openGroups.motion ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                      </span>
+                    </button>
+                    {openGroups.motion ? (
+                      <div className="wba-group-body">
+                        <div className="wba-tweaks-grid">
+                          <label className="wba-tweak-pill">
+                            <span className="wba-tweak-label">运镜方式</span>
+                            <select
+                              aria-label="摄像机运镜"
+                              value={draftPrevis.camera.moveType}
+                              disabled={busyAll || isBusyActive}
+                              onChange={(e) => {
+                                const moveType = e.target.value as PrevisCameraMove
+                                updateDraftPrevis((p) => {
+                                  p.camera.moveType = moveType
+                                  delete p.camera.startPos
+                                  delete p.camera.endPos
+                                  return p
+                                })
+                              }}
+                            >
+                              {PREVIS_MOVE_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="wba-tweak-pill">
+                            <span className="wba-tweak-label">运镜缓动</span>
+                            <select
+                              aria-label="运镜缓动"
+                              value={draftPrevis.camera.easing || 'smoothstep'}
+                              disabled={busyAll || isBusyActive}
+                              onChange={(e) => {
+                                const easing = e.target.value as PrevisEasing
+                                updateDraftPrevis((p) => {
+                                  p.camera.easing = easing
+                                  return p
+                                })
+                              }}
+                            >
+                              {PREVIS_EASING_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
+                        <div className="wba-slider-row">
+                          <span className="wba-tweak-label">运镜幅度</span>
+                          <input
+                            type="range"
+                            min={0.3}
+                            max={2.0}
+                            step={0.1}
+                            value={draftPrevis.camera.moveScale ?? 1}
+                            disabled={busyAll || isBusyActive}
+                            onChange={(e) => {
+                              const v = Number(e.target.value)
+                              updateDraftPrevis((p) => {
+                                p.camera.moveScale = v
+                                delete p.camera.startPos
+                                delete p.camera.endPos
+                                return p
+                              })
+                            }}
+                          />
+                          <span className="wba-slider-val">{(draftPrevis.camera.moveScale ?? 1).toFixed(1)}x</span>
+                        </div>
+                        <div className="wba-slider-row">
+                          <span className="wba-tweak-label">动作速率</span>
+                          <input
+                            type="range"
+                            min={0.4}
+                            max={2.2}
+                            step={0.1}
+                            value={draftPrevis.characters[0]?.actionSpeed ?? 1}
+                            disabled={busyAll || isBusyActive}
+                            onChange={(e) => {
+                              const v = Number(e.target.value)
+                              updateDraftPrevis((p) => {
+                                p.characters.forEach((c) => {
+                                  c.actionSpeed = v
+                                })
+                                return p
+                              })
+                            }}
+                          />
+                          <span className="wba-slider-val">{(draftPrevis.characters[0]?.actionSpeed ?? 1).toFixed(1)}x</span>
+                        </div>
+                        <div className="wba-slider-row">
+                          <span className="wba-tweak-label">时长</span>
+                          <input
+                            type="range"
+                            min={2}
+                            max={12}
+                            step={1}
+                            value={draftPrevis.duration || 5}
+                            disabled={busyAll || isBusyActive}
+                            onChange={(e) => {
+                              const v = Number(e.target.value)
+                              updateDraftPrevis((p) => {
+                                p.duration = v
+                                return p
+                              })
+                            }}
+                          />
+                          <span className="wba-slider-val">{draftPrevis.duration || 5}s</span>
+                        </div>
+                      </div>
+                    ) : null}
+                  </section>
+
+                  {/* 4. 角色调度与场景道具 */}
+                  <section className="wba-group">
+                    <button type="button" className="wba-group-head" onClick={() => toggleGroup('staging')}>
+                      <span>角色与场景道具</span>
+                      <span className="wba-group-summary">
+                        {draftPrevis.characters.length} 人 ·{' '}
+                        {PREVIS_SCENE_OPTIONS.find((o) => o.value === draftPrevis.scene.preset)?.label || '室内'}
+                        {openGroups.staging ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                      </span>
+                    </button>
+                    {openGroups.staging ? (
+                      <div className="wba-group-body">
+                        <div className="wba-tweaks-grid">
+                          <label className="wba-tweak-pill">
+                            <span className="wba-tweak-label">场景</span>
+                            <select
+                              aria-label="场景模板"
+                              value={draftPrevis.scene.preset}
+                              disabled={busyAll || isBusyActive}
+                              onChange={(e) => {
+                                const preset = e.target.value as PrevisScenePreset
+                                updateDraftPrevis((p) => {
+                                  p.scene.preset = preset
+                                  return p
+                                })
+                              }}
+                            >
+                              {PREVIS_SCENE_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="wba-tweak-pill">
+                            <span className="wba-tweak-label">白模布光</span>
+                            <select
+                              aria-label="白模布光"
+                              value={draftPrevis.scene.lightingPreset || 'three_point'}
+                              disabled={busyAll || isBusyActive}
+                              onChange={(e) => {
+                                const lp = e.target.value as PrevisLightingPreset
+                                updateDraftPrevis((p) => {
+                                  p.scene.lightingPreset = lp
+                                  return p
+                                })
+                              }}
+                            >
+                              {PREVIS_LIGHTING_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
+
+                        <div className="wba-chip-row">
+                          {PREVIS_PROP_OPTIONS.map((prop) => {
+                            const has = (draftPrevis.scene.props || []).includes(prop.value)
+                            return (
+                              <button
+                                key={prop.value}
+                                type="button"
+                                className={`wba-chip ${has ? 'is-on' : ''}`}
+                                disabled={busyAll || isBusyActive}
+                                onClick={() =>
+                                  updateDraftPrevis((p) => {
+                                    const list = new Set(p.scene.props || [])
+                                    if (list.has(prop.value)) list.delete(prop.value)
+                                    else list.add(prop.value)
+                                    p.scene.props = Array.from(list)
+                                    return p
+                                  })
+                                }
+                              >
+                                {prop.label}
+                              </button>
+                            )
+                          })}
+                        </div>
+
+                        {/* 角色切换与单角调度 */}
+                        {(() => {
+                          const cIdx = Math.min(activeCharIdx, Math.max(0, draftPrevis.characters.length - 1))
+                          const c = draftPrevis.characters[cIdx]
+                          if (!c) return null
+                          const curPose = c.actions?.[c.actions.length - 1]?.pose || 'stand_idle'
+                          return (
+                            <div className="wba-char-box">
+                              <div className="wba-chip-row">
+                                {draftPrevis.characters.map((ch, idx) => (
+                                  <button
+                                    key={ch.id || idx}
+                                    type="button"
+                                    className={`wba-chip ${cIdx === idx ? 'is-on' : ''}`}
+                                    onClick={() => setActiveCharIdx(idx)}
+                                  >
+                                    {ch.name || `角色${idx + 1}`}
+                                  </button>
+                                ))}
+                              </div>
+                              <label className="wba-tweak-pill">
+                                <span className="wba-tweak-label">姿态动作</span>
+                                <select
+                                  aria-label="角色姿态"
+                                  value={curPose === 'stand_back' ? 'turn_around' : curPose}
+                                  disabled={busyAll || isBusyActive}
+                                  onChange={(e) => {
+                                    const pose = e.target.value as PrevisActionPose
+                                    updateDraftPrevis((p) => {
+                                      const target = p.characters[cIdx]
+                                      if (target) target.actions = [{ t: 0, pose }]
+                                      return p
+                                    })
+                                  }}
+                                >
+                                  {PREVIS_ACTION_OPTIONS.map((opt) => (
+                                    <option key={opt.value} value={opt.value}>
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                              <div className="wba-slider-row">
+                                <span className="wba-tweak-label">身高</span>
+                                <input
+                                  type="range"
+                                  min={1.35}
+                                  max={2.05}
+                                  step={0.01}
+                                  value={c.height ?? 1.72}
+                                  disabled={busyAll || isBusyActive}
+                                  onChange={(e) => {
+                                    const h = Number(e.target.value)
+                                    updateDraftPrevis((p) => {
+                                      if (p.characters[cIdx]) p.characters[cIdx].height = h
+                                      return p
+                                    })
+                                  }}
+                                />
+                                <span className="wba-slider-val">{(c.height ?? 1.72).toFixed(2)}m</span>
+                              </div>
+                              <div className="wba-slider-row">
+                                <span className="wba-tweak-label">起/止朝向</span>
+                                <input
+                                  type="range"
+                                  min={-180}
+                                  max={180}
+                                  step={5}
+                                  value={c.startYawDeg}
+                                  disabled={busyAll || isBusyActive}
+                                  onChange={(e) => {
+                                    const yaw = Number(e.target.value)
+                                    updateDraftPrevis((p) => {
+                                      if (p.characters[cIdx]) {
+                                        p.characters[cIdx].startYawDeg = yaw
+                                        p.characters[cIdx].endYawDeg = yaw
+                                      }
+                                      return p
+                                    })
+                                  }}
+                                />
+                                <span className="wba-slider-val">{Math.round(c.startYawDeg)}°</span>
+                              </div>
+                              <div className="wba-num-grid">
+                                <label className="wba-num-cell">
+                                  <span>起位 X</span>
+                                  <input
+                                    type="number"
+                                    step={0.1}
+                                    value={c.startPos[0]}
+                                    disabled={busyAll || isBusyActive}
+                                    onChange={(e) => {
+                                      const v = Number(e.target.value) || 0
+                                      updateDraftPrevis((p) => {
+                                        if (p.characters[cIdx]) p.characters[cIdx].startPos[0] = v
+                                        return p
+                                      })
+                                    }}
+                                  />
+                                </label>
+                                <label className="wba-num-cell">
+                                  <span>起位 Y</span>
+                                  <input
+                                    type="number"
+                                    step={0.1}
+                                    value={c.startPos[1]}
+                                    disabled={busyAll || isBusyActive}
+                                    onChange={(e) => {
+                                      const v = Number(e.target.value) || 0
+                                      updateDraftPrevis((p) => {
+                                        if (p.characters[cIdx]) p.characters[cIdx].startPos[1] = v
+                                        return p
+                                      })
+                                    }}
+                                  />
+                                </label>
+                                <label className="wba-num-cell">
+                                  <span>止位 X</span>
+                                  <input
+                                    type="number"
+                                    step={0.1}
+                                    value={c.endPos[0]}
+                                    disabled={busyAll || isBusyActive}
+                                    onChange={(e) => {
+                                      const v = Number(e.target.value) || 0
+                                      updateDraftPrevis((p) => {
+                                        if (p.characters[cIdx]) p.characters[cIdx].endPos[0] = v
+                                        return p
+                                      })
+                                    }}
+                                  />
+                                </label>
+                                <label className="wba-num-cell">
+                                  <span>止位 Y</span>
+                                  <input
+                                    type="number"
+                                    step={0.1}
+                                    value={c.endPos[1]}
+                                    disabled={busyAll || isBusyActive}
+                                    onChange={(e) => {
+                                      const v = Number(e.target.value) || 0
+                                      updateDraftPrevis((p) => {
+                                        if (p.characters[cIdx]) p.characters[cIdx].endPos[1] = v
+                                        return p
+                                      })
+                                    }}
+                                  />
+                                </label>
+                              </div>
+                            </div>
+                          )
+                        })()}
+                      </div>
+                    ) : null}
+                  </section>
                 </div>
 
                 {error ? <div className="wbp-error">{error}</div> : null}

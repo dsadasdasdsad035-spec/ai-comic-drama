@@ -29,6 +29,23 @@ export type PrevisCameraMove =
   | 'track_side'
   | 'dolly_orbit'
 
+export type PrevisLightingPreset = 'three_point' | 'backlight_rim' | 'side_dramatic'
+
+export type PrevisShotSize =
+  | 'extreme_wide'
+  | 'wide_shot'
+  | 'full_shot'
+  | 'medium_shot'
+  | 'medium_close_up'
+  | 'close_up'
+  | 'extreme_close_up'
+
+export type PrevisAnglePreset = 'eye_level' | 'low_angle' | 'high_angle' | 'top_down' | 'ots'
+
+export type PrevisEasing = 'smoothstep' | 'linear' | 'ease_out_stop'
+
+export type PrevisPropKey = 'counter' | 'doorway' | 'table' | 'chair' | 'desk'
+
 export type PrevisCharacter = {
   id: string
   name: string
@@ -36,6 +53,8 @@ export type PrevisCharacter = {
   endPos: [number, number, number]
   startYawDeg: number
   endYawDeg: number
+  height?: number
+  actionSpeed?: number
   actions: { t: number; pose: PrevisActionPose }[]
 }
 
@@ -47,12 +66,17 @@ export type PrevisJson = {
   scene: {
     preset: PrevisScenePreset
     props: string[]
+    lightingPreset?: PrevisLightingPreset
   }
   characters: PrevisCharacter[]
   camera: {
     shotSize: string
     moveType: PrevisCameraMove
     focalLengthMm: number
+    anglePreset?: PrevisAnglePreset
+    rollDeg?: number
+    easing?: PrevisEasing
+    moveScale?: number
     startPos?: [number, number, number]
     endPos?: [number, number, number]
     lookAt?: [number, number, number]
@@ -133,6 +157,104 @@ export const PREVIS_MOVE_OPTIONS: { value: PrevisCameraMove; label: string }[] =
 ]
 
 export const PREVIS_DURATION_OPTIONS = [3, 5, 8] as const
+
+export const PREVIS_SHOT_SIZE_OPTIONS: { value: PrevisShotSize; label: string; short: string; defaultLens: number }[] = [
+  { value: 'extreme_wide', label: 'ELS 大远景', short: 'ELS', defaultLens: 24 },
+  { value: 'full_shot', label: 'LS 全景', short: 'LS', defaultLens: 35 },
+  { value: 'medium_shot', label: 'MS 中景', short: 'MS', defaultLens: 35 },
+  { value: 'medium_close_up', label: 'MCU 中近景', short: 'MCU', defaultLens: 50 },
+  { value: 'close_up', label: 'CU 特写', short: 'CU', defaultLens: 85 },
+]
+
+export const PREVIS_FOCAL_QUICK_STOPS = [24, 35, 50, 85] as const
+
+export const PREVIS_ANGLE_OPTIONS: { value: PrevisAnglePreset; label: string }[] = [
+  { value: 'eye_level', label: '眼平' },
+  { value: 'low_angle', label: '低角度仰拍' },
+  { value: 'high_angle', label: '高角度俯拍' },
+  { value: 'top_down', label: '顶拍' },
+  { value: 'ots', label: '过肩 OTS' },
+]
+
+export const PREVIS_EASING_OPTIONS: { value: PrevisEasing; label: string }[] = [
+  { value: 'smoothstep', label: '缓起缓停' },
+  { value: 'linear', label: '匀速' },
+  { value: 'ease_out_stop', label: '急停定格' },
+]
+
+export const PREVIS_LIGHTING_OPTIONS: { value: PrevisLightingPreset; label: string }[] = [
+  { value: 'three_point', label: '三点布光' },
+  { value: 'backlight_rim', label: '逆光轮廓' },
+  { value: 'side_dramatic', label: '侧逆戏剧光' },
+]
+
+export const PREVIS_PROP_OPTIONS: { value: PrevisPropKey; label: string }[] = [
+  { value: 'counter', label: '吧台' },
+  { value: 'doorway', label: '门框' },
+  { value: 'table', label: '餐桌' },
+  { value: 'chair', label: '座椅' },
+  { value: 'desk', label: '书桌' },
+]
+
+export type DirectorCueGroup = {
+  id: string
+  label: string
+  cues: string[]
+}
+
+export const PREVIS_DIRECTOR_CUE_GROUPS: DirectorCueGroup[] = [
+  {
+    id: 'framing',
+    label: '机位构图',
+    cues: ['低角度仰拍', '过肩镜头 OTS', '荷兰斜角', '前景遮挡', '守 180° 轴线'],
+  },
+  {
+    id: 'motion',
+    label: '运镜节奏',
+    cues: ['希区柯克变焦', '纵深调度', '急停定格', '慢推压迫', '环绕拉升'],
+  },
+  {
+    id: 'lighting',
+    label: '光影剪影',
+    cues: ['逆光轮廓', '侧逆戏剧光', '剪影对峙', '背身转身'],
+  },
+]
+
+export function createDefaultPrevisJson(aspect = '16:9', duration = 5): PrevisJson {
+  return {
+    version: '1.1',
+    aspect: aspect || '16:9',
+    duration: Math.max(2, Math.min(12, Math.round(duration || 5))),
+    fps: 24,
+    scene: {
+      preset: 'interior_rain',
+      props: ['counter', 'doorway'],
+      lightingPreset: 'three_point',
+    },
+    characters: [
+      {
+        id: 'char_1',
+        name: '主角',
+        startPos: [0, 0, 0],
+        endPos: [0, 0.8, 0],
+        startYawDeg: 0,
+        endYawDeg: 0,
+        height: 1.72,
+        actionSpeed: 1,
+        actions: [{ t: 0, pose: 'stand_idle' }],
+      },
+    ],
+    camera: {
+      shotSize: 'medium_shot',
+      moveType: 'dolly_in',
+      focalLengthMm: 35,
+      anglePreset: 'eye_level',
+      rollDeg: 0,
+      easing: 'smoothstep',
+      moveScale: 1,
+    },
+  }
+}
 
 export type PrevisTweakControls = {
   scenePreset: PrevisScenePreset

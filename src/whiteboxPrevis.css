@@ -1314,3 +1314,345 @@
     border-bottom: 1px solid var(--line);
   }
 }
+
+
+/* ===== P0 + P1 + P2：主视口模式切换、导演词胶囊、折叠精修组与 3D 摆位视口 ===== */
+
+.wba-stage-modebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 14px 0;
+}
+
+.wba-mode-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--r-full);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+}
+
+.wba-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: none;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.wba-mode-btn:hover {
+  color: var(--text);
+}
+
+.wba-mode-btn.is-active {
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 1px 2px var(--line);
+}
+
+.wba-mode-hint {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* P1 导演词汇快捷胶囊 */
+.wba-cue-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wba-cue-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wba-cue-tab {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 2px 6px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+
+.wba-cue-tab.is-active {
+  background: var(--bg-2);
+  color: var(--text);
+}
+
+.wba-cue-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.wba-cue-pill {
+  padding: 2px 7px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font-size: 10.5px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.wba-cue-pill:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+/* P0 可折叠参数分组 */
+.wba-groups-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding-right: 2px;
+}
+
+.wba-group {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg-2);
+  overflow: hidden;
+}
+
+.wba-group-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wba-group-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--muted);
+  font-family: var(--font-mono);
+}
+
+.wba-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 6px 10px 9px;
+  border-top: 1px solid var(--line);
+}
+
+.wba-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.wba-chip {
+  padding: 3px 8px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+
+.wba-chip:hover:not(:disabled) {
+  border-color: var(--line-2);
+  color: var(--text);
+}
+
+.wba-chip.is-on {
+  border-color: var(--accent);
+  background: var(--accent-dim, var(--bg));
+  color: var(--text);
+  font-weight: 600;
+}
+
+.wba-slider-row {
+  display: grid;
+  grid-template-columns: 56px 1fr 42px;
+  align-items: center;
+  gap: 6px;
+}
+
+.wba-slider-row input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.wba-slider-val {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-2);
+  text-align: right;
+}
+
+.wba-char-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--line);
+}
+
+.wba-num-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.wba-num-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.wba-num-cell input {
+  width: 100%;
+  padding: 3px 4px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+/* P2 BabylonJS 3D 交互摆位视口 */
+.wba-3d-wrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 360px;
+  background: var(--bg);
+}
+
+.wba-3d-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  outline: none;
+}
+
+.wba-3d-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--text-2);
+  background: var(--bg);
+}
+
+.wba-3d-hud-top {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.wba-3d-badge {
+  padding: 3px 8px;
+  border-radius: var(--r-full);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 11px;
+  font-family: var(--font-mono);
+}
+
+.wba-3d-tip {
+  padding: 3px 8px;
+  border-radius: var(--r-full);
+  background: var(--ok-dim);
+  color: var(--ok);
+  font-size: 11px;
+}
+
+.wba-3d-toolbar {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: var(--r-md);
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.wba-3d-seg,
+.wba-3d-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wba-3d-btn,
+.wba-3d-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.wba-3d-btn.is-on {
+  border-color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.wba-3d-action-btn:hover:not(:disabled),
+.wba-3d-btn:hover:not(:disabled) {
+  border-color: var(--line-2);
+  color: var(--text);
+}

@@ -47,6 +47,10 @@ export const PREVIS_CAMERA_MOVES = [
   'dolly_orbit',
 ]
 
+export const PREVIS_LIGHTING_PRESETS = ['three_point', 'backlight_rim', 'side_dramatic']
+export const PREVIS_ANGLE_PRESETS = ['eye_level', 'low_angle', 'high_angle', 'top_down', 'ots']
+export const PREVIS_EASINGS = ['smoothstep', 'linear', 'ease_out_stop']
+
 const ASPECT_DIMS = {
   '16:9': { width: 1280, height: 720 },
   '9:16': { width: 720, height: 1280 },
@@ -254,6 +258,8 @@ export function normalizePrevisJson(input, defaults = {}) {
       : preset === 'corridor'
         ? ['doorway']
         : []
+  const rawLighting = String(rawScene.lightingPreset || '').trim().toLowerCase()
+  const lightingPreset = PREVIS_LIGHTING_PRESETS.includes(rawLighting) ? rawLighting : 'three_point'
 
   const rawChars = Array.isArray(src.characters) && src.characters.length ? src.characters : null
   const characters = (rawChars || [
@@ -281,6 +287,12 @@ export function normalizePrevisJson(input, defaults = {}) {
           pose: normalizeActionPose(a?.pose),
         }))
         .sort((a, b) => a.t - b.t)
+      const height = Number.isFinite(Number(c?.height))
+        ? Math.round(clamp(Number(c.height), 1.35, 2.05) * 100) / 100
+        : undefined
+      const actionSpeed = Number.isFinite(Number(c?.actionSpeed))
+        ? Math.round(clamp(Number(c.actionSpeed), 0.4, 2.2) * 100) / 100
+        : undefined
       return {
         id: String(c?.id || `char_${idx + 1}`),
         name: String(c?.name || `角色${idx + 1}`).slice(0, 32),
@@ -288,6 +300,8 @@ export function normalizePrevisJson(input, defaults = {}) {
         endPos,
         startYawDeg,
         endYawDeg,
+        ...(height !== undefined ? { height } : {}),
+        ...(actionSpeed !== undefined ? { actionSpeed } : {}),
         actions,
       }
     })
@@ -296,10 +310,24 @@ export function normalizePrevisJson(input, defaults = {}) {
   const shotSize = normalizeShotSize(rawCam.shotSize ?? defaults.shotSize ?? 'medium_shot')
   const moveType = normalizeCameraMove(rawCam.moveType ?? defaults.moveType ?? 'dolly_in')
   const focalLengthMm = Math.round(clamp(rawCam.focalLengthMm ?? 35, 18, 135))
+  const rawAngle = String(rawCam.anglePreset || '').trim().toLowerCase()
+  const anglePreset = PREVIS_ANGLE_PRESETS.includes(rawAngle) ? rawAngle : 'eye_level'
+  const rawEasing = String(rawCam.easing || '').trim().toLowerCase()
+  const easing = PREVIS_EASINGS.includes(rawEasing) ? rawEasing : 'smoothstep'
+  const moveScale = Number.isFinite(Number(rawCam.moveScale))
+    ? Math.round(clamp(Number(rawCam.moveScale), 0.3, 2.0) * 100) / 100
+    : 1
+  const rollDeg = Number.isFinite(Number(rawCam.rollDeg))
+    ? Math.round(clamp(Number(rawCam.rollDeg), -30, 30) * 10) / 10
+    : 0
   const cam = {
     shotSize,
     moveType,
     focalLengthMm,
+    anglePreset,
+    easing,
+    moveScale,
+    rollDeg,
     ...(Array.isArray(rawCam.startPos) && rawCam.startPos.length >= 3 ? { startPos: vec3(rawCam.startPos, [0, -4, 1.5]) } : {}),
     ...(Array.isArray(rawCam.endPos) && rawCam.endPos.length >= 3 ? { endPos: vec3(rawCam.endPos, [0, -2.5, 1.5]) } : {}),
     ...(Array.isArray(rawCam.lookAt) && rawCam.lookAt.length >= 3 ? { lookAt: vec3(rawCam.lookAt, [0, 0.4, 1.35]) } : {}),
@@ -310,7 +338,7 @@ export function normalizePrevisJson(input, defaults = {}) {
     aspect,
     duration,
     fps,
-    scene: { preset, props },
+    scene: { preset, props, lightingPreset },
     characters,
     camera: cam,
   }

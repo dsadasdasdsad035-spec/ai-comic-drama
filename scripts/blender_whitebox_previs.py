@@ -68,6 +68,20 @@ def smoothstep(t):
     return t * t * (3.0 - 2.0 * t)
 
 
+def ease_value(t, mode="smoothstep"):
+    t = clamp(t, 0.0, 1.0)
+    m = str(mode or "smoothstep").strip().lower()
+    if m == "linear":
+        return t
+    if m in ("ease_out_stop", "snap_stop", "freeze"):
+        # 前 72% 快速推进后平滑减速定格，后 28% 保持静止形成急停定格感
+        if t >= 0.72:
+            return 1.0
+        u = t / 0.72
+        return 1.0 - (1.0 - u) ** 3
+    return smoothstep(t)
+
+
 def lerp(a, b, t):
     return a + (b - a) * t
 
@@ -219,9 +233,10 @@ def setup_scene(previs):
     return scene, width, height, fps, duration, engine
 
 
-def setup_three_point_lighting(scene, center):
-    """三点轮廓光（Key + Cool Fill + Crisp Rim），确保视频模型一眼识别动作轮廓。"""
+def setup_three_point_lighting(scene, center, preset="three_point"):
+    """支持三点布光（three_point）/ 逆光轮廓（backlight_rim）/ 侧逆戏剧光（side_dramatic）。"""
     cx, cy, cz = center
+    mode = str(preset or "three_point").strip().lower()
 
     def add_area_light(name, loc, target, energy, color, size):
         ldata = bpy.data.lights.new(name=name, type="AREA")
@@ -237,42 +252,54 @@ def setup_three_point_lighting(scene, center):
         scene.collection.objects.link(lobj)
         return lobj
 
-    # Key: 前右上方暖中性主光（均衡曝光，保留白模灰阶体块不过曝）
-    add_area_light(
-        "KeyLight",
-        (cx + 4.4, cy - 4.8, cz + 4.8),
-        (cx, cy, cz + 1.1),
-        energy=410.0,
-        color=(1.0, 0.98, 0.94),
-        size=3.6,
-    )
-    # Fill: 左侧柔和冷调补光（保留立体暗部但不死黑）
-    add_area_light(
-        "FillLight",
-        (cx - 5.2, cy - 3.0, cz + 2.8),
-        (cx, cy, cz + 1.0),
-        energy=180.0,
-        color=(0.78, 0.88, 1.0),
-        size=4.5,
-    )
-    # Rim: 后上方高能轮廓光（核心勾边，突出人偶肩颈与四肢剪影）
-    add_area_light(
-        "RimLight",
-        (cx - 1.6, cy + 5.2, cz + 4.2),
-        (cx, cy, cz + 1.2),
-        energy=920.0,
-        color=(0.90, 0.97, 1.0),
-        size=2.8,
-    )
-    # 辅助右侧轻轮廓光，避免环绕运镜时背光面发平
-    add_area_light(
-        "RimLightB",
-        (cx + 3.8, cy + 4.0, cz + 3.2),
-        (cx, cy, cz + 1.1),
-        energy=320.0,
-        color=(0.95, 0.97, 1.0),
-        size=2.6,
-    )
+    if mode == "backlight_rim":
+        # 逆光轮廓：压低正面主光，拉高后方强轮廓光，突出剪影与边缘高光
+        add_area_light("KeyLight", (cx + 4.4, cy - 4.8, cz + 4.6), (cx, cy, cz + 1.1), energy=110.0, color=(0.88, 0.92, 1.0), size=4.0)
+        add_area_light("FillLight", (cx - 5.0, cy - 3.2, cz + 2.6), (cx, cy, cz + 1.0), energy=65.0, color=(0.70, 0.82, 1.0), size=4.8)
+        add_area_light("RimLight", (cx, cy + 5.0, cz + 3.8), (cx, cy, cz + 1.2), energy=1650.0, color=(0.95, 0.98, 1.0), size=2.4)
+        add_area_light("RimLightB", (cx + 3.2, cy + 4.4, cz + 3.0), (cx, cy, cz + 1.1), energy=680.0, color=(0.90, 0.96, 1.0), size=2.2)
+    elif mode == "side_dramatic":
+        # 侧逆戏剧光：强单侧硬主光 + 极弱冷补光 + 侧后勾边，明暗反差大
+        add_area_light("KeyLight", (cx + 5.2, cy - 1.2, cz + 3.6), (cx, cy, cz + 1.1), energy=760.0, color=(1.0, 0.94, 0.86), size=1.8)
+        add_area_light("FillLight", (cx - 5.4, cy - 2.6, cz + 2.4), (cx, cy, cz + 1.0), energy=55.0, color=(0.68, 0.80, 1.0), size=4.5)
+        add_area_light("RimLight", (cx - 3.4, cy + 4.6, cz + 4.0), (cx, cy, cz + 1.2), energy=980.0, color=(0.85, 0.94, 1.0), size=2.2)
+    else:
+        # Key: 前右上方暖中性主光（均衡曝光，保留白模灰阶体块不过曝）
+        add_area_light(
+            "KeyLight",
+            (cx + 4.4, cy - 4.8, cz + 4.8),
+            (cx, cy, cz + 1.1),
+            energy=410.0,
+            color=(1.0, 0.98, 0.94),
+            size=3.6,
+        )
+        # Fill: 左侧柔和冷调补光（保留立体暗部但不死黑）
+        add_area_light(
+            "FillLight",
+            (cx - 5.2, cy - 3.0, cz + 2.8),
+            (cx, cy, cz + 1.0),
+            energy=180.0,
+            color=(0.78, 0.88, 1.0),
+            size=4.5,
+        )
+        # Rim: 后上方高能轮廓光（核心勾边，突出人偶肩颈与四肢剪影）
+        add_area_light(
+            "RimLight",
+            (cx - 1.6, cy + 5.2, cz + 4.2),
+            (cx, cy, cz + 1.2),
+            energy=920.0,
+            color=(0.90, 0.97, 1.0),
+            size=2.8,
+        )
+        # 辅助右侧轻轮廓光，避免环绕运镜时背光面发平
+        add_area_light(
+            "RimLightB",
+            (cx + 3.8, cy + 4.0, cz + 3.2),
+            (cx, cy, cz + 1.1),
+            energy=320.0,
+            color=(0.95, 0.97, 1.0),
+            size=2.6,
+        )
 
 
 def build_floor_grid(scene, mat_floor, mat_grid, mat_accent):
@@ -437,6 +464,7 @@ class MannequinRig:
         self.end_pos = [float(v) for v in (char_cfg.get("endPos") or self.start_pos)[:3]]
         self.start_yaw = float(char_cfg.get("startYawDeg") if char_cfg.get("startYawDeg") is not None else 0.0)
         self.end_yaw = float(char_cfg.get("endYawDeg") if char_cfg.get("endYawDeg") is not None else self.start_yaw)
+        self.action_speed = float(clamp(float(char_cfg.get("actionSpeed") or 1.0), 0.4, 2.2))
         raw_actions = char_cfg.get("actions") or [{"t": 0.0, "pose": "stand_idle"}]
         self.actions = sorted(
             [{"t": float(a.get("t", 0.0)), "pose": str(a.get("pose") or "stand_idle").strip().lower()} for a in raw_actions],
@@ -607,7 +635,8 @@ class MannequinRig:
         next_t = acts[cur_idx + 1]["t"] if cur_idx + 1 < len(acts) else duration
         span = max(0.25, next_t - cur_a["t"])
         phase_t = clamp((t - cur_a["t"]) / span, 0.0, 1.0)
-        vals = self._pose_values(cur_a["pose"], t, phase_t)
+        anim_t = t * self.action_speed
+        vals = self._pose_values(cur_a["pose"], anim_t, clamp(phase_t * self.action_speed, 0.0, 1.0))
 
         if cur_idx > 0:
             prev_a = acts[cur_idx - 1]
@@ -615,7 +644,7 @@ class MannequinRig:
             dt = t - cur_a["t"]
             if dt < blend_dur:
                 w = smoothstep(dt / blend_dur)
-                prev_vals = self._pose_values(prev_a["pose"], t, 1.0)
+                prev_vals = self._pose_values(prev_a["pose"], anim_t, 1.0)
                 vals = {k: lerp(prev_vals[k], vals[k], w) for k in vals}
 
         self.pelvis.location.z = vals["pelvis_z"]
@@ -634,10 +663,14 @@ class MannequinRig:
 
 
 def resolve_camera_endpoints(cam_cfg, chars):
-    """根据 shotSize / moveType 与显式 startPos/endPos/lookAt 推导平滑运镜起止点。"""
+    """根据 shotSize / moveType / anglePreset / moveScale 与显式 startPos/endPos/lookAt 推导平滑运镜起止点。"""
     cam_cfg = cam_cfg or {}
     shot_size = str(cam_cfg.get("shotSize") or "medium_shot").strip().lower()
     move_type = str(cam_cfg.get("moveType") or "dolly_in").strip().lower()
+    angle_preset = str(cam_cfg.get("anglePreset") or "eye_level").strip().lower()
+    easing = str(cam_cfg.get("easing") or "smoothstep").strip().lower()
+    move_scale = float(clamp(float(cam_cfg.get("moveScale") or 1.0), 0.3, 2.0))
+    roll_deg = float(clamp(float(cam_cfg.get("rollDeg") or 0.0), -30.0, 30.0))
     default_dist, default_lens = SHOT_SIZE_DIST.get(shot_size, (3.4, 35.0))
     focal = float(clamp(float(cam_cfg.get("focalLengthMm") or default_lens), 18.0, 135.0))
 
@@ -659,33 +692,50 @@ def resolve_camera_endpoints(cam_cfg, chars):
         end_pos = Vector([float(v) for v in cam_cfg["endPos"][:3]])
     else:
         base_z = 1.48
+        side_x = 0.0
+        dist_mul = 1.0
+        if angle_preset == "low_angle":
+            base_z = 0.65
+        elif angle_preset == "high_angle":
+            base_z = 2.85
+        elif angle_preset == "top_down":
+            base_z = max(4.2, default_dist * 1.15)
+            dist_mul = 0.18
+        elif angle_preset == "ots":
+            base_z = 1.56
+            side_x = 0.68
+            dist_mul = 0.85
+
+        eff_dist = default_dist * dist_mul
         if move_type == "static":
-            start_pos = Vector((look_at.x, look_at.y - default_dist, base_z))
+            start_pos = Vector((look_at.x + side_x, look_at.y - eff_dist, base_z))
             end_pos = start_pos.copy()
         elif move_type == "dolly_in":
-            start_pos = Vector((look_at.x, look_at.y - default_dist * 1.28, base_z + 0.05))
-            end_pos = Vector((look_at.x, look_at.y - default_dist * 0.72, base_z))
+            d0 = eff_dist * (1.0 + 0.28 * move_scale)
+            d1 = max(0.6, eff_dist * (1.0 - 0.28 * move_scale))
+            start_pos = Vector((look_at.x + side_x, look_at.y - d0, base_z + 0.05))
+            end_pos = Vector((look_at.x + side_x, look_at.y - d1, base_z))
         elif move_type == "dolly_out":
-            start_pos = Vector((look_at.x, look_at.y - default_dist * 0.72, base_z))
-            end_pos = Vector((look_at.x, look_at.y - default_dist * 1.32, base_z + 0.10))
-        elif move_type == "pan_left":
-            start_pos = Vector((look_at.x, look_at.y - default_dist, base_z))
-            end_pos = start_pos.copy()
-        elif move_type == "pan_right":
-            start_pos = Vector((look_at.x, look_at.y - default_dist, base_z))
+            d0 = max(0.6, eff_dist * (1.0 - 0.28 * move_scale))
+            d1 = eff_dist * (1.0 + 0.32 * move_scale)
+            start_pos = Vector((look_at.x + side_x, look_at.y - d0, base_z))
+            end_pos = Vector((look_at.x + side_x, look_at.y - d1, base_z + 0.10))
+        elif move_type in ("pan_left", "pan_right"):
+            start_pos = Vector((look_at.x + side_x, look_at.y - eff_dist, base_z))
             end_pos = start_pos.copy()
         elif move_type == "track_side":
-            start_pos = Vector((look_at.x - 1.6, look_at.y - default_dist, base_z))
-            end_pos = Vector((look_at.x + 1.6, look_at.y - default_dist, base_z))
+            span = 1.6 * move_scale
+            start_pos = Vector((look_at.x + side_x - span, look_at.y - eff_dist, base_z))
+            end_pos = Vector((look_at.x + side_x + span, look_at.y - eff_dist, base_z))
         else:  # dolly_orbit
-            start_pos = Vector((look_at.x - 0.35, look_at.y - default_dist * 1.18, base_z))
-            end_pos = Vector((look_at.x + 1.45, look_at.y - default_dist * 0.78, base_z + 0.08))
+            start_pos = Vector((look_at.x + side_x - 0.35 * move_scale, look_at.y - eff_dist * (1.0 + 0.18 * move_scale), base_z))
+            end_pos = Vector((look_at.x + side_x + 1.45 * move_scale, look_at.y - max(0.6, eff_dist * (1.0 - 0.22 * move_scale)), base_z + 0.08))
 
-    return start_pos, end_pos, look_at, focal, move_type
+    return start_pos, end_pos, look_at, focal, move_type, easing, move_scale, roll_deg
 
 
-def update_camera(cam_obj, start_pos, end_pos, look_at, move_type, frac):
-    p = smoothstep(frac)
+def update_camera(cam_obj, start_pos, end_pos, look_at, move_type, frac, easing="smoothstep", move_scale=1.0, roll_deg=0.0):
+    p = ease_value(frac, easing)
     if move_type == "dolly_orbit":
         # 弧形推进环绕，确保轨迹自然不穿人
         v0 = start_pos - look_at
@@ -696,7 +746,7 @@ def update_camera(cam_obj, start_pos, end_pos, look_at, move_type, frac):
         a1 = math.atan2(v1.y, v1.x)
         da = ((a1 - a0 + math.pi) % (2.0 * math.pi)) - math.pi
         if abs(da) < 0.15:
-            da = math.radians(32.0)
+            da = math.radians(32.0 * move_scale)
         r = lerp(r0, r1, p)
         ang = a0 + da * p
         z = lerp(start_pos.z, end_pos.z, p)
@@ -704,10 +754,10 @@ def update_camera(cam_obj, start_pos, end_pos, look_at, move_type, frac):
         aim = look_at
     elif move_type == "pan_left":
         loc = lerp_vec(start_pos, end_pos, p)
-        aim = look_at + Vector((lerp(1.25, -1.25, p), 0.0, 0.0))
+        aim = look_at + Vector((lerp(1.25 * move_scale, -1.25 * move_scale, p), 0.0, 0.0))
     elif move_type == "pan_right":
         loc = lerp_vec(start_pos, end_pos, p)
-        aim = look_at + Vector((lerp(-1.25, 1.25, p), 0.0, 0.0))
+        aim = look_at + Vector((lerp(-1.25 * move_scale, 1.25 * move_scale, p), 0.0, 0.0))
     else:
         loc = lerp_vec(start_pos, end_pos, p)
         aim = look_at
@@ -715,7 +765,12 @@ def update_camera(cam_obj, start_pos, end_pos, look_at, move_type, frac):
     cam_obj.location = loc
     direction = aim - loc
     if direction.length > 1e-4:
-        cam_obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+        quat = direction.to_track_quat("-Z", "Y")
+        if abs(roll_deg) > 1e-3:
+            from mathutils import Quaternion
+            roll_q = Quaternion((0.0, 0.0, 1.0), math.radians(roll_deg))
+            quat = quat @ roll_q
+        cam_obj.rotation_euler = quat.to_euler()
 
 
 def resolve_ffmpeg(explicit=None):
@@ -800,14 +855,17 @@ def run(args):
         ]
     rigs = [MannequinRig(scene, cfg, idx) for idx, cfg in enumerate(raw_chars[:4])]
 
-    # 场景中心（给三点轮廓光对焦）
+    # 场景中心（给布光对焦）
     center_x = sum((r.start_pos[0] + r.end_pos[0]) * 0.5 for r in rigs) / max(1, len(rigs))
     center_y = sum((r.start_pos[1] + r.end_pos[1]) * 0.5 for r in rigs) / max(1, len(rigs))
-    setup_three_point_lighting(scene, (center_x, center_y, 0.0))
+    lighting_preset = (previs.get("scene") or {}).get("lightingPreset") or "three_point"
+    setup_three_point_lighting(scene, (center_x, center_y, 0.0), lighting_preset)
 
     # 摄像机
     cam_data = bpy.data.cameras.new("PrevisCam")
-    start_pos, end_pos, look_at, focal, move_type = resolve_camera_endpoints(previs.get("camera") or {}, rigs)
+    start_pos, end_pos, look_at, focal, move_type, easing, move_scale, roll_deg = resolve_camera_endpoints(
+        previs.get("camera") or {}, rigs
+    )
     cam_data.lens = focal
     cam_data.clip_start = 0.05
     cam_data.clip_end = 150.0
@@ -841,7 +899,7 @@ def run(args):
             t = frac * duration
             for rig in rigs:
                 rig.apply_at(t, duration)
-            update_camera(cam_obj, start_pos, end_pos, look_at, move_type, frac)
+            update_camera(cam_obj, start_pos, end_pos, look_at, move_type, frac, easing, move_scale, roll_deg)
             scene.frame_set(frame_idx + 1)
             out_png = os.path.join(frames_dir, f"{frame_idx:04d}.png")
             scene.render.filepath = out_png
