@@ -66,6 +66,11 @@ import {
   rerenderShotWhiteboxPrevis,
   type PrevisJson,
 } from './whiteboxPrevis'
+import {
+  CameraLexiconGrid,
+  CameraLexiconPicker,
+  type CameraLexiconTabGroup,
+} from './components/CameraLexiconPicker'
 import './assetRefine/assetRefine.css'
 import './gridPanelRefine.css'
 
@@ -153,6 +158,22 @@ const COMPOSITION_PRESET_GROUPS: Array<{
 const COMPOSITION_ANGLE_PRESETS: Array<{ id: string; label: string }> = COMPOSITION_PRESET_GROUPS.flatMap(
   (g) => g.items,
 )
+
+const COMPOSITION_SHORT_TAB_LABELS: Record<CompositionGroupId, string> = {
+  geometry: '几何',
+  depth: '景深',
+  camera: '机位',
+  lighting: '光影',
+  narrative: '叙事',
+}
+
+const COMPOSITION_LEXICON_GROUPS: CameraLexiconTabGroup[] = COMPOSITION_PRESET_GROUPS.map((g) => ({
+  id: g.id,
+  label: COMPOSITION_SHORT_TAB_LABELS[g.id],
+  itemIds: g.items.map((item) => item.id),
+}))
+
+const SHOT_LEXICON_IDS: string[] = SHOT_PRESETS.map((p) => p.id)
 
 const SPATIAL_AXIS_PRESETS: Array<{ id: string; label: string }> = [
   { id: 'keep_180_axis', label: '严守 180° 轴线不越轴' },
@@ -1943,18 +1964,13 @@ export function GridPanelRefineModal({
                         <div className="gpr-section-head">
                           <span>景别快选</span>
                         </div>
-                        <div className="gpr-chip-wrap">
-                          {SHOT_PRESETS.map((p) => (
-                            <button
-                              key={p.id}
-                              type="button"
-                              className={`gpr-chip gpr-chip--pill ${shotSize === p.id ? 'is-active' : ''}`}
-                              onClick={() => setShotSize(shotSize === p.id ? '' : p.id)}
-                            >
-                              {p.label}
-                            </button>
-                          ))}
-                        </div>
+                        <CameraLexiconGrid
+                          itemIds={SHOT_LEXICON_IDS}
+                          selectedId={shotSize}
+                          compact
+                          emptyHint="悬停取景器微图查看景别白话释义"
+                          onSelect={(item) => setShotSize(shotSize === item.id ? '' : item.id)}
+                        />
                       </div>
 
                       <div className="gpr-section">
@@ -1977,40 +1993,17 @@ export function GridPanelRefineModal({
                             <span className="gpr-inherit-tag">5 组电影级词库</span>
                           )}
                         </div>
-                        <div className="gpr-comp-tabs" role="tablist" aria-label="构图词库分组">
-                          {COMPOSITION_PRESET_GROUPS.map((grp) => {
-                            const isActive = compositionGroup === grp.id
-                            const hasSelected = grp.items.some((item) => item.id === compositionPreset)
-                            return (
-                              <button
-                                key={grp.id}
-                                type="button"
-                                role="tab"
-                                aria-selected={isActive}
-                                className={`gpr-comp-tab ${isActive ? 'is-active' : ''} ${hasSelected ? 'has-selected' : ''}`}
-                                onClick={() => setCompositionGroup(grp.id)}
-                              >
-                                <span>{grp.label}</span>
-                                {hasSelected && <span className="gpr-comp-tab-dot" aria-hidden="true" />}
-                              </button>
-                            )
-                          })}
-                        </div>
-                        <div className="gpr-chip-wrap">
-                          {(
-                            COMPOSITION_PRESET_GROUPS.find((g) => g.id === compositionGroup) ||
-                            COMPOSITION_PRESET_GROUPS[0]
-                          ).items.map((p) => (
-                            <button
-                              key={p.id}
-                              type="button"
-                              className={`gpr-chip gpr-chip--pill ${compositionPreset === p.id ? 'is-active' : ''}`}
-                              onClick={() => setCompositionPreset(compositionPreset === p.id ? '' : p.id)}
-                            >
-                              {p.label}
-                            </button>
-                          ))}
-                        </div>
+                        <CameraLexiconPicker
+                          groups={COMPOSITION_LEXICON_GROUPS}
+                          activeGroup={compositionGroup}
+                          onGroupChange={setCompositionGroup}
+                          selectedId={compositionPreset}
+                          compact
+                          emptyHint="悬停微图查看构图效果，点击自动编译为英文镜头指令"
+                          onSelect={(item) =>
+                            setCompositionPreset(compositionPreset === item.id ? '' : item.id)
+                          }
+                        />
                       </div>
 
                       <div className="gpr-section">

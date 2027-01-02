@@ -1,0 +1,151 @@
+/* ===== 电影取景器微示意图选择器（CameraLexiconPicker） =====
+   100% 遵循 ChatGPT Dark / Light 语义 Token，零硬编码色值。 */
+
+.lex-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* 顶部单行 5 组无框小字 Tab */
+.lex-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 1px;
+}
+
+.lex-tab {
+  position: relative;
+  appearance: none;
+  background: transparent;
+  border: none;
+  border-bottom: 1.5px solid transparent;
+  margin-bottom: -2px;
+  padding: 5px 4px 6px;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+  transition: color var(--dur-fast, 120ms) ease, border-color var(--dur-fast, 120ms) ease;
+}
+
+.lex-tab:hover {
+  color: var(--text-2);
+}
+
+.lex-tab.is-active {
+  color: var(--text);
+  border-bottom-color: var(--text);
+  font-weight: 600;
+}
+
+.lex-tab-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+/* 3 列紧凑微图卡网格 */
+.lex-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.lex-grid--compact {
+  gap: 6px;
+}
+
+.lex-card {
+  appearance: none;
+  height: 54px;
+  padding: 6px 4px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  transition:
+    background var(--dur-fast, 120ms) ease,
+    border-color var(--dur-fast, 120ms) ease,
+    color var(--dur-fast, 120ms) ease;
+}
+
+.lex-card:hover:not(:disabled) {
+  background: var(--panel-2);
+  border-color: var(--line-2);
+  color: var(--text);
+}
+
+.lex-card.is-active {
+  background: var(--panel-2);
+  border-color: var(--line-2);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+.lex-card:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.lex-svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.lex-card-label {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.15;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 底部 1 行极简白话释义 */
+.lex-hint {
+  min-height: 30px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  transition: border-color var(--dur-fast, 120ms) ease, color var(--dur-fast, 120ms) ease;
+}
+
+.lex-hint.is-highlight {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+  color: var(--text-2);
+}
+
+.lex-hint-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

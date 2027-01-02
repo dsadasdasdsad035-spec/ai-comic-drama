@@ -30,7 +30,6 @@ import {
   generateShotWhiteboxPrevis,
   PREVIS_ACTION_OPTIONS,
   PREVIS_ANGLE_OPTIONS,
-  PREVIS_DIRECTOR_CUE_GROUPS,
   PREVIS_EASING_OPTIONS,
   PREVIS_FOCAL_QUICK_STOPS,
   PREVIS_LIGHTING_OPTIONS,
@@ -51,6 +50,12 @@ import {
   type ShotWhiteboxPrevis,
   type WhiteboxAnimaticResult,
 } from './whiteboxPrevis'
+import {
+  CAMERA_LEXICON_META,
+  type CameraLexiconGroupId,
+  type CameraLexiconItemMeta,
+} from './components/CameraLexiconIcons'
+import { CameraLexiconPicker, DEFAULT_CAMERA_LEXICON_GROUPS } from './components/CameraLexiconPicker'
 import './whiteboxPrevis.css'
 
 const PREVIS_TEXT_MODEL_STORAGE_KEY = 'storyboard-whitebox-previs-text-model'
@@ -136,7 +141,7 @@ export default function WhiteboxAnimaticModal({
   const [promptDrafts, setPromptDrafts] = useState<Record<string, string>>({})
   const [draftPrevis, setDraftPrevis] = useState<PrevisJson>(() => createDefaultPrevisJson(aspect || '16:9', 5))
   const [viewportMode, setViewportMode] = useState<'video' | '3d'>('video')
-  const [activeCueGroup, setActiveCueGroup] = useState<string>(PREVIS_DIRECTOR_CUE_GROUPS[0].id)
+  const [activeCueGroup, setActiveCueGroup] = useState<CameraLexiconGroupId>('camera')
   const [activeCharIdx, setActiveCharIdx] = useState(0)
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
     lens: true,
@@ -291,6 +296,59 @@ export default function WhiteboxAnimaticModal({
 
   const toggleGroup = (key: string) => {
     setOpenGroups((prev) => ({ ...prev, [key]: !prev[key] }))
+  }
+
+  const selectedLexiconIds = useMemo(() => {
+    const set = new Set<string>()
+    const text = activePrompt.trim()
+    for (const meta of Object.values(CAMERA_LEXICON_META)) {
+      if (text && (text.includes(meta.cueText) || text.includes(meta.shortLabel))) {
+        set.add(meta.id)
+      }
+    }
+    return set
+  }, [activePrompt])
+
+  const applyDirectorLexicon = (item: CameraLexiconItemMeta) => {
+    insertDirectorCue(item.cueText)
+    // 若词汇对应明确的白模镜头/机位/灯光参数，联动更新草稿参数
+    const shotSizeMap: Record<string, PrevisShotSize> = {
+      extreme_closeup: 'extreme_close_up',
+      medium_closeup: 'medium_close_up',
+      wide_shot: 'wide_shot',
+      extreme_wide_shot: 'extreme_wide',
+    }
+    const moveMap: Record<string, PrevisCameraMove> = {
+      dolly_in: 'dolly_in',
+      dolly_out: 'dolly_out',
+      orbit: 'dolly_orbit',
+    }
+    const angleMap: Record<string, PrevisAnglePreset> = {
+      low_angle_up: 'low_angle',
+      worms_eye: 'low_angle',
+      high_angle_down: 'high_angle',
+      ots: 'ots',
+    }
+    const lightMap: Record<string, PrevisLightingPreset> = {
+      silhouette_backlight: 'backlight_rim',
+      chiaroscuro: 'side_dramatic',
+    }
+    if (
+      shotSizeMap[item.id] ||
+      moveMap[item.id] ||
+      angleMap[item.id] ||
+      lightMap[item.id] ||
+      item.id === 'dutch_angle'
+    ) {
+      updateDraftPrevis((p) => {
+        if (shotSizeMap[item.id]) p.camera.shotSize = shotSizeMap[item.id]
+        if (moveMap[item.id]) p.camera.moveType = moveMap[item.id]
+        if (angleMap[item.id]) p.camera.anglePreset = angleMap[item.id]
+        if (item.id === 'dutch_angle') p.camera.rollDeg = 14
+        if (lightMap[item.id]) p.scene.lightingPreset = lightMap[item.id]
+        return p
+      })
+    }
   }
 
   const insertDirectorCue = (cue: string) => {
@@ -961,33 +1019,18 @@ export default function WhiteboxAnimaticModal({
                   />
                 </label>
 
-                {/* P1：专业导演词汇快捷胶囊 */}
+                {/* P1：电影取景器微图导演专业词快捷区 */}
                 <div className="wba-cue-bar" data-wba-cue-bar>
-                  <div className="wba-cue-tabs">
-                    {PREVIS_DIRECTOR_CUE_GROUPS.map((g) => (
-                      <button
-                        key={g.id}
-                        type="button"
-                        className={`wba-cue-tab ${activeCueGroup === g.id ? 'is-active' : ''}`}
-                        onClick={() => setActiveCueGroup(g.id)}
-                      >
-                        {g.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="wba-cue-pills">
-                    {(PREVIS_DIRECTOR_CUE_GROUPS.find((g) => g.id === activeCueGroup)?.cues || []).map((cue) => (
-                      <button
-                        key={cue}
-                        type="button"
-                        className="wba-cue-pill"
-                        disabled={busyAll || isBusyActive}
-                        onClick={() => insertDirectorCue(cue)}
-                      >
-                        + {cue}
-                      </button>
-                    ))}
-                  </div>
+                  <CameraLexiconPicker
+                    groups={DEFAULT_CAMERA_LEXICON_GROUPS}
+                    activeGroup={activeCueGroup}
+                    onGroupChange={setActiveCueGroup}
+                    selectedIds={selectedLexiconIds}
+                    disabled={busyAll || isBusyActive}
+                    compact
+                    emptyHint="悬停取景器微图查看释义，点击一键插入提示词并联动参数"
+                    onSelect={applyDirectorLexicon}
+                  />
                 </div>
 
                 {/* P0：可折叠结构化镜头与调度参数 */}
