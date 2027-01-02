@@ -6,7 +6,7 @@ import { composeSkillPrompt } from './skills/api'
 import { PromptPolishButton } from './assets/PromptPolishButton'
 import { ImageTakesPills, appendImageTake } from './assets/ImageTakesPills'
 import { SKILL_STORAGE_KEYS, readStoredSkillId } from './SkillSelect'
-import { readStoredModelKey } from './ModelSelect'
+import { readPreferredModelKey } from './ModelSelect'
 import { ACCEPT_ATTR, uploadImageFile } from './mediaUpload'
 import {
   DEFAULT_VOICE_SAMPLE_TEXT,
@@ -1830,7 +1830,7 @@ export default function CharacterCard({
                       value={draft.lookCn}
                       onApply={(next) => setDraft({ ...draft, lookCn: next })}
                       skillId={skillId || readStoredSkillId(SKILL_STORAGE_KEYS.character)}
-                      modelKey={skillModelKey || readStoredModelKey('storyboard-skill-text-model-character')}
+                      modelKey={skillModelKey || readPreferredModelKey('text', 'storyboard-skill-text-model-character')}
                       context={draft.role ? `角色：${draft.name}（${draft.role}）` : draft.name}
                       referenceImageUrl={c.image}
                     />
@@ -1845,7 +1845,7 @@ export default function CharacterCard({
                       value={draft.lookEn}
                       onApply={(next) => setDraft({ ...draft, lookEn: next })}
                       skillId={skillId || readStoredSkillId(SKILL_STORAGE_KEYS.character)}
-                      modelKey={skillModelKey || readStoredModelKey('storyboard-skill-text-model-character')}
+                      modelKey={skillModelKey || readPreferredModelKey('text', 'storyboard-skill-text-model-character')}
                       appearance={draft.lookCn}
                       context={draft.role ? `角色：${draft.name}（${draft.role}）` : draft.name}
                       referenceImageUrl={c.image}
