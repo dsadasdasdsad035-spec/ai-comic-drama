@@ -3,7 +3,17 @@ import { createPortal } from 'react-dom'
 import { ChevronDown, SlidersHorizontal, Sparkles } from 'lucide-react'
 import type { AppSettings, Cap } from '../api'
 import type { ImageResolution, Pricing } from '../pricing'
-import { CapModelSelect, isLegacyCompletionModel, textModelEntries } from '../ModelSelect'
+import {
+  CapModelSelect,
+  MODEL_PREF_CHANGE_EVENT,
+  capModelEntries,
+  isLegacyCompletionModel,
+  readGlobalModelPref,
+  readPreferredModelKey,
+  resolveModelAvailability,
+  textModelEntries,
+  writeStoredModelKey,
+} from '../ModelSelect'
 import { ImageResolutionSelect } from '../ImageResolutionSelect'
 import { SkillSelect, type SkillAssetKind } from '../SkillSelect'
 import { listSkillTexts } from '../skills/api'
@@ -38,16 +48,24 @@ function resolveModelDisplayName(
   modelKey: string | undefined,
   fallbackCap: Cap,
   fallbackLabel: string,
+  storageKey?: string,
 ): string {
   const isText = fallbackCap === 'text' || fallbackCap === 'textPro'
   const models = isText ? textModelEntries(settings) : (settings?.models ?? [])
-  const key = (modelKey || '').trim()
-  if (key) {
-    const found = models.find((m) => m.key === key)
+  const explicitKey = (modelKey || '').trim()
+  if (explicitKey) {
+    const found = models.find((m) => m.key === explicitKey)
     if (found) return (found.label || found.model || found.key).trim()
     if (!isText) {
-      const idx = key.indexOf(':')
-      return idx >= 0 ? key.slice(idx + 1) : key
+      const idx = explicitKey.indexOf(':')
+      return idx >= 0 ? explicitKey.slice(idx + 1) : explicitKey
+    }
+  }
+  const prefKey = readPreferredModelKey(fallbackCap, storageKey)
+  if (prefKey) {
+    const found = models.find((m) => m.key === prefKey)
+    if (found && resolveModelAvailability(found, settings)) {
+      return (found.label || found.model || found.key).trim()
     }
   }
   const defKey = settings?.defaults?.[fallbackCap] || (isText ? settings?.defaults?.textPro : undefined)
@@ -182,13 +200,94 @@ export function AssetGenConfigBar({
     }
   }, [open])
 
+  const imageModels = useMemo(
+    () => capModelEntries(settings, imageCap, IMAGE_CAPS, imageModelKey),
+    [settings, imageCap, imageModelKey],
+  )
+  const textModels = useMemo(
+    () => capModelEntries(settings, 'text', TEXT_CAPS, textModelKey),
+    [settings, textModelKey],
+  )
+
+  // 折叠态下内部 CapModelSelect 尚未挂载，顶栏主动回填一次用户偏好并监听同页偏好联动
+  const hydratedImageRef = useRef(false)
+  useEffect(() => {
+    if (hydratedImageRef.current || !imageModels.length) return
+    hydratedImageRef.current = true
+    if (imageModelKey) return
+    const pref = readGlobalModelPref(imageCap)
+    if (!pref) return
+    const hit = imageModels.find((m) => m.key === pref)
+    if (hit && resolveModelAvailability(hit, settings)) {
+      onPickImageModel(pref)
+    }
+  }, [imageModels, imageModelKey, imageCap, settings, onPickImageModel])
+
+  const hydratedTextRef = useRef(false)
+  useEffect(() => {
+    if (hydratedTextRef.current || !textModels.length) return
+    hydratedTextRef.current = true
+    if (textModelKey) return
+    const pref = readPreferredModelKey('text', textModelStorageKey)
+    if (!pref) return
+    const hit = textModels.find((m) => m.key === pref)
+    if (hit && resolveModelAvailability(hit, settings)) {
+      onPickTextModel(pref)
+    }
+  }, [textModels, textModelKey, textModelStorageKey, settings, onPickTextModel])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const syncGroup = (group: string, nextKey: string) => {
+      if (!nextKey) return
+      if (group === 'image' && nextKey !== (imageModelKey || '')) {
+        const hit = imageModels.find((m) => m.key === nextKey)
+        if (hit && resolveModelAvailability(hit, settings)) {
+          hydratedImageRef.current = true
+          onPickImageModel(nextKey)
+        }
+      } else if (group === 'text' && nextKey !== (textModelKey || '')) {
+        const hit = textModels.find((m) => m.key === nextKey)
+        if (hit && resolveModelAvailability(hit, settings)) {
+          hydratedTextRef.current = true
+          if (textModelStorageKey) writeStoredModelKey(textModelStorageKey, nextKey)
+          onPickTextModel(nextKey)
+        }
+      }
+    }
+    const onPrefEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ group?: string; key?: string }>).detail
+      if (!detail?.group) return
+      syncGroup(detail.group, String(detail.key || '').trim())
+    }
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'sb-model-pref-image') syncGroup('image', String(e.newValue || '').trim())
+      if (e.key === 'sb-model-pref-text') syncGroup('text', String(e.newValue || '').trim())
+    }
+    window.addEventListener(MODEL_PREF_CHANGE_EVENT, onPrefEvent)
+    window.addEventListener('storage', onStorage)
+    return () => {
+      window.removeEventListener(MODEL_PREF_CHANGE_EVENT, onPrefEvent)
+      window.removeEventListener('storage', onStorage)
+    }
+  }, [
+    imageModels,
+    textModels,
+    imageModelKey,
+    textModelKey,
+    textModelStorageKey,
+    settings,
+    onPickImageModel,
+    onPickTextModel,
+  ])
+
   const imageModelName = useMemo(
     () => resolveModelDisplayName(settings, imageModelKey, imageCap, '默认生图'),
     [settings, imageModelKey, imageCap],
   )
   const textModelName = useMemo(
-    () => resolveModelDisplayName(settings, textModelKey, 'text', '默认文本'),
-    [settings, textModelKey],
+    () => resolveModelDisplayName(settings, textModelKey, 'text', '默认文本', textModelStorageKey),
+    [settings, textModelKey, textModelStorageKey],
   )
   const skillLabel = useMemo(() => {
     if (!skillId) return '默认'

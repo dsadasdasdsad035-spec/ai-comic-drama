@@ -66,6 +66,86 @@ export function writeStoredModelKey(storageKey: string | undefined, key: string)
   }
 }
 
+/** 全站同能力模型偏好变更事件（用于同页多个同类选择器实时同步） */
+export const MODEL_PREF_CHANGE_EVENT = 'sb-model-pref-change'
+
+/**
+ * 将能力归并到全局偏好分组：
+ * - text / textPro -> text
+ * - image / view -> image
+ * - video / videoRef -> video
+ * - music（含 defaultCap='music'）-> music
+ * - voice / audio -> audio
+ * - vision -> vision
+ * - videoVision -> videoVision
+ */
+export function resolveModelPrefGroup(cap: ModelSelectCap, defaultCap?: ModelSelectCap): string {
+  if (defaultCap === 'music' || cap === 'music') return 'music'
+  switch (cap) {
+    case 'text':
+    case 'textPro':
+      return 'text'
+    case 'image':
+    case 'view':
+      return 'image'
+    case 'video':
+    case 'videoRef':
+      return 'video'
+    case 'voice':
+    case 'audio':
+      return 'audio'
+    case 'vision':
+      return 'vision'
+    case 'videoVision':
+      return 'videoVision'
+    default:
+      return String(cap)
+  }
+}
+
+export function globalModelPrefStorageKey(cap: ModelSelectCap, defaultCap?: ModelSelectCap): string {
+  return `sb-model-pref-${resolveModelPrefGroup(cap, defaultCap)}`
+}
+
+/** 读取某能力维度的全站用户偏好模型键 */
+export function readGlobalModelPref(cap: ModelSelectCap, defaultCap?: ModelSelectCap): string {
+  return readStoredModelKey(globalModelPrefStorageKey(cap, defaultCap))
+}
+
+/** 写入某能力维度的全站用户偏好模型键，并通知同页所有同类选择器 */
+export function writeGlobalModelPref(
+  cap: ModelSelectCap,
+  key: string,
+  defaultCap?: ModelSelectCap,
+): void {
+  const group = resolveModelPrefGroup(cap, defaultCap)
+  const storageKey = `sb-model-pref-${group}`
+  const clean = String(key || '').trim()
+  writeStoredModelKey(storageKey, clean)
+  if (typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(
+        new CustomEvent(MODEL_PREF_CHANGE_EVENT, {
+          detail: { group, key: clean },
+        }),
+      )
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/** 读取当前组件应优先使用的模型键：局部 storageKey > 全站能力偏好 */
+export function readPreferredModelKey(
+  cap: ModelSelectCap,
+  storageKey?: string,
+  defaultCap?: ModelSelectCap,
+): string {
+  const local = readStoredModelKey(storageKey)
+  if (local) return local
+  return readGlobalModelPref(cap, defaultCap)
+}
+
 export type ResolvedProviderMeta = {
   providerId: string
   providerLabel: string
@@ -994,6 +1074,7 @@ export function CapModelSelect({
 }) {
   const defCap = normalizeSelectCap(defaultCap ?? cap)
   const defKey = settings?.defaults?.[defCap] || ''
+  const prefGroup = resolveModelPrefGroup(cap, defaultCap)
   const list = useMemo(
     () =>
       capModelEntries(settings, cap, caps, value || defKey).filter((m) =>
@@ -1003,31 +1084,68 @@ export function CapModelSelect({
   )
   const def = useMemo(() => list.find((m) => m.key === defKey) || list[0], [list, defKey])
 
-  // 偏好记忆：首次 settings 就绪且外部尚未指定 value 时自动回填有效且可用的模型
-  const hydratedKeyRef = useRef<string>('')
+  // 偏好记忆：首次 settings 就绪且外部尚未指定 value 时，按「局部 storageKey > 全站能力偏好」自动回填有效且可用的模型
+  const hydratedScopeRef = useRef<string>('')
+  const scopeId = `${storageKey || ''}::${prefGroup}`
   useEffect(() => {
-    if (!storageKey) return
-    if (hydratedKeyRef.current === storageKey) return
+    if (hydratedScopeRef.current === scopeId) return
     if (!list.length) return
-    hydratedKeyRef.current = storageKey
+    hydratedScopeRef.current = scopeId
     if (value) return
-    const saved = readStoredModelKey(storageKey)
-    if (!saved) return
-    const hit = list.find((m) => m.key === saved)
-    if (hit && resolveModelAvailability(hit, settings)) {
-      onChange(saved)
+    const candidates = [
+      storageKey ? readStoredModelKey(storageKey) : '',
+      readGlobalModelPref(cap, defaultCap),
+    ].filter(Boolean)
+    for (const saved of candidates) {
+      const hit = list.find((m) => m.key === saved)
+      if (hit && resolveModelAvailability(hit, settings)) {
+        onChange(saved)
+        return
+      }
     }
-  }, [storageKey, list, value, settings, onChange])
+  }, [scopeId, storageKey, cap, defaultCap, list, value, settings, onChange])
+
+  // 同页/跨标签页偏好联动：用户在任意同类下拉选了新模型，同页其他同类选择器实时感知
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const applySyncedKey = (nextKey: string) => {
+      if (nextKey === (value || '')) return
+      if (!nextKey) return
+      const hit = list.find((m) => m.key === nextKey)
+      if (hit && resolveModelAvailability(hit, settings)) {
+        hydratedScopeRef.current = scopeId
+        if (storageKey) writeStoredModelKey(storageKey, nextKey)
+        onChange(nextKey)
+      }
+    }
+    const onPrefEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ group?: string; key?: string }>).detail
+      if (!detail || detail.group !== prefGroup) return
+      applySyncedKey(String(detail.key || '').trim())
+    }
+    const prefStorageKey = `sb-model-pref-${prefGroup}`
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== prefStorageKey) return
+      applySyncedKey(String(e.newValue || '').trim())
+    }
+    window.addEventListener(MODEL_PREF_CHANGE_EVENT, onPrefEvent)
+    window.addEventListener('storage', onStorage)
+    return () => {
+      window.removeEventListener(MODEL_PREF_CHANGE_EVENT, onPrefEvent)
+      window.removeEventListener('storage', onStorage)
+    }
+  }, [prefGroup, scopeId, storageKey, list, value, settings, onChange])
 
   const handleSelect = useCallback(
     (key: string) => {
+      hydratedScopeRef.current = scopeId
       if (storageKey) {
-        hydratedKeyRef.current = storageKey
         writeStoredModelKey(storageKey, key)
       }
+      writeGlobalModelPref(cap, key, defaultCap)
       onChange(key)
     },
-    [storageKey, onChange],
+    [scopeId, storageKey, cap, defaultCap, onChange],
   )
 
   return (
@@ -1084,36 +1202,73 @@ export function StageModelSelect({
 }) {
   const list = useMemo(() => stageModelEntries(settings, stage), [settings, stage])
   const value = pick?.[stage] || ''
+  const pricingCap = stageToPricingCap(stage)
+  const prefGroup = resolveModelPrefGroup(pricingCap)
   // 解析「不带本次手选」时的默认命中结果，确保「跟随全局默认」行展示真实默认模型
   const defaultResolution = useMemo(() => resolveStageModel(settings, stage, undefined), [settings, stage])
   const defEntry = defaultResolution.entry
   const defHint = useMemo(() => stageDefaultLabel(settings, stage, undefined), [settings, stage])
   const defWarn = !defEntry || Boolean(defaultResolution.invalidKey)
 
-  const hydratedKeyRef = useRef<string>('')
+  const hydratedScopeRef = useRef<string>('')
+  const scopeId = `${storageKey || ''}::${stage}::${prefGroup}`
   useEffect(() => {
-    if (!storageKey) return
-    if (hydratedKeyRef.current === storageKey) return
+    if (hydratedScopeRef.current === scopeId) return
     if (!list.length) return
-    hydratedKeyRef.current = storageKey
+    hydratedScopeRef.current = scopeId
     if (value) return
-    const saved = readStoredModelKey(storageKey)
-    if (!saved) return
-    const hit = list.find((m) => m.key === saved)
-    if (hit && resolveModelAvailability(hit, settings)) {
-      onChange(stage, saved)
+    const candidates = [
+      storageKey ? readStoredModelKey(storageKey) : '',
+      readGlobalModelPref(pricingCap),
+    ].filter(Boolean)
+    for (const saved of candidates) {
+      const hit = list.find((m) => m.key === saved)
+      if (hit && resolveModelAvailability(hit, settings)) {
+        onChange(stage, saved)
+        return
+      }
     }
-  }, [storageKey, list, value, settings, stage, onChange])
+  }, [scopeId, storageKey, pricingCap, list, value, settings, stage, onChange])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const applySyncedKey = (nextKey: string) => {
+      if (nextKey === value || !nextKey) return
+      const hit = list.find((m) => m.key === nextKey)
+      if (hit && resolveModelAvailability(hit, settings)) {
+        hydratedScopeRef.current = scopeId
+        if (storageKey) writeStoredModelKey(storageKey, nextKey)
+        onChange(stage, nextKey)
+      }
+    }
+    const onPrefEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ group?: string; key?: string }>).detail
+      if (!detail || detail.group !== prefGroup) return
+      applySyncedKey(String(detail.key || '').trim())
+    }
+    const prefStorageKey = `sb-model-pref-${prefGroup}`
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== prefStorageKey) return
+      applySyncedKey(String(e.newValue || '').trim())
+    }
+    window.addEventListener(MODEL_PREF_CHANGE_EVENT, onPrefEvent)
+    window.addEventListener('storage', onStorage)
+    return () => {
+      window.removeEventListener(MODEL_PREF_CHANGE_EVENT, onPrefEvent)
+      window.removeEventListener('storage', onStorage)
+    }
+  }, [prefGroup, scopeId, storageKey, list, value, settings, stage, onChange])
 
   const handleSelect = useCallback(
     (key: string) => {
+      hydratedScopeRef.current = scopeId
       if (storageKey) {
-        hydratedKeyRef.current = storageKey
         writeStoredModelKey(storageKey, key)
       }
+      writeGlobalModelPref(pricingCap, key)
       onChange(stage, key)
     },
-    [storageKey, stage, onChange],
+    [scopeId, storageKey, pricingCap, stage, onChange],
   )
 
   return (

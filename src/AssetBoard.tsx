@@ -27,7 +27,7 @@ import {
   resolveDesignSubtype,
   subtypesForKind,
 } from './designViews'
-import { CapModelSelect, readStoredModelKey, writeStoredModelKey } from './ModelSelect'
+import { CapModelSelect, readPreferredModelKey, readStoredModelKey, writeStoredModelKey } from './ModelSelect'
 import { IMAGE_CAPS, isRunnableModel, modelHasCap } from './modelCaps'
 import { CharacterImageCropModal } from './CharacterImageCropModal'
 import type { MaterialCropPlan } from './imageMaterialCrop'
@@ -2018,7 +2018,8 @@ function DesignCard({
                   value={d.summaryCn}
                   onApply={(next) => onUpdate(d.id, { summaryCn: next })}
                   skillId={skillId}
-                  modelKey={readStoredModelKey(
+                  modelKey={readPreferredModelKey(
+                    'text',
                     d.kind === 'prop'
                       ? 'storyboard-skill-text-model-prop'
                       : 'storyboard-skill-text-model-scene',
@@ -2041,7 +2042,8 @@ function DesignCard({
                   value={d.promptEn}
                   onApply={(next) => onUpdate(d.id, { promptEn: next })}
                   skillId={skillId}
-                  modelKey={readStoredModelKey(
+                  modelKey={readPreferredModelKey(
+                    'text',
                     d.kind === 'prop'
                       ? 'storyboard-skill-text-model-prop'
                       : 'storyboard-skill-text-model-scene',
