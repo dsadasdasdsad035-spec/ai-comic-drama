@@ -447,6 +447,37 @@ export async function getScultaSpecText(maxChars = 6000) {
 }
 
 /**
+ * 经过真实 Sculta 编译器校验 100% 可编译通过的 3D 场景 Few-shot 示例。
+ */
+export const SCULTA_FEW_SHOT_EXAMPLE = [
+  'floor = box(6, 5, 0.1) | move(0, 0, -0.05) | mat("floor", color=(0.28, 0.28, 0.32), roughness=0.85)',
+  'back_wall = box(6, 0.15, 3) | move(0, 2.5, 1.5) | mat("wall", color=(0.75, 0.72, 0.68), roughness=0.9)',
+  'table_top = box(1.6, 0.8, 0.06) | move(0, 0.3, 0.75) | mat("wood", color=(0.52, 0.34, 0.20), roughness=0.6)',
+  'hero_body = cyl(0.22, 1.35) | move(0, -0.6, 0.675) | mat("subject", color=(0.25, 0.45, 0.75), roughness=0.6)',
+  'hero_head = sphere(0.14) | move(0, -0.6, 1.52) | mat("skin", color=(0.88, 0.72, 0.60), roughness=0.5)',
+  'scene = floor | add(back_wall) | add(table_top) | add(hero_body) | add(hero_head)',
+].join('\n')
+
+/**
+ * 针对常见 Sculta 编译错误生成精准的 LLM 纠错提示。
+ */
+export function buildScultaCompileErrorHint(errorMessage) {
+  const msg = String(errorMessage || '')
+  const hints = []
+  if (/mat\(\)\s*:\s*expected mesh|color\(\)\s*:\s*expected mesh/i.test(msg)) {
+    hints.push(
+      '【关键语法纠错】`mat(...)` 和 `color(...)` 是网格管道操作符（Op），绝对不能在顶层单独声明材质变量（例如 `mat("wood", color=...)` 或 `wood = mat(...)` 都会报 `expected mesh`）！',
+      '请删除所有独立的 `mat(...)` 声明行，改为紧跟在几何体后面通过 `|` 管道附加材质，例如：`table = box(1.6, 0.8, 0.06) | move(0, 0.3, 0.75) | mat("wood", color=(0.52, 0.34, 0.20), roughness=0.6)`。',
+    )
+  } else if (/expected mesh/i.test(msg)) {
+    hints.push(
+      '【关键语法纠错】报错 `expected mesh` 表示某个管道操作符（如 `mat`/`color`/`move`/`rot`/`scale`/`add`/`cut`）左侧缺少几何体（mesh）输入。请确保所有操作符都通过 `|` 接在合法的几何体表达式之后，不要顶层单独调用。',
+    )
+  }
+  return hints.join('\n')
+}
+
+/**
  * 从 LLM 回复中提取 Sculta-Pipe 代码块与自然语言说明。
  */
 export function extractScultaCodeBlock(text) {

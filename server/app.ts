@@ -376,7 +376,7 @@ import {
   submitRenderJob,
 } from './blender.mjs'
 // @ts-ignore 宿主导块 .mjs
-import { compileScultaModel, extractScultaCodeBlock, getScultaSpecText, getScultaStatus } from './sculta.mjs'
+import { buildScultaCompileErrorHint, compileScultaModel, extractScultaCodeBlock, getScultaSpecText, getScultaStatus, SCULTA_FEW_SHOT_EXAMPLE } from './sculta.mjs'
 // @ts-ignore 宿主导块 .mjs
 import { createDepthCaptureJob, deleteDepthCaptureJob, getDepthCaptureConfig, getDepthCaptureJob, getDepthModelsStatus, getDwposeModelsStatus, listDepthCaptureJobs, parseMultipartFormData, saveDepthCaptureJobToProjectLibrary, startDepthModelDownload, startDwposeModelDownload } from './depth-capture.mjs'
 import {
@@ -10066,6 +10066,13 @@ export function createAppHandler({ root }: { root: string }) {
                 '要求：',
                 '1. 单位为米（1 unit = 1m），尽量让结构比例写实、部件命名清晰。',
                 '2. 必须将完整可执行的 Sculta-Pipe 代码包裹在 ```sculta 代码块中，并在代码块外用 1-2 句中文简述建模结果。',
+                '3. 【严格语法约束】`mat(...)` 和 `color(...)` 是网格管道操作符，严禁在顶层或几何体之前单独声明材质变量（如 `mat("wood", color=...)` 或 `wood = mat(...)` 会直接报错 `mat(): expected mesh`）。必须紧跟在几何体表达式后用 `|` 连接，例如：`table = box(1.6, 0.8, 0.06) | move(0, 0.3, 0.75) | mat("wood", color=(0.52, 0.34, 0.20), roughness=0.6)`。',
+                '4. 多部件场景请确保最后一行用 `scene = part1 | add(part2) | ...` 合并导出全部部件。',
+                '',
+                '## 可直接编译通过的 3D 场景 Few-shot 示例',
+                '```sculta',
+                SCULTA_FEW_SHOT_EXAMPLE,
+                '```',
                 '',
                 '## Sculta 官方语法规范',
                 specText,
@@ -10206,10 +10213,17 @@ export function createAppHandler({ root }: { root: string }) {
                 } catch (compileErr: any) {
                   lastError = compileErr?.message || String(compileErr)
                   if (attempt < MAX_RETRIES) {
+                    const fixHint = buildScultaCompileErrorHint(lastError)
                     convo.push({ role: 'assistant', content: reply })
                     convo.push({
                       role: 'user',
-                      content: `上面的 Sculta 代码编译失败，报错如下：\n${lastError}\n请严格按 Sculta 语法规范修复，并重新输出完整可编译的 \`\`\`sculta 代码块。`,
+                      content: [
+                        `上面的 Sculta 代码编译失败，报错如下：\n${lastError}`,
+                        fixHint,
+                        '请严格按 Sculta 语法规范修复，并重新输出完整可编译的 ```sculta 代码块。',
+                      ]
+                        .filter(Boolean)
+                        .join('\n\n'),
                     })
                   }
                 }
