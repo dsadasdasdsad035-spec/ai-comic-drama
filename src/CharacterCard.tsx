@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronUp, Eye, MoreHorizontal, Sparkles } from 'lucide-react'
+import { Box, ChevronDown, ChevronUp, MoreHorizontal, Sparkles } from 'lucide-react'
 import './assetsBoardPolish.css'
 import { generateImage, generateVoice, listVoicesCached, type AppSettings, type VoiceOption } from './api'
 import { composeSkillPrompt } from './skills/api'
@@ -970,7 +970,14 @@ export default function CharacterCard({
             <span className="char-empty-sub">文件已不在项目媒体目录，请重新生成或清除引用</span>
           </div>
         ) : c.image ? (
-          <img src={c.image} alt={c.name} onError={() => c.image && onImageMissing(c.image)} />
+          <img
+            src={c.image}
+            alt={c.name}
+            title="打开 3D 角色展台"
+            style={{ cursor: 'pointer' }}
+            onClick={() => setLightboxOpen(true)}
+            onError={() => c.image && onImageMissing(c.image)}
+          />
         ) : (
           <div className="char-empty">
             <span>还没有三视图</span>
@@ -1445,7 +1452,14 @@ export default function CharacterCard({
             <span className="ab-card-empty-sub">文件已不在项目媒体目录，请重新生成或清除引用</span>
           </div>
         ) : c.image ? (
-          <img src={c.image} alt={c.name} onError={() => c.image && onImageMissing(c.image)} />
+          <img
+            src={c.image}
+            alt={c.name}
+            title="打开 3D 角色展台"
+            style={{ cursor: 'pointer' }}
+            onClick={() => setLightboxOpen(true)}
+            onError={() => c.image && onImageMissing(c.image)}
+          />
         ) : (
           <div className="ab-card-empty">
             <span>还没有三视图</span>
@@ -1488,11 +1502,11 @@ export default function CharacterCard({
           <button
             type="button"
             className="ab-hover-btn"
-            title={c.model3dUrl ? '2D 设定图 / 3D 角色展台' : hasUsableImage ? '预览角色图 / 3D 展台' : '打开 3D 角色展台'}
-            aria-label="预览角色"
+            title="3D 角色"
+            aria-label="3D 角色"
             onClick={() => setLightboxOpen(true)}
           >
-            <Eye size={14} />
+            <Box size={14} />
           </button>
           {onOpenFaceRefine ? (
             <button
@@ -1610,17 +1624,6 @@ export default function CharacterCard({
                   >
                     <span>声音与试音</span>
                   </button>
-                  <button
-                    type="button"
-                    className="ab-menu-item"
-                    onClick={() => {
-                      setMenuOpen(false)
-                      setTab('preview')
-                      setExpanded(true)
-                    }}
-                  >
-                    <span>角色预览 / 转盘</span>
-                  </button>
                   {faceRefineCount > 0 && onUndoFaceRefine ? (
                     <button
                       type="button"
@@ -1718,15 +1721,6 @@ export default function CharacterCard({
               onClick={() => setTab('voice')}
             >
               声音
-            </button>
-            <button
-              role="tab"
-              aria-selected={tab === 'preview'}
-              className={tab === 'preview' ? 'on' : ''}
-              data-char-tab="preview"
-              onClick={() => setTab('preview')}
-            >
-              预览
             </button>
           </div>
 

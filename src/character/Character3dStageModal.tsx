@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Box,
   Camera,
-  Image as ImageIcon,
   RefreshCw,
   RotateCw,
   Sun,
@@ -15,7 +14,6 @@ import { saveImageDataUrl, uploadCharacterModel3d } from '../api'
 import { appendImageTake } from '../assets/ImageTakesPills'
 import './character3dStage.css'
 
-type ViewMode = '2d' | '3d'
 type LightPreset = 'studio' | 'rim' | 'natural'
 
 const LIGHT_PRESETS: Array<{ id: LightPreset; label: string }> = [
@@ -29,7 +27,6 @@ type Props = {
   character: CharacterSheet
   hasUsableImage: boolean
   projectName: string
-  initialMode?: ViewMode
   onClose: () => void
   onUpdateCharacter: (patch: Partial<CharacterSheet>) => void
 }
@@ -83,14 +80,10 @@ export function Character3dStageModal({
   character,
   hasUsableImage,
   projectName,
-  initialMode,
   onClose,
   onUpdateCharacter,
 }: Props) {
   const hasModel = Boolean(character.model3dUrl)
-  const [mode, setMode] = useState<ViewMode>(
-    initialMode ?? (hasModel ? '3d' : '2d'),
-  )
   const [lightPreset, setLightPreset] = useState<LightPreset>('studio')
   const [autoRotate, setAutoRotate] = useState(true)
   const [loading3d, setLoading3d] = useState(false)
@@ -118,10 +111,9 @@ export function Character3dStageModal({
 
   useEffect(() => {
     if (!open) return
-    setMode(initialMode ?? (character.model3dUrl ? '3d' : '2d'))
     setUploadError('')
     setError3d('')
-  }, [open, initialMode, character.id, character.model3dUrl])
+  }, [open, character.id, character.model3dUrl])
 
   useEffect(() => {
     if (!open) return
@@ -134,7 +126,7 @@ export function Character3dStageModal({
 
   // 初始化与清理 BabylonJS 3D 展台
   useEffect(() => {
-    if (!open || mode !== '3d' || !character.model3dUrl) return
+    if (!open || !character.model3dUrl) return
     const canvas = canvasRef.current
     if (!canvas) return
 
@@ -376,7 +368,7 @@ export function Character3dStageModal({
       localController?.dispose()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, mode, character.model3dUrl])
+  }, [open, character.model3dUrl])
 
   useEffect(() => {
     controllerRef.current?.applyLight(lightPreset)
@@ -396,7 +388,6 @@ export function Character3dStageModal({
     try {
       const uploaded = await uploadCharacterModel3d(file, projectName)
       onUpdateCharacter({ model3dUrl: uploaded.url })
-      setMode('3d')
       flashStatus('已绑定 3D 模型，并同步至场景三维角色库')
     } catch (e) {
       setUploadError((e as Error).message || '3D 模型上传失败')
@@ -449,43 +440,21 @@ export function Character3dStageModal({
       className="c3d-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label={`${character.name} 预览`}
+      aria-label={`${character.name} 3D 角色`}
       onClick={onClose}
     >
       <div className="c3d-modal" onClick={(e) => e.stopPropagation()}>
         <header className="c3d-header">
           <div className="c3d-title-group">
-            <span className="c3d-title">{character.name}</span>
+            <Box size={15} />
+            <span className="c3d-title">{character.name} · 3D 角色</span>
             {hasModel ? <span className="c3d-badge">3D</span> : null}
-          </div>
-
-          <div className="c3d-segmented" role="tablist" aria-label="预览模式切换">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === '2d'}
-              className={`c3d-seg-btn${mode === '2d' ? ' is-active' : ''}`}
-              onClick={() => setMode('2d')}
-            >
-              <ImageIcon size={13} />
-              2D 设定图
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === '3d'}
-              className={`c3d-seg-btn${mode === '3d' ? ' is-active' : ''}`}
-              onClick={() => setMode('3d')}
-            >
-              <Box size={13} />
-              3D 角色展台
-            </button>
           </div>
 
           <button
             type="button"
             className="c3d-close-btn"
-            aria-label="关闭预览"
+            aria-label="关闭 3D 角色展台"
             onClick={onClose}
           >
             <X size={15} />
@@ -495,18 +464,7 @@ export function Character3dStageModal({
         <div className="c3d-body">
           {statusMsg ? <div className="c3d-status-toast">{statusMsg}</div> : null}
 
-          {mode === '2d' ? (
-            <div className="c3d-2d-wrap">
-              {hasUsableImage && character.image ? (
-                <img className="c3d-2d-img" src={character.image} alt={character.name} />
-              ) : (
-                <div className="c3d-empty">
-                  <span>暂无 2D 设定图</span>
-                  <span>可先生成三视图，或切换到「3D 角色展台」上传 .glb / .vrm 模型</span>
-                </div>
-              )}
-            </div>
-          ) : hasModel ? (
+          {hasModel ? (
             <div className="c3d-stage-wrap" ref={stageWrapRef}>
               <canvas ref={canvasRef} className="c3d-canvas" />
               {loading3d ? (

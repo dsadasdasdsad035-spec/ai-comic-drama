@@ -1,4 +1,4 @@
-/* 角色预览弹窗：2D 设定图 | 3D 角色展台（100% 语义 Token，零硬编码色值） */
+/* 角色 3D 展台弹窗（100% 语义 Token，零硬编码色值） */
 
 .c3d-backdrop {
   position: fixed;
@@ -65,40 +65,6 @@
   border: 1px solid var(--accent-line);
 }
 
-.c3d-segmented {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px;
-  border-radius: 999px;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  gap: 2px;
-}
-
-.c3d-seg-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 14px;
-  border: none;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-2);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.16s ease, color 0.16s ease;
-}
-
-.c3d-seg-btn:hover {
-  color: var(--text);
-}
-
-.c3d-seg-btn.is-active {
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-
 .c3d-close-btn {
   display: inline-flex;
   align-items: center;
@@ -127,26 +93,6 @@
   justify-content: center;
   background: var(--bg-2);
   overflow: hidden;
-}
-
-/* 2D 设定图视图 */
-.c3d-2d-wrap {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-}
-
-.c3d-2d-img {
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
-  border-radius: var(--r-md, 10px);
-  box-shadow: var(--shadow-card);
-  border: 1px solid var(--line);
-  background: var(--bg);
 }
 
 .c3d-empty {
