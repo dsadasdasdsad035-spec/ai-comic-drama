@@ -10210,10 +10210,54 @@ export function createAppHandler({ root }: { root: string }) {
                 : []
               if (!history.length) throw new Error('请输入建模描述')
 
-              const convo: { role: string; content: string }[] = [
-                { role: 'system', content: sysLines.join('\n') },
-                ...history,
-              ]
+              // 动态识图：仅当所选模型声明 vision 能力且提供了可用本地参考图时，拼入多模态 image_url
+              const referenceImageUrl = String(body.referenceImageUrl || '').trim()
+              let visionDataUrl = ''
+              if (referenceImageUrl && modelHasCap(entry, 'vision')) {
+                try {
+                  const localFile = localFileForRef(referenceImageUrl, root)
+                  if (localFile && fs.existsSync(localFile) && fs.statSync(localFile).isFile()) {
+                    const stat = fs.statSync(localFile)
+                    if (stat.size > 0 && stat.size <= 15 * 1024 * 1024) {
+                      const ext = path.extname(localFile).slice(1).toLowerCase() || 'png'
+                      const mime = mimeOf(ext)
+                      const b64 = fs.readFileSync(localFile).toString('base64')
+                      visionDataUrl = `data:${mime};base64,${b64}`
+                    }
+                  }
+                } catch {
+                  visionDataUrl = ''
+                }
+              }
+
+              const buildConvo = (withVision: boolean): { role: string; content: any }[] => {
+                const msgs: { role: string; content: any }[] = [
+                  { role: 'system', content: sysLines.join('\n') },
+                  ...history.map((m: any) => ({ role: m.role, content: m.content })),
+                ]
+                if (withVision && visionDataUrl) {
+                  for (let i = msgs.length - 1; i >= 1; i--) {
+                    if (msgs[i].role === 'user' && typeof msgs[i].content === 'string') {
+                      const visionHint =
+                        subjectType === 'character'
+                          ? '\n\n请仔细参考附图中的角色 2D 设定图，尽量还原服装配色、发型轮廓与标志性配饰，输出可编译的站立人形 Sculta-Pipe 代码。'
+                          : '\n\n请仔细参考附图中的场景 2D 设定图，尽量还原空间布局、主要建筑/家具结构与主色调，输出可编译的 Sculta-Pipe 代码。'
+                      msgs[i] = {
+                        role: 'user',
+                        content: [
+                          { type: 'text', text: `${msgs[i].content}${visionHint}` },
+                          { type: 'image_url', image_url: { url: visionDataUrl } },
+                        ],
+                      }
+                      break
+                    }
+                  }
+                }
+                return msgs
+              }
+
+              let usedVision = Boolean(visionDataUrl)
+              let convo: { role: string; content: any }[] = buildConvo(usedVision)
 
               const MAX_RETRIES = 2
               const SCULTA_LLM_TIMEOUT_MS = 180_000
@@ -10262,7 +10306,7 @@ export function createAppHandler({ root }: { root: string }) {
                   : /minimax/.test(modelLower)
                     ? { reasoning_effort: 'low', max_tokens: 4096 }
                     : { max_tokens: 4096 }
-                const sendScultaChat = async (extra: Record<string, unknown>) =>
+                const sendScultaChat = async (extra: Record<string, unknown>, msgs = convo) =>
                   doFetch(`${base}/chat/completions`, {
                     method: 'POST',
                     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
@@ -10271,18 +10315,24 @@ export function createAppHandler({ root }: { root: string }) {
                       temperature: 0.2,
                       stream: true,
                       ...extra,
-                      messages: convo,
+                      messages: msgs,
                     }),
                     signal: AbortSignal.timeout(SCULTA_LLM_TIMEOUT_MS),
                   })
                 try {
                   try {
                     r = await sendScultaChat(thinkingControl)
+                    // 上游 400 拒绝多模态图时，自动降级为纯文本重试一次，保证稳定
+                    if (r.status === 400 && usedVision) {
+                      usedVision = false
+                      convo = buildConvo(false)
+                      r = await sendScultaChat(thinkingControl, convo)
+                    }
                     // 少数代理/渠道不接受 enable_thinking 或 reasoning_effort 时自动回退
                     if (r.status === 400 && Object.keys(thinkingControl).length > 1) {
                       const errProbe = await r.text().catch(() => '')
                       if (/enable_thinking|reasoning_effort|unknown|unrecognized|extra_forbidden/i.test(errProbe)) {
-                        r = await sendScultaChat({ max_tokens: 4096 })
+                        r = await sendScultaChat({ max_tokens: 4096 }, convo)
                       } else {
                         throw new Error(`模型请求失败 (400)：${errProbe.slice(0, 200)}`)
                       }
@@ -10379,6 +10429,7 @@ export function createAppHandler({ root }: { root: string }) {
                     code: lastCode,
                     explanation: lastExplanation || '已生成并编译 Sculta 静态模型。',
                     retries: attempt,
+                    usedVision,
                     engine: compiled.engine,
                     engineVersion: compiled.engineVersion,
                     meta: compiled.meta,

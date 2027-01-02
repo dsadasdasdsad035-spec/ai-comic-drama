@@ -438,6 +438,7 @@ export function Character3dStageModal({
           modelKey: scultaModelKey || undefined,
           messages: [{ role: 'user', content: prompt }],
           name: character.name?.trim() || '3D 角色白模',
+          referenceImageUrl: hasUsableImage && character.image ? character.image : undefined,
         }),
       })
       const data = await resp.json().catch(() => ({ ok: false, message: `HTTP ${resp.status}` }))

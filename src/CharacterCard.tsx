@@ -86,6 +86,7 @@ type Props = {
   skillModelKey?: string
   price?: Pricing
   projectName: string
+  projectStyle?: string
   onPersist: (next: CharacterSheet[]) => void
   onPublishSheet: () => void
   selectedShot: { id: string; no: string } | null
@@ -127,6 +128,7 @@ export default function CharacterCard({
   skillModelKey = '',
   price,
   projectName,
+  projectStyle,
   onPersist,
   onPublishSheet,
   selectedShot,
@@ -430,7 +432,10 @@ export default function CharacterCard({
           kind: 'character',
           prompt: finalPrompt,
           appearance: c.lookCn.trim() || undefined,
-          context: [c.name, c.role, c.age, c.palette].filter(Boolean).join(' · ') || undefined,
+          context:
+            [c.name, c.role, c.age, c.palette, projectStyle ? `画风：${projectStyle}` : '']
+              .filter(Boolean)
+              .join(' · ') || undefined,
           modelKey: skillModelKey || undefined,
           referenceImageUrl: refImageUrl,
         })

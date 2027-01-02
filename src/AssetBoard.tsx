@@ -1314,6 +1314,7 @@ export default function AssetBoard({
           onChangeSkillModelKey={setCharSkillModelKey}
           settings={settings}
           projectName={projectName}
+          projectStyle={project?.style}
           price={price}
           toast={toast}
           missing={missing}

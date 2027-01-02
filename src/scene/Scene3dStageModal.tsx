@@ -430,6 +430,7 @@ export function Scene3dStageModal({
           modelKey: scultaModelKey || undefined,
           messages: [{ role: 'user', content: prompt }],
           name: scene.name?.trim() || '3D 场景',
+          referenceImageUrl: hasUsableImage && scene.image ? scene.image : undefined,
         }),
       })
       const data = await resp.json().catch(() => ({ ok: false, message: `HTTP ${resp.status}` }))

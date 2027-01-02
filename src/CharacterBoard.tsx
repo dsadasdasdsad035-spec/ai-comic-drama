@@ -80,6 +80,7 @@ export type CharacterBoardProps = {
   settings: AppSettings | null
   price?: Pricing
   projectName: string
+  projectStyle?: string
   onPersist: (next: CharacterSheet[]) => void
   onPublishSheet: (charId: string) => void
   toast: (message: string) => void
@@ -110,6 +111,7 @@ export default function CharacterBoard({
   onChangeSkillModelKey,
   settings,
   projectName,
+  projectStyle,
   onPersist,
   onPublishSheet,
   toast,
@@ -256,7 +258,10 @@ export default function CharacterBoard({
             kind: 'character',
             prompt: anchor,
             appearance: lookCn.trim() || undefined,
-            context: [c.name, c.role, c.age].filter(Boolean).join(' · ') || undefined,
+            context:
+              [c.name, c.role, c.age, projectStyle ? `画风：${projectStyle}` : '']
+                .filter(Boolean)
+                .join(' · ') || undefined,
             modelKey: effectiveSkillModelKey || undefined,
             referenceImageUrl: newFaceUrl || resolveCharacterSourceImage(c, missing) || undefined,
           })
@@ -444,6 +449,7 @@ export default function CharacterBoard({
               skillId={effectiveSkillId}
               skillModelKey={effectiveSkillModelKey}
               projectName={projectName}
+              projectStyle={projectStyle}
               onPersist={onPersist}
               onPublishSheet={() => onPublishSheet(c.id)}
               selectedShot={selectedShot}
