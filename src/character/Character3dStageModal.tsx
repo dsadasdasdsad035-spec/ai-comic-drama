@@ -4,15 +4,20 @@ import {
   Camera,
   RefreshCw,
   RotateCw,
+  Sparkles,
   Sun,
   Trash2,
   Upload,
   X,
 } from 'lucide-react'
 import type { CharacterSheet } from '../characters'
-import { saveImageDataUrl, uploadCharacterModel3d } from '../api'
+import { saveImageDataUrl, uploadCharacterModel3d, type AppSettings } from '../api'
 import { appendImageTake } from '../assets/ImageTakesPills'
+import { CapModelSelect, readStoredModelKey } from '../ModelSelect'
+import { createScultaTimeoutSignal, formatScultaError } from '../scultaError'
 import './character3dStage.css'
+
+const SCULTA_MODEL_STORAGE_KEY = 'sculta-generate-model'
 
 type LightPreset = 'studio' | 'rim' | 'natural'
 
@@ -27,6 +32,7 @@ type Props = {
   character: CharacterSheet
   hasUsableImage: boolean
   projectName: string
+  settings?: AppSettings | null
   onClose: () => void
   onUpdateCharacter: (patch: Partial<CharacterSheet>) => void
 }
@@ -75,11 +81,24 @@ function createRadialGridTexture(
   return tex
 }
 
+function buildScultaCharacterPrompt(character: CharacterSheet): string {
+  const parts = [
+    `请生成一个站立的 3D 风格化低模角色白模：${character.name || '未命名角色'}`,
+    character.role?.trim() ? `角色定位：${character.role.trim()}` : '',
+    character.lookCn?.trim() ? `外貌与服装：${character.lookCn.trim()}` : '',
+    character.lookEn?.trim() ? `英文视觉描述：${character.lookEn.trim()}` : '',
+    character.palette?.trim() ? `主色调配色：${character.palette.trim()}` : '',
+    character.keywords?.length ? `标志性特征/配饰：${character.keywords.join('、')}` : '',
+  ].filter(Boolean)
+  return parts.join('\n')
+}
+
 export function Character3dStageModal({
   open,
   character,
   hasUsableImage,
   projectName,
+  settings = null,
   onClose,
   onUpdateCharacter,
 }: Props) {
@@ -91,6 +110,10 @@ export function Character3dStageModal({
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState('')
   const [capturing, setCapturing] = useState(false)
+  const [scultaBusy, setScultaBusy] = useState(false)
+  const [scultaModelKey, setScultaModelKey] = useState<string>(() =>
+    readStoredModelKey(SCULTA_MODEL_STORAGE_KEY),
+  )
   const [statusMsg, setStatusMsg] = useState('')
   const [dragging, setDragging] = useState(false)
 
@@ -396,6 +419,40 @@ export function Character3dStageModal({
     }
   }
 
+  const handleScultaGenerate = async () => {
+    if (!projectName) {
+      setUploadError('请先选择项目后再生成 3D 角色白模')
+      return
+    }
+    setUploadError('')
+    setScultaBusy(true)
+    try {
+      const prompt = buildScultaCharacterPrompt(character)
+      const resp = await fetch('/api/sculta/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: createScultaTimeoutSignal(),
+        body: JSON.stringify({
+          projectName,
+          subjectType: 'character',
+          modelKey: scultaModelKey || undefined,
+          messages: [{ role: 'user', content: prompt }],
+          name: character.name?.trim() || '3D 角色白模',
+        }),
+      })
+      const data = await resp.json().catch(() => ({ ok: false, message: `HTTP ${resp.status}` }))
+      if (!resp.ok || !data?.ok || !data?.url) {
+        throw new Error(formatScultaError(data?.message, 'Sculta 生成 3D 角色白模失败'))
+      }
+      onUpdateCharacter({ model3dUrl: String(data.url) })
+      flashStatus('Sculta 已生成 3D 角色白模并同步至场景三维角色库')
+    } catch (e: any) {
+      setUploadError(formatScultaError(e, 'Sculta 生成 3D 角色白模失败'))
+    } finally {
+      setScultaBusy(false)
+    }
+  }
+
   const handleCaptureFrame = async () => {
     if (!controllerRef.current || !projectName) return
     setCapturing(true)
@@ -603,11 +660,32 @@ export function Character3dStageModal({
               {hasUsableImage && character.image ? <div className="c3d-parallax-floor" /> : null}
 
               <div className="c3d-upload-bar">
-                <div className="c3d-upload-row">
+                <div className="c3d-sculta-row">
+                  <div className="c3d-sculta-model">
+                    <CapModelSelect
+                      cap="text"
+                      caps={['text', 'textPro']}
+                      label="建模模型"
+                      settings={settings}
+                      value={scultaModelKey}
+                      onChange={setScultaModelKey}
+                      storageKey={SCULTA_MODEL_STORAGE_KEY}
+                      compact
+                    />
+                  </div>
                   <button
                     type="button"
                     className="c3d-dock-btn is-primary"
-                    disabled={uploading}
+                    disabled={scultaBusy || uploading}
+                    onClick={() => void handleScultaGenerate()}
+                  >
+                    <Sparkles size={14} />
+                    {scultaBusy ? 'Sculta 生成中…' : 'Sculta 生成 3D 角色白模'}
+                  </button>
+                  <button
+                    type="button"
+                    className="c3d-dock-btn"
+                    disabled={uploading || scultaBusy}
                     onClick={() => fileInputRef.current?.click()}
                   >
                     <Upload size={14} />
@@ -615,7 +693,7 @@ export function Character3dStageModal({
                   </button>
                 </div>
                 <span className="c3d-upload-hint">
-                  支持拖拽 .glb / .vrm 到此处（≤ 50MB），上传后自动开启 360° 展台并同步到「场景三维」角色库
+                  支持 Sculta 一键生成风格化低模人偶，或拖拽 .glb / .vrm 到此处（≤ 50MB），自动同步到「场景三维」角色库
                 </span>
                 {uploadError ? <span className="c3d-upload-error">{uploadError}</span> : null}
               </div>

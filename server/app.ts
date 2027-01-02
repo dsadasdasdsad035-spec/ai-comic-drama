@@ -385,7 +385,7 @@ import {
   submitRenderJob,
 } from './blender.mjs'
 // @ts-ignore 宿主导块 .mjs
-import { buildScultaCompileErrorHint, compileScultaModel, extractScultaCodeBlock, getScultaSpecText, getScultaStatus, SCULTA_FEW_SHOT_EXAMPLE } from './sculta.mjs'
+import { buildScultaCompileErrorHint, compileScultaModel, extractScultaCodeBlock, getScultaSpecText, getScultaStatus, SCULTA_CHARACTER_FEW_SHOT_EXAMPLE, SCULTA_FEW_SHOT_EXAMPLE } from './sculta.mjs'
 // @ts-ignore 宿主导块 .mjs
 import { createDepthCaptureJob, deleteDepthCaptureJob, getDepthCaptureConfig, getDepthCaptureJob, getDepthModelsStatus, getDwposeModelsStatus, listDepthCaptureJobs, parseMultipartFormData, saveDepthCaptureJobToProjectLibrary, startDepthModelDownload, startDwposeModelDownload } from './depth-capture.mjs'
 import {
@@ -8458,10 +8458,10 @@ export function createAppHandler({ root }: { root: string }) {
               res.end(JSON.stringify({ ok: false, message: '缺少 project 参数' }))
               return
             }
-            const extMatch = rawFilename.toLowerCase().match(/\.(glb|vrm)$/)
+            const extMatch = rawFilename.toLowerCase().match(/\.(glb|vrm|gltf)$/)
             if (!extMatch) {
               res.statusCode = 400
-              res.end(JSON.stringify({ ok: false, message: '仅支持 .glb 或 .vrm 格式的 3D 模型文件' }))
+              res.end(JSON.stringify({ ok: false, message: '仅支持 .glb / .gltf / .vrm 格式的 3D 模型文件' }))
               return
             }
             const ext = extMatch[1]
@@ -10163,22 +10163,42 @@ export function createAppHandler({ root }: { root: string }) {
 
               const specText = await getScultaSpecText(6000)
               const currentCode = String(body.currentCode || '').trim()
-              const sysLines = [
-                '你是 Sculta 3D 建模专家。请根据用户需求输出合法的 Sculta-Pipe 静态 3D 模型代码。',
-                '要求：',
-                '1. 单位为米（1 unit = 1m），尽量让结构比例写实、部件命名清晰。',
-                '2. 必须将完整可执行的 Sculta-Pipe 代码包裹在 ```sculta 代码块中，并在代码块外用 1-2 句中文简述建模结果。',
-                '3. 【严格语法约束】`mat(...)`、`color(...)`、`array(...)`、`radial(...)`、`move(...)`、`rot(...)`、`scale(...)` 都是网格管道操作符，严禁在顶层或几何体之前单独调用（如 `mat("wood", color=...)` 或 `wood = mat(...)` 或独立 `array(...)` 都会报错 `expected mesh`）。必须紧跟在几何体表达式后用 `|` 连接，例如：`table = box(1.6, 0.8, 0.06) | move(0, 0.3, 0.75) | mat("wood", color=(0.52, 0.34, 0.20), roughness=0.6)`。',
-                '4. 多部件场景请确保代码简洁（8~22 行），最后一行用 `scene = part1 | add(part2) | ...` 合并导出全部部件。',
-                '',
-                '## 可直接编译通过的 3D 场景 Few-shot 示例',
-                '```sculta',
-                SCULTA_FEW_SHOT_EXAMPLE,
-                '```',
-                '',
-                '## Sculta 官方语法规范',
-                specText,
-              ]
+              const subjectType = body.subjectType === 'character' ? 'character' : 'scene'
+              const sysLines =
+                subjectType === 'character'
+                  ? [
+                      '你是 Sculta 3D 角色白模（风格化低模人偶）建模专家。请根据角色描述输出合法的 Sculta-Pipe 站立人形 3D 模型代码。',
+                      '要求：',
+                      '1. 单位为米（总身高约 1.65m~1.80m），采用合理头身比，脚底严格贴合地面 z=0（编译导出 glTF 时自动映射为 Y-up 贴地 y=0）。',
+                      '2. 必须包含完整人形部件：双鞋、双腿、躯干/上衣、双臂、头部、发型轮廓，以及角色标志性配饰（如围巾/耳机/帽兜/背包/裙摆等），并还原角色主色调服装配色。',
+                      '3. 必须将完整可执行的 Sculta-Pipe 代码包裹在 ```sculta 代码块中，并在代码块外用 1-2 句中文简述角色造型。',
+                      '4. 【严格语法约束】`mat(...)`、`color(...)`、`move(...)`、`rot(...)`、`scale(...)` 都是网格管道操作符，严禁在顶层单独调用，必须紧跟几何体后用 `|` 连接。',
+                      '5. 代码保持简洁（10~20 行），最后一行用 `character = part1 | add(part2) | ...` 合并导出全部部件。',
+                      '',
+                      '## 可直接编译通过的 3D 角色白模 Few-shot 示例',
+                      '```sculta',
+                      SCULTA_CHARACTER_FEW_SHOT_EXAMPLE,
+                      '```',
+                      '',
+                      '## Sculta 官方语法规范',
+                      specText,
+                    ]
+                  : [
+                      '你是 Sculta 3D 建模专家。请根据用户需求输出合法的 Sculta-Pipe 静态 3D 模型代码。',
+                      '要求：',
+                      '1. 单位为米（1 unit = 1m），尽量让结构比例写实、部件命名清晰。',
+                      '2. 必须将完整可执行的 Sculta-Pipe 代码包裹在 ```sculta 代码块中，并在代码块外用 1-2 句中文简述建模结果。',
+                      '3. 【严格语法约束】`mat(...)`、`color(...)`、`array(...)`、`radial(...)`、`move(...)`、`rot(...)`、`scale(...)` 都是网格管道操作符，严禁在顶层或几何体之前单独调用（如 `mat("wood", color=...)` 或 `wood = mat(...)` 或独立 `array(...)` 都会报错 `expected mesh`）。必须紧跟在几何体表达式后用 `|` 连接，例如：`table = box(1.6, 0.8, 0.06) | move(0, 0.3, 0.75) | mat("wood", color=(0.52, 0.34, 0.20), roughness=0.6)`。',
+                      '4. 多部件场景请确保代码简洁（8~22 行），最后一行用 `scene = part1 | add(part2) | ...` 合并导出全部部件。',
+                      '',
+                      '## 可直接编译通过的 3D 场景 Few-shot 示例',
+                      '```sculta',
+                      SCULTA_FEW_SHOT_EXAMPLE,
+                      '```',
+                      '',
+                      '## Sculta 官方语法规范',
+                      specText,
+                    ]
               if (currentCode) {
                 sysLines.push('', '## 当前已有 Sculta 代码（在此基础上增量修改）', '```sculta', currentCode, '```')
               }

@@ -1172,6 +1172,33 @@ export async function uploadCharacterModel3d(
   return { url: String(j.url), ext: String(j.ext || 'glb'), size: Number(j.size || file.size) }
 }
 
+export async function uploadSceneModel3d(
+  file: File,
+  projectName: string,
+): Promise<{ url: string; ext: string; size: number }> {
+  const name = String(file?.name || '').trim()
+  if (!/\.(glb|gltf)$/i.test(name)) {
+    throw new Error('仅支持 .glb 或 .gltf 格式的 3D 场景文件')
+  }
+  const MAX_BYTES = 50 * 1024 * 1024
+  if (file.size <= 0) throw new Error('所选 3D 场景文件为空')
+  if (file.size > MAX_BYTES) {
+    throw new Error(`文件大小 ${(file.size / 1024 / 1024).toFixed(1)}MB 超过 50MB 上限`)
+  }
+  const qs = new URLSearchParams({
+    project: projectName,
+    filename: name,
+  })
+  const r = await apiFetch(`/api/upload-model3d?${qs.toString()}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: file,
+  })
+  const j = await readJsonRes(r)
+  if (!j.ok || !j.url) throw new Error(j.message || '3D 场景上传失败')
+  return { url: String(j.url), ext: String(j.ext || 'glb'), size: Number(j.size || file.size) }
+}
+
 export async function fetchCc0PropsManifest(projectName?: string): Promise<Cc0PropManifest> {
   const qs = projectName ? `?project=${encodeURIComponent(projectName)}` : ''
   const res = await apiFetch(`/api/cc0-props${qs}`)
@@ -1333,6 +1360,8 @@ export type DesignSheet = {
   activeIdx?: number
   /** 历史生成图片版本（v1/v2/v3...），重绘时自动追加，旧资产自动迁为 v1 */
   imageTakes?: Array<{ id: string; url: string; createdAt?: string; label?: string }>
+  /** 场景绑定的 3D 模型地址（.glb / .gltf，落盘于 /project-assets/...） */
+  model3dUrl?: string
   /** 补充/进阶视图槽位（key 为视图标识） */
   views?: Record<string, DesignViewSlot>
 }

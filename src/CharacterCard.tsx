@@ -1766,6 +1766,7 @@ export default function CharacterCard({
         character={c}
         hasUsableImage={hasUsableImage}
         projectName={projectName}
+        settings={settings}
         onClose={() => setLightboxOpen(false)}
         onUpdateCharacter={(p) => onPersist(patch(c.id, p))}
       />

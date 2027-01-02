@@ -352,3 +352,17 @@
   font-size: 12px;
   color: var(--accent);
 }
+
+.c3d-sculta-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.c3d-sculta-model {
+  display: inline-flex;
+  align-items: center;
+}
+

@@ -58,6 +58,7 @@ import VfxStuntsPanel from './assets/VfxStuntsPanel'
 import ActionMartialPanel from './assets/ActionMartialPanel'
 import CostumeAssetsPanel from './assets/CostumeAssetsPanel'
 import { AssetRefineModal, type AssetRefineApplyPayload } from './assetRefine'
+import { Scene3dStageModal } from './scene/Scene3dStageModal'
 
 type AssetRefineHistoryEntry = {
   previousImage?: string
@@ -1075,6 +1076,7 @@ export default function AssetBoard({
     return list
   }, [project?.assets, project?.shots])
   const [studio3dCount, setStudio3dCount] = useState(0)
+  const [pendingScene3d, setPendingScene3d] = useState<{ name: string; url: string; nonce: number } | null>(null)
   const [musicAudioCount, setMusicAudioCount] = useState<number | null>(null)
   useEffect(() => {
     setMusicAudioCount(null)
@@ -1401,6 +1403,8 @@ export default function AssetBoard({
             missing={missing}
             onScenesCountChange={setStudio3dCount}
             toast={toast}
+            pendingScene3d={pendingScene3d}
+            onConsumePendingScene3d={() => setPendingScene3d(null)}
           />
         </Suspense>
       ) : (
@@ -1579,6 +1583,16 @@ export default function AssetBoard({
                   })
                 }
                 onPolish={() => void polishDesignWithSkill(d)}
+                projectName={projectName}
+                settings={settings}
+                onOpenInMaterial3d={
+                  d.kind === 'scene'
+                    ? (s) => {
+                        setPendingScene3d({ name: s.name, url: s.url, nonce: Date.now() })
+                        setTab('studio3d')
+                      }
+                    : undefined
+                }
                 running={isCardRunning}
                 viewRunning={viewRunning}
                 error={errors[d.id]}
@@ -1681,6 +1695,9 @@ function DesignCard({
   composedPrompt,
   onClearComposedPrompt,
   onPolish,
+  projectName,
+  settings,
+  onOpenInMaterial3d,
   running,
   viewRunning,
   error,
@@ -1712,6 +1729,9 @@ function DesignCard({
   composedPrompt?: string
   onClearComposedPrompt?: () => void
   onPolish?: () => void
+  projectName?: string
+  settings?: AppSettings | null
+  onOpenInMaterial3d?: (scene: { name: string; url: string }) => void
   running: boolean
   viewRunning: Record<string, boolean>
   error?: string
@@ -1790,7 +1810,14 @@ function DesignCard({
             <span className="ab-card-empty-sub">文件已不在项目媒体目录，请重新生成</span>
           </div>
         ) : d.image ? (
-          <img src={d.image} alt={d.name} onError={() => d.image && onImageMissing(d.image)} />
+          <img
+            src={d.image}
+            alt={d.name}
+            title={d.kind === 'scene' ? '打开 3D 场景展台' : undefined}
+            style={d.kind === 'scene' ? { cursor: 'pointer' } : undefined}
+            onClick={d.kind === 'scene' ? () => setLightboxOpen(true) : undefined}
+            onError={() => d.image && onImageMissing(d.image)}
+          />
         ) : (
           <div className="ab-card-empty">
             <span>还没有主视图（{spec.mainView.label}）</span>
@@ -1807,6 +1834,11 @@ function DesignCard({
 
         <div className="ab-card-badges">
           <span className="ab-badge">{designRes}</span>
+          {d.kind === 'scene' && d.model3dUrl ? (
+            <span className="ab-badge ok" title="已绑定 3D 场景模型（.glb / .gltf）">
+              3D
+            </span>
+          ) : null}
           {candidates.length > 1 ? <span className="ab-badge">{candidates.length} 候选</span> : null}
           {onCanvas ? <span className="ab-badge ok">已在画布</span> : null}
           {refineCount > 0 ? (
@@ -1823,16 +1855,28 @@ function DesignCard({
         />
 
         <div className="ab-card-hover-acts">
-          <button
-            type="button"
-            className="ab-hover-btn"
-            disabled={!hasUsableImage}
-            title={hasUsableImage ? '放大预览设定图' : '暂无可预览图片'}
-            aria-label="放大预览"
-            onClick={() => setLightboxOpen(true)}
-          >
-            <Eye size={14} />
-          </button>
+          {d.kind === 'scene' ? (
+            <button
+              type="button"
+              className="ab-hover-btn"
+              title="3D 场景"
+              aria-label="3D 场景"
+              onClick={() => setLightboxOpen(true)}
+            >
+              <Box size={14} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="ab-hover-btn"
+              disabled={!hasUsableImage}
+              title={hasUsableImage ? '放大预览设定图' : '暂无可预览图片'}
+              aria-label="放大预览"
+              onClick={() => setLightboxOpen(true)}
+            >
+              <Eye size={14} />
+            </button>
+          )}
           {onOpenRefine ? (
             <button
               type="button"
@@ -2233,7 +2277,18 @@ function DesignCard({
         }}
       />
 
-      {lightboxOpen && hasUsableImage && d.image ? (
+      {d.kind === 'scene' ? (
+        <Scene3dStageModal
+          open={lightboxOpen}
+          scene={d}
+          hasUsableImage={hasUsableImage}
+          projectName={projectName || ''}
+          settings={settings}
+          onClose={() => setLightboxOpen(false)}
+          onUpdateScene={(patch) => onUpdate(d.id, patch)}
+          onOpenInMaterial3d={onOpenInMaterial3d}
+        />
+      ) : lightboxOpen && hasUsableImage && d.image ? (
         <div
           className="ab-lightbox-backdrop"
           role="dialog"

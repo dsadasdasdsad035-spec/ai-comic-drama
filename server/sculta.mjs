@@ -459,6 +459,24 @@ export const SCULTA_FEW_SHOT_EXAMPLE = [
 ].join('\n')
 
 /**
+ * 经过真实 Sculta WASM 编译器校验 100% 可编译通过的 3D 角色白模（风格化低模人偶）Few-shot 示例。
+ * Sculta 采用 Z-up 坐标系（编译导出 glTF 时自动映射为 Y-up），脚底贴合 z=0。
+ */
+export const SCULTA_CHARACTER_FEW_SHOT_EXAMPLE = [
+  'leg_l = cyl(0.065, 0.82) | move(-0.11, 0, 0.41) | mat("pants", color=(0.18, 0.22, 0.30), roughness=0.75)',
+  'leg_r = cyl(0.065, 0.82) | move(0.11, 0, 0.41) | mat("pants", color=(0.18, 0.22, 0.30), roughness=0.75)',
+  'shoe_l = box(0.11, 0.22, 0.07) | move(-0.11, -0.03, 0.035) | mat("shoes", color=(0.12, 0.12, 0.14), roughness=0.6)',
+  'shoe_r = box(0.11, 0.22, 0.07) | move(0.11, -0.03, 0.035) | mat("shoes", color=(0.12, 0.12, 0.14), roughness=0.6)',
+  'torso = box(0.36, 0.20, 0.56) | move(0, 0, 1.10) | mat("coat", color=(0.24, 0.46, 0.72), roughness=0.65)',
+  'arm_l = cyl(0.048, 0.54) | move(-0.24, 0, 1.08) | mat("coat", color=(0.24, 0.46, 0.72), roughness=0.65)',
+  'arm_r = cyl(0.048, 0.54) | move(0.24, 0, 1.08) | mat("coat", color=(0.24, 0.46, 0.72), roughness=0.65)',
+  'scarf = cyl(0.11, 0.08) | move(0, 0, 1.40) | mat("scarf", color=(0.82, 0.22, 0.24), roughness=0.7)',
+  'head = sphere(0.125) | move(0, 0, 1.56) | mat("skin", color=(0.90, 0.75, 0.64), roughness=0.55)',
+  'hair = sphere(0.138) | move(0, 0.02, 1.61) | mat("hair", color=(0.14, 0.13, 0.16), roughness=0.6)',
+  'character = leg_l | add(leg_r) | add(shoe_l) | add(shoe_r) | add(torso) | add(arm_l) | add(arm_r) | add(scarf) | add(head) | add(hair)',
+].join('\n')
+
+/**
  * 针对常见 Sculta 编译错误生成精准的 LLM 纠错提示。
  */
 export function buildScultaCompileErrorHint(errorMessage) {

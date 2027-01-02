@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Box } from 'lucide-react'
 import { getProject, patchProject, type AppSettings, type DesignSheet, type ProjectAsset, type ProjectData } from '../api'
-import { newMaterial3dScene, type Material3dScene } from './material3dTypes'
+import { DEFAULT_TRANSFORM, newMaterial3dScene, type Material3dScene } from './material3dTypes'
 import './material3dPolish.css'
 
 const LazyMaterial3dWorkbench = lazy(() => import('./Material3dWorkbench'))
@@ -13,6 +13,8 @@ type Props = {
   missing: Set<string>
   onScenesCountChange?: (count: number) => void
   toast: (m: string) => void
+  pendingScene3d?: { name: string; url: string; nonce: number } | null
+  onConsumePendingScene3d?: () => void
 }
 
 function formatUpdated(iso: string | undefined): string {
@@ -22,7 +24,16 @@ function formatUpdated(iso: string | undefined): string {
   return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
-export default function Material3dStudio({ projectName, settings = null, designs, missing, onScenesCountChange, toast }: Props) {
+export default function Material3dStudio({
+  projectName,
+  settings = null,
+  designs,
+  missing,
+  onScenesCountChange,
+  toast,
+  pendingScene3d = null,
+  onConsumePendingScene3d,
+}: Props) {
   const [scenes, setScenes] = useState<Material3dScene[]>([])
   const [assets, setAssets] = useState<ProjectAsset[]>([])
   const [ready, setReady] = useState(false)
@@ -100,6 +111,59 @@ export default function Material3dStudio({ projectName, settings = null, designs
 
   const openScene = scenes.find((s) => s.id === openId) ?? null
 
+  // 将场景资产库中已绑定 model3dUrl 的场景同步并入项目素材列表，避免数据割裂
+  const mergedAssets: ProjectAsset[] = (() => {
+    const out = [...assets]
+    const seen = new Set(out.map((a) => a.url))
+    for (const d of designs) {
+      if (d.kind === 'scene' && d.model3dUrl && !seen.has(d.model3dUrl)) {
+        seen.add(d.model3dUrl)
+        out.push({
+          kind: 'model',
+          title: `${d.name}（3D 场景）`,
+          url: d.model3dUrl,
+          note: 'scene-3d',
+        })
+      }
+    }
+    return out
+  })()
+
+  // 从「场景」卡片一键跳转到「场景三维导演台」并加载对应 3D 场景
+  const handledPendingNonce = useRef<number>(0)
+  useEffect(() => {
+    if (!ready || !pendingScene3d || !pendingScene3d.url) return
+    if (handledPendingNonce.current === pendingScene3d.nonce) return
+    handledPendingNonce.current = pendingScene3d.nonce
+
+    const targetUrl = pendingScene3d.url
+    const existing = scenes.find((s) =>
+      s.objects.some((o) => o.kind === 'gltf' && o.assetUrl === targetUrl),
+    )
+    if (existing) {
+      setOpenId(existing.id)
+      onConsumePendingScene3d?.()
+      return
+    }
+    const created = newMaterial3dScene(pendingScene3d.name || '3D 场景')
+    created.objects.push({
+      id: `obj_${Date.now()}_scene`,
+      kind: 'gltf',
+      label: pendingScene3d.name || '3D 场景',
+      assetUrl: targetUrl,
+      transform: {
+        position: { ...DEFAULT_TRANSFORM.position },
+        rotation: { ...DEFAULT_TRANSFORM.rotation },
+        scale: { ...DEFAULT_TRANSFORM.scale },
+      },
+    })
+    const next = [...scenes, created]
+    setScenes(next)
+    setOpenId(created.id)
+    void persistScenes(next).catch((e) => toast((e as Error).message || '保存三维场景失败'))
+    onConsumePendingScene3d?.()
+  }, [ready, pendingScene3d, scenes, persistScenes, toast, onConsumePendingScene3d])
+
   const createAndOpen = () => {
     const s = newMaterial3dScene()
     const next = [...scenes, s]
@@ -121,7 +185,7 @@ export default function Material3dStudio({ projectName, settings = null, designs
           settings={settings}
           sceneDoc={openScene}
           designs={designs}
-          assets={assets}
+          assets={mergedAssets}
           missing={missing}
           onSceneChange={(next) => updateScene(openScene.id, next, { immediate: true })}
           onClose={() => setOpenId(null)}
