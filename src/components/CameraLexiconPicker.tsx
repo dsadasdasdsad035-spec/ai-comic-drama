@@ -100,6 +100,7 @@ export function CameraLexiconGrid({
             <button
               key={item.id}
               type="button"
+              aria-pressed={isSelected}
               className={`lex-card ${isSelected ? 'is-active' : ''}`}
               disabled={disabled}
               title={item.desc}
@@ -206,6 +207,7 @@ export function CameraLexiconPicker({
             <button
               key={item.id}
               type="button"
+              aria-pressed={isSelected}
               className={`lex-card ${isSelected ? 'is-active' : ''}`}
               disabled={disabled}
               title={item.desc}

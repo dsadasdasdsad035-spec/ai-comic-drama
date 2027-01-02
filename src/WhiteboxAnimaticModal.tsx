@@ -309,9 +309,27 @@ export default function WhiteboxAnimaticModal({
     return set
   }, [activePrompt])
 
+  const removeDirectorCue = (text: string, cue: string, fallbackLabel?: string): string => {
+    const escapeReg = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    let next = text
+    if (cue && next.includes(cue)) {
+      next = next.replace(new RegExp(escapeReg(cue), 'g'), '')
+    } else if (fallbackLabel && next.includes(fallbackLabel)) {
+      next = next.replace(new RegExp(escapeReg(fallbackLabel), 'g'), '')
+    }
+    return next
+      .replace(/[，,、；;]+/g, '，')
+      .replace(/\s*，\s*/g, '，')
+      .replace(/，{2,}/g, '，')
+      .replace(/^[，\s]+|[，\s]+$/g, '')
+      .trim()
+  }
+
   const applyDirectorLexicon = (item: CameraLexiconItemMeta) => {
-    insertDirectorCue(item.cueText)
-    // 若词汇对应明确的白模镜头/机位/灯光参数，联动更新草稿参数
+    if (!activeItem) return
+    const wasSelected = selectedLexiconIds.has(item.id)
+
+    // 若词汇对应明确的白模镜头/机位/灯光参数，联动更新或复位草稿参数
     const shotSizeMap: Record<string, PrevisShotSize> = {
       extreme_closeup: 'extreme_close_up',
       medium_closeup: 'medium_close_up',
@@ -333,13 +351,45 @@ export default function WhiteboxAnimaticModal({
       silhouette_backlight: 'backlight_rim',
       chiaroscuro: 'side_dramatic',
     }
-    if (
+    const hasLinkedParam = Boolean(
       shotSizeMap[item.id] ||
-      moveMap[item.id] ||
-      angleMap[item.id] ||
-      lightMap[item.id] ||
-      item.id === 'dutch_angle'
-    ) {
+        moveMap[item.id] ||
+        angleMap[item.id] ||
+        lightMap[item.id] ||
+        item.id === 'dutch_angle',
+    )
+
+    if (wasSelected) {
+      setPromptDrafts((prev) => {
+        const cur = (prev[activeItem.shotId] ?? activeItem.defaultPrompt).trim()
+        const next = removeDirectorCue(cur, item.cueText, item.shortLabel)
+        return { ...prev, [activeItem.shotId]: next }
+      })
+      if (hasLinkedParam) {
+        updateDraftPrevis((p) => {
+          if (shotSizeMap[item.id] && p.camera.shotSize === shotSizeMap[item.id]) {
+            p.camera.shotSize = 'medium_shot'
+          }
+          if (moveMap[item.id] && p.camera.moveType === moveMap[item.id]) {
+            p.camera.moveType = 'static'
+          }
+          if (angleMap[item.id] && p.camera.anglePreset === angleMap[item.id]) {
+            p.camera.anglePreset = 'eye_level'
+          }
+          if (item.id === 'dutch_angle') {
+            p.camera.rollDeg = 0
+          }
+          if (lightMap[item.id] && p.scene.lightingPreset === lightMap[item.id]) {
+            p.scene.lightingPreset = 'three_point'
+          }
+          return p
+        })
+      }
+      return
+    }
+
+    insertDirectorCue(item.cueText)
+    if (hasLinkedParam) {
       updateDraftPrevis((p) => {
         if (shotSizeMap[item.id]) p.camera.shotSize = shotSizeMap[item.id]
         if (moveMap[item.id]) p.camera.moveType = moveMap[item.id]
