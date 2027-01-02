@@ -121,6 +121,28 @@ type Local3dMark = {
   label: string
 }
 
+const MAX_EXTRA_REF_IMAGES = 6
+const EMPTY_EXTRA_REFS: Array<{ id?: string; url: string; label?: string }> = []
+
+function normalizeInitialExtraRefs(
+  items: Array<{ id?: string; url: string; label?: string }>,
+): Array<{ id: string; url: string; label: string }> {
+  const seen = new Set<string>()
+  const out: Array<{ id: string; url: string; label: string }> = []
+  for (let i = 0; i < items.length; i++) {
+    const u = String(items[i]?.url || '').trim()
+    if (!u || seen.has(u) || u.startsWith('data:image/svg')) continue
+    seen.add(u)
+    out.push({
+      id: String(items[i]?.id || `init-ref-${i}`),
+      url: u,
+      label: String(items[i]?.label || `参考图 ${out.length + 1}`),
+    })
+    if (out.length >= MAX_EXTRA_REF_IMAGES) break
+  }
+  return out
+}
+
 export type GridPanelRefineModalProps = {
   open: boolean
   projectId: string
@@ -136,6 +158,8 @@ export type GridPanelRefineModalProps = {
   globalStyle?: string
   initialPrompt?: string
   characterRefUrls?: string[]
+  /** 从多宫格方案自动继承的参考素材（角色/场景/道具等） */
+  initialExtraRefImages?: Array<{ id?: string; url: string; label?: string }>
   settings: AppSettings | null
   initialModelKey?: string
   /** 与本格关联的分镜卡（用于自动继承场景/角色/动作参数与白模预演重渲） */
@@ -168,6 +192,7 @@ export function GridPanelRefineModal({
   globalStyle = '',
   initialPrompt = '',
   characterRefUrls = EMPTY_STR_ARR,
+  initialExtraRefImages = EMPTY_EXTRA_REFS,
   settings,
   initialModelKey = '',
   linkedShot,
@@ -203,7 +228,9 @@ export function GridPanelRefineModal({
     readStoredSkillId(SKILL_STORAGE_KEYS.grid_panel_refine, 'storyboard-panel-refine'),
   )
   const [prompt, setPrompt] = useState<string>(initialPrompt)
-  const [extraRefImages, setExtraRefImages] = useState<Array<{ id: string; url: string; label: string }>>([])
+  const [extraRefImages, setExtraRefImages] = useState<Array<{ id: string; url: string; label: string }>>(() =>
+    normalizeInitialExtraRefs(initialExtraRefImages),
+  )
   const [assetPickerOpen, setAssetPickerOpen] = useState(false)
   const [projectAssets, setProjectAssets] = useState<Array<{ id: string; name: string; url: string; category: string }>>([])
   const [assetsLoading, setAssetsLoading] = useState(false)
@@ -258,7 +285,7 @@ export function GridPanelRefineModal({
     setExtraRefImages((prev) => {
       const exists = prev.some((x) => x.url === asset.url)
       if (exists) return prev.filter((x) => x.url !== asset.url)
-      if (prev.length >= 4) return prev
+      if (prev.length >= MAX_EXTRA_REF_IMAGES) return prev
       return [...prev, { id: asset.id, url: asset.url, label: asset.name }]
     })
   }, [])
@@ -267,7 +294,7 @@ export function GridPanelRefineModal({
     const files = Array.from(e.target.files || [])
     e.target.value = ''
     if (!files.length) return
-    const remain = Math.max(0, 4 - extraRefImages.length)
+    const remain = Math.max(0, MAX_EXTRA_REF_IMAGES - extraRefImages.length)
     files.slice(0, remain).forEach((file) => {
       if (!file.type.startsWith('image/')) return
       const reader = new FileReader()
@@ -275,7 +302,7 @@ export function GridPanelRefineModal({
         const dataUrl = String(reader.result || '')
         if (!dataUrl.startsWith('data:image/')) return
         setExtraRefImages((prev) => {
-          if (prev.length >= 4 || prev.some((x) => x.url === dataUrl)) return prev
+          if (prev.length >= MAX_EXTRA_REF_IMAGES || prev.some((x) => x.url === dataUrl)) return prev
           return [...prev, { id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, url: dataUrl, label: file.name }]
         })
       }
@@ -1778,17 +1805,17 @@ export function GridPanelRefineModal({
                     </div>
                   )}
 
-                  {/* 补充参考图（全模式生效，最多 4 张） */}
+                  {/* 补充参考图（自动继承方案参考素材，全模式生效，最多 6 张） */}
                   <div className="gpr-section">
                     <div className="gpr-section-head">
                       <span>补充参考图（角色/场景/道具/服装）</span>
-                      <span>已选 {extraRefImages.length}/4</span>
+                      <span>已选 {extraRefImages.length}/{MAX_EXTRA_REF_IMAGES}</span>
                     </div>
                     <div className="gpr-extra-ref-actions">
                       <button
                         type="button"
                         className="gpr-extra-ref-btn"
-                        disabled={extraRefImages.length >= 4}
+                        disabled={extraRefImages.length >= MAX_EXTRA_REF_IMAGES}
                         onClick={openAssetPicker}
                       >
                         <ImagePlus size={13} />
@@ -1797,7 +1824,7 @@ export function GridPanelRefineModal({
                       <button
                         type="button"
                         className="gpr-extra-ref-btn"
-                        disabled={extraRefImages.length >= 4}
+                        disabled={extraRefImages.length >= MAX_EXTRA_REF_IMAGES}
                         onClick={() => localRefFileInputRef.current?.click()}
                       >
                         <Upload size={13} />
@@ -1817,6 +1844,7 @@ export function GridPanelRefineModal({
                         {extraRefImages.map((item) => (
                           <div key={item.id} className="gpr-extra-ref-item" title={item.label}>
                             <img src={item.url} alt={item.label} />
+                            <span className="gpr-extra-ref-label">{item.label}</span>
                             <button
                               type="button"
                               className="gpr-extra-ref-remove"
@@ -2051,7 +2079,7 @@ export function GridPanelRefineModal({
           >
             <div className="gpr-asset-picker-dialog">
               <div className="gpr-asset-picker-head">
-                <span>从当前项目素材库选择（已选 {extraRefImages.length}/4）</span>
+                <span>从当前项目素材库选择（已选 {extraRefImages.length}/{MAX_EXTRA_REF_IMAGES}）</span>
                 <button
                   type="button"
                   className="gpr-close-btn"

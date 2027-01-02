@@ -91,7 +91,7 @@ export function validateGridPanelRefineInput(body = {}) {
     ? [...new Set(body.characterRefUrls.map((u) => String(u || '').trim()).filter(Boolean))].slice(0, 4)
     : []
   const extraRefImages = Array.isArray(body.extraRefImages)
-    ? [...new Set(body.extraRefImages.map((u) => String(u || '').trim()).filter(Boolean))].slice(0, 4)
+    ? [...new Set(body.extraRefImages.map((u) => String(u || '').trim()).filter(Boolean))].slice(0, 6)
     : []
   const skillId = String(body.skillId || 'storyboard-panel-refine').trim()
   const layout3dMeta =
@@ -174,7 +174,7 @@ export function buildGridPanelRefinePrompt(input) {
     refImageUrls.push(s)
   }
 
-  const mergedExtraRefs = [...new Set([...characterRefUrls, ...extraRefImages])].slice(0, 6)
+  const mergedExtraRefs = [...new Set([...characterRefUrls, ...extraRefImages])].slice(0, 8)
 
   if (mode === 'detail') {
     pushRef(sourceImageUrl)

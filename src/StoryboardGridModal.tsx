@@ -1557,6 +1557,23 @@ export function StoryboardGridModal({
             globalStyle={globalStyle}
             initialPrompt={cells.find((c) => c.index === refineCellIdx)?.prompt || ''}
             characterRefUrls={characters.map((c) => c.image).filter(Boolean) as string[]}
+            initialExtraRefImages={refAssets
+              .filter((a) => Boolean(a?.url))
+              .map((a, idx) => {
+                const kindLabel =
+                  a.kind === 'character'
+                    ? '角色'
+                    : a.kind === 'scene'
+                      ? '场景'
+                      : a.kind === 'prop'
+                        ? '道具'
+                        : ''
+                return {
+                  id: a.id || `plan-ref-${idx}`,
+                  url: a.url,
+                  label: kindLabel ? `${kindLabel}:${a.label || ''}` : a.label || `参考图 ${idx + 1}`,
+                }
+              })}
             settings={settings}
             initialModelKey={modelKey}
             linkedShot={
