@@ -581,6 +581,57 @@ export async function uploadVideo({
 
 // ---------------------------------------------------------------- 图像
 
+const DALL_E_3_RE = /^dall-e-3(?:\b|[-_]|$)/i
+const DALL_E_2_RE = /^dall-e-2(?:\b|[-_]|$)/i
+
+/**
+ * 将任意画幅比例或像素尺寸规范化为 dall-e-3 / dall-e-2 合法的像素 size：
+ * - dall-e-3: 横屏 → 1792x1024、竖屏 → 1024x1792、方图/未知 → 1024x1024
+ * - dall-e-2: 仅支持 256x256 / 512x512 / 1024x1024，默认 1024x1024
+ */
+export function normalizeDallEImageSize(model, rawSize, rawRatio = '') {
+  const m = String(model || '').trim()
+  const isDallE3 = DALL_E_3_RE.test(m)
+  const isDallE2 = !isDallE3 && DALL_E_2_RE.test(m)
+  if (!isDallE3 && !isDallE2) return String(rawSize || rawRatio || '16:9')
+
+  const candidate = String(rawSize || rawRatio || '').trim()
+  if (isDallE2) {
+    if (candidate === '256x256' || candidate === '512x512' || candidate === '1024x1024') return candidate
+    return '1024x1024'
+  }
+
+  if (candidate === '1024x1024' || candidate === '1792x1024' || candidate === '1024x1792') {
+    return candidate
+  }
+
+  const probe = (s) => {
+    const match = String(s || '')
+      .trim()
+      .match(/^(\d+(?:\.\d+)?)\s*[:xX×]\s*(\d+(?:\.\d+)?)$/)
+    if (!match) return null
+    const w = Number(match[1])
+    const h = Number(match[2])
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null
+    if (w > h) return '1792x1024'
+    if (h > w) return '1024x1792'
+    return '1024x1024'
+  }
+
+  return probe(rawSize) || probe(rawRatio) || '1024x1024'
+}
+
+export function normalizeDallEImagePayload(payload) {
+  if (!payload || typeof payload !== 'object') return payload
+  const m = String(payload.model || '').trim()
+  if (!DALL_E_3_RE.test(m) && !DALL_E_2_RE.test(m)) return payload
+  const next = { ...payload }
+  next.size = normalizeDallEImageSize(m, next.size, next.ratio)
+  // dall-e-3 / dall-e-2 不支持 2K/4K resolution 字段，移除避免上游 400
+  if ('resolution' in next) delete next.resolution
+  return next
+}
+
 export function buildImagePayload({
   model,
   prompt,
@@ -596,7 +647,7 @@ export function buildImagePayload({
   const refs = (Array.isArray(refUrls) ? refUrls : []).map(String).filter(Boolean)
   const normRes = normalizeImageResolution(resolution)
   const normQuality = normalizeImageQuality(quality)
-  return {
+  return normalizeDallEImagePayload({
     model,
     prompt: text,
     size: String(size || ratio || '16:9'),
@@ -605,14 +656,15 @@ export function buildImagePayload({
     n: Math.max(1, Math.min(4, Number(n) || 1)),
     ...(refs.length ? { image_urls: refs } : {}),
     watermark: false,
-  }
+  })
 }
 
 export async function submitImage({ baseUrl, apiKey, payload, signal, timeoutMs = SUBMIT_TIMEOUT_MS, fetchImpl = defaultFetchImpl }) {
+  const safePayload = normalizeDallEImagePayload(payload)
   const j = await requestJson(`${resolveBaseUrl(baseUrl)}/images/generations`, {
     apiKey,
     method: 'POST',
-    body: payload,
+    body: safePayload,
     signal,
     timeoutMs,
     fetchImpl,

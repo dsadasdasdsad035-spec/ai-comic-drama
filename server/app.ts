@@ -1637,6 +1637,22 @@ async function saveAppSettingsAndRefresh(patch: Partial<AppSettings>): Promise<A
 }
 
 /** 按能力取模型条目：显式 key > 显式上游模型名 > 该能力默认 > 该能力第一条 */
+const LEGACY_NO_REF_IMAGE_MODEL_RE = /^dall-e-[23](?:\b|[-_]|$)/i
+const MODERN_REF_IMAGE_MODEL_RE = /(?:gpt-image|seedream|nano-banana|flux|qwen-image)/i
+
+function sortImageRefFallbackModels(models: ModelEntry[]): ModelEntry[] {
+  return [...models].sort((a, b) => {
+    const aName = String(a.model || '')
+    const bName = String(b.model || '')
+    const score = (name: string) => {
+      if (LEGACY_NO_REF_IMAGE_MODEL_RE.test(name)) return 2
+      if (MODERN_REF_IMAGE_MODEL_RE.test(name)) return 0
+      return 1
+    }
+    return score(aName) - score(bName)
+  })
+}
+
 function pickModel(cap: Cap, keyOverride?: string): { entry?: ModelEntry; provider?: Provider } {
   const s = getAppSettings()
   const key = String(keyOverride || '').trim()
@@ -1650,11 +1666,13 @@ function pickModel(cap: Cap, keyOverride?: string): { entry?: ModelEntry; provid
       byUpstream = matches.find((m) => m.key === s.defaults[cap]) || matches[0]
     }
   }
+  const fallbackPool =
+    cap === 'image' || cap === 'view' ? sortImageRefFallbackModels(s.models.filter(usable)) : s.models.filter(usable)
   const entry =
     (key && s.models.find((m) => m.key === key && usable(m))) ||
     byUpstream ||
     s.models.find((m) => m.key === s.defaults[cap] && usable(m)) ||
-    s.models.find(usable)
+    fallbackPool[0]
   const provider = entry ? s.providers.find((p) => p.id === entry.provider) : undefined
   return { entry, provider }
 }
@@ -1674,6 +1692,7 @@ function pickFaceRefineModel(keyOverride?: string): {
   const key = String(keyOverride || '').trim()
   const providerOf = (m?: ModelEntry) => (m ? s.providers.find((p) => p.id === m.provider) : undefined)
   const acceptsRef = (m: ModelEntry, p?: Provider) => {
+    if (LEGACY_NO_REF_IMAGE_MODEL_RE.test(String(m.model || ''))) return false
     const kind = p?.kind || 'ark'
     return kind === 'apimart' ? m.features?.imageRef !== 'none' : kind === 'ark' || kind === 'ark-plan'
   }
@@ -1720,7 +1739,7 @@ function pickFaceRefineModel(keyOverride?: string): {
     return { entry, provider }
   }
 
-  const usable = s.models.filter((m) => modelHasCap(m, 'image') && isRunnableModel(m))
+  const usable = sortImageRefFallbackModels(s.models.filter((m) => modelHasCap(m, 'image') && isRunnableModel(m)))
   const candidates: (ModelEntry | undefined)[] = [
     usable.find((m) => m.key === s.defaults.view),
     usable.find((m) => m.key === s.defaults.image),
