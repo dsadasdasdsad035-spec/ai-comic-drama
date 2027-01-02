@@ -34,6 +34,7 @@ import { ImageResolutionSelect, readStoredImageResolution, writeStoredImageResol
 import { estimateImageCreditsFromSettings, type ImageResolution } from './pricing'
 import { SkillSelect, SKILL_STORAGE_KEYS, readStoredSkillId, writeStoredSkillId } from './SkillSelect'
 import { createScultaTimeoutSignal, formatScultaError } from './scultaError'
+import { GridPanelScultaViewport, type GridPanelScultaViewportHandle } from './GridPanelScultaViewport'
 import { AssetRefineStage, renderStrokesToCanvas } from './assetRefine/AssetRefineStage'
 import type {
   AnnotationTool,
@@ -237,8 +238,12 @@ export function GridPanelRefineModal({
   )
   const [scultaAssetId, setScultaAssetId] = useState<string>('')
   const [scultaCode, setScultaCode] = useState<string>('')
+  const [scultaGlbUrl, setScultaGlbUrl] = useState<string>('')
+  const [scultaCacheBust, setScultaCacheBust] = useState<number>(0)
+  const [scultaResetToken, setScultaResetToken] = useState<number>(0)
   const [scultaGenerating, setScultaGenerating] = useState<boolean>(false)
   const [scultaStatusNote, setScultaStatusNote] = useState<string>('')
+  const scultaViewportRef = useRef<GridPanelScultaViewportHandle | null>(null)
   const [stage3dTool, setStage3dTool] = useState<Stage3dTool>('pin')
   const [yawOffsetDeg, setYawOffsetDeg] = useState<number>(0)
   const [scene3dMark, setScene3dMark] = useState<Local3dMark | null>(null)
@@ -496,6 +501,10 @@ export function GridPanelRefineModal({
       }
       setScultaAssetId(String(data.assetId || scultaAssetId))
       setScultaCode(String(data.code || scultaCode))
+      if (data.url) {
+        setScultaGlbUrl(String(data.url))
+        setScultaCacheBust((n) => n + 1)
+      }
       setScultaStatusNote(
         `Sculta 3D 已${scultaCode ? '增量微调' : '生成'}（${data.engine || 'auto'}）`,
       )
@@ -632,6 +641,7 @@ export function GridPanelRefineModal({
       const ny = Math.max(0.08, Math.min(0.92, (e.clientY - rect.top) / rect.height))
 
       if (stage3dTool === 'orbit' && layout3dSource === 'scene3d') {
+        if (scultaGlbUrl) return
         setOrbitDragStart({ clientX: e.clientX, yaw: yawOffsetDeg })
         return
       }
@@ -769,6 +779,13 @@ export function GridPanelRefineModal({
 
       if (mode === 'layout_3d') {
         if (layout3dSource === 'scene3d') {
+          if (scultaGlbUrl) {
+            const webglSnap = scultaViewportRef.current?.captureSnapshot()
+            if (webglSnap) {
+              effectiveLayout3dRefUrl = webglSnap
+              setLayout3dRefUrl(webglSnap)
+            }
+          }
           if (!effectiveLayout3dRefUrl) {
             effectiveLayout3dRefUrl = render3dCompositionSnapshot({
               state: scene3dState,
@@ -1067,6 +1084,7 @@ export function GridPanelRefineModal({
                       setYawOffsetDeg(0)
                       if (layout3dSource === 'scene3d') {
                         setScene3dState(inherited.scene3d)
+                        setScultaResetToken((n) => n + 1)
                       } else {
                         setWhiteboxState(inherited.whitebox)
                       }
@@ -1094,21 +1112,35 @@ export function GridPanelRefineModal({
                   <div className="gpr-3d-grid-floor" aria-hidden="true" />
 
                   {layout3dSource === 'scene3d' ? (
-                    <>
-                      {layout3dRefUrl && !layout3dRefUrl.startsWith('data:image/jpeg') && (
-                        <img className="gpr-3d-bg-img" src={layout3dRefUrl} alt="3D 场景机位" />
-                      )}
-                      <div
-                        className={`gpr-3d-standee is-facing-${scene3dState.facing}`}
-                        style={{
-                          left: `${figureLeftPct}%`,
-                          transform: `translate(-50%, calc(-50% + ${figureTranslateY}px)) scale(${figureScale})`,
-                        }}
-                      >
-                        <div className="gpr-3d-standee-head" />
-                        <div className="gpr-3d-standee-body" />
-                      </div>
-                    </>
+                    scultaGlbUrl ? (
+                      <GridPanelScultaViewport
+                        ref={scultaViewportRef}
+                        glbUrl={`${scultaGlbUrl}${scultaGlbUrl.includes('?') ? '&' : '?'}v=${scultaCacheBust}`}
+                        focalId={scene3dState.focalId}
+                        pitchDeg={scene3dState.pitchDeg}
+                        position={scene3dState.position}
+                        yawOffsetDeg={yawOffsetDeg}
+                        interactive={stage3dTool === 'orbit'}
+                        resetToken={scultaResetToken}
+                        onLoadError={(msg) => setErrorMsg(`3D 模型加载失败：${msg}`)}
+                      />
+                    ) : (
+                      <>
+                        {layout3dRefUrl && !layout3dRefUrl.startsWith('data:image/jpeg') && (
+                          <img className="gpr-3d-bg-img" src={layout3dRefUrl} alt="3D 场景机位" />
+                        )}
+                        <div
+                          className={`gpr-3d-standee is-facing-${scene3dState.facing}`}
+                          style={{
+                            left: `${figureLeftPct}%`,
+                            transform: `translate(-50%, calc(-50% + ${figureTranslateY}px)) scale(${figureScale})`,
+                          }}
+                        >
+                          <div className="gpr-3d-standee-head" />
+                          <div className="gpr-3d-standee-body" />
+                        </div>
+                      </>
+                    )
                   ) : whiteboxVideoUrl ? (
                     <video
                       ref={videoRef}
