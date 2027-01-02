@@ -1001,40 +1001,41 @@ export default function WhiteboxAnimaticModal({
                   <span className="wba-editor-dur">{activeItem.seconds.toFixed(1)}s</span>
                 </div>
 
-                <label className="wba-editor-field">
-                  <span className="wba-editor-label">导演走位提示词</span>
-                  <textarea
-                    className="wba-editor-textarea"
-                    rows={4}
-                    value={activePrompt}
-                    disabled={busyAll || isBusyActive}
-                    onChange={(e) =>
-                      setPromptDrafts((prev) => ({
-                        ...prev,
-                        [activeItem.shotId]: e.target.value,
-                      }))
-                    }
-                    placeholder="输入或修改人物走位、动作与运镜节奏…"
-                    data-wba-director-prompt
-                  />
-                </label>
+                <div className="wba-editor-scroll">
+                  <label className="wba-editor-field">
+                    <span className="wba-editor-label">导演走位提示词</span>
+                    <textarea
+                      className="wba-editor-textarea"
+                      rows={4}
+                      value={activePrompt}
+                      disabled={busyAll || isBusyActive}
+                      onChange={(e) =>
+                        setPromptDrafts((prev) => ({
+                          ...prev,
+                          [activeItem.shotId]: e.target.value,
+                        }))
+                      }
+                      placeholder="输入或修改人物走位、动作与运镜节奏…"
+                      data-wba-director-prompt
+                    />
+                  </label>
 
-                {/* P1：电影取景器微图导演专业词快捷区 */}
-                <div className="wba-cue-bar" data-wba-cue-bar>
-                  <CameraLexiconPicker
-                    groups={DEFAULT_CAMERA_LEXICON_GROUPS}
-                    activeGroup={activeCueGroup}
-                    onGroupChange={setActiveCueGroup}
-                    selectedIds={selectedLexiconIds}
-                    disabled={busyAll || isBusyActive}
-                    compact
-                    emptyHint="悬停取景器微图查看释义，点击一键插入提示词并联动参数"
-                    onSelect={applyDirectorLexicon}
-                  />
-                </div>
+                  {/* P1：电影取景器微图导演专业词快捷区 */}
+                  <div className="wba-cue-bar" data-wba-cue-bar>
+                    <CameraLexiconPicker
+                      groups={DEFAULT_CAMERA_LEXICON_GROUPS}
+                      activeGroup={activeCueGroup}
+                      onGroupChange={setActiveCueGroup}
+                      selectedIds={selectedLexiconIds}
+                      disabled={busyAll || isBusyActive}
+                      compact
+                      emptyHint="悬停取景器微图查看释义，点击一键插入提示词并联动参数"
+                      onSelect={applyDirectorLexicon}
+                    />
+                  </div>
 
-                {/* P0：可折叠结构化镜头与调度参数 */}
-                <div className="wba-groups-scroll">
+                  {/* P0：可折叠结构化镜头与调度参数 */}
+                  <div className="wba-groups-list">
                   {/* 1. 景别与焦段 */}
                   <section className="wba-group">
                     <button type="button" className="wba-group-head" onClick={() => toggleGroup('lens')}>
@@ -1523,9 +1524,10 @@ export default function WhiteboxAnimaticModal({
                       </div>
                     ) : null}
                   </section>
-                </div>
+                  </div>
 
-                {error ? <div className="wbp-error">{error}</div> : null}
+                  {error ? <div className="wbp-error">{error}</div> : null}
+                </div>
 
                 <div className="wba-editor-footer">
                   <button

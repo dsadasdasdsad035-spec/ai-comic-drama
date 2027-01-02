@@ -352,10 +352,11 @@ function formatDurationMs(ms?: number): string {
 }
 
 function formatTimecode(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 0) return '00:00.0'
-  const mins = Math.floor(seconds / 60)
-  const secs = seconds % 60
-  return `${String(mins).padStart(2, '0')}:${secs < 10 ? '0' : ''}${secs.toFixed(1)}`
+  if (!Number.isFinite(seconds) || seconds < 0) return '00:00'
+  const totalSec = Math.floor(seconds)
+  const mins = Math.floor(totalSec / 60)
+  const secs = totalSec % 60
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
 }
 
 function computeJobElapsedMs(job: DepthCaptureJob, nowMs: number): number | undefined {
@@ -461,6 +462,7 @@ export default function DepthCapturePanel({
   const depthVideoRef = useRef<HTMLVideoElement | null>(null)
   const [syncTime, setSyncTime] = useState(0)
   const [syncDuration, setSyncDuration] = useState(0)
+  const [syncPlaying, setSyncPlaying] = useState(false)
 
   const defaultGradioUrl = config?.defaultGradioUrl || DEFAULT_GRADIO_URL
   const effectiveGradioUrl = gradioUrlInput.trim() || config?.gradioUrl || defaultGradioUrl
@@ -778,6 +780,7 @@ export default function DepthCapturePanel({
   useEffect(() => {
     setSyncTime(0)
     setSyncDuration(0)
+    setSyncPlaying(false)
   }, [selectedJobId])
 
   useEffect(() => {
@@ -941,7 +944,13 @@ export default function DepthCapturePanel({
   }
 
   // ---- 双屏同步控制 ----
-  const handleSyncPlay = () => {
+  const handleSyncToggle = () => {
+    if (syncPlaying) {
+      origVideoRef.current?.pause()
+      depthVideoRef.current?.pause()
+      setSyncPlaying(false)
+      return
+    }
     const v1 = origVideoRef.current
     const v2 = depthVideoRef.current
     if (v1 && v2) {
@@ -950,15 +959,15 @@ export default function DepthCapturePanel({
       v2.currentTime = targetTime
       void v1.play().catch(() => {})
       void v2.play().catch(() => {})
+      setSyncPlaying(true)
       return
     }
     const single = v2 || v1
-    if (single) void single.play().catch(() => {})
-  }
-
-  const handleSyncPause = () => {
-    origVideoRef.current?.pause()
-    depthVideoRef.current?.pause()
+    if (single) {
+      if (single.ended) single.currentTime = 0
+      void single.play().catch(() => {})
+      setSyncPlaying(true)
+    }
   }
 
   const handleSyncReset = () => {
@@ -973,6 +982,7 @@ export default function DepthCapturePanel({
       v2.currentTime = 0
     }
     setSyncTime(0)
+    setSyncPlaying(false)
   }
 
   const canSubmit =
@@ -990,9 +1000,51 @@ export default function DepthCapturePanel({
       ? localPreviewUrl || selectedJob?.sourceVideoUrl || ''
       : selectedProjectVideo?.url || selectedJob?.sourceVideoUrl || ''
 
+  const hasResultVideo = Boolean(selectedJob?.status === 'done' && selectedJob.depthVideoUrl)
+  const canSyncControl = Boolean(leftPreviewUrl || hasResultVideo)
+
+  const statusDotClass =
+    engine === 'dwpose'
+      ? configLoading
+        ? 'is-muted'
+        : dwposeState?.ready
+          ? 'is-ok'
+          : dwposeState?.ortReady
+            ? 'is-warn'
+            : 'is-error'
+      : configLoading
+        ? 'is-muted'
+        : config?.reachable
+          ? 'is-ok'
+          : 'is-error'
+
+  const statusTooltip =
+    engine === 'dwpose'
+      ? configLoading
+        ? '正在检测 DWPose 离线模型状态…（点击刷新）'
+        : dwposeState?.ready
+          ? '离线 DWPose 骨骼模型已就绪 · 0积分（点击刷新）'
+          : dwposeState?.downloading
+            ? `DWPose 模型下载中 ${dwposeState.progress}%（点击刷新）`
+            : dwposeState?.ortReady
+              ? '首次运行自动按需下载 DWPose 模型，也可在参数设置中预下载（点击刷新）'
+              : dwposeState?.error || '缺少 ONNX 运行时（点击刷新）'
+      : configLoading
+        ? '正在检测深度捕捉服务连通性…（点击刷新）'
+        : config?.reachable
+          ? config.gradioUrl === 'builtin://local'
+            ? '内置离线深度模型已就绪（点击刷新）'
+            : config.latencyMs != null
+              ? `Gradio 服务已连通 · ${config.latencyMs}ms（点击刷新）`
+              : 'Gradio 服务已连通（点击刷新）'
+          : config?.message || '深度捕捉服务未连通（点击刷新）'
+
+  const rightCornerLabel =
+    (selectedJob?.engine ?? engine) === 'dwpose' ? '骨骼结果' : '深度结果'
+
   return (
     <div className="dc-panel" data-depth-capture-panel>
-      {/* 1. 36px 极细单行状态栏 */}
+      {/* 1. 单行极简高定工具栏 */}
       <header className="dc-topbar">
         <div className="dc-topbar-left">
           <div className="dc-seg" role="tablist" aria-label="捕捉引擎">
@@ -1003,7 +1055,7 @@ export default function DepthCapturePanel({
               className={`dc-seg-btn ${engine === 'depth' ? 'is-active' : ''}`}
               onClick={() => setEngine('depth')}
             >
-              深度图（Depth）
+              深度 Depth
             </button>
             <button
               type="button"
@@ -1012,106 +1064,67 @@ export default function DepthCapturePanel({
               className={`dc-seg-btn ${engine === 'dwpose' ? 'is-active' : ''}`}
               onClick={() => setEngine('dwpose')}
             >
-              骨骼姿态（DWPose）
+              骨骼 DWPose
             </button>
           </div>
-          {engine === 'dwpose' ? (
-            <>
-              <span
-                className={`dc-dot ${
-                  configLoading
-                    ? 'is-muted'
-                    : dwposeState?.ready
-                      ? 'is-ok'
-                      : dwposeState?.ortReady
-                        ? 'is-warn'
-                        : 'is-error'
-                }`}
-                title={dwposeState?.error || (dwposeState?.ready ? '离线 DWPose 模型已就绪' : '首次运行自动按需下载模型')}
-              />
-              <span className="dc-status-text dc-mono">
-                {configLoading
-                  ? '检测中…'
-                  : dwposeState?.ready
-                    ? '离线就绪 · 0积分'
-                    : dwposeState?.downloading
-                      ? `下载中 ${dwposeState.progress}%`
-                      : dwposeState?.ortReady
-                        ? '按需自动下载'
-                        : '缺少 ONNX 运行时'}
-              </span>
-              {dwposeState && !dwposeState.ready && dwposeState.ortReady && !dwposeState.downloading ? (
-                <button
-                  type="button"
-                  className="dc-btn dc-btn-sm dc-btn-ghost"
-                  onClick={() => void handleDownloadDwpose()}
-                >
-                  <Download size={11} /> 预下载模型
-                </button>
-              ) : null}
-            </>
-          ) : (
-            <>
-              <span
-                className={`dc-dot ${
-                  configLoading ? 'is-muted' : config?.reachable ? 'is-ok' : 'is-error'
-                }`}
-                title={config?.message || (config?.reachable ? 'Gradio 已连通' : 'Gradio 未连通')}
-              />
-              <span className="dc-status-text dc-mono">
-                {configLoading
-                  ? '检测中…'
-                  : config?.reachable
-                    ? config.gradioUrl === 'builtin://local'
-                      ? '内置离线就绪'
-                      : config.latencyMs != null
-                        ? `已连通 ${config.latencyMs}ms`
-                        : '已连通'
-                    : '未连通'}
-              </span>
-            </>
-          )}
+
+          <div className="dc-seg" role="tablist" aria-label="视频来源">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={inputMode === 'upload'}
+              className={`dc-seg-btn ${inputMode === 'upload' ? 'is-active' : ''}`}
+              onClick={() => setInputMode('upload')}
+            >
+              本地上传
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={inputMode === 'project'}
+              className={`dc-seg-btn ${inputMode === 'project' ? 'is-active' : ''}`}
+              onClick={() => setInputMode('project')}
+            >
+              项目视频 ({pickerVideos.length})
+            </button>
+          </div>
+
+          {inputMode === 'project' && pickerVideos.length > 0 ? (
+            <ProjectVideoPicker
+              videos={pickerVideos}
+              value={selectedProjectUrl}
+              onChange={setSelectedProjectUrl}
+              placeholder="选择项目视频"
+              ariaLabel="选择项目视频"
+              className="dc-video-picker"
+            />
+          ) : null}
+
+          {inputMode === 'upload' && localFile ? (
+            <button
+              type="button"
+              className="dc-icon-btn"
+              aria-label="清除已选视频"
+              title={`清除已选：${localFile.name}`}
+              onClick={() => setLocalFile(null)}
+            >
+              <X size={13} />
+            </button>
+          ) : null}
+
           <button
             type="button"
-            className="dc-icon-btn"
+            className="dc-status-dot-btn"
             disabled={configLoading}
             onClick={() => void loadConfig(gradioUrlInput)}
-            aria-label="重新检测连通性"
-            title="重新检测"
+            aria-label={statusTooltip}
+            title={statusTooltip}
           >
-            <RefreshCw size={12} className={configLoading ? 'dc-spin' : ''} />
+            <span className={`dc-dot ${statusDotClass}`} />
           </button>
         </div>
 
         <div className="dc-topbar-right">
-          {engine === 'dwpose' ? (
-            <div className="dc-seg" aria-label="骨架层开关">
-              <button
-                type="button"
-                className={`dc-seg-btn ${drawBody ? 'is-active' : ''}`}
-                aria-pressed={drawBody}
-                onClick={() => setDrawBody((v) => !v)}
-              >
-                身体
-              </button>
-              <button
-                type="button"
-                className={`dc-seg-btn ${drawHands ? 'is-active' : ''}`}
-                aria-pressed={drawHands}
-                onClick={() => setDrawHands((v) => !v)}
-              >
-                手部
-              </button>
-              <button
-                type="button"
-                className={`dc-seg-btn ${drawFace ? 'is-active' : ''}`}
-                aria-pressed={drawFace}
-                onClick={() => setDrawFace((v) => !v)}
-              >
-                面部
-              </button>
-            </div>
-          ) : null}
           <button
             type="button"
             className={`dc-settings-btn ${configOpen ? 'is-open' : ''}`}
@@ -1122,31 +1135,167 @@ export default function DepthCapturePanel({
             <span>参数设置</span>
             {configOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
           </button>
+
+          <button
+            type="button"
+            className="dc-btn dc-btn-primary dc-submit-btn"
+            disabled={!canSubmit}
+            onClick={() => void handleSubmit()}
+          >
+            {submitting ? (
+              <>
+                <Loader2 size={13} className="dc-spin" /> 提交中
+              </>
+            ) : engine === 'dwpose' ? (
+              <>
+                <Sparkles size={13} /> 生成骨骼视频
+              </>
+            ) : (
+              <>
+                <Layers size={13} /> 生成深度视频
+              </>
+            )}
+          </button>
         </div>
       </header>
 
       {/* 参数设置折叠浮层（默认完全隐藏，未点开时零表单干扰） */}
       {configOpen ? (
         <div className="dc-settings-drawer">
-          <label className="dc-field">
-            <span className="dc-field-label">Gradio 地址</span>
-            <div className="dc-input-row">
-              <input
-                type="url"
-                className="dc-input dc-mono"
-                value={gradioUrlInput}
-                placeholder={defaultGradioUrl}
-                onChange={(e) => setGradioUrlInput(e.target.value)}
-              />
-              <button
-                type="button"
-                className="dc-btn dc-btn-sm dc-btn-ghost"
-                onClick={() => setGradioUrlInput(defaultGradioUrl)}
-              >
-                默认
-              </button>
-            </div>
-          </label>
+          {engine === 'dwpose' ? (
+            <>
+              <div className="dc-field">
+                <span className="dc-field-label">骨架绘制层</span>
+                <div className="dc-seg" aria-label="骨架层开关">
+                  <button
+                    type="button"
+                    className={`dc-seg-btn ${drawBody ? 'is-active' : ''}`}
+                    aria-pressed={drawBody}
+                    onClick={() => setDrawBody((v) => !v)}
+                  >
+                    身体
+                  </button>
+                  <button
+                    type="button"
+                    className={`dc-seg-btn ${drawHands ? 'is-active' : ''}`}
+                    aria-pressed={drawHands}
+                    onClick={() => setDrawHands((v) => !v)}
+                  >
+                    手部
+                  </button>
+                  <button
+                    type="button"
+                    className={`dc-seg-btn ${drawFace ? 'is-active' : ''}`}
+                    aria-pressed={drawFace}
+                    onClick={() => setDrawFace((v) => !v)}
+                  >
+                    面部
+                  </button>
+                </div>
+              </div>
+
+              {dwposeState && !dwposeState.ready && dwposeState.ortReady ? (
+                <div className="dc-field">
+                  <span className="dc-field-label">离线模型</span>
+                  <button
+                    type="button"
+                    className="dc-btn dc-btn-sm dc-btn-ghost"
+                    disabled={dwposeState.downloading}
+                    onClick={() => void handleDownloadDwpose()}
+                  >
+                    <Download size={11} />
+                    <span>
+                      {dwposeState.downloading
+                        ? `下载中 ${dwposeState.progress}%`
+                        : '预下载 DWPose 模型'}
+                    </span>
+                  </button>
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <label className="dc-field">
+                <span className="dc-field-label">Gradio 地址</span>
+                <div className="dc-input-row">
+                  <input
+                    type="url"
+                    className="dc-input dc-mono"
+                    value={gradioUrlInput}
+                    placeholder={defaultGradioUrl}
+                    onChange={(e) => setGradioUrlInput(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="dc-btn dc-btn-sm dc-btn-ghost"
+                    onClick={() => setGradioUrlInput(defaultGradioUrl)}
+                  >
+                    默认
+                  </button>
+                </div>
+              </label>
+
+              <div className="dc-field">
+                <span className="dc-field-label">深度模型</span>
+                <div className="dc-seg">
+                  <button
+                    type="button"
+                    className={`dc-seg-btn ${depthModel === 'small' ? 'is-active' : ''}`}
+                    onClick={() => setDepthModel('small')}
+                  >
+                    V2 Small
+                  </button>
+                  <button
+                    type="button"
+                    className={`dc-seg-btn ${depthModel === 'large' ? 'is-active' : ''}`}
+                    onClick={() => setDepthModel('large')}
+                  >
+                    V2 Large
+                  </button>
+                </div>
+                {depthModel === 'large' && modelsState && !modelsState.large?.ready ? (
+                  <div className="dc-input-row" style={{ marginTop: 6 }}>
+                    <button
+                      type="button"
+                      className="dc-btn dc-btn-sm dc-btn-ghost"
+                      disabled={Boolean(modelsState.large?.downloading)}
+                      onClick={() => void handleDownloadModel('large')}
+                    >
+                      <Download size={12} />
+                      <span>
+                        {modelsState.large?.downloading
+                          ? `下载中 ${modelsState.large.progress}%`
+                          : '下载 Large (~1.3 GB)'}
+                      </span>
+                    </button>
+                    {modelsState.large?.error ? (
+                      <span className="dc-status-text">{modelsState.large.error}</span>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="dc-field">
+                <span className="dc-field-label">着色模式</span>
+                <div className="dc-seg">
+                  <button
+                    type="button"
+                    className={`dc-seg-btn ${!grayscale ? 'is-active' : ''}`}
+                    onClick={() => setGrayscale(false)}
+                  >
+                    伪彩
+                  </button>
+                  <button
+                    type="button"
+                    className={`dc-seg-btn ${grayscale ? 'is-active' : ''}`}
+                    onClick={() => setGrayscale(true)}
+                  >
+                    灰度
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
 
           <label className="dc-field">
             <span className="dc-field-label">最大帧数 (0=不限)</span>
@@ -1179,7 +1328,7 @@ export default function DepthCapturePanel({
                 step={1}
                 aria-label="目标帧率"
                 className="dc-input dc-mono"
-                style={{ width: 68 }}
+                style={{ width: 64 }}
                 value={targetFps}
                 onChange={(e) => {
                   const n = Number(e.target.value)
@@ -1190,72 +1339,12 @@ export default function DepthCapturePanel({
                 <button
                   key={preset}
                   type="button"
-                  className={`dc-btn dc-btn-sm ${targetFps === preset ? 'dc-btn-accent' : 'dc-btn-ghost'} dc-mono`}
+                  className={`dc-btn dc-btn-sm ${targetFps === preset ? 'is-selected' : 'dc-btn-ghost'} dc-mono`}
                   onClick={() => setTargetFps(preset)}
                 >
                   {preset === -1 ? '原' : preset}
                 </button>
               ))}
-            </div>
-          </div>
-
-          <div className="dc-field">
-            <span className="dc-field-label">深度模型</span>
-            <div className="dc-seg">
-              <button
-                type="button"
-                className={`dc-seg-btn ${depthModel === 'small' ? 'is-active' : ''}`}
-                onClick={() => setDepthModel('small')}
-              >
-                V2 Small（内置极速）
-              </button>
-              <button
-                type="button"
-                className={`dc-seg-btn ${depthModel === 'large' ? 'is-active' : ''}`}
-                onClick={() => setDepthModel('large')}
-              >
-                V2 Large（高精度）
-              </button>
-            </div>
-            {depthModel === 'large' && modelsState && !modelsState.large?.ready ? (
-              <div className="dc-input-row" style={{ marginTop: 6 }}>
-                <button
-                  type="button"
-                  className="dc-btn dc-btn-sm dc-btn-accent"
-                  disabled={Boolean(modelsState.large?.downloading)}
-                  onClick={() => void handleDownloadModel('large')}
-                >
-                  <Download size={12} />
-                  <span>
-                    {modelsState.large?.downloading
-                      ? `下载中 ${modelsState.large.progress}%`
-                      : '一键下载 Large (~1.3 GB)'}
-                  </span>
-                </button>
-                {modelsState.large?.error ? (
-                  <span className="dc-status-text">{modelsState.large.error}</span>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-
-          <div className="dc-field">
-            <span className="dc-field-label">着色模式</span>
-            <div className="dc-seg">
-              <button
-                type="button"
-                className={`dc-seg-btn ${!grayscale ? 'is-active' : ''}`}
-                onClick={() => setGrayscale(false)}
-              >
-                伪彩
-              </button>
-              <button
-                type="button"
-                className={`dc-seg-btn ${grayscale ? 'is-active' : ''}`}
-                onClick={() => setGrayscale(true)}
-              >
-                灰度
-              </button>
             </div>
           </div>
 
@@ -1272,90 +1361,21 @@ export default function DepthCapturePanel({
         </div>
       ) : null}
 
-      {/* 2. 主体：干净宽敞的左右双栏大视口 */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="video/mp4,video/*,.mp4,.mov,.webm,.mkv"
+        hidden
+        onChange={(e) => {
+          acceptLocalFile(e.target.files?.[0])
+          e.target.value = ''
+        }}
+      />
+
+      {/* 2. 极简双屏监视器 */}
       <div className="dc-viewports">
-        {/* 左视口：极简上传 / 原视频预览 */}
+        {/* 左屏：原视频监视器 */}
         <section className="dc-pane" aria-label="原视频输入与预览">
-          <div className="dc-pane-bar">
-            <div className="dc-seg" role="tablist" aria-label="视频来源">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={inputMode === 'upload'}
-                className={`dc-seg-btn ${inputMode === 'upload' ? 'is-active' : ''}`}
-                onClick={() => setInputMode('upload')}
-              >
-                本地上传
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={inputMode === 'project'}
-                className={`dc-seg-btn ${inputMode === 'project' ? 'is-active' : ''}`}
-                onClick={() => setInputMode('project')}
-              >
-                项目视频 ({pickerVideos.length})
-              </button>
-            </div>
-
-            <div className="dc-pane-actions">
-              {inputMode === 'project' && pickerVideos.length > 0 ? (
-                <ProjectVideoPicker
-                  videos={pickerVideos}
-                  value={selectedProjectUrl}
-                  onChange={setSelectedProjectUrl}
-                  placeholder="选择项目视频"
-                  ariaLabel="选择项目视频"
-                  className="dc-video-picker"
-                />
-              ) : null}
-
-              {inputMode === 'upload' && localFile ? (
-                <button
-                  type="button"
-                  className="dc-icon-btn"
-                  aria-label="清除已选视频"
-                  title="重新选择视频"
-                  onClick={() => setLocalFile(null)}
-                >
-                  <X size={13} />
-                </button>
-              ) : null}
-
-              <button
-                type="button"
-                className="dc-btn dc-btn-sm dc-btn-primary"
-                disabled={!canSubmit}
-                onClick={() => void handleSubmit()}
-              >
-                {submitting ? (
-                  <>
-                    <Loader2 size={12} className="dc-spin" /> 提交中
-                  </>
-                ) : engine === 'dwpose' ? (
-                  <>
-                    <Sparkles size={12} /> 提取骨骼姿态
-                  </>
-                ) : (
-                  <>
-                    <Layers size={12} /> 生成深度视频
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="video/mp4,video/*,.mp4,.mov,.webm,.mkv"
-            hidden
-            onChange={(e) => {
-              acceptLocalFile(e.target.files?.[0])
-              e.target.value = ''
-            }}
-          />
-
           <div
             className={`dc-stage-box ${dragging ? 'is-dragging' : ''}`}
             onDragEnter={(e) => {
@@ -1376,6 +1396,8 @@ export default function DepthCapturePanel({
               acceptLocalFile(e.dataTransfer.files?.[0])
             }}
           >
+            <span className="dc-corner-badge">原视频</span>
+
             {leftPreviewUrl ? (
               <video
                 ref={origVideoRef}
@@ -1384,6 +1406,9 @@ export default function DepthCapturePanel({
                 controls
                 playsInline
                 preload="metadata"
+                onPlay={() => setSyncPlaying(true)}
+                onPause={() => setSyncPlaying(false)}
+                onEnded={() => setSyncPlaying(false)}
                 onTimeUpdate={(e) => setSyncTime(e.currentTarget.currentTime)}
                 onLoadedMetadata={(e) => {
                   if (Number.isFinite(e.currentTarget.duration)) {
@@ -1409,91 +1434,22 @@ export default function DepthCapturePanel({
           </div>
         </section>
 
-        {/* 右视口：深度结果大视口预览 + 同步播放 + 一键下载 */}
-        <section className="dc-pane" aria-label="深度结果预览">
-          <div className="dc-pane-bar">
-            <div className="dc-pane-title-wrap">
-              <span className="dc-pane-title">
-                {selectedJob ? selectedJob.title : '深度结果'}
-              </span>
-              {selectedJob ? (
-                <span className={`dc-badge ${statusBadgeClass(selectedJob.status)}`}>
-                  {statusLabel(selectedJob.status)}
-                </span>
-              ) : null}
-            </div>
-
-            <div className="dc-pane-actions">
-              {selectedJob?.status === 'done' && selectedJob.depthVideoUrl ? (
-                <>
-                  <span className="dc-time dc-mono">
-                    {formatTimecode(syncTime)} / {formatTimecode(syncDuration)}
-                  </span>
-                  <button
-                    type="button"
-                    className="dc-icon-btn"
-                    title="同步播放"
-                    aria-label="同步播放"
-                    onClick={handleSyncPlay}
-                  >
-                    <Play size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    className="dc-icon-btn"
-                    title="同步暂停"
-                    aria-label="同步暂停"
-                    onClick={handleSyncPause}
-                  >
-                    <Pause size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    className="dc-icon-btn"
-                    title="重新对齐开头"
-                    aria-label="重新对齐开头"
-                    onClick={handleSyncReset}
-                  >
-                    <RotateCcw size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    className="dc-btn dc-btn-sm dc-btn-ghost"
-                    disabled={savingToLibrary || !projectName}
-                    title={projectName ? '存入当前项目视频库，供画布分镜直接引用' : '请先打开一个项目'}
-                    onClick={() => void handleSaveToLibrary(selectedJob)}
-                  >
-                    {savingToLibrary ? <Loader2 size={12} className="dc-spin" /> : <FolderPlus size={12} />}
-                    <span>存入视频库</span>
-                  </button>
-                  <a
-                    className="dc-btn dc-btn-sm dc-btn-accent"
-                    href={selectedJob.depthVideoUrl}
-                    download={downloadNameForJob(selectedJob)}
-                  >
-                    <Download size={12} /> 下载
-                  </a>
-                </>
-              ) : null}
-              {selectedJob ? (
-                <button
-                  type="button"
-                  className="dc-icon-btn is-danger"
-                  title="删除当前记录"
-                  aria-label="删除当前记录"
-                  onClick={() => setDeleteTarget(selectedJob)}
-                >
-                  <Trash2 size={13} />
-                </button>
-              ) : null}
-            </div>
-          </div>
-
+        {/* 右屏：深度 / 骨骼结果监视器 */}
+        <section className="dc-pane" aria-label="提取结果预览">
           <div className="dc-stage-box">
+            <span className="dc-corner-badge">
+              {rightCornerLabel}
+              {selectedJob && selectedJob.status !== 'done' ? (
+                <span className={`dc-dot-sm ${statusBadgeClass(selectedJob.status)}`} />
+              ) : null}
+            </span>
+
             {!selectedJob ? (
               <div className="dc-empty-stage">
-                <Layers size={22} />
-                <span>选择左侧视频并点击「生成深度视频」</span>
+                {engine === 'dwpose' ? <Sparkles size={22} /> : <Layers size={22} />}
+                <span>
+                  选择视频并点击右上角「{engine === 'dwpose' ? '生成骨骼视频' : '生成深度视频'}」
+                </span>
               </div>
             ) : isActiveStatus(selectedJob.status) ? (
               <div className="dc-progress-stage">
@@ -1542,6 +1498,15 @@ export default function DepthCapturePanel({
                 controls
                 playsInline
                 preload="metadata"
+                onPlay={() => {
+                  if (!leftPreviewUrl) setSyncPlaying(true)
+                }}
+                onPause={() => {
+                  if (!leftPreviewUrl) setSyncPlaying(false)
+                }}
+                onEnded={() => {
+                  if (!leftPreviewUrl) setSyncPlaying(false)
+                }}
                 onTimeUpdate={(e) => {
                   if (!leftPreviewUrl) setSyncTime(e.currentTarget.currentTime)
                 }}
@@ -1552,10 +1517,77 @@ export default function DepthCapturePanel({
                 }}
               />
             ) : (
-              <div className="dc-empty-stage">尚未获取到深度视频</div>
+              <div className="dc-empty-stage">尚未获取到结果视频</div>
             )}
           </div>
         </section>
+      </div>
+
+      {/* 3. 双屏正下方统一极简控制条 */}
+      <div className="dc-control-bar" aria-label="同步播放与结果操作">
+        <div className="dc-sync-capsule">
+          <button
+            type="button"
+            className="dc-sync-btn"
+            disabled={!canSyncControl}
+            title={syncPlaying ? '同步暂停' : '同步播放'}
+            aria-label={syncPlaying ? '同步暂停' : '同步播放'}
+            onClick={handleSyncToggle}
+          >
+            {syncPlaying ? <Pause size={12} /> : <Play size={12} />}
+            <span>同步播放</span>
+          </button>
+          <button
+            type="button"
+            className="dc-sync-icon-btn"
+            disabled={!canSyncControl}
+            title="重新对齐开头"
+            aria-label="重新对齐开头"
+            onClick={handleSyncReset}
+          >
+            <RotateCcw size={12} />
+          </button>
+          <span className="dc-sync-sep" aria-hidden="true" />
+          <span className="dc-sync-time dc-mono">
+            {formatTimecode(syncTime)} / {formatTimecode(syncDuration)}
+          </span>
+        </div>
+
+        <div className="dc-result-actions">
+          {hasResultVideo && selectedJob ? (
+            <>
+              <button
+                type="button"
+                className="dc-glass-btn"
+                disabled={savingToLibrary || !projectName}
+                title={projectName ? '存入当前项目视频库，供画布分镜直接引用' : '请先打开一个项目'}
+                onClick={() => void handleSaveToLibrary(selectedJob)}
+              >
+                {savingToLibrary ? <Loader2 size={12} className="dc-spin" /> : <FolderPlus size={12} />}
+                <span>存入视频库</span>
+              </button>
+              <a
+                className="dc-glass-btn"
+                href={selectedJob.depthVideoUrl}
+                download={downloadNameForJob(selectedJob)}
+              >
+                <Download size={12} />
+                <span>下载</span>
+              </a>
+            </>
+          ) : null}
+          {selectedJob ? (
+            <button
+              type="button"
+              className="dc-icon-btn dc-delete-btn is-danger"
+              title="删除当前记录"
+              aria-label="删除当前记录"
+              onClick={() => setDeleteTarget(selectedJob)}
+            >
+              <Trash2 size={13} />
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {/* 极简底部历史记录条（仅当有历史记录时显示） */}

@@ -974,20 +974,35 @@
 .wba-editor {
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  padding: 20px 22px;
+  gap: 12px;
+  padding: 18px 20px;
   background: var(--bg);
-  overflow-y: auto;
+  overflow: hidden;
   min-height: 0;
 }
 
 .wba-editor-head {
+  flex-shrink: 0;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 10px;
-  padding-bottom: 14px;
+  padding-bottom: 12px;
   border-bottom: 1px solid var(--line);
+}
+
+.wba-editor-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 2px;
+}
+
+.wba-editor-scroll > * {
+  flex-shrink: 0;
 }
 
 .wba-editor-title-wrap {
@@ -1137,8 +1152,9 @@
 }
 
 .wba-editor-footer {
-  margin-top: auto;
-  padding-top: 8px;
+  flex-shrink: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
 }
 
 .wba-rerender-capsule {
@@ -1422,17 +1438,16 @@
 }
 
 /* P0 可折叠参数分组 */
+.wba-groups-list,
 .wba-groups-scroll {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  overflow-y: auto;
-  flex: 1 1 auto;
-  min-height: 0;
-  padding-right: 2px;
+  flex-shrink: 0;
 }
 
 .wba-group {
+  flex-shrink: 0;
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   background: var(--bg-2);
@@ -1440,6 +1455,7 @@
 }
 
 .wba-group-head {
+  flex-shrink: 0;
   width: 100%;
   display: flex;
   align-items: center;
@@ -1465,6 +1481,7 @@
 }
 
 .wba-group-body {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 7px;

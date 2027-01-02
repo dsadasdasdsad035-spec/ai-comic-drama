@@ -1,6 +1,6 @@
 /* ==========================================================================
-   Depth Capture Panel（极简 2 段式大视口减负版）
-   100% 复用语义 CSS Token，零硬编码色值。
+   Depth Capture Panel（极简高定暗黑布局）
+   100% 复用 ChatGPT Dark/Light 语义 CSS Token，零硬编码色值。
    ========================================================================== */
 
 .dc-panel {
@@ -8,7 +8,7 @@
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   color: var(--text);
 }
 
@@ -17,14 +17,16 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ---- 1. 36px 极细单行状态栏 ---- */
+/* ---- 1. 单行极简高定工具栏 ---- */
 .dc-topbar {
-  height: 36px;
+  min-height: 40px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
+  padding-bottom: 10px;
   border-bottom: 1px solid var(--line);
+  flex-wrap: nowrap;
 }
 
 .dc-topbar-left,
@@ -33,17 +35,50 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.dc-topbar-right {
+  flex-shrink: 0;
+}
+
+.dc-status-dot-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r-full);
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+
+.dc-status-dot-btn:hover:not(:disabled) {
+  background: var(--panel);
+  border-color: var(--line);
+}
+
+.dc-status-dot-btn:disabled {
+  cursor: wait;
 }
 
 .dc-dot {
   width: 7px;
   height: 7px;
-  border-radius: 999px;
+  border-radius: var(--r-full);
   flex-shrink: 0;
 }
 
 .dc-dot.is-ok {
   background: var(--ok);
+}
+
+.dc-dot.is-warn {
+  background: var(--warn);
 }
 
 .dc-dot.is-error {
@@ -52,13 +87,6 @@
 
 .dc-dot.is-muted {
   background: var(--muted);
-}
-
-.dc-title {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--text);
-  white-space: nowrap;
 }
 
 .dc-status-text {
@@ -71,56 +99,70 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 26px;
-  padding: 0 9px;
-  border-radius: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
   border: 1px solid var(--line);
   background: transparent;
   color: var(--text-2);
   font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
+  transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease),
+    background var(--dur-fast) var(--ease);
 }
 
 .dc-settings-btn:hover {
   color: var(--text);
   border-color: var(--line-2);
+  background: var(--panel);
 }
 
 .dc-settings-btn.is-open {
-  color: var(--accent);
-  border-color: var(--accent);
-  background: var(--accent-dim);
+  color: var(--text);
+  border-color: var(--line-2);
+  background: var(--panel-2);
+}
+
+.dc-submit-btn {
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+  transition: opacity var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
+}
+
+.dc-submit-btn:hover:not(:disabled) {
+  opacity: 0.92;
 }
 
 /* ---- 参数设置折叠区（默认隐藏） ---- */
 .dc-settings-drawer {
-  padding: 10px 12px;
-  border-radius: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
   border: 1px solid var(--line);
   background: var(--bg-2);
   display: grid;
-  grid-template-columns: minmax(200px, 2fr) repeat(4, minmax(120px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
   align-items: end;
-}
-
-@media (max-width: 960px) {
-  .dc-settings-drawer {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 .dc-field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
 }
 
 .dc-field-label {
   font-size: 11px;
   color: var(--muted);
+  white-space: nowrap;
 }
 
 .dc-input-row {
@@ -144,19 +186,58 @@
 
 .dc-input:focus {
   outline: none;
-  border-color: var(--accent);
+  border-color: var(--line-2);
+  box-shadow: var(--focus-ring);
 }
 
 .dc-video-picker.pl-vpick-trigger {
-  height: 26px;
+  height: 28px;
   min-width: 120px;
-  max-width: 210px;
-  padding: 0 8px;
-  border-radius: 6px;
+  max-width: 190px;
+  padding: 0 9px;
+  border-radius: 7px;
   font-size: 11.5px;
+  flex-shrink: 1;
 }
 
-/* ---- 2. 主体：左右双栏大视口 ---- */
+/* ---- 分段胶囊 ---- */
+.dc-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 30px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.dc-seg-btn {
+  height: 22px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+
+.dc-seg-btn:hover:not(.is-active) {
+  color: var(--text-2);
+}
+
+.dc-seg-btn.is-active {
+  background: var(--panel-2);
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* ---- 2. 极简双屏监视器 ---- */
 .dc-viewports {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -173,76 +254,14 @@
 .dc-pane {
   display: flex;
   flex-direction: column;
-  gap: 8px;
   min-width: 0;
-}
-
-.dc-pane-bar {
-  height: 30px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.dc-pane-title-wrap {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.dc-pane-title {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dc-pane-actions {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  flex-shrink: 1;
-}
-
-.dc-seg {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 28px;
-  padding: 2px;
-  border-radius: 6px;
-  background: var(--bg-2);
-  border: 1px solid var(--line);
-}
-
-.dc-seg-btn {
-  height: 22px;
-  padding: 0 8px;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 11.5px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.dc-seg-btn.is-active {
-  background: var(--panel-2);
-  color: var(--text);
-  font-weight: 600;
 }
 
 .dc-stage-box {
   position: relative;
   aspect-ratio: 16 / 10;
-  min-height: 320px;
-  border-radius: 10px;
+  min-height: 330px;
+  border-radius: 12px;
   border: 1px solid var(--line);
   background: var(--media-bg);
   overflow: hidden;
@@ -254,6 +273,28 @@
 
 .dc-stage-box.is-dragging {
   border-color: var(--accent);
+}
+
+.dc-corner-badge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 2;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: var(--r-full);
+  border: 1px solid color-mix(in srgb, var(--line-2) 70%, transparent);
+  background: color-mix(in srgb, var(--bg-2) 74%, transparent);
+  backdrop-filter: blur(8px);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
 }
 
 .dc-video {
@@ -294,6 +335,150 @@
   font-size: 12.5px;
   padding: 20px;
   text-align: center;
+}
+
+/* ---- 3. 双屏正下方统一极简控制条 ---- */
+.dc-control-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  padding: 2px 0;
+  flex-wrap: nowrap;
+}
+
+.dc-sync-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 10px 0 4px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 72%, transparent);
+  backdrop-filter: blur(8px);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.dc-sync-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--r-full);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background var(--dur-fast) var(--ease), opacity var(--dur-fast) var(--ease);
+}
+
+.dc-sync-btn:hover:not(:disabled) {
+  background: var(--line-2);
+}
+
+.dc-sync-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.dc-sync-icon-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+
+.dc-sync-icon-btn:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--panel-2);
+}
+
+.dc-sync-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.dc-sync-sep {
+  width: 1px;
+  height: 12px;
+  background: var(--line-2);
+  margin: 0 4px;
+  flex-shrink: 0;
+}
+
+.dc-sync-time {
+  font-size: 11.5px;
+  color: var(--text-2);
+  white-space: nowrap;
+  flex-shrink: 0;
+  letter-spacing: 0.02em;
+}
+
+.dc-result-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.dc-glass-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line-2);
+  background: color-mix(in srgb, var(--panel) 72%, transparent);
+  backdrop-filter: blur(8px);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+.dc-glass-btn:hover:not(:disabled) {
+  background: var(--panel-2);
+  border-color: var(--text-2);
+}
+
+.dc-glass-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.dc-delete-btn {
+  opacity: 0.55;
+  transition: opacity var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease),
+    background var(--dur-fast) var(--ease);
+}
+
+.dc-delete-btn:hover:not(:disabled) {
+  opacity: 1;
 }
 
 /* ---- 进度与错误态 ---- */
@@ -376,18 +561,21 @@
   text-align: center;
 }
 
-/* ---- 极简底部历史条 ---- */
+/* ---- 4. 极简底部历史条 ---- */
 .dc-history-strip {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding-top: 4px;
+  gap: 10px;
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
 }
 
 .dc-history-label {
   font-size: 11.5px;
   color: var(--muted);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .dc-history-pills {
@@ -397,6 +585,7 @@
   overflow-x: auto;
   scrollbar-width: none;
   flex: 1;
+  min-width: 0;
 }
 
 .dc-history-pills::-webkit-scrollbar {
@@ -405,8 +594,8 @@
 
 .dc-history-pill {
   height: 26px;
-  padding: 0 9px;
-  border-radius: 999px;
+  padding: 0 10px;
+  border-radius: var(--r-full);
   border: 1px solid var(--line);
   background: transparent;
   color: var(--text-2);
@@ -417,6 +606,9 @@
   cursor: pointer;
   max-width: 180px;
   flex-shrink: 0;
+  white-space: nowrap;
+  transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease),
+    background var(--dur-fast) var(--ease);
 }
 
 .dc-history-pill:hover {
@@ -425,9 +617,9 @@
 }
 
 .dc-history-pill.is-selected {
-  border-color: var(--accent);
-  background: var(--accent-dim);
-  color: var(--accent);
+  border-color: var(--line-2);
+  background: var(--panel-2);
+  color: var(--text);
   font-weight: 600;
 }
 
@@ -440,7 +632,7 @@
 .dc-dot-sm {
   width: 6px;
   height: 6px;
-  border-radius: 999px;
+  border-radius: var(--r-full);
   flex-shrink: 0;
 }
 
@@ -461,40 +653,6 @@
 }
 
 /* ---- 通用微件 ---- */
-.dc-badge {
-  font-size: 10.5px;
-  font-weight: 600;
-  padding: 1px 7px;
-  border-radius: 999px;
-  white-space: nowrap;
-}
-
-.dc-badge.is-ok {
-  color: var(--ok);
-  background: var(--ok-dim);
-}
-
-.dc-badge.is-error {
-  color: var(--danger);
-  background: var(--danger-dim);
-}
-
-.dc-badge.is-warn {
-  color: var(--warn);
-  background: var(--warn-dim);
-}
-
-.dc-badge.is-accent {
-  color: var(--accent);
-  background: var(--accent-dim);
-}
-
-.dc-time {
-  font-size: 11px;
-  color: var(--muted);
-  margin-right: 2px;
-}
-
 .dc-btn {
   display: inline-flex;
   align-items: center;
@@ -514,7 +672,7 @@
 }
 
 .dc-btn:disabled {
-  opacity: 0.45;
+  opacity: 0.4;
   cursor: not-allowed;
 }
 
@@ -530,17 +688,22 @@
   color: var(--text-2);
 }
 
+.dc-btn-ghost:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--line-2);
+}
+
+.dc-btn.is-selected {
+  border-color: var(--line-2);
+  background: var(--panel-2);
+  color: var(--text);
+  font-weight: 600;
+}
+
 .dc-btn-primary {
   border-color: transparent;
   background: var(--btn-primary-bg);
   color: var(--btn-primary-ink);
-  font-weight: 600;
-}
-
-.dc-btn-accent {
-  border-color: transparent;
-  background: var(--accent);
-  color: var(--accent-ink);
   font-weight: 600;
 }
 
@@ -552,17 +715,18 @@
 }
 
 .dc-icon-btn {
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: 7px;
   background: transparent;
   color: var(--muted);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  flex-shrink: 0;
 }
 
 .dc-icon-btn:hover:not(:disabled) {
