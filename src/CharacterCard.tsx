@@ -41,6 +41,7 @@ import {
 } from './voiceCatalog'
 import { CapModelSelect } from './ModelSelect'
 import { CharacterImageCropModal } from './CharacterImageCropModal'
+import { Character3dStageModal } from './character/Character3dStageModal'
 import type { MaterialCropPlan } from './imageMaterialCrop'
 import {
   materialUploadGateFromFile,
@@ -1461,6 +1462,11 @@ export default function CharacterCard({
 
         <div className="ab-card-badges">
           <span className="ab-badge">{viewRes}</span>
+          {c.model3dUrl ? (
+            <span className="ab-badge ok" title="已绑定 3D 角色模型（.glb / .vrm）">
+              3D
+            </span>
+          ) : null}
           {candidates.length > 1 ? <span className="ab-badge">{candidates.length} 候选</span> : null}
           {status !== '就绪' ? (
             <span className={`ab-badge ${status === '错误' || status === '缺图' ? 'warn' : ''}`}>{status}</span>
@@ -1482,9 +1488,8 @@ export default function CharacterCard({
           <button
             type="button"
             className="ab-hover-btn"
-            disabled={!hasUsableImage}
-            title={hasUsableImage ? '放大预览角色图' : '暂无可预览图片'}
-            aria-label="放大预览"
+            title={c.model3dUrl ? '2D 设定图 / 3D 角色展台' : hasUsableImage ? '预览角色图 / 3D 展台' : '打开 3D 角色展台'}
+            aria-label="预览角色"
             onClick={() => setLightboxOpen(true)}
           >
             <Eye size={14} />
@@ -1762,22 +1767,14 @@ export default function CharacterCard({
         }}
       />
 
-      {lightboxOpen && hasUsableImage && c.image ? (
-        <div
-          className="ab-lightbox-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`${c.name} 放大预览`}
-          onClick={() => setLightboxOpen(false)}
-        >
-          <img
-            className="ab-lightbox-img"
-            src={c.image}
-            alt={c.name}
-            onClick={(e) => e.stopPropagation()}
-          />
-        </div>
-      ) : null}
+      <Character3dStageModal
+        open={lightboxOpen}
+        character={c}
+        hasUsableImage={hasUsableImage}
+        projectName={projectName}
+        onClose={() => setLightboxOpen(false)}
+        onUpdateCharacter={(p) => onPersist(patch(c.id, p))}
+      />
 
       <CharacterImageCropModal
         open={Boolean(cropPending)}

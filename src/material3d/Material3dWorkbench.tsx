@@ -166,7 +166,7 @@ export default function Material3dWorkbench({
 
   useEffect(() => {
     let alive = true
-    void Promise.all([fetchCc0PropsManifest(), fetchItchPropsManifest()])
+    void Promise.all([fetchCc0PropsManifest(projectName), fetchItchPropsManifest()])
       .then(([cc0, itch]) => {
         if (!alive) return
         setCc0Props(cc0.samples ?? [])
@@ -184,7 +184,7 @@ export default function Material3dWorkbench({
     return () => {
       alive = false
     }
-  }, [])
+  }, [projectName])
 
   const isObjectLocked = useCallback(
     (objectId: string) => Boolean(sceneDoc.objects.find((o) => o.id === objectId)?.locked),
@@ -692,6 +692,19 @@ export default function Material3dWorkbench({
 
   const importCc0ToAssets = async (prop: Cc0PropEntry) => {
     if (!projectName) return
+    if (prop.url.startsWith('/project-assets/')) {
+      const exists = assets.some((a) => a.url === prop.url)
+      if (!exists) {
+        const nextAssets: ProjectAsset[] = [
+          ...assets,
+          { kind: 'model', title: prop.title || '项目角色 3D', url: prop.url, note: 'project-character-3d' },
+        ]
+        await patchProject(projectName, { assets: nextAssets })
+        onAssetsAppended?.(nextAssets)
+      }
+      addGltf(prop.url)
+      return
+    }
     setImportingProp(true)
     try {
       toast('正在下载并写入项目素材（Poly Haven CC0）…')

@@ -45,6 +45,7 @@ export const STATIC_MIME = {
   '.wav': 'audio/wav',
   '.vtt': 'text/vtt; charset=utf-8',
   '.glb': 'model/gltf-binary',
+  '.vrm': 'model/gltf-binary',
   '.gltf': 'model/gltf+json',
   '.webmanifest': 'application/manifest+json; charset=utf-8',
 }
@@ -95,6 +96,7 @@ const NO_SPA_FALLBACK_EXTS = new Set([
   '.wav',
   '.vtt',
   '.glb',
+  '.vrm',
   '.gltf',
   '.webmanifest',
 ])

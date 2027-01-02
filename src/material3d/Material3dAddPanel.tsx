@@ -90,14 +90,18 @@ export default function Material3dAddPanel({
 }: Props) {
   const catalogRows =
     propSource === 'characters'
-      ? characterFiltered.map((p) => ({
-          kind: 'cc0' as const,
-          prop: p,
-          title: cc0PropDisplayTitle(p),
-          meta: p.license || 'CC0',
-          url: p.url,
-          disabled: !charactersReady,
-        }))
+      ? characterFiltered.map((p) => {
+          const isProjectChar = p.source === 'project-character' || p.url.startsWith('/project-assets/')
+          return {
+            kind: 'cc0' as const,
+            prop: p,
+            title: isProjectChar ? p.title : cc0PropDisplayTitle(p),
+            meta: isProjectChar ? '项目角色 3D' : p.license || 'CC0',
+            url: p.url,
+            disabled: isProjectChar ? false : !charactersReady,
+            isProjectChar,
+          }
+        })
       : propSource === 'animals'
       ? animalFiltered.map((p) => ({
           kind: 'cc0' as const,
@@ -381,20 +385,22 @@ export default function Material3dAddPanel({
                       >
                         加入
                       </button>
-                      <button
-                        type="button"
-                        className="btn-mini ghost"
-                        disabled={('disabled' in row && row.disabled) || importingProp}
-                        data-m3d-cc0-import-select={row.kind === 'cc0' ? true : undefined}
-                        data-m3d-itch-import-select={row.kind === 'itch' ? true : undefined}
-                        onClick={() =>
-                          row.kind === 'cc0'
-                            ? onImportCc0(row.prop as Cc0PropEntry)
-                            : onImportItch(row.prop as ItchPropEntry)
-                        }
-                      >
-                        存素材
-                      </button>
+                      {'isProjectChar' in row && row.isProjectChar ? null : (
+                        <button
+                          type="button"
+                          className="btn-mini ghost"
+                          disabled={('disabled' in row && row.disabled) || importingProp}
+                          data-m3d-cc0-import-select={row.kind === 'cc0' ? true : undefined}
+                          data-m3d-itch-import-select={row.kind === 'itch' ? true : undefined}
+                          onClick={() =>
+                            row.kind === 'cc0'
+                              ? onImportCc0(row.prop as Cc0PropEntry)
+                              : onImportItch(row.prop as ItchPropEntry)
+                          }
+                        >
+                          存素材
+                        </button>
+                      )}
                     </div>
                   </li>
                 ))

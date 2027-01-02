@@ -1145,8 +1145,36 @@ export type Cc0PropManifest = {
   samples: Cc0PropEntry[]
 }
 
-export async function fetchCc0PropsManifest(): Promise<Cc0PropManifest> {
-  const res = await apiFetch('/api/cc0-props')
+export async function uploadCharacterModel3d(
+  file: File,
+  projectName: string,
+): Promise<{ url: string; ext: string; size: number }> {
+  const name = String(file?.name || '').trim()
+  if (!/\.(glb|vrm)$/i.test(name)) {
+    throw new Error('仅支持 .glb 或 .vrm 格式的 3D 模型文件')
+  }
+  const MAX_BYTES = 50 * 1024 * 1024
+  if (file.size <= 0) throw new Error('所选 3D 模型文件为空')
+  if (file.size > MAX_BYTES) {
+    throw new Error(`文件大小 ${(file.size / 1024 / 1024).toFixed(1)}MB 超过 50MB 上限`)
+  }
+  const qs = new URLSearchParams({
+    project: projectName,
+    filename: name,
+  })
+  const r = await apiFetch(`/api/upload-model3d?${qs.toString()}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: file,
+  })
+  const j = await readJsonRes(r)
+  if (!j.ok || !j.url) throw new Error(j.message || '3D 模型上传失败')
+  return { url: String(j.url), ext: String(j.ext || 'glb'), size: Number(j.size || file.size) }
+}
+
+export async function fetchCc0PropsManifest(projectName?: string): Promise<Cc0PropManifest> {
+  const qs = projectName ? `?project=${encodeURIComponent(projectName)}` : ''
+  const res = await apiFetch(`/api/cc0-props${qs}`)
   const j = (await res.json()) as Cc0PropManifest & { ok?: boolean }
   if (!j.ok) return { schemaVersion: 1, samples: [] }
   return j

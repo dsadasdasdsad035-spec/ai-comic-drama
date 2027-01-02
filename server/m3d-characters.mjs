@@ -98,23 +98,48 @@ export function m3dFurnitureVendorReady(appRoot) {
   return grab3dVendorReady(appRoot, readM3dFurnitureManifest(appRoot).samples)
 }
 
-/** Poly Haven 家具 + 人形 + 写实动物 + Grab3D 布景家具补库 */
-export function readMergedCc0PropsManifest(appRoot) {
+/**
+ * 将项目内已绑定 model3dUrl 的角色转换为场景三维角色目录条目
+ */
+export function buildProjectCharacterM3dEntries(characters = []) {
+  if (!Array.isArray(characters)) return []
+  const out = []
+  for (const c of characters) {
+    const url = typeof c?.model3dUrl === 'string' ? c.model3dUrl.trim() : ''
+    if (!url) continue
+    const id = String(c?.id || '').trim() || `char_${out.length + 1}`
+    const name = String(c?.name || '').trim() || id
+    out.push({
+      id: `proj-char-${id}`,
+      title: `${name}（项目角色）`,
+      source: 'project-character',
+      license: '项目角色 3D',
+      categories: ['characters', 'project-character'],
+      url,
+      characterId: id,
+    })
+  }
+  return out
+}
+
+/** Poly Haven 家具 + 人形 + 写实动物 + Grab3D 布景家具补库 + 可选项目角色 3D */
+export function readMergedCc0PropsManifest(appRoot, opts = {}) {
   const furniture = readCc0PropsManifest(appRoot)
   const characters = readM3dCharactersManifest(appRoot)
   const animals = readM3dAnimalsManifest(appRoot)
   const gapFill = readM3dFurnitureManifest(appRoot)
+  const projectChars = buildProjectCharacterM3dEntries(opts?.projectCharacters)
   // Poly Haven 侧只保留家具；人形/动物/补库各自有来源标签，不重复计入
   const poly = (furniture.samples || []).filter(
     (s) => !(s.categories || []).includes('characters') && s.source !== 'grab3d',
   )
   return {
     ...furniture,
-    sources: ['polyhaven', 'grab3d-characters', 'grab3d-animals', 'grab3d-furniture'],
+    sources: ['project-character', 'polyhaven', 'grab3d-characters', 'grab3d-animals', 'grab3d-furniture'],
     license: 'CC0 (Poly Haven + Grab3D)',
     updatedAt: gapFill.updatedAt || animals.updatedAt || characters.updatedAt || furniture.updatedAt,
-    samples: [...(characters.samples || []), ...(animals.samples || []), ...poly, ...(gapFill.samples || [])],
-    charactersReady: m3dCharactersVendorReady(appRoot),
+    samples: [...projectChars, ...(characters.samples || []), ...(animals.samples || []), ...poly, ...(gapFill.samples || [])],
+    charactersReady: projectChars.length > 0 || m3dCharactersVendorReady(appRoot),
     animalsReady: m3dAnimalsVendorReady(appRoot),
     furnitureReady: m3dFurnitureVendorReady(appRoot),
   }

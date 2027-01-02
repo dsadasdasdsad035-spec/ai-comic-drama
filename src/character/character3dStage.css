@@ -1,0 +1,408 @@
+/* 角色预览弹窗：2D 设定图 | 3D 角色展台（100% 语义 Token，零硬编码色值） */
+
+.c3d-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  background: var(--overlay-bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  backdrop-filter: blur(6px);
+}
+
+.c3d-modal {
+  position: relative;
+  width: min(94vw, 1120px);
+  height: min(88vh, 780px);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-pop);
+  overflow: hidden;
+  color: var(--text);
+}
+
+.c3d-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-2);
+  flex-shrink: 0;
+}
+
+.c3d-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.c3d-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.c3d-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 999px;
+  background: var(--accent-dim);
+  color: var(--accent);
+  border: 1px solid var(--accent-line);
+}
+
+.c3d-segmented {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  gap: 2px;
+}
+
+.c3d-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 14px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.c3d-seg-btn:hover {
+  color: var(--text);
+}
+
+.c3d-seg-btn.is-active {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.c3d-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text-2);
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.c3d-close-btn:hover {
+  border-color: var(--line-2);
+  color: var(--text);
+}
+
+.c3d-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-2);
+  overflow: hidden;
+}
+
+/* 2D 设定图视图 */
+.c3d-2d-wrap {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.c3d-2d-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: var(--r-md, 10px);
+  box-shadow: var(--shadow-card);
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.c3d-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+  padding: 24px;
+}
+
+/* 真 3D 展台容器 */
+.c3d-stage-wrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: radial-gradient(circle at 50% 42%, var(--bg) 0%, var(--bg-2) 78%);
+  overflow: hidden;
+}
+
+.c3d-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  outline: none;
+  cursor: grab;
+}
+
+.c3d-canvas:active {
+  cursor: grabbing;
+}
+
+.c3d-overlay-state {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: var(--bg-2);
+  color: var(--text-2);
+  font-size: 13px;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.c3d-overlay-state.is-error {
+  pointer-events: auto;
+  color: var(--text);
+}
+
+.c3d-status-toast {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--accent-line);
+  color: var(--text);
+  font-size: 12px;
+  box-shadow: var(--shadow-md);
+  pointer-events: none;
+}
+
+/* 底部极简悬浮控制条 */
+.c3d-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: calc(100% - 24px);
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: var(--bg);
+  border: 1px solid var(--line-2);
+  box-shadow: var(--shadow-pop);
+}
+
+.c3d-dock-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.c3d-dock-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--line);
+  margin: 0 2px;
+}
+
+.c3d-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.c3d-dock-btn:hover:not(:disabled) {
+  border-color: var(--line-2);
+  color: var(--text);
+}
+
+.c3d-dock-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.c3d-dock-btn.is-active {
+  background: var(--accent-dim);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.c3d-dock-btn.is-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.c3d-dock-btn.is-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: var(--accent-ink);
+}
+
+/* 2.5D 立体视差展台 + 上传入口 */
+.c3d-parallax-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding: 24px 20px 28px;
+  background: radial-gradient(circle at 50% 42%, var(--bg) 0%, var(--bg-2) 78%);
+  overflow: hidden;
+  transition: border-color 0.16s ease;
+}
+
+.c3d-parallax-stage.is-dragging::after {
+  content: '';
+  position: absolute;
+  inset: 14px;
+  border: 2px dashed var(--accent);
+  border-radius: var(--r-lg);
+  background: var(--accent-dim);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.c3d-parallax-frame {
+  position: relative;
+  perspective: 1100px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+
+.c3d-parallax-card {
+  position: relative;
+  max-width: min(76vw, 440px);
+  max-height: 100%;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line-2);
+  background: var(--bg);
+  box-shadow: var(--shadow-pop);
+  overflow: hidden;
+  transform-style: preserve-3d;
+  transition: transform 0.12s ease-out;
+  will-change: transform;
+}
+
+.c3d-parallax-card img {
+  display: block;
+  max-width: 100%;
+  max-height: min(56vh, 480px);
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+}
+
+.c3d-parallax-glare {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.22;
+  mix-blend-mode: screen;
+  transition: background 0.12s ease-out;
+}
+
+.c3d-parallax-floor {
+  width: min(62vw, 340px);
+  height: 20px;
+  border-radius: 50%;
+  background: var(--line);
+  filter: blur(10px);
+  opacity: 0.5;
+  margin-top: -8px;
+  pointer-events: none;
+}
+
+.c3d-upload-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px;
+  border-radius: 14px;
+  background: var(--bg);
+  border: 1px solid var(--line-2);
+  box-shadow: var(--shadow-card);
+  z-index: 2;
+}
+
+.c3d-upload-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.c3d-upload-hint {
+  font-size: 12px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.c3d-upload-error {
+  font-size: 12px;
+  color: var(--accent);
+}

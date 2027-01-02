@@ -2484,7 +2484,7 @@ export function serveFile(res: any, req: any, file: string, mime: string) {
 
 export function mimeOf(ext: string): string {
   const e = ext.toLowerCase()
-  if (e === 'glb') return 'model/gltf-binary'
+  if (e === 'glb' || e === 'vrm') return 'model/gltf-binary'
   if (e === 'gltf') return 'model/gltf+json'
   if (e === 'bin') return 'application/octet-stream'
   if (e === 'jpg' || e === 'jpeg') return 'image/jpeg'
@@ -8411,7 +8411,23 @@ export function createAppHandler({ root }: { root: string }) {
 
         if (url === '/api/cc0-props' && req.method === 'GET') {
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
-          const manifest = readMergedCc0PropsManifest(root)
+          const q = new URL(req.url || '', 'http://x')
+          const projectName = (q.searchParams.get('project') || '').trim()
+          let projectCharacters: unknown[] = []
+          if (projectName) {
+            try {
+              const proj = readProject(resolveRoot(root), projectName) as { characters?: unknown[] } | null
+              if (proj && Array.isArray(proj.characters)) {
+                projectCharacters = proj.characters
+              }
+            } catch {
+              // 读取项目失败时静默降级为公共目录
+            }
+          }
+          const manifest = (readMergedCc0PropsManifest as (appRoot: string, opts?: { projectCharacters?: unknown[] }) => any)(
+            root,
+            { projectCharacters },
+          )
           res.end(
             JSON.stringify({
               ok: true,
@@ -8422,6 +8438,64 @@ export function createAppHandler({ root }: { root: string }) {
               ...manifest,
             }),
           )
+          return
+        }
+
+        // ---- 角色 3D 模型上传（.glb / .vrm，原始二进制流，上限 50MB）----
+        if (url === '/api/upload-model3d') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          if (req.method !== 'POST') {
+            res.statusCode = 405
+            res.end(JSON.stringify({ ok: false, message: '只支持 POST' }))
+            return
+          }
+          try {
+            const q = new URL(req.url || '', 'http://x')
+            const projectName = (q.searchParams.get('project') || '').trim()
+            const rawFilename = (q.searchParams.get('filename') || 'model.glb').trim()
+            if (!projectName) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: '缺少 project 参数' }))
+              return
+            }
+            const extMatch = rawFilename.toLowerCase().match(/\.(glb|vrm)$/)
+            if (!extMatch) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: '仅支持 .glb 或 .vrm 格式的 3D 模型文件' }))
+              return
+            }
+            const ext = extMatch[1]
+            const MAX_MODEL3D_BYTES = 50 * 1024 * 1024
+            const chunks: Buffer[] = []
+            let total = 0
+            await new Promise<void>((resolve, reject) => {
+              req.on('data', (chunk: Buffer) => {
+                total += chunk.length
+                if (total > MAX_MODEL3D_BYTES) {
+                  reject(Object.assign(new Error('3D 模型文件超过 50MB 上限'), { status: 413 }))
+                  req.destroy()
+                  return
+                }
+                chunks.push(chunk)
+              })
+              req.on('end', () => resolve())
+              req.on('error', (err: Error) => reject(err))
+            })
+            if (total <= 0) {
+              res.statusCode = 400
+              res.end(JSON.stringify({ ok: false, message: '上传的 3D 模型文件为空' }))
+              return
+            }
+            const bytes = Buffer.concat(chunks, total)
+            const saved = saveProjectMedia(root, safeProjectName(projectName), bytes, {
+              ext,
+              prefix: 'char-3d',
+            })
+            res.end(JSON.stringify({ ok: true, url: saved.url, ext, size: total }))
+          } catch (e: any) {
+            res.statusCode = e?.status && e.status >= 400 && e.status < 600 ? e.status : 500
+            res.end(JSON.stringify({ ok: false, message: e?.message || String(e) }))
+          }
           return
         }
 
